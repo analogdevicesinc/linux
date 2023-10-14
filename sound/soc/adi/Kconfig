@@ -1,6 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0-only
 menu "Analog Devices"
 
+config SND_SOC_A2B_AUDIO_GRAPH_CARD2
+       tristate "A2B Audio Graph Card2 driver"
+       depends on SND_AUDIO_GRAPH_CARD2
+       help
+         Generic ASoC driver for sound cards using Analog Devices A2B buses.
+	 As well as supporting the same DT bindings as the Audio Graph Card2,
+	 the driver supports conditional link and route creation based on the
+	 state of the A2B bus after discovery.
+
+	 Say Y or M if you are experimenting with A2B audio and want to build
+	 a simple sound card.
+
 config SND_SOC_ADI_AXI_I2S
 	tristate "AXI-I2S support"
 	select SND_SOC_GENERIC_DMAENGINE_PCM
