@@ -2361,6 +2361,7 @@ F:	Documentation/devicetree/bindings/usb/alif,ensemble-usb3.yaml
 F:	drivers/crypto/alif-crc.c
 F:	drivers/hwspinlock/alif_hwsem.c
 F:	drivers/iio/dac/ensemble-dac.c
+F:	drivers/iio/imu/bmi323/bmi323_i3c.c
 F:	drivers/regulator/ensemble-regulator.c
 F:	drivers/rpmsg/rpmsg_arm_mailbox.c
 F:	drivers/rtc/rtc-dw-apb.c
