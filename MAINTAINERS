@@ -2359,6 +2359,7 @@ F:	Documentation/devicetree/bindings/sound/alif,alif-pcm-card.yaml
 F:	Documentation/devicetree/bindings/sound/alif,alif-pcm.yaml
 F:	Documentation/devicetree/bindings/sound/invensense,t5848.yaml
 F:	Documentation/devicetree/bindings/usb/alif,ensemble-usb3.yaml
+F:	drivers/counter/register_offsets.h
 F:	drivers/counter/utimer.c
 F:	drivers/crypto/alif-crc.c
 F:	drivers/hwspinlock/alif_hwsem.c
