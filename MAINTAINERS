@@ -2350,6 +2350,7 @@ M:	Hemanth Kumar <hemanth@alifsemi.com>
 M:	Aravind Krishnan M <aravind.krishnan@alifsemi.com>
 F:	Documentation/devicetree/bindings/counter/alif,alif-utimer.yaml
 F:	Documentation/devicetree/bindings/crypto/alif,alif-crccode.yaml
+F:	Documentation/devicetree/bindings/dma/alif,event-router.yaml
 F:	Documentation/devicetree/bindings/hwlock/alif,hwsem.yaml
 F:	Documentation/devicetree/bindings/iio/dac/alif,ensemble-dac.yaml
 F:	Documentation/devicetree/bindings/misc/alif,cmp-module.yaml
