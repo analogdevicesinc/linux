@@ -9,6 +9,7 @@
 config ALIF_PDM
 	tristate "Alif PDM Audio Support"
 	depends on ARCH_ENSEMBLE || COMPILE_TEST
+	select REGMAP_MMIO
 	help
 	 Enable this option to include the Alif PDM audio driver in the kernel.
 	 This driver supports Pulse Code Modulation (PCM) audio streams on Alif
