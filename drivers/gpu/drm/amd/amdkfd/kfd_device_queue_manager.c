@@ -3540,7 +3540,9 @@ struct device_queue_manager *device_queue_manager_init(struct kfd_node *dev)
 		break;
 
 	default:
-		if (KFD_GC_VERSION(dev) >= IP_VERSION(12, 1, 0))
+		if (KFD_GC_VERSION(dev) >= IP_VERSION(13, 0, 0))
+			device_queue_manager_init_v13(&dqm->asic_ops);
+		else if (KFD_GC_VERSION(dev) >= IP_VERSION(12, 1, 0))
 			device_queue_manager_init_v12_1(&dqm->asic_ops);
 		else if (KFD_GC_VERSION(dev) >= IP_VERSION(12, 0, 0))
 			device_queue_manager_init_v12(&dqm->asic_ops);

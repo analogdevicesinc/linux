@@ -5791,6 +5791,7 @@ static int gfx_v13_0_get_cu_info(struct amdgpu_device *adev,
 
 	cu_info->number = active_cu_number;
 	cu_info->simd_per_cu = NUM_SIMD_PER_CU;
+	cu_info->lds_size = 96;
 
 	return 0;
 }
