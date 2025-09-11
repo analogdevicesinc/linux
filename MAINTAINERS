@@ -2364,6 +2364,8 @@ F:	Documentation/devicetree/bindings/sound/alif,alif-pcm-card.yaml
 F:	Documentation/devicetree/bindings/sound/alif,alif-pcm.yaml
 F:	Documentation/devicetree/bindings/sound/invensense,t5848.yaml
 F:	Documentation/devicetree/bindings/usb/alif,ensemble-usb3.yaml
+F:	arch/arm/boot/dts/alif/ensemble/
+F:	arch/arm/boot/dts/alif/ensemble/common/
 F:	arch/arm/mach-ensemble/adc_dac6.c
 F:	arch/arm/mach-ensemble/sdhci-alif-reset.c
 F:	drivers/counter/register_offsets.h
