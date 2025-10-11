@@ -7574,7 +7574,7 @@ tracing_mark_raw_write(struct file *filp, const char __user *ubuf,
 		return -EINVAL;
 	}
 
-	written = write_raw_marker_to_buffer(tr, ubuf, cnt);
+	written = write_raw_marker_to_buffer(tr, buf, cnt);
 
 	preempt_enable_notrace();
 
