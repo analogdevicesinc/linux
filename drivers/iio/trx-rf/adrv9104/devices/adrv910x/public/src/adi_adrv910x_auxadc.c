@@ -135,13 +135,13 @@ int32_t adi_adrv910x_AuxAdc_Voltage_Get(adi_adrv910x_Device_t *device,
 	uint32_t decimator = 2048; //decimator is hardcoded as x0. This corresponds to 2048.
 
 	ADI_PERFORM_VALIDATION(adi_adrv910x_AuxAdc_Voltage_Get_Validate, device, auxAdc, auxAdc_mV);
-	
+
 	ADI_EXPECT(adrv910x_NvsRegmapCore1_AuxAdcClkArmSel_Get, device, &auxAdcClkSel);
 	if (auxAdcClkSel == 0)
 	{
 		//Clock is ref clock
 		ADI_EXPECT(adrv910x_NevisMonitorRegmapCore_RefClkIntDevclkDivideRatio_Get, device, &refClkDiv);
-		//read ref clk divider		
+		//read ref clk divider
 		auxAdcClk_Hz = (device->devStateInfo.devClock_Hz) / (1U << refClkDiv);
 	}
 
