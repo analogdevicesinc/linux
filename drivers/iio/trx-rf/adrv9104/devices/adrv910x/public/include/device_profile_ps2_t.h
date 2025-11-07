@@ -14,7 +14,11 @@
 #ifndef __DEVICE_PROFILE_PS2_T_HEADER__
 #define __DEVICE_PROFILE_PS2_T_HEADER__
 
+#ifdef __KERNEL__
+#include <linux/types.h>
+#else
 #include <stdint.h>
+#endif
 #include "adi_device_profile_pack.h"
 #include "device_profile_version_t.h"
 
