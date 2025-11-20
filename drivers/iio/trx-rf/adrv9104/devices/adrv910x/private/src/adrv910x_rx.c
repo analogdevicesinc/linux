@@ -32,7 +32,7 @@
 #define ADRV910X_RESAMP_PHASE_ADDR_INIT(base) { (base), (uint16_t)((base) + 1u), (uint16_t)((base) + 2u), (uint16_t)((base) + 3u) }
 
 int32_t adrv910x_RxGainTableFormat(adi_adrv910x_Device_t *device,
-                                   adi_adrv910x_RxGainTableRow_t *gainTablePtr,
+                                   const adi_adrv910x_RxGainTableRow_t *gainTablePtr,
                                    uint8_t *formattedGainTablePtr,
                                    uint16_t numGainIndicesInTable)
 {

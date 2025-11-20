@@ -41,7 +41,7 @@ extern "C" {
 int32_t adi_adrv910x_Tx_AttenuationTable_Write(adi_adrv910x_Device_t *adrv910x,
                                                uint32_t channelMask,
                                                uint32_t indexOffset,
-                                               adi_adrv910x_TxAttenTableRow_t attenTableRows[],
+                                               const adi_adrv910x_TxAttenTableRow_t attenTableRows[],
                                                uint32_t arraySize);
 
 /**
