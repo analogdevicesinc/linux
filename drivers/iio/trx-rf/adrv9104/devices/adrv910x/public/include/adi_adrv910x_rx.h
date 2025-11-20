@@ -67,7 +67,7 @@ int32_t adi_adrv910x_Rx_GainTable_Write(adi_adrv910x_Device_t *adrv910x,
                                         adi_common_Port_e port,
                                         adi_common_ChannelNumber_e channel,
                                         uint8_t gainIndexOffset,
-                                        adi_adrv910x_RxGainTableRow_t gainTableRows[],
+                                        const adi_adrv910x_RxGainTableRow_t gainTableRows[],
                                         uint32_t arraySize,
                                         adi_adrv910x_RxGainTableType_e gainTableType);
 

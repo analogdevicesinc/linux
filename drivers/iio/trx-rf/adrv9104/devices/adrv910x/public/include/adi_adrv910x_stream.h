@@ -43,7 +43,7 @@ extern "C" {
  */
 int32_t adi_adrv910x_Stream_Image_Write(adi_adrv910x_Device_t *adrv910x,
                                         uint32_t byteOffset,
-                                        uint8_t binary[],
+                                        const uint8_t binary[],
                                         uint32_t byteCount,
                                         adi_adrv910x_ArmSingleSpiWriteMode_e spiWriteMode);
 
