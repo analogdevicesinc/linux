@@ -2351,6 +2351,7 @@ M:	Aravind Krishnan M <aravind.krishnan@alifsemi.com>
 F:	Documentation/devicetree/bindings/arm/alif/alif.yaml
 F:	Documentation/devicetree/bindings/misc/alif,adc-dac6.yaml
 F:	Documentation/devicetree/bindings/counter/alif,alif-utimer.yaml
+F:	Documentation/devicetree/bindings/cpufreq/alif,ensemble-cpufreq.yaml
 F:	Documentation/devicetree/bindings/crypto/alif,alif-crccode.yaml
 F:	Documentation/devicetree/bindings/dma/alif,event-router.yaml
 F:	Documentation/devicetree/bindings/hwlock/alif,hwsem.yaml
