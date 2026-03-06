@@ -18,6 +18,11 @@
 #include <linux/types.h>
 #include <linux/stddef.h>
 #include <linux/error-injection.h>
+
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
+
 #include "messages.h"
 #include "ctree.h"
 #include "tree-checker.h"
