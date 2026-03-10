@@ -59,6 +59,7 @@
 #define TEGRA268_XBAR_REG_MASK_1			0x1011f
 #define TEGRA268_XBAR_REG_MASK_2			0xf000300
 #define TEGRA268_XBAR_REG_MASK_3			0x3f000000
+#define TEGRA268_XBAR_UPDATE_MAX_REG			4
 
 #define TEGRA268_AXBAR_ADMAIF_RX5			0x10
 #define TEGRA268_AXBAR_I2S1_RX1				0x40
@@ -125,6 +126,15 @@
 	SOC_VALUE_ENUM_WIDE_DECL(ename##_enum, MUX_REG(id), 0,		\
 				 tegra264_ahub_mux_texts,		\
 				 tegra264_ahub_mux_values);		\
+	static const struct snd_kcontrol_new ename##_control =		\
+		SOC_DAPM_ENUM_EXT("Route", ename##_enum,		\
+				  tegra_ahub_get_value_enum,		\
+				  tegra_ahub_put_value_enum)
+
+#define MUX_ENUM_CTRL_DECL_268(ename, id)				\
+	SOC_VALUE_ENUM_WIDE_DECL(ename##_enum, MUX_REG(id), 0,		\
+				 tegra268_ahub_mux_texts,		\
+				 tegra268_ahub_mux_values);		\
 	static const struct snd_kcontrol_new ename##_control =		\
 		SOC_DAPM_ENUM_EXT("Route", ename##_enum,		\
 				  tegra_ahub_get_value_enum,		\

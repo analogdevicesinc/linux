@@ -33,6 +33,8 @@
 #define TEGRA264_ADMAIF_MAX_CHANNEL			32
 /* Tegra268 specific */
 #define TEGRA268_ADMAIF_CHANNEL_COUNT			5
+#define TEGRA268_ADMAIF_RX_BASE				0x0
+#define TEGRA268_ADMAIF_TX_BASE				0x1000
 /* Global registers */
 #define TEGRA_ADMAIF_GLOBAL_ENABLE			0x0
 #define TEGRA_ADMAIF_GLOBAL_CG_0			0x8

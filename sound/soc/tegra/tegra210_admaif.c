@@ -117,11 +117,11 @@ static const struct reg_default tegra264_admaif_reg_defaults[] = {
 
 static const struct reg_default tegra268_admaif_reg_defaults[] = {
 	{(TEGRA_ADMAIF_GLOBAL_CG_0 + TEGRA264_ADMAIF_GLOBAL_BASE), 0x00000003},
-	ADMAIF_REG_DEFAULTS(1, TEGRA264),
-	ADMAIF_REG_DEFAULTS(2, TEGRA264),
-	ADMAIF_REG_DEFAULTS(3, TEGRA264),
-	ADMAIF_REG_DEFAULTS(4, TEGRA264),
-	ADMAIF_REG_DEFAULTS(5, TEGRA264)
+	ADMAIF_REG_DEFAULTS(1, TEGRA268),
+	ADMAIF_REG_DEFAULTS(2, TEGRA268),
+	ADMAIF_REG_DEFAULTS(3, TEGRA268),
+	ADMAIF_REG_DEFAULTS(4, TEGRA268),
+	ADMAIF_REG_DEFAULTS(5, TEGRA268)
 };
 
 static bool tegra_admaif_wr_reg(struct device *dev, unsigned int reg)
@@ -745,6 +745,14 @@ static struct snd_soc_dai_driver tegra264_admaif_cmpnt_dais[] = {
 	DAI("ADMAIF32", TEGRA264_ADMAIF_MAX_CHANNEL),
 };
 
+static struct snd_soc_dai_driver tegra268_admaif_cmpnt_dais[] = {
+	DAI("ADMAIF1", TEGRA264_ADMAIF_MAX_CHANNEL),
+	DAI("ADMAIF2", TEGRA264_ADMAIF_MAX_CHANNEL),
+	DAI("ADMAIF3", TEGRA264_ADMAIF_MAX_CHANNEL),
+	DAI("ADMAIF4", TEGRA264_ADMAIF_MAX_CHANNEL),
+	DAI("ADMAIF5", TEGRA264_ADMAIF_MAX_CHANNEL),
+};
+
 static const char * const tegra_admaif_stereo_conv_text[] = {
 	"CH0", "CH1", "AVG",
 };
@@ -857,6 +865,14 @@ static struct snd_kcontrol_new tegra264_admaif_controls[] = {
 	TEGRA_ADMAIF_CIF_CTRL(32),
 };
 
+static struct snd_kcontrol_new tegra268_admaif_controls[] = {
+	TEGRA_ADMAIF_CIF_CTRL(1),
+	TEGRA_ADMAIF_CIF_CTRL(2),
+	TEGRA_ADMAIF_CIF_CTRL(3),
+	TEGRA_ADMAIF_CIF_CTRL(4),
+	TEGRA_ADMAIF_CIF_CTRL(5),
+};
+
 static const struct snd_soc_component_driver tegra210_admaif_cmpnt = {
 	.controls		= tegra210_admaif_controls,
 	.num_controls		= ARRAY_SIZE(tegra210_admaif_controls),
@@ -888,8 +904,8 @@ static const struct snd_soc_component_driver tegra264_admaif_cmpnt = {
 };
 
 static const struct snd_soc_component_driver tegra268_admaif_cmpnt = {
-	.controls		= tegra264_admaif_controls,
-	.num_controls		= TEGRA268_ADMAIF_CHANNEL_COUNT * 4,
+	.controls		= tegra268_admaif_controls,
+	.num_controls		= ARRAY_SIZE(tegra268_admaif_controls),
 	.pcm_construct		= tegra_pcm_construct,
 	.open			= tegra_pcm_open,
 	.close			= tegra_pcm_close,
@@ -934,11 +950,11 @@ static const struct tegra_admaif_soc_data soc_data_tegra268 = {
 	.num_ch		= TEGRA268_ADMAIF_CHANNEL_COUNT,
 	.max_ch		= TEGRA264_ADMAIF_MAX_CHANNEL,
 	.cmpnt		= &tegra268_admaif_cmpnt,
-	.dais		= tegra264_admaif_cmpnt_dais,
+	.dais		= tegra268_admaif_cmpnt_dais,
 	.regmap_conf	= &tegra268_admaif_regmap_config,
 	.global_base	= TEGRA264_ADMAIF_GLOBAL_BASE,
-	.tx_base	= TEGRA264_ADMAIF_TX_BASE,
-	.rx_base	= TEGRA264_ADMAIF_RX_BASE,
+	.tx_base	= TEGRA268_ADMAIF_TX_BASE,
+	.rx_base	= TEGRA268_ADMAIF_RX_BASE,
 };
 
 static const struct of_device_id tegra_admaif_of_match[] = {
