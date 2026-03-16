@@ -7349,6 +7349,21 @@ static char *trace_user_fault_read(struct trace_user_buf_info *tinfo,
 
 	do {
 		/*
+		 * It is possible that something is trying to
+		 * migrate this task. When preemption is enabled, the migration
+		 * thread will preempt this task, try to migrate it, fail, then
+		 * let it run again -- looping forever. On retries, cycle
+		 * preemption with migration ENABLED so the migration thread can
+		 * do its work.
+		 */
+		if (trys) {
+			preempt_enable_notrace();
+			preempt_disable_notrace();
+			cpu = smp_processor_id();
+			buffer = per_cpu_ptr(tinfo->tbuf, cpu)->buf;
+		}
+
+		/*
 		 * If for some reason, copy_from_user() always causes a context
 		 * switch, this would then cause an infinite loop.
 		 * 100 tries should be plenty.
