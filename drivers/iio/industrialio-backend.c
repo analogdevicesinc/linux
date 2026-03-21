@@ -961,11 +961,11 @@ static struct iio_backend *__devm_iio_backend_fwnode_get_by_index(struct device 
 								  struct fwnode_handle *fwnode,
 								  unsigned int index)
 {
-	struct fwnode_handle *fwnode_back;
 	struct iio_backend *back;
 	int ret;
 
-	fwnode_back = fwnode_find_reference(fwnode, "io-backends", index);
+	struct fwnode_handle *fwnode_back __free(fwnode_handle) =
+		fwnode_find_reference(fwnode, "io-backends", index);
 	if (IS_ERR(fwnode_back))
 		return dev_err_cast_probe(dev, fwnode_back,
 					  "Cannot get Firmware reference\n");
@@ -975,7 +975,6 @@ static struct iio_backend *__devm_iio_backend_fwnode_get_by_index(struct device 
 		if (!device_match_fwnode(back->dev, fwnode_back))
 			continue;
 
-		fwnode_handle_put(fwnode_back);
 		ret = __devm_iio_backend_get(dev, back);
 		if (ret)
 			return ERR_PTR(ret);
@@ -985,7 +984,6 @@ static struct iio_backend *__devm_iio_backend_fwnode_get_by_index(struct device 
 		return back;
 	}
 
-	fwnode_handle_put(fwnode_back);
 	return ERR_PTR(-EPROBE_DEFER);
 }
 
