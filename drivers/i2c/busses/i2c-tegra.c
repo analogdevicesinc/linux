@@ -1712,17 +1712,11 @@ static int tegra_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
 			  int num)
 {
 	struct tegra_i2c_dev *i2c_dev = i2c_get_adapdata(adap);
-	int i, ret;
+	int i, ret = 0;
 
-	if (pm_runtime_enabled(i2c_dev->dev))
-		ret = pm_runtime_get_sync(i2c_dev->dev);
-	else
-		ret = tegra_i2c_runtime_resume(i2c_dev->dev);
-
+	ret = pm_runtime_get_sync(i2c_dev->dev);
 	if (ret < 0) {
-		if (pm_runtime_enabled(i2c_dev->dev))
-			pm_runtime_put_noidle(i2c_dev->dev);
-
+		pm_runtime_put_noidle(i2c_dev->dev);
 		dev_err(i2c_dev->dev, "runtime resume failed %d\n", ret);
 		return ret;
 	}
@@ -1756,10 +1750,7 @@ static int tegra_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
 			break;
 	}
 
-	if (pm_runtime_enabled(i2c_dev->dev))
-		pm_runtime_put(i2c_dev->dev);
-	else
-		tegra_i2c_runtime_suspend(i2c_dev->dev);
+	pm_runtime_put(i2c_dev->dev);
 
 	return ret ?: i;
 }
@@ -2417,46 +2408,46 @@ static int __maybe_unused tegra_i2c_runtime_suspend(struct device *dev)
 
 static int __maybe_unused tegra_i2c_suspend(struct device *dev)
 {
+	/*
+	 * A device may need the I2C controller during suspend_noirq() or
+	 * resume_noirq(). Since runtime PM is disabled during suspend_late,
+	 * wake the controller now and hold a usage count so it stays active
+	 * until suspend_noirq(), and from resume_noirq() onwards.
+	 */
+	return pm_runtime_resume_and_get(dev);
+}
+
+static int __maybe_unused tegra_i2c_suspend_noirq(struct device *dev)
+{
 	struct tegra_i2c_dev *i2c_dev = dev_get_drvdata(dev);
-	int err;
 
 	i2c_mark_adapter_suspended(&i2c_dev->adapter);
 
-	if (!pm_runtime_status_suspended(dev)) {
-		err = tegra_i2c_runtime_suspend(dev);
-		if (err)
-			return err;
-	}
-
-	return 0;
+	/*
+	 * Runtime PM is already disabled by the PM core in suspend_late, so
+	 * invoke the runtime_suspend callback directly to gate clocks.
+	 */
+	return tegra_i2c_runtime_suspend(dev);
 }
 
-static int __maybe_unused tegra_i2c_resume(struct device *dev)
+static int __maybe_unused tegra_i2c_resume_noirq(struct device *dev)
 {
 	struct tegra_i2c_dev *i2c_dev = dev_get_drvdata(dev);
 	int err;
 
 	/*
-	 * We need to ensure that clocks are enabled so that registers can be
-	 * restored in tegra_i2c_init().
+	 * Runtime PM is still disabled here, so directly call the
+	 * runtime_resume callback to ensure clocks are enabled before
+	 * re-initializing the controller.
 	 */
 	err = tegra_i2c_runtime_resume(dev);
 	if (err)
 		return err;
 
 	err = tegra_i2c_init(i2c_dev);
-	if (err)
+	if (err) {
+		tegra_i2c_runtime_suspend(dev);
 		return err;
-
-	/*
-	 * In case we are runtime suspended, disable clocks again so that we
-	 * don't unbalance the clock reference counts during the next runtime
-	 * resume transition.
-	 */
-	if (pm_runtime_status_suspended(dev)) {
-		err = tegra_i2c_runtime_suspend(dev);
-		if (err)
-			return err;
 	}
 
 	i2c_mark_adapter_resumed(&i2c_dev->adapter);
@@ -2464,8 +2455,17 @@ static int __maybe_unused tegra_i2c_resume(struct device *dev)
 	return 0;
 }
 
+static int __maybe_unused tegra_i2c_resume(struct device *dev)
+{
+	pm_runtime_put(dev);
+
+	return 0;
+}
+
 static const struct dev_pm_ops tegra_i2c_pm = {
-	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(tegra_i2c_suspend, tegra_i2c_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(tegra_i2c_suspend, tegra_i2c_resume)
+	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(tegra_i2c_suspend_noirq,
+				      tegra_i2c_resume_noirq)
 	SET_RUNTIME_PM_OPS(tegra_i2c_runtime_suspend, tegra_i2c_runtime_resume,
 			   NULL)
 };
