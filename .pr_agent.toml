@@ -1,7 +1,7 @@
 # .pr_agent.toml — Qodo Merge configuration for 3rdparty/canonical/linux-noble.
 
 [pr_reviewer]
-num_max_findings = 12
+num_max_findings = 20
 extra_instructions = """
 This repository is NVIDIA's downstream mirror of the Canonical Ubuntu
 'noble' Linux kernel for Tegra platforms. Treat every change as a Linux
@@ -40,10 +40,9 @@ they materially hurt readability.
 # and to track regressions across rebases.
 enable_history_context_collector = true
 
-# Threshold tuning: a kernel tree generates lots of noise. Only publish
-# action_required + remediation_recommended findings, and only inline the
+# Threshold tuning: Publish all findings, and only inline the
 # action_required ones; keep informational notes in the summary.
-publishing_action_level_rank_threshold = 2
+publishing_action_level_rank_threshold = 0
 inline_comments_severity_threshold = 1
 
 issues_user_guidelines = """
@@ -200,9 +199,10 @@ findings:
      unlikely to come from a sibling CL.
 
 Severity discipline:
-- "action_required" / error: only when you can describe the exact
-  failure scenario from the diff alone (crash, data corruption,
-  security, ABI break, build break).
+- "action_required" / error: Report all findings (crash, data
+   corruption, security, ABI break, build break), but ask as a
+   question when you can't describe the exact failure scenario
+   from the diff alone .
 - "remediation_recommended" / warning: very likely problem but may
   depend on caller invariants you cannot see.
 - "informational" / info: observations, questions, suggestions —
