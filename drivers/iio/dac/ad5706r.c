@@ -7,12 +7,15 @@
 
 #include <linux/array_size.h>
 #include <linux/bits.h>
+#include <linux/delay.h>
 #include <linux/dev_printk.h>
 #include <linux/err.h>
+#include <linux/gpio/consumer.h>
 #include <linux/iio/iio.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 #include <linux/spi/spi.h>
 #include <linux/types.h>
 #include <linux/unaligned.h>
@@ -24,6 +27,7 @@
 /* Registers */
 #define AD5706R_REG_DAC_INPUT_A_CH(x)		(0x60 + ((x) * 2))
 #define AD5706R_REG_DAC_DATA_READBACK_CH(x)	(0x68 + ((x) * 2))
+#define AD5706R_REG_BANDGAP_CONTROL		0x73
 
 #define AD5706R_DAC_RESOLUTION		16
 #define AD5706R_DAC_MAX_CODE		GENMASK(15, 0)
@@ -175,6 +179,7 @@ static const struct regmap_config ad5706r_regmap_config = {
 	.reg_bits = 16,
 	.val_bits = 16,
 	.max_register = AD5706R_MAX_REG,
+	.cache_type = REGCACHE_NONE,
 };
 
 static const struct iio_info ad5706r_info = {
@@ -198,11 +203,17 @@ static const struct iio_chan_spec ad5706r_channels[] = {
 	AD5706R_CHAN(3),
 };
 
+static const char * const ad5706r_supply_names[] = {
+	"iovdd", "avdd", "pvdd0", "pvdd1", "pvdd2", "pvdd3",
+};
+
 static int ad5706r_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
 	struct iio_dev *indio_dev;
 	struct ad5706r_state *st;
+	struct gpio_desc *rst_gpio;
+	int ret;
 
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*st));
 	if (!indio_dev)
@@ -216,6 +227,45 @@ static int ad5706r_probe(struct spi_device *spi)
 	if (IS_ERR(st->regmap))
 		return dev_err_probe(dev, PTR_ERR(st->regmap),
 				     "Failed to init regmap\n");
+
+	/* Get and enable power supplies */
+	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(ad5706r_supply_names),
+					     ad5706r_supply_names);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Failed to get and enable supplies\n");
+
+	/*
+	 * Voltage reference: use external vref-supply if present, otherwise
+	 * enable the internal bandgap after the mandatory power-on delay below.
+	 */
+	ret = devm_regulator_get_enable_optional(dev, "vref");
+	if (ret < 0 && ret != -ENODEV)
+		return dev_err_probe(dev, ret,
+				     "Failed to get and enable vref\n");
+
+	/* Optional hardware reset via reset-gpios: assert, hold t_RESET_PW = 20 ns, deassert */
+	rst_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
+	if (IS_ERR(rst_gpio))
+		return dev_err_probe(dev, PTR_ERR(rst_gpio),
+				     "Failed to get reset GPIO\n");
+
+	if (rst_gpio) {
+		gpiod_set_value_cansleep(rst_gpio, 1);
+		ndelay(20);
+		gpiod_set_value_cansleep(rst_gpio, 0);
+	}
+
+	/* Wait t_RESET_DELAY = 200 us after power-on before first register access */
+	fsleep(200);
+
+	if (ret == -ENODEV) {
+		/* No external reference — enable internal bandgap */
+		ret = regmap_write(st->regmap, AD5706R_REG_BANDGAP_CONTROL, 1);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to enable internal reference\n");
+	}
 
 	indio_dev->name = "ad5706r";
 	indio_dev->info = &ad5706r_info;
