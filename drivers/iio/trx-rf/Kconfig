@@ -44,6 +44,8 @@ config ADRV9104
 	tristate "Analog Devices ADRV9104 RF Transceiver driver"
 	depends on SPI
 	select IIO_BACKEND
+	select FW_LOADER
+	select FW_UPLOAD
 	help
 	  Say yes to build support for the Analog Devices ADRV9102 integrated
 	  RF transceiver and similar devices.
