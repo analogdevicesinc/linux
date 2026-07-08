@@ -29,6 +29,13 @@
 /* signature code for HSP pm notify data */
 #define PM_STATE_UNI_CODE	0xFDEF
 
+/*
+ * Reporter ID bit 11 selects the destination socket for an error report:
+ * 0 = socket 0 FSI ("epl-tx"), 1 = socket 1 FSI ("epl-tx-s1", parallel
+ * error reporting mode only).
+ */
+#define TEGRA_EPL_REPORTER_ID_SOCKET1_BIT	(1U << 11)
+
 /* Timestamp validation constants */
 #define TIMESTAMP_CNT_PERIOD	0x100000000ULL  /* 32-bit SoC TSC counter period (2^32) */
 
@@ -61,6 +68,13 @@ struct epl_hsp_sm {
 /* Data type for accessing TOP2 HSP */
 struct epl_hsp {
 	struct epl_hsp_sm tx;
+	/* Socket 1 TOP HSP channel, used only for parallel error reporting */
+	struct epl_hsp_sm tx_s1;
+	/*
+	 * Parallel reporting mode flag — lives here so devm_kzalloc zeroes it
+	 * on each probe, preventing stale state across rebind/reprobe.
+	 */
+	bool parallel_reporting;
 	struct device dev;
 };
 
@@ -92,8 +106,11 @@ static struct epl_misc_sw_err_cfg miscerr_cfg[NUM_SW_GENERIC_ERR];
 
 /* State of FSI handshake */
 static enum handshake_state hs_state = HANDSHAKE_PENDING;
+/* State of socket 1 FSI handshake, used only for parallel error reporting */
+static enum handshake_state hs_state_s1 = HANDSHAKE_PENDING;
 static const int default_handshake_retry_count = 25;
 static uint32_t handshake_retry_count;
+
 
 static bool enable_deinit_notify;
 
@@ -147,25 +164,42 @@ static int epl_periodic_alive_packet_thread(void *data)
 	while (!kthread_should_stop()) {
 		bool should_send = false;
 		struct mbox_chan *chan = NULL;
+		struct mbox_chan *chan_s1 = NULL;
 
 		/* Protect access to shared state variables */
 		mutex_lock(&epl_state_mutex);
-		if (hs_state == HANDSHAKE_DONE && epl_hsp_v && epl_hsp_v->tx.chan) {
+		if (hs_state == HANDSHAKE_DONE && epl_hsp_v != NULL &&
+		    epl_hsp_v->tx.chan != NULL) {
 			should_send = true;
 			chan = epl_hsp_v->tx.chan;
 		}
+		if (epl_hsp_v != NULL && epl_hsp_v->parallel_reporting &&
+		    hs_state_s1 == HANDSHAKE_DONE && epl_hsp_v->tx_s1.chan != NULL) {
+			chan_s1 = epl_hsp_v->tx_s1.chan;
+		}
 		mutex_unlock(&epl_state_mutex);
 
-		if (should_send && chan) {
+		if (should_send && chan != NULL) {
 			int ret = mbox_send_message(chan, (void *)alive_packet_data);
 			if (ret < 0) {
 				dev_dbg(&pdev_local->dev, "EPL: Periodic alive packet failed: %d\n", ret);
 				/* Don't interfere with handshake state - just log the failure */
 			}
 		}
+
+		/* Parallel error reporting: keep socket 1 FSI alive too */
+		if (chan_s1 != NULL) {
+			int ret = mbox_send_message(chan_s1, (void *)alive_packet_data);
+			if (ret < 0) {
+				dev_dbg(&pdev_local->dev, "EPL: Periodic alive packet to socket 1 failed: %d\n", ret);
+				/* Don't interfere with handshake state - just log the failure */
+			}
+		}
+
 		if (kthread_should_stop()) {
 			break;
 		}
+
 		/* Wait ~10ms before the next keepalive. Use an interruptible sleep
 		 * so this idle delay does not count as a D-state task. (The
 		 * mbox_send_message() above may still block in D-state as its tx
@@ -191,16 +225,29 @@ static int tegra_hsp_mb_init(struct device *dev)
 	int prop_ret = -EINVAL;
 
 	epl_hsp_v = devm_kzalloc(dev, sizeof(*epl_hsp_v), GFP_KERNEL);
-	if (!epl_hsp_v)
+	if (epl_hsp_v == NULL)
 		return -ENOMEM;
 
 	/* Allow DT to override mailbox TX timeout (in ms) */
 	if (dev->of_node) {
+		const char *reporting_mode;
+
 		prop_ret = of_property_read_u32(dev->of_node, "nvidia,tx-timeout-ms", &timeout_ms);
 		if (!prop_ret)
 			dev_info(dev, "tegra-epl: mailbox tx timeout set to %u ms from DT\n", timeout_ms);
 		else
 			dev_info(dev, "tegra-epl: mailbox tx timeout not provided; using default %u ms\n", timeout_ms);
+
+		/* Parallel reporting only valid on multi-socket compatible */
+		if (of_device_is_compatible(dev->of_node,
+					    "nvidia,tegra264-epl-client-multi-socket") != 0) {
+			prop_ret = of_property_read_string(dev->of_node,
+							   "nvidia,error-reporting-model",
+							   &reporting_mode);
+			if (!prop_ret && (strncmp(reporting_mode, "parallel",
+						  sizeof("parallel") - 1U) == 0))
+				epl_hsp_v->parallel_reporting = true;
+		}
 	}
 
 	epl_hsp_v->tx.client.dev = dev;
@@ -214,6 +261,24 @@ static int tegra_hsp_mb_init(struct device *dev)
 		err = PTR_ERR(epl_hsp_v->tx.chan);
 		dev_err(dev, "failed to get tx mailbox: %d\n", err);
 		return err;
+	}
+
+	if (epl_hsp_v->parallel_reporting) {
+		epl_hsp_v->tx_s1.client.dev = dev;
+		epl_hsp_v->tx_s1.client.tx_block = true;
+		epl_hsp_v->tx_s1.client.tx_tout = timeout_ms;
+		epl_hsp_v->tx_s1.client.tx_done = tegra_hsp_tx_empty_notify;
+
+		epl_hsp_v->tx_s1.chan = mbox_request_channel_byname(&epl_hsp_v->tx_s1.client,
+								"epl-tx-s1");
+		if (IS_ERR(epl_hsp_v->tx_s1.chan)) {
+			dev_warn(dev, "tegra-epl: parallel error reporting requested but socket 1 tx mailbox unavailable: %ld; falling back to serial\n",
+				 PTR_ERR(epl_hsp_v->tx_s1.chan));
+			epl_hsp_v->tx_s1.chan = NULL;
+			epl_hsp_v->parallel_reporting = false;
+		} else {
+			dev_info(dev, "tegra-epl: parallel error reporting enabled\n");
+		}
 	}
 
 	return 0;
@@ -326,6 +391,7 @@ int epl_report_error(struct epl_error_report_frame error_report)
 	uint64_t current_timestamp_64;
 	uint64_t reported_timestamp_64;
 	struct mbox_chan *chan = NULL;
+	struct mbox_chan *chan_s1 = NULL;
 
 	/* Protect access to shared state variables */
 	mutex_lock(&epl_state_mutex);
@@ -335,11 +401,14 @@ int epl_report_error(struct epl_error_report_frame error_report)
 	}
 
 	/* Validate HSP channel */
-	if (!epl_hsp_v->tx.chan) {
+	if (epl_hsp_v->tx.chan == NULL) {
 		mutex_unlock(&epl_state_mutex);
 		return -ENODEV;
 	}
 	chan = epl_hsp_v->tx.chan;
+	if (epl_hsp_v->parallel_reporting && hs_state_s1 == HANDSHAKE_DONE &&
+	    epl_hsp_v->tx_s1.chan != NULL)
+		chan_s1 = epl_hsp_v->tx_s1.chan;
 	mutex_unlock(&epl_state_mutex);
 
 	/* Validate reporter_id is not zero (DOS_ASU_143) */
@@ -372,7 +441,17 @@ int epl_report_error(struct epl_error_report_frame error_report)
 		}
 	}
 
-	ret = mbox_send_message(chan, (void *)&error_report);
+	/* Reporter ID bit 11 routes the error report to socket 0 or socket 1 */
+	if ((error_report.reporter_id & TEGRA_EPL_REPORTER_ID_SOCKET1_BIT) != 0U) {
+		if (chan_s1 == NULL) {
+			dev_warn(&epl_hsp_v->dev, "epl_report_error: reporter_id 0x%x targets socket 1 but socket 1 mailbox is unavailable\n",
+				 error_report.reporter_id);
+			return -ENODEV;
+		}
+		ret = mbox_send_message(chan_s1, (void *)&error_report);
+	} else {
+		ret = mbox_send_message(chan, (void *)&error_report);
+	}
 
 	return ret < 0 ? ret : 0;
 }
@@ -383,6 +462,7 @@ static int epl_client_fsi_pm_notify(u32 state)
 	int ret;
 	u32 pdata[4];
 	struct mbox_chan *chan = NULL;
+	struct mbox_chan *chan_s1 = NULL;
 
 	/* Validate state parameter */
 	if (state > EPS_DOS_UNKNOWN)
@@ -395,64 +475,104 @@ static int epl_client_fsi_pm_notify(u32 state)
 
 	/* Protect access to shared state variables */
 	mutex_lock(&epl_state_mutex);
-	if (hs_state == HANDSHAKE_DONE && epl_hsp_v && epl_hsp_v->tx.chan) {
+	if (hs_state == HANDSHAKE_DONE && epl_hsp_v != NULL &&
+	    epl_hsp_v->tx.chan != NULL) {
 		chan = epl_hsp_v->tx.chan;
+	}
+	if (epl_hsp_v != NULL && epl_hsp_v->parallel_reporting &&
+	    hs_state_s1 == HANDSHAKE_DONE && epl_hsp_v->tx_s1.chan != NULL) {
+		chan_s1 = epl_hsp_v->tx_s1.chan;
 	}
 	mutex_unlock(&epl_state_mutex);
 
-	if (chan)
+	if (chan != NULL)
 		ret = mbox_send_message(chan, (void *) pdata);
 	else
 		ret = -ENODEV;
 
+	/* Parallel error reporting: also notify socket 1 FSI.
+	 * A socket 1 failure is non-fatal; socket 0 status is what the caller
+	 * cares about (PM paths propagate its return code).
+	 */
+	if (chan_s1 != NULL) {
+		int ret_s1 = mbox_send_message(chan_s1, (void *) pdata);
+
+		if (ret_s1 < 0)
+			dev_warn(&epl_hsp_v->dev,
+				 "epl_client_fsi_pm_notify: socket 1 notification failed: %d\n",
+				 ret_s1);
+	}
+
 	return ret < 0 ? ret : 0;
+}
+
+static enum handshake_state epl_fsi_do_handshake(struct mbox_chan *chan,
+						 const char *name)
+{
+	uint32_t count = 0;
+	int ret;
+	uint32_t handshake_data[4] = {0x45504C48, 0x414E4453, 0x48414B45,
+		0x44415441};
+
+	do {
+		/* coverity[LOCK] - chan->lock is managed internally by the mailbox
+		 * framework; the caller does not hold it.
+		 */
+		ret = mbox_send_message(chan, (void *) handshake_data);
+
+		if (ret < 0) {
+			count++;
+		} else {
+			dev_info(&pdev_local->dev, "epl_client: handshake done with %s, try %u\n",
+				 name, count);
+			return HANDSHAKE_DONE;
+		}
+	} while (count < handshake_retry_count);
+
+	dev_warn(&pdev_local->dev, "epl_client: handshake with %s failed\n", name);
+
+	return HANDSHAKE_FAILED;
 }
 
 static int epl_client_fsi_handshake(void *arg)
 {
-	uint8_t count = 0;
 	struct mbox_chan *chan = NULL;
+	struct mbox_chan *chan_s1 = NULL;
+	enum handshake_state state;
 
 	/* Protect access to shared state variables */
 	mutex_lock(&epl_state_mutex);
-	if (epl_hsp_v && epl_hsp_v->tx.chan) {
+	if (epl_hsp_v != NULL && epl_hsp_v->tx.chan != NULL) {
 		chan = epl_hsp_v->tx.chan;
+	}
+	if (epl_hsp_v != NULL && epl_hsp_v->parallel_reporting &&
+	    epl_hsp_v->tx_s1.chan != NULL) {
+		chan_s1 = epl_hsp_v->tx_s1.chan;
 	}
 	mutex_unlock(&epl_state_mutex);
 
-	if (chan) {
-		int ret;
-		const uint32_t handshake_data[] = {0x45504C48, 0x414E4453, 0x48414B45,
-			0x44415441};
-
-		do {
-			ret = mbox_send_message(chan, (void *) handshake_data);
-
-			if (ret < 0) {
-				mutex_lock(&epl_state_mutex);
-				hs_state = HANDSHAKE_FAILED;
-				mutex_unlock(&epl_state_mutex);
-				count++;
-			} else {
-				mutex_lock(&epl_state_mutex);
-				hs_state = HANDSHAKE_DONE;
-				mutex_unlock(&epl_state_mutex);
-				break;
-			}
-		} while (count < handshake_retry_count);
+	if (chan != NULL) {
+		state = epl_fsi_do_handshake(chan, "FSI");
 	} else {
-		mutex_lock(&epl_state_mutex);
-		hs_state = HANDSHAKE_FAILED;
-		mutex_unlock(&epl_state_mutex);
+		state = HANDSHAKE_FAILED;
 		dev_warn(&pdev_local->dev, "epl_client: handshake failed - no valid HSP channel\n");
 	}
 
 	mutex_lock(&epl_state_mutex);
-	if (hs_state == HANDSHAKE_FAILED)
-		dev_warn(&pdev_local->dev, "epl_client: handshake with FSI failed\n");
-	else
-		dev_info(&pdev_local->dev, "epl_client: handshake done with FSI, try %u\n", count);
+	hs_state = state;
 	mutex_unlock(&epl_state_mutex);
+
+	/*
+	 * Parallel error reporting: also handshake with socket 1 FSI. A
+	 * socket 1 failure is non-fatal; socket 0 reporting still works.
+	 */
+	if (chan_s1 != NULL) {
+		state = epl_fsi_do_handshake(chan_s1, "socket 1 FSI");
+
+		mutex_lock(&epl_state_mutex);
+		hs_state_s1 = state;
+		mutex_unlock(&epl_state_mutex);
+	}
 
 	return 0;
 }
@@ -507,6 +627,7 @@ static int __maybe_unused epl_client_suspend(struct device *dev)
 	/* Protect access to shared state variables */
 	mutex_lock(&epl_state_mutex);
 	hs_state = HANDSHAKE_PENDING;
+	hs_state_s1 = HANDSHAKE_PENDING;
 	mutex_unlock(&epl_state_mutex);
 
 	return ret;
@@ -553,6 +674,7 @@ static SIMPLE_DEV_PM_OPS(epl_client_pm, epl_client_suspend, epl_client_resume);
 static const struct of_device_id epl_client_dt_match[] = {
 	{ .compatible = "nvidia,tegra234-epl-client"},
 	{ .compatible = "nvidia,tegra264-epl-client"},
+	{ .compatible = "nvidia,tegra264-epl-client-multi-socket"},
 	{}
 };
 
@@ -615,6 +737,7 @@ static int epl_client_probe(struct platform_device *pdev)
 	/* Initialize handshake state with proper synchronization */
 	mutex_lock(&epl_state_mutex);
 	hs_state = HANDSHAKE_PENDING;
+	hs_state_s1 = HANDSHAKE_PENDING;
 	mutex_unlock(&epl_state_mutex);
 
 	ret = epl_register_device();
@@ -672,10 +795,11 @@ static int epl_client_probe(struct platform_device *pdev)
 
 	dev_info(dev, "handshake-retry-count %u\n", handshake_retry_count);
 
-	if (of_device_is_compatible(np, "nvidia,tegra234-epl-client")) {
+	if (of_device_is_compatible(np, "nvidia,tegra234-epl-client") != 0) {
 		error_index_offset = 24;
 		timestamp_resolution_ns = TEGRA234_TIMESTAMP_RESOLUTION_NS;
-	} else if (of_device_is_compatible(np, "nvidia,tegra264-epl-client")) {
+	} else if ((of_device_is_compatible(np, "nvidia,tegra264-epl-client") != 0) ||
+		   (of_device_is_compatible(np, "nvidia,tegra264-epl-client-multi-socket") != 0)) {
 		error_index_offset = 3;
 		timestamp_resolution_ns = TEGRA264_TIMESTAMP_RESOLUTION_NS;
 	} else {
@@ -743,6 +867,7 @@ static void epl_client_shutdown(struct platform_device *pdev)
 	/* Reset handshake state with proper synchronization */
 	mutex_lock(&epl_state_mutex);
 	hs_state = HANDSHAKE_PENDING;
+	hs_state_s1 = HANDSHAKE_PENDING;
 	mutex_unlock(&epl_state_mutex);
 
 	epl_unregister_device();
