@@ -1,14 +1,9 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: GPL-2.0-only
  */
 
 #include <linux/of.h>
-
-#ifdef EINVAL
-#undef EINVAL
-#endif
-#define EINVAL 5 /* using arm toolchain value, bug 4876728 */
 
 #define HVC_NR_MSSNVLINK_CALL		0x8006U
 
