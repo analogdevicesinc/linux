@@ -1107,6 +1107,15 @@ static inline void sg2042_sdhci_phy_init(struct sdhci_host *host)
 	sdhci_writel(host, val, PHY_CNFG_R);
 }
 
+static void ensemble_sdhci_reset(struct sdhci_host *host, u8 mask)
+{
+	sdhci_reset(host, mask);
+
+	/* Clear any spurious command complete interrupt after CMD reset */
+	if (mask & SDHCI_RESET_CMD)
+		sdhci_writel(host, SDHCI_INT_RESPONSE, SDHCI_INT_STATUS);
+}
+
 static void sg2042_sdhci_reset(struct sdhci_host *host, u8 mask)
 {
 	sdhci_reset(host, mask);
@@ -1449,6 +1458,10 @@ static const struct of_device_id sdhci_dwcmshc_dt_ids[] = {
 	{
 		.compatible = "rockchip,rk3568-dwcmshc",
 		.data = &sdhci_dwcmshc_rk35xx_pdata,
+	},
+	{
+		.compatible = "alif,ensemble-dwcmshc",
+		.data = &sdhci_dwcmshc_ensemble_pdata,
 	},
 	{
 		.compatible = "snps,dwcmshc-sdhci",
