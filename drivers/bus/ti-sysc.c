@@ -3339,9 +3339,17 @@ static struct platform_driver sysc_driver = {
 
 static int __init sysc_init(void)
 {
-	bus_register_notifier(&platform_bus_type, &sysc_nb);
+	int error;
 
-	return platform_driver_register(&sysc_driver);
+	error = bus_register_notifier(&platform_bus_type, &sysc_nb);
+	if (error)
+		return error;
+
+	error = platform_driver_register(&sysc_driver);
+	if (error)
+		bus_unregister_notifier(&platform_bus_type, &sysc_nb);
+
+	return error;
 }
 module_init(sysc_init);
 
