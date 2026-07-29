@@ -130,14 +130,6 @@ int knvsci_ipc_abort_txn(struct tegra_hv_ivc_cookie *ivck);
 int knvsci_ipc_reconnect(struct tegra_hv_ivc_cookie *ivck);
 
 /**
- * knvsci_ipc_needs_reconnect - Check whether an NvSciCom endpoint needs reconnect
- * @ivck:	IVC cookie returned by knvsci_ipc_reserve
- *
- * Returns true if the endpoint requires a reconnect, false otherwise.
- */
-bool knvsci_ipc_needs_reconnect(struct tegra_hv_ivc_cookie *ivck);
-
-/**
  * knvsci_ipc_set_write_low_water_mark - Set write low water mark
  * @ivck:		IVC cookie returned by knvsci_ipc_reserve
  * @low_water_mark:	The low water mark threshold
