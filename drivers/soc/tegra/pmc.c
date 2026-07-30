@@ -2488,7 +2488,7 @@ void tegra_pmc_scratch_sysfs_init(struct tegra_pmc *pmc)
 	int err;
 
 	if (!pmc->scratch) {
-		dev_warn(dev, "scratch registers not available, skipping sysfs init\n");
+		dev_dbg(dev, "scratch registers not available, skipping sysfs init\n");
 		return;
 	}
 
