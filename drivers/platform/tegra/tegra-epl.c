@@ -163,7 +163,9 @@ static int epl_periodic_alive_packet_thread(void *data)
 				/* Don't interfere with handshake state - just log the failure */
 			}
 		}
-
+		if (kthread_should_stop()) {
+			break;
+		}
 		/* Wait ~10ms before the next keepalive. Use an interruptible sleep
 		 * so this idle delay does not count as a D-state task. (The
 		 * mbox_send_message() above may still block in D-state as its tx
