@@ -51,10 +51,6 @@
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 
-#ifndef MAX
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-#endif
-
 #define SUN6I_NMI_CTRL			(0x0c)
 #define SUN6I_IRQ_PENDING(n)		(0x10 + 4 * (n))
 #define SUN6I_IRQ_ENABLE(n)		(0x40 + 4 * (n))
