@@ -407,8 +407,7 @@ int tegra210_peq_regmap_init(struct platform_device *pdev)
 
 	child = of_get_child_by_name(dev->of_node, "equalizer");
 	if (!child)
-		return dev_err_probe(dev, -ENODEV,
-				     "missing 'equalizer' DT child node\n");
+		return -ENODEV;
 
 	err = of_address_to_resource(child, 0, &mem);
 	of_node_put(child);
@@ -423,9 +422,10 @@ int tegra210_peq_regmap_init(struct platform_device *pdev)
 		return PTR_ERR(regs);
 	ope->peq_regmap = devm_regmap_init_mmio(dev, regs,
 						&tegra210_peq_regmap_config);
-	if (IS_ERR(ope->peq_regmap))
-		return dev_err_probe(dev, PTR_ERR(ope->peq_regmap),
-				     "PEQ regmap init failed\n");
+	if (IS_ERR(ope->peq_regmap)) {
+		dev_err(dev, "regmap init failed\n");
+		return PTR_ERR(ope->peq_regmap);
+	}
 
 	regcache_cache_only(ope->peq_regmap, true);
 
