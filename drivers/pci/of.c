@@ -278,6 +278,7 @@ retry:
 	else
 		return false;
 }
+EXPORT_SYMBOL_GPL(of_pci_preserve_config);
 
 /**
  * of_pci_check_probe_only - Setup probe only mode if linux,pci-probe-only
