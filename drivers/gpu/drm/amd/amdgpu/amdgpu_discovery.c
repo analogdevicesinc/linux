@@ -2738,6 +2738,7 @@ static int amdgpu_discovery_set_common_ip_blocks(struct amdgpu_device *adev)
 		amdgpu_device_ip_block_add(adev, &soc_v1_0_common_ip_block);
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &soc_v2_0_common_ip_block);
 		break;
 	default:
@@ -2802,6 +2803,7 @@ static int amdgpu_discovery_set_gmc_ip_blocks(struct amdgpu_device *adev)
 		amdgpu_device_ip_block_add(adev, &gmc_v12_0_ip_block);
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &gmc_v13_0_ip_block);
 		break;
 	default:
@@ -3145,6 +3147,7 @@ static int amdgpu_discovery_set_gc_ip_blocks(struct amdgpu_device *adev)
 		amdgpu_device_ip_block_add(adev, &gfx_v12_1_ip_block);
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &gfx_v13_0_ip_block);
 		break;
 	default:
@@ -3383,6 +3386,7 @@ static int amdgpu_discovery_set_mes_ip_blocks(struct amdgpu_device *adev)
 		adev->enable_uni_mes = true;
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &mes_v13_0_ip_block);
 		adev->enable_mes = false;
 		adev->enable_mes_kiq = false;
@@ -3810,6 +3814,7 @@ int amdgpu_discovery_set_ip_blocks(struct amdgpu_device *adev)
 		adev->family = AMDGPU_FAMILY_GC_12_0_0;
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->family = AMDGPU_FAMILY_GC_13_0_0;
 		break;
 	default:

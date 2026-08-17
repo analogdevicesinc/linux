@@ -578,6 +578,7 @@ static void gmc_v13_0_set_gfxhub_funcs(struct amdgpu_device *adev)
 {
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->gfxhub.funcs = &gfxhub_v13_0_funcs;
 		break;
 	default:
@@ -736,6 +737,7 @@ static int gmc_v13_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		set_bit(AMDGPU_GFXHUB(0), adev->vmhubs_mask);
 		set_bit(AMDGPU_MMHUB0(0), adev->vmhubs_mask);
 		/*

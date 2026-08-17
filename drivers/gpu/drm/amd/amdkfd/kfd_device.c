@@ -179,6 +179,7 @@ static void kfd_device_info_set_event_interrupt_class(struct kfd_dev *kfd)
 	case IP_VERSION(12, 0, 0):
 	case IP_VERSION(12, 0, 1):
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		kfd->device_info.event_interrupt_class = &event_interrupt_class_v11;
 		break;
 	case IP_VERSION(12, 1, 0):
@@ -479,7 +480,8 @@ struct kfd_dev *kgd2kfd_probe(struct amdgpu_device *adev, bool vf)
 			f2g = &gfx_v12_1_kfd2kgd;
 			break;
 		case IP_VERSION(13, 0, 1):
-			/* Note: Compiler version is 13.1.0 while HW version is 13.0.1 */
+		case IP_VERSION(13, 0, 4):
+			/* Compiler target version for GC 13.0.x is 13.1.0. */
 			gfx_target_version = 130100;
 			f2g = &gfx_v13_kfd2kgd;
 			break;

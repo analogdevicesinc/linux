@@ -260,6 +260,7 @@ static void imu_v13_0_program_rlc_ram(struct amdgpu_device *adev)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		if (!r)
 			program_imu_rlc_ram(adev, data, (const u32)size);
 		break;
