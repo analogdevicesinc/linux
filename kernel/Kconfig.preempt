@@ -79,7 +79,14 @@ config PREEMPT_AUTO
 	depends on HAVE_PREEMPT_AUTO
 	select PREEMPT_BUILD_AUTO
 	help
-	  Add some sensible blurb here
+	  Scheduler-driven preemption similar to full preemption, but less
+	  eager to preempt SCHED_NORMAL tasks. Lazy reschedule is requested
+	  with a separate thread flag and is honoured on return to user or
+	  guest, recovering some voluntary-preempt throughput while keeping
+	  better latencies than PREEMPT_NONE.
+
+	  Select this for a balance between desktop/embedded latency and
+	  server throughput.
 
 config PREEMPT_RT
 	bool "Fully Preemptible Kernel (Real-Time)"
