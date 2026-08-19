@@ -13,12 +13,17 @@
 #include <linux/tegra-epl.h>
 #include <linux/pm.h>
 #include <linux/kthread.h>
-#include <linux/delay.h>
+#include <linux/jiffies.h>
+#include <linux/limits.h>
+#include <linux/wait.h>
 #include <linux/mutex.h>
 #include <linux/atomic.h>
 
 /* Timeout in milliseconds */
 #define TIMEOUT		5U
+
+/* Periodic alive packet interval in milliseconds */
+#define ALIVE_PACKET_PERIOD_MS	10U
 
 /* 32bit data Length */
 #define MAX_LEN	4
@@ -117,6 +122,7 @@ static bool enable_deinit_notify;
 /* Periodic alive packet thread */
 static struct task_struct *alive_packet_thread;
 static atomic_t alive_packet_thread_running = ATOMIC_INIT(0);
+static DECLARE_WAIT_QUEUE_HEAD(alive_packet_waitq);
 
 /* Mutex to protect shared state variables */
 static DEFINE_MUTEX(epl_state_mutex);
@@ -149,10 +155,21 @@ static inline uint64_t epl_ticks_to_ns(uint64_t ticks)
 	}
 }
 
+static long epl_msecs_to_jiffies_timeout(uint32_t timeout_ms)
+{
+	unsigned long timeout = msecs_to_jiffies(timeout_ms);
+
+	if (timeout > (unsigned long)LONG_MAX)
+		return LONG_MAX;
+
+	return (long)timeout;
+}
+
 /* Periodic alive packet thread function */
 static int epl_periodic_alive_packet_thread(void *data)
 {
 	const uint32_t alive_packet_data[] = {0x44415441, 0x48414B45, 0x414E4453, 0x45504C48};
+	const long alive_packet_period = epl_msecs_to_jiffies_timeout(ALIVE_PACKET_PERIOD_MS);
 
 	if (!pdev_local) {
 		pr_err("EPL: Periodic alive packet thread started without valid device\n");
@@ -196,16 +213,13 @@ static int epl_periodic_alive_packet_thread(void *data)
 			}
 		}
 
-		if (kthread_should_stop()) {
-			break;
-		}
-
-		/* Wait ~10ms before the next keepalive. Use an interruptible sleep
-		 * so this idle delay does not count as a D-state task. (The
-		 * mbox_send_message() above may still block in D-state as its tx
-		 * client is configured with tx_block=true.)
+		/* Wait ~10ms before the next keepalive. Check the stop condition
+		 * in the wait path to avoid sleeping after kthread_stop() races
+		 * with the explicit kthread_should_stop() check above.
 		 */
-		usleep_range_state(10000, 11000, TASK_INTERRUPTIBLE);
+		wait_event_interruptible_timeout(alive_packet_waitq,
+						 (kthread_should_stop() == true),
+						 alive_packet_period);
 	}
 
 	dev_info(&pdev_local->dev, "EPL: Periodic alive packet thread stopped\n");
