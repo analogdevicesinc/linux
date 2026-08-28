@@ -133,8 +133,6 @@ struct tegra_uart_port {
 	dma_addr_t				tx_dma_buf_phys;
 	unsigned char				*rx_dma_buf_virt;
 	unsigned char				*tx_dma_buf_virt;
-	struct dma_async_tx_descriptor		*tx_dma_desc;
-	struct dma_async_tx_descriptor		*rx_dma_desc;
 	dma_cookie_t				tx_cookie;
 	dma_cookie_t				rx_cookie;
 	unsigned int				tx_bytes_requested;
@@ -521,7 +519,6 @@ static void tegra_uart_tx_dma_complete(void *args)
 
 	dmaengine_tx_status(tup->tx_dma_chan, tup->tx_cookie, &state);
 	count = tup->tx_bytes_requested - state.residue;
-	async_tx_ack(tup->tx_dma_desc);
 	uart_port_lock_irqsave(&tup->uport, &flags);
 	uart_xmit_advance(&tup->uport, count);
 	tup->tx_in_progress = 0;
@@ -535,6 +532,7 @@ static int tegra_uart_start_tx_dma(struct tegra_uart_port *tup,
 		unsigned long count)
 {
 	struct circ_buf *xmit = &tup->uport.state->xmit;
+	struct dma_async_tx_descriptor *desc;
 	dma_addr_t tx_phys_addr;
 
 	tup->tx_bytes = count & ~(0xF);
@@ -543,19 +541,19 @@ static int tegra_uart_start_tx_dma(struct tegra_uart_port *tup,
 	dma_sync_single_for_device(tup->uport.dev, tx_phys_addr,
 				   tup->tx_bytes, DMA_TO_DEVICE);
 
-	tup->tx_dma_desc = dmaengine_prep_slave_single(tup->tx_dma_chan,
-				tx_phys_addr, tup->tx_bytes, DMA_MEM_TO_DEV,
-				DMA_PREP_INTERRUPT);
-	if (!tup->tx_dma_desc) {
+	desc = dmaengine_prep_slave_single(tup->tx_dma_chan, tx_phys_addr,
+					   tup->tx_bytes, DMA_MEM_TO_DEV,
+					   DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
+	if (!desc) {
 		dev_err(tup->uport.dev, "Not able to get desc for Tx\n");
 		return -EIO;
 	}
 
-	tup->tx_dma_desc->callback = tegra_uart_tx_dma_complete;
-	tup->tx_dma_desc->callback_param = tup;
+	desc->callback = tegra_uart_tx_dma_complete;
+	desc->callback_param = tup;
 	tup->tx_in_progress = TEGRA_UART_TX_DMA;
 	tup->tx_bytes_requested = tup->tx_bytes;
-	tup->tx_cookie = dmaengine_submit(tup->tx_dma_desc);
+	tup->tx_cookie = dmaengine_submit(desc);
 	dma_async_issue_pending(tup->tx_dma_chan);
 	return 0;
 }
@@ -621,7 +619,6 @@ static void tegra_uart_stop_tx(struct uart_port *u)
 	dmaengine_tx_status(tup->tx_dma_chan, tup->tx_cookie, &state);
 	dmaengine_terminate_all(tup->tx_dma_chan);
 	count = tup->tx_bytes_requested - state.residue;
-	async_tx_ack(tup->tx_dma_desc);
 	uart_xmit_advance(&tup->uport, count);
 	tup->tx_in_progress = 0;
 }
@@ -710,7 +707,6 @@ static void tegra_uart_rx_buffer_push(struct tegra_uart_port *tup,
 	struct tty_port *port = &tup->uport.state->port;
 	unsigned int count;
 
-	async_tx_ack(tup->rx_dma_desc);
 	count = tup->rx_bytes_requested - residue;
 
 	/* If we are here, DMA is stopped */
@@ -806,24 +802,26 @@ static void tegra_uart_handle_rx_dma(struct tegra_uart_port *tup)
 
 static int tegra_uart_start_rx_dma(struct tegra_uart_port *tup)
 {
+	struct dma_async_tx_descriptor *desc;
 	unsigned int count = TEGRA_UART_RX_DMA_BUFFER_SIZE;
 
 	if (tup->rx_dma_active)
 		return 0;
 
-	tup->rx_dma_desc = dmaengine_prep_slave_single(tup->rx_dma_chan,
-				tup->rx_dma_buf_phys, count, DMA_DEV_TO_MEM,
-				DMA_PREP_INTERRUPT);
-	if (!tup->rx_dma_desc) {
+	desc = dmaengine_prep_slave_single(tup->rx_dma_chan,
+					   tup->rx_dma_buf_phys, count,
+					   DMA_DEV_TO_MEM,
+					   DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
+	if (!desc) {
 		dev_err(tup->uport.dev, "Not able to get desc for Rx\n");
 		return -EIO;
 	}
 
 	tup->rx_dma_active = true;
-	tup->rx_dma_desc->callback = tegra_uart_rx_dma_complete;
-	tup->rx_dma_desc->callback_param = tup;
+	desc->callback = tegra_uart_rx_dma_complete;
+	desc->callback_param = tup;
 	tup->rx_bytes_requested = count;
-	tup->rx_cookie = dmaengine_submit(tup->rx_dma_desc);
+	tup->rx_cookie = dmaengine_submit(desc);
 	dma_async_issue_pending(tup->rx_dma_chan);
 	return 0;
 }
