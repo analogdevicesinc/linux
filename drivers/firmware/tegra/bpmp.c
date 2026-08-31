@@ -23,6 +23,15 @@
 #define MSG_RING	BIT(1)
 #define TAG_SZ		32
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
+static bool tegra_bpmp_debugfs_enabled = true;
+module_param_named(debugfs, tegra_bpmp_debugfs_enabled, bool, 0444);
+MODULE_PARM_DESC(debugfs,
+		 "Create the BPMP debugfs mirror during probe (default: enabled)");
+#else
+#define tegra_bpmp_debugfs_enabled false
+#endif
+
 static inline const struct tegra_bpmp_ops *
 channel_to_ops(struct tegra_bpmp_channel *channel)
 {
@@ -804,7 +813,8 @@ static int tegra_bpmp_probe(struct platform_device *pdev)
 			goto free_mrq;
 	}
 
-	if (tegra_sku_info.platform != TEGRA_PLATFORM_VDK) {
+	if (tegra_bpmp_debugfs_enabled &&
+	    tegra_sku_info.platform != TEGRA_PLATFORM_VDK) {
 		err = tegra_bpmp_init_debugfs(bpmp);
 		if (err < 0)
 			dev_err(&pdev->dev, "debugfs initialization failed: %d\n", err);
