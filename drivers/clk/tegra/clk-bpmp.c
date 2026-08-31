@@ -3,10 +3,13 @@
  * Copyright (C) 2016-2025 NVIDIA Corporation
  */
 
+#include <linux/bitmap.h>
 #include <linux/clk-provider.h>
 #include <linux/device.h>
+#include <linux/minmax.h>
 #include <linux/seq_buf.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 
 #include <soc/tegra/bpmp.h>
 #include <soc/tegra/bpmp-abi.h>
@@ -343,10 +346,10 @@ static int tegra_bpmp_clk_get_max_id(struct tegra_bpmp *bpmp)
 	if (err < 0)
 		return err;
 
-	if (response.max_id > INT_MAX)
+	if (response.max_id >= (uint32_t)INT_MAX)
 		return -E2BIG;
 
-	return response.max_id;
+	return (int)response.max_id;
 }
 
 static int tegra_bpmp_clk_get_info(struct tegra_bpmp *bpmp, unsigned int id,
@@ -372,8 +375,16 @@ static int tegra_bpmp_clk_get_info(struct tegra_bpmp *bpmp, unsigned int id,
 	} else {
 		err = snprintf(info->name, sizeof(info->name), "%d-%s",
 			       dev_to_node(bpmp->dev), response.name);
-		if (WARN_ON(err >= sizeof(info->name)))
+		if (WARN_ON(err < 0 || err >= (int)sizeof(info->name)))
 			return -E2BIG;
+	}
+
+	if ((size_t)response.num_parents > ARRAY_SIZE(info->parents)) {
+		dev_err(bpmp->dev,
+			"clock %u has too many parents (%u, max: %zu)\n",
+			id, (unsigned int)response.num_parents,
+			ARRAY_SIZE(info->parents));
+		return -E2BIG;
 	}
 
 	info->num_parents = response.num_parents;
@@ -426,25 +437,74 @@ static void tegra_bpmp_clk_info_dump(struct tegra_bpmp *bpmp,
 		dev_printk(level, bpmp->dev, "    %03u\n", info->parents[i]);
 }
 
-static int tegra_bpmp_probe_clocks(struct tegra_bpmp *bpmp,
-				   struct tegra_bpmp_clk_info **clocksp)
-{
+struct tegra_bpmp_clk_probe_work {
+	struct work_struct work;
+	struct tegra_bpmp *bpmp;
 	struct tegra_bpmp_clk_info *clocks;
-	unsigned int max_id, id, count = 0;
-	unsigned int holes = 0;
+	unsigned long *fetched;
+	unsigned int first;
+	unsigned int step;
+	unsigned int max_id;
+};
+
+static void tegra_bpmp_clk_fetch_ids(struct tegra_bpmp_clk_probe_work *work)
+{
+	unsigned int id;
 	int err;
 
-	err = tegra_bpmp_clk_get_max_id(bpmp);
-	if (err < 0)
-		return err;
+	if (work->first > work->max_id || work->step == 0U)
+		return;
 
-	max_id = err;
+	id = work->first;
+	for (;;) {
+		err = tegra_bpmp_clk_get_info(work->bpmp, id, &work->clocks[id]);
+		if (err == 0)
+			set_bit(id, work->fetched);
 
-	dev_dbg(bpmp->dev, "maximum clock ID: %u\n", max_id);
+		if (work->max_id - id < work->step)
+			break;
 
-	clocks = kcalloc(max_id + 1, sizeof(*clocks), GFP_KERNEL);
-	if (!clocks)
-		return -ENOMEM;
+		id += work->step;
+	}
+}
+
+static void tegra_bpmp_clk_probe_workfn(struct work_struct *work)
+{
+	struct tegra_bpmp_clk_probe_work *probe_work;
+
+	probe_work = container_of(work, struct tegra_bpmp_clk_probe_work, work);
+	tegra_bpmp_clk_fetch_ids(probe_work);
+}
+
+static bool
+tegra_bpmp_clk_info_usable(struct tegra_bpmp *bpmp,
+			   struct tegra_bpmp_clk_info *info,
+			   unsigned int id, unsigned int *holes)
+{
+	if (info->num_parents >= U8_MAX) {
+		dev_err(bpmp->dev,
+			"clock %u has too many parents (%u, max: %u)\n",
+			id, info->num_parents, U8_MAX);
+		return false;
+	}
+
+	/* clock not exposed by BPMP */
+	if (info->name[0] == '\0') {
+		(*holes)++;
+		return false;
+	}
+
+	info->id = id;
+	return true;
+}
+
+static int
+tegra_bpmp_probe_clocks_serial(struct tegra_bpmp *bpmp,
+			       struct tegra_bpmp_clk_info *clocks,
+			       unsigned int max_id)
+{
+	unsigned int id, count = 0, holes = 0;
+	int err;
 
 	for (id = 0; id <= max_id; id++) {
 		struct tegra_bpmp_clk_info *info = &clocks[count];
@@ -453,20 +513,9 @@ static int tegra_bpmp_probe_clocks(struct tegra_bpmp *bpmp,
 		if (err < 0)
 			continue;
 
-		if (info->num_parents >= U8_MAX) {
-			dev_err(bpmp->dev,
-				"clock %u has too many parents (%u, max: %u)\n",
-				id, info->num_parents, U8_MAX);
+		if (!tegra_bpmp_clk_info_usable(bpmp, info, id, &holes))
 			continue;
-		}
 
-		/* clock not exposed by BPMP */
-		if (info->name[0] == '\0') {
-			holes++;
-			continue;
-		}
-
-		info->id = id;
 		count++;
 
 		if (TEGRA_BPMP_DUMP_CLOCK_INFO)
@@ -474,9 +523,108 @@ static int tegra_bpmp_probe_clocks(struct tegra_bpmp *bpmp,
 	}
 
 	dev_dbg(bpmp->dev, "holes: %u\n", holes);
-	*clocksp = clocks;
 
-	return count;
+	return (int)count;
+}
+
+static int tegra_bpmp_probe_clocks(struct tegra_bpmp *bpmp,
+				   struct tegra_bpmp_clk_info **clocksp)
+{
+	struct tegra_bpmp_clk_probe_work *works;
+	struct tegra_bpmp_clk_info *clocks;
+	unsigned int max_id, id, count = 0;
+	unsigned int workers, i, holes = 0;
+	unsigned long *fetched;
+	int err;
+
+	err = tegra_bpmp_clk_get_max_id(bpmp);
+	if (err < 0)
+		return err;
+
+	max_id = (unsigned int)err;
+
+	dev_dbg(bpmp->dev, "maximum clock ID: %u\n", max_id);
+
+	clocks = kcalloc(max_id + 1U, sizeof(*clocks), GFP_KERNEL);
+	if (!clocks)
+		return -ENOMEM;
+
+	/*
+	 * Keep one independent request in flight per threaded transport
+	 * channel. This derives concurrency from transport capacity instead of
+	 * matching a particular SoC or firmware version.
+	 */
+	workers = min_t(unsigned int, bpmp->threaded.count, max_id + 1U);
+	if (workers < 2U) {
+		count = tegra_bpmp_probe_clocks_serial(bpmp, clocks, max_id);
+		goto done;
+	}
+
+	fetched = bitmap_zalloc(max_id + 1U, GFP_KERNEL);
+	if (!fetched)
+		goto fallback_serial;
+
+	works = kcalloc(workers, sizeof(*works), GFP_KERNEL);
+	if (!works) {
+		bitmap_free(fetched);
+		goto fallback_serial;
+	}
+
+	for (i = 0; i < workers; i++) {
+		works[i].bpmp = bpmp;
+		works[i].clocks = clocks;
+		works[i].fetched = fetched;
+		works[i].first = i;
+		works[i].step = workers;
+		works[i].max_id = max_id;
+	}
+
+	for (i = 1; i < workers; i++) {
+		INIT_WORK(&works[i].work, tegra_bpmp_clk_probe_workfn);
+		WARN_ON_ONCE(!queue_work(system_unbound_wq, &works[i].work));
+	}
+
+	tegra_bpmp_clk_fetch_ids(&works[0]);
+
+	for (i = 1; i < workers; i++)
+		(void)flush_work(&works[i].work);
+
+	kfree(works);
+
+	/*
+	 * Compact the ID-indexed array in place. count cannot exceed id, so an
+	 * entry that has not yet been consumed is never overwritten.
+	 */
+	for (id = 0; id <= max_id; id++) {
+		struct tegra_bpmp_clk_info *info = &clocks[id];
+
+		if (!test_bit(id, fetched))
+			continue;
+
+		if (!tegra_bpmp_clk_info_usable(bpmp, info, id, &holes))
+			continue;
+
+		if (count != id)
+			clocks[count] = *info;
+
+		if (TEGRA_BPMP_DUMP_CLOCK_INFO)
+			tegra_bpmp_clk_info_dump(bpmp, KERN_DEBUG, &clocks[count]);
+
+		count++;
+	}
+
+	dev_dbg(bpmp->dev, "holes: %u\n", holes);
+	bitmap_free(fetched);
+
+done:
+	*clocksp = clocks;
+	return (int)count;
+
+fallback_serial:
+	dev_warn_once(bpmp->dev,
+		      "clock enumeration pipelining disabled: allocation failed\n");
+	count = tegra_bpmp_probe_clocks_serial(bpmp, clocks, max_id);
+	goto done;
 }
 
 static unsigned int
