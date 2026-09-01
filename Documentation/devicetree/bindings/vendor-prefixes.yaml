@@ -1614,6 +1614,8 @@ patternProperties:
     description: Shenzhen Tenda Technology Co., Ltd.
   "^terasic,.*":
     description: Terasic Inc.
+  "^tes,.*":
+    description: TES Electronic Solutions GmbH
   "^tesla,.*":
     description: Tesla, Inc.
   "^test,.*":
