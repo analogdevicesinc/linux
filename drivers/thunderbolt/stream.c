@@ -1757,16 +1757,24 @@ static const struct config_item_type tbstream_dev_group_type = {
 	.ct_item_ops = &tbstream_item_ops,
 };
 
+static bool tbstream_valid_service_name(const char *name)
+{
+	unsigned int domain, index;
+	int len = 0;
+	u64 route;
+
+	if (sscanf(name, "%u-%llx.%u%n", &domain, &route, &index, &len) != 3)
+		return false;
+	return len == strlen(name);
+}
+
 static struct config_group *
 tbstream_make_group(struct config_group *group, const char *name)
 {
 	struct tbstream_group *sg;
 	struct tbstream *stream;
-	int domain, index;
-	u64 route;
 
-	/* Make sure the format is correct */
-	if (sscanf(name, "%u-%llx.%u", &domain, &route, &index) != 3)
+	if (!tbstream_valid_service_name(name))
 		return ERR_PTR(-EINVAL);
 
 	sg = kzalloc_obj(*sg);
