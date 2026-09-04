@@ -307,6 +307,12 @@ int tb_xdomain_enable_paths(struct tb_xdomain *xd, int transmit_path,
 int tb_xdomain_disable_paths(struct tb_xdomain *xd, int transmit_path,
 			     int transmit_ring, int receive_path,
 			     int receive_ring);
+int tb_xdomains_enable_paths(struct tb_xdomain *xd_a, int a_in_hopid,
+			     int a_out_hopid, struct tb_xdomain *xd_b,
+			     int b_in_hopid, int b_out_hopid);
+int tb_xdomains_disable_paths(struct tb_xdomain *xd_a, int a_in_hopid,
+			      int a_out_hopid, struct tb_xdomain *xd_b,
+			      int b_in_hopid, int b_out_hopid);
 
 static inline int tb_xdomain_disable_all_paths(struct tb_xdomain *xd)
 {

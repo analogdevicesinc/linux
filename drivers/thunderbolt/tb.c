@@ -87,9 +87,10 @@ struct tb_hotplug_event {
 	int retry;
 };
 
-static void __tb_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
-					  int transmit_path, int transmit_ring,
-					  int receive_path, int receive_ring);
+static void __tb_disconnect_dma_paths(struct tb *tb, struct tb_port *port_a,
+				      int a_in_hopid, int a_out_hopid,
+				      struct tb_port *port_b, int b_in_hopid,
+				      int b_out_hopid);
 static void tb_scan_port(struct tb_port *port);
 static void tb_handle_hotplug(struct work_struct *work);
 static void tb_dp_resource_unavailable(struct tb *tb, struct tb_port *port,
@@ -472,7 +473,7 @@ static void tb_remove_xdomain(struct tb_port *port)
 	xd->is_unplugged = true;
 	tb_xdomain_remove(port->xdomain);
 	port->xdomain = NULL;
-	__tb_disconnect_xdomain_paths(tb, xd, -1, -1, -1, -1);
+	__tb_disconnect_dma_paths(tb, port, -1, -1, NULL, -1, -1);
 	tb_port_unconfigure_xdomain(port);
 	tb_xdomain_put(xd);
 }
@@ -2365,44 +2366,97 @@ static int tb_tunnel_pci(struct tb *tb, struct tb_switch *sw)
 	return 0;
 }
 
-static int tb_approve_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
-				    int transmit_path, int transmit_ring,
-				    int receive_path, int receive_ring)
+/*
+ * Tears down the DMA tunnels matching the two ends. Called with @tb->lock
+ * held. See tb_tunnel_match_dma() for the wildcards.
+ */
+static void __tb_disconnect_dma_paths(struct tb *tb, struct tb_port *port_a,
+				      int a_in_hopid, int a_out_hopid,
+				      struct tb_port *port_b, int b_in_hopid,
+				      int b_out_hopid)
 {
 	struct tb_cm *tcm = tb_priv(tb);
-	struct tb_port *nhi_port, *dst_port;
+	struct tb_tunnel *tunnel, *n;
+
+	list_for_each_entry_safe(tunnel, n, &tcm->tunnel_list, list) {
+		struct tb_switch *sw_a, *sw_b;
+
+		if (!tb_tunnel_is_dma(tunnel))
+			continue;
+		if (!tb_tunnel_match_dma(tunnel, port_a, a_in_hopid, a_out_hopid,
+					 port_b, b_in_hopid, b_out_hopid))
+			continue;
+
+		sw_a = tunnel->src_port->sw;
+		sw_b = tunnel->dst_port->sw;
+		tb_deactivate_and_free_tunnel(tunnel);
+
+		/*
+		 * Try to re-enable CL states now, it is OK if this
+		 * fails because we may still have another DMA tunnel
+		 * active through the same router USB4 port.
+		 */
+		tb_enable_clx(sw_a);
+		tb_enable_clx(sw_b);
+	}
+}
+
+/*
+ * Returns the adapter where the DMA paths of @xd end. Passing %NULL means
+ * the host interface.
+ */
+static struct tb_port *tb_xdomain_port(struct tb *tb, struct tb_xdomain *xd)
+{
+	if (!xd)
+		return tb_switch_find_port(tb->root_switch, TB_TYPE_NHI);
+	return tb_xdomain_downstream_port(xd);
+}
+
+static int tb_approve_xdomain_paths(struct tb *tb, struct tb_xdomain *xd_a,
+				    int a_in_hopid, int a_out_hopid,
+				    struct tb_xdomain *xd_b, int b_in_hopid,
+				    int b_out_hopid)
+{
+	struct tb_cm *tcm = tb_priv(tb);
+	struct tb_port *port_a, *port_b;
 	struct tb_tunnel *tunnel;
-	struct tb_switch *sw;
 	int ret;
 
 	mutex_lock(&tb->lock);
 
-	/* The XDomain is going away so no new tunnels allowed */
-	if (xd->is_unplugged) {
+	/* The remote host or hosts need to be still connected */
+	if (xd_a->is_unplugged || (xd_b && xd_b->is_unplugged)) {
 		ret = -ENODEV;
 		goto err_unlock;
 	}
 
-	sw = tb_to_switch(xd->dev.parent);
-	dst_port = tb_port_at(xd->route, sw);
-	nhi_port = tb_switch_find_port(tb->root_switch, TB_TYPE_NHI);
+	port_a = tb_xdomain_port(tb, xd_a);
+	port_b = tb_xdomain_port(tb, xd_b);
 
 	/*
-	 * When tunneling DMA paths the link should not enter CL states
-	 * so disable them now.
+	 * When tunneling DMA paths the links should not enter CL states
+	 * so disable them now. This is a no-op for the host router.
 	 */
-	tb_disable_clx(sw);
+	tb_disable_clx(port_a->sw);
+	tb_disable_clx(port_b->sw);
 
-	tunnel = tb_tunnel_alloc_dma(tb, nhi_port, transmit_ring, receive_ring,
-				     dst_port, receive_path, transmit_path);
+	/*
+	 * Keep the host interface as the first end when it is one of the
+	 * two, the same way as with host-to-host tunnels.
+	 */
+	if (xd_b)
+		tunnel = tb_tunnel_alloc_dma(tb, port_a, a_in_hopid, a_out_hopid,
+					     port_b, b_in_hopid, b_out_hopid);
+	else
+		tunnel = tb_tunnel_alloc_dma(tb, port_b, b_in_hopid, b_out_hopid,
+					     port_a, a_in_hopid, a_out_hopid);
 	if (!tunnel) {
 		ret = -ENOMEM;
 		goto err_clx;
 	}
 
 	if (tb_tunnel_activate(tunnel)) {
-		tb_port_info(nhi_port,
-			     "DMA tunnel activation failed, aborting\n");
+		tb_tunnel_info(tunnel, "tunnel activation failed, aborting\n");
 		ret = -EIO;
 		goto err_free;
 	}
@@ -2414,53 +2468,32 @@ static int tb_approve_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
 err_free:
 	tb_tunnel_put(tunnel);
 err_clx:
-	tb_enable_clx(sw);
+	tb_enable_clx(port_b->sw);
+	tb_enable_clx(port_a->sw);
 err_unlock:
 	mutex_unlock(&tb->lock);
 
 	return ret;
 }
 
-static void __tb_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
-					  int transmit_path, int transmit_ring,
-					  int receive_path, int receive_ring)
-{
-	struct tb_cm *tcm = tb_priv(tb);
-	struct tb_port *nhi_port, *dst_port;
-	struct tb_tunnel *tunnel, *n;
-	struct tb_switch *sw;
-
-	sw = tb_to_switch(xd->dev.parent);
-	dst_port = tb_port_at(xd->route, sw);
-	nhi_port = tb_switch_find_port(tb->root_switch, TB_TYPE_NHI);
-
-	list_for_each_entry_safe(tunnel, n, &tcm->tunnel_list, list) {
-		if (!tb_tunnel_is_dma(tunnel))
-			continue;
-
-		if (tb_tunnel_match_dma(tunnel, nhi_port, transmit_ring,
-					receive_ring, dst_port, receive_path,
-					transmit_path))
-			tb_deactivate_and_free_tunnel(tunnel);
-	}
-
-	/*
-	 * Try to re-enable CL states now, it is OK if this fails
-	 * because we may still have another DMA tunnel active through
-	 * the same host router USB4 downstream port.
-	 */
-	tb_enable_clx(sw);
-}
-
-static int tb_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
-				       int transmit_path, int transmit_ring,
-				       int receive_path, int receive_ring)
+static int tb_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd_a,
+				       int a_in_hopid, int a_out_hopid,
+				       struct tb_xdomain *xd_b, int b_in_hopid,
+				       int b_out_hopid)
 {
 	mutex_lock(&tb->lock);
-	if (!xd->is_unplugged)
-		__tb_disconnect_xdomain_paths(tb, xd, transmit_path,
-					      transmit_ring, receive_path,
-					      receive_ring);
+	/*
+	 * If either end is unplugged the tunnels are already torn down by
+	 * tb_remove_xdomain() so there is nothing left to do here.
+	 */
+	if (!xd_a->is_unplugged && !(xd_b && xd_b->is_unplugged)) {
+		struct tb_port *port_a, *port_b;
+
+		port_a = tb_xdomain_port(tb, xd_a);
+		port_b = tb_xdomain_port(tb, xd_b);
+		__tb_disconnect_dma_paths(tb, port_a, a_in_hopid, a_out_hopid,
+					  port_b, b_in_hopid, b_out_hopid);
+	}
 	mutex_unlock(&tb->lock);
 	return 0;
 }

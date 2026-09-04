@@ -2474,8 +2474,8 @@ int tb_xdomain_enable_paths(struct tb_xdomain *xd, int transmit_path,
 {
 	int ret;
 
-	ret = tb_domain_approve_xdomain_paths(xd->tb, xd, transmit_path,
-					      transmit_ring, receive_path,
+	ret = tb_domain_approve_xdomain_paths(xd->tb, xd, receive_path,
+					      transmit_path, NULL, transmit_ring,
 					      receive_ring);
 	if (ret)
 		return ret;
@@ -2505,15 +2505,115 @@ int tb_xdomain_disable_paths(struct tb_xdomain *xd, int transmit_path,
 {
 	int ret;
 
-	ret = tb_domain_disconnect_xdomain_paths(xd->tb, xd, transmit_path,
-						 transmit_ring, receive_path,
-						 receive_ring);
+	ret = tb_domain_disconnect_xdomain_paths(xd->tb, xd, receive_path,
+						 transmit_path, NULL,
+						 transmit_ring, receive_ring);
 	if (ret)
 		return ret;
 	atomic_dec(&xd->ntunnels);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(tb_xdomain_disable_paths);
+
+static int
+validate_xdomains(const struct tb_xdomain *xd_a, const struct tb_xdomain *xd_b)
+{
+	if (!xd_a || !xd_b)
+		return -EINVAL;
+	if (xd_a == xd_b)
+		return -EINVAL;
+	/* Must belong to the same domain */
+	if (xd_a->tb != xd_b->tb)
+		return -EINVAL;
+	return 0;
+}
+
+/**
+ * tb_xdomains_enable_paths() - Enable DMA paths between two XDomains
+ * @xd_a: First XDomain connection
+ * @a_in_hopid: HopID @xd_a is using to send packets to us
+ * @a_out_hopid: HopID we are using to send packets to @xd_a
+ * @xd_b: Second XDomain connection
+ * @b_in_hopid: HopID @xd_b is using to send packets to us
+ * @b_out_hopid: HopID we are using to send packets to @xd_b
+ *
+ * Like tb_xdomain_enable_paths() but instead of ending at the host
+ * interface, the DMA paths forward packets from one XDomain to the
+ * other through this domain. If only one direction is needed, pass %-1
+ * for both HopIDs of the other one.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int tb_xdomains_enable_paths(struct tb_xdomain *xd_a, int a_in_hopid,
+			     int a_out_hopid, struct tb_xdomain *xd_b,
+			     int b_in_hopid, int b_out_hopid)
+{
+	bool a_to_b, b_to_a;
+	int ret;
+
+	ret = validate_xdomains(xd_a, xd_b);
+	if (ret)
+		return ret;
+
+	a_to_b = a_in_hopid > 0 && b_out_hopid > 0;
+	b_to_a = b_in_hopid > 0 && a_out_hopid > 0;
+
+	/* A direction needs the HopIDs of both of its ends */
+	if (!a_to_b && (a_in_hopid > 0 || b_out_hopid > 0))
+		return -EINVAL;
+	if (!b_to_a && (b_in_hopid > 0 || a_out_hopid > 0))
+		return -EINVAL;
+	/* And at least one of the two directions is needed */
+	if (!a_to_b && !b_to_a)
+		return -EINVAL;
+
+	ret = tb_domain_approve_xdomain_paths(xd_a->tb, xd_a, a_in_hopid,
+					      a_out_hopid, xd_b, b_in_hopid,
+					      b_out_hopid);
+	if (ret)
+		return ret;
+
+	atomic_inc(&xd_a->ntunnels);
+	atomic_inc(&xd_b->ntunnels);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(tb_xdomains_enable_paths);
+
+/**
+ * tb_xdomains_disable_paths() - Disable DMA paths between two XDomains
+ * @xd_a: First XDomain connection
+ * @a_in_hopid: HopID @xd_a is using to send packets to us
+ * @a_out_hopid: HopID we are using to send packets to @xd_a
+ * @xd_b: Second XDomain connection
+ * @b_in_hopid: HopID @xd_b is using to send packets to us
+ * @b_out_hopid: HopID we are using to send packets to @xd_b
+ *
+ * This does the opposite of tb_xdomains_enable_paths(). The callers should
+ * pass the same values here as they did when the paths were enabled.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int tb_xdomains_disable_paths(struct tb_xdomain *xd_a, int a_in_hopid,
+			      int a_out_hopid, struct tb_xdomain *xd_b,
+			      int b_in_hopid, int b_out_hopid)
+{
+	int ret;
+
+	ret = validate_xdomains(xd_a, xd_b);
+	if (ret)
+		return ret;
+
+	ret = tb_domain_disconnect_xdomain_paths(xd_a->tb, xd_a, a_in_hopid,
+						 a_out_hopid, xd_b, b_in_hopid,
+						 b_out_hopid);
+	if (ret)
+		return ret;
+
+	atomic_dec(&xd_a->ntunnels);
+	atomic_dec(&xd_b->ntunnels);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(tb_xdomains_disable_paths);
 
 struct tb_xdomain_lookup {
 	const uuid_t *uuid;
