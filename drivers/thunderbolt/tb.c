@@ -2393,8 +2393,8 @@ static int tb_approve_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
 	 */
 	tb_disable_clx(sw);
 
-	tunnel = tb_tunnel_alloc_dma(tb, nhi_port, dst_port, transmit_path,
-				     transmit_ring, receive_path, receive_ring);
+	tunnel = tb_tunnel_alloc_dma(tb, nhi_port, transmit_ring, receive_ring,
+				     dst_port, receive_path, transmit_path);
 	if (!tunnel) {
 		ret = -ENOMEM;
 		goto err_clx;
@@ -2437,11 +2437,10 @@ static void __tb_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
 	list_for_each_entry_safe(tunnel, n, &tcm->tunnel_list, list) {
 		if (!tb_tunnel_is_dma(tunnel))
 			continue;
-		if (tunnel->src_port != nhi_port || tunnel->dst_port != dst_port)
-			continue;
 
-		if (tb_tunnel_match_dma(tunnel, transmit_path, transmit_ring,
-					receive_path, receive_ring))
+		if (tb_tunnel_match_dma(tunnel, nhi_port, transmit_ring,
+					receive_ring, dst_port, receive_path,
+					transmit_path))
 			tb_deactivate_and_free_tunnel(tunnel);
 	}
 

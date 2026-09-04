@@ -1733,36 +1733,54 @@ static int tb_dma_init_path(struct tb_path *path)
 	return 0;
 }
 
+static const char *
+tb_dma_path_name(const struct tb_port *src, const struct tb_port *dst)
+{
+	if (tb_port_is_nhi(src))
+		return "DMA TX";
+	if (tb_port_is_nhi(dst))
+		return "DMA RX";
+	return "DMA";
+}
+
 /**
- * tb_tunnel_alloc_dma() - allocate a DMA tunnel
+ * tb_tunnel_alloc_dma() - Allocate a DMA tunnel
  * @tb: Pointer to the domain structure
- * @nhi: Host controller port
- * @dst: Destination null port which the other domain is connected to
- * @transmit_path: HopID used for transmitting packets
- * @transmit_ring: NHI ring number used to send packets towards the
- *		   other domain. Set to %-1 if TX path is not needed.
- * @receive_path: HopID used for receiving packets
- * @receive_ring: NHI ring number used to receive packets from the
- *		  other domain. Set to %-1 if RX path is not needed.
+ * @src: First end of the tunnel
+ * @src_in_hopid: HopID the packets flowing towards @dst enter @src with. Set
+ *		  to %-1 if the path from @src to @dst is not needed.
+ * @src_out_hopid: HopID the packets flowing towards @src leave with. Set to
+ *		   %-1 if the path from @dst to @src is not needed.
+ * @dst: Second end of the tunnel
+ * @dst_in_hopid: HopID the packets flowing towards @src enter @dst with. Set
+ *		  to %-1 if the path from @dst to @src is not needed.
+ * @dst_out_hopid: HopID the packets flowing towards @dst leave with. Set to
+ *		   %-1 if the path from @src to @dst is not needed.
+ *
+ * Allocates a DMA tunnel between host interface and lane adapter, lane
+ * adapter and host interface or lane adapter and lane adapter.
  *
  * Return: Pointer to @struct tb_tunnel or %NULL in case of failure.
  */
-struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
-				      struct tb_port *dst, int transmit_path,
-				      int transmit_ring, int receive_path,
-				      int receive_ring)
+struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *src,
+				      int src_in_hopid, int src_out_hopid,
+				      struct tb_port *dst, int dst_in_hopid,
+				      int dst_out_hopid)
 {
+	bool src_to_dst, dst_to_src;
 	struct tb_tunnel *tunnel;
 	size_t npaths = 0, i = 0;
 	struct tb_path *path;
 
-	/* Ring 0 is reserved for control channel */
-	if (WARN_ON(!receive_ring || !transmit_ring))
+	if (WARN_ON(src == dst))
 		return NULL;
 
-	if (receive_ring > 0)
+	src_to_dst = src_in_hopid > 0 && dst_out_hopid > 0;
+	dst_to_src = dst_in_hopid > 0 && src_out_hopid > 0;
+
+	if (src_to_dst)
 		npaths++;
-	if (transmit_ring > 0)
+	if (dst_to_src)
 		npaths++;
 
 	if (WARN_ON(!npaths))
@@ -1772,29 +1790,31 @@ struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
 	if (!tunnel)
 		return NULL;
 
-	tunnel->src_port = nhi;
+	tunnel->src_port = src;
 	tunnel->dst_port = dst;
 
-	if (receive_ring > 0) {
-		path = tb_path_alloc(tb, dst, receive_path, nhi, receive_ring, 0,
-				     "DMA RX");
+	if (dst_to_src) {
+		path = tb_path_alloc(tb, dst, dst_in_hopid, src, src_out_hopid,
+				     0, tb_dma_path_name(dst, src));
 		if (!path)
 			goto err_free;
 		tunnel->paths[i++] = path;
 		if (tb_dma_init_path(path)) {
-			tb_tunnel_dbg(tunnel, "not enough buffers for RX path\n");
+			tb_tunnel_dbg(tunnel, "not enough buffers for %s path\n",
+				      path->name);
 			goto err_free;
 		}
 	}
 
-	if (transmit_ring > 0) {
-		path = tb_path_alloc(tb, nhi, transmit_ring, dst, transmit_path, 0,
-				     "DMA TX");
+	if (src_to_dst) {
+		path = tb_path_alloc(tb, src, src_in_hopid, dst, dst_out_hopid,
+				     0, tb_dma_path_name(src, dst));
 		if (!path)
 			goto err_free;
 		tunnel->paths[i++] = path;
 		if (tb_dma_init_path(path)) {
-			tb_tunnel_dbg(tunnel, "not enough buffers for TX path\n");
+			tb_tunnel_dbg(tunnel, "not enough buffers for %s path\n",
+				      path->name);
 			goto err_free;
 		}
 	}
@@ -1806,65 +1826,76 @@ err_free:
 	return NULL;
 }
 
+static void tb_dma_end_hopids(const struct tb_tunnel *tunnel,
+			      const struct tb_port *port,
+			      int *in_hopid, int *out_hopid)
+{
+	int i;
+
+	*in_hopid = *out_hopid = -1;
+
+	for (i = 0; i < tunnel->npaths; i++) {
+		const struct tb_path *path = tunnel->paths[i];
+		const struct tb_path_hop *first, *last;
+
+		if (!path)
+			continue;
+
+		first = &path->hops[0];
+		last = &path->hops[path->path_length - 1];
+
+		if (first->in_port == port)
+			*in_hopid = first->in_hop_index;
+		else if (last->out_port == port)
+			*out_hopid = last->next_hop_index;
+	}
+}
+
+static bool tb_dma_match_end(const struct tb_tunnel *tunnel,
+			     const struct tb_port *port, int in_hopid,
+			     int out_hopid)
+{
+	int tunnel_in_hopid, tunnel_out_hopid;
+
+	if (!port)
+		return true;
+
+	tb_dma_end_hopids(tunnel, port, &tunnel_in_hopid, &tunnel_out_hopid);
+
+	/* The tunnel must end to the adapter in the first place */
+	if (tunnel_in_hopid < 0 && tunnel_out_hopid < 0)
+		return false;
+
+	if (in_hopid > 0 && in_hopid != tunnel_in_hopid)
+		return false;
+	if (out_hopid > 0 && out_hopid != tunnel_out_hopid)
+		return false;
+
+	return true;
+}
+
 /**
  * tb_tunnel_match_dma() - Match DMA tunnel
  * @tunnel: Tunnel to match
- * @transmit_path: HopID used for transmitting packets. Pass %-1 to ignore.
- * @transmit_ring: NHI ring number used to send packets towards the
- *		   other domain. Pass %-1 to ignore.
- * @receive_path: HopID used for receiving packets. Pass %-1 to ignore.
- * @receive_ring: NHI ring number used to receive packets from the
- *		  other domain. Pass %-1 to ignore.
+ * @src: First end of the tunnel. Pass %NULL to ignore.
+ * @src_in_hopid: HopID the packets entering @src use. Pass %-1 to ignore.
+ * @src_out_hopid: HopID the packets leaving @src use. Pass %-1 to ignore.
+ * @dst: Second end of the tunnel. Pass %NULL to ignore.
+ * @dst_in_hopid: HopID the packets entering @dst use. Pass %-1 to ignore.
+ * @dst_out_hopid: HopID the packets leaving @dst use. Pass %-1 to ignore.
  *
  * This function can be used to match specific DMA tunnel, if there are
  * multiple DMA tunnels going through the same XDomain connection.
  *
  * Return: %true if there is a match, %false otherwise.
  */
-bool tb_tunnel_match_dma(const struct tb_tunnel *tunnel, int transmit_path,
-			 int transmit_ring, int receive_path, int receive_ring)
+bool tb_tunnel_match_dma(const struct tb_tunnel *tunnel,
+			 const struct tb_port *src, int src_in_hopid,
+			 int src_out_hopid, const struct tb_port *dst,
+			 int dst_in_hopid, int dst_out_hopid)
 {
-	const struct tb_path *tx_path = NULL, *rx_path = NULL;
-	int i;
-
-	if (!receive_ring || !transmit_ring)
-		return false;
-
-	for (i = 0; i < tunnel->npaths; i++) {
-		const struct tb_path *path = tunnel->paths[i];
-
-		if (!path)
-			continue;
-
-		if (tb_port_is_nhi(path->hops[0].in_port))
-			tx_path = path;
-		else if (tb_port_is_nhi(path->hops[path->path_length - 1].out_port))
-			rx_path = path;
-	}
-
-	if (transmit_ring > 0 || transmit_path > 0) {
-		if (!tx_path)
-			return false;
-		if (transmit_ring > 0 &&
-		    (tx_path->hops[0].in_hop_index != transmit_ring))
-			return false;
-		if (transmit_path > 0 &&
-		    (tx_path->hops[tx_path->path_length - 1].next_hop_index != transmit_path))
-			return false;
-	}
-
-	if (receive_ring > 0 || receive_path > 0) {
-		if (!rx_path)
-			return false;
-		if (receive_path > 0 &&
-		    (rx_path->hops[0].in_hop_index != receive_path))
-			return false;
-		if (receive_ring > 0 &&
-		    (rx_path->hops[rx_path->path_length - 1].next_hop_index != receive_ring))
-			return false;
-	}
-
-	return true;
+	return tb_dma_match_end(tunnel, src, src_in_hopid, src_out_hopid) &&
+	       tb_dma_match_end(tunnel, dst, dst_in_hopid, dst_out_hopid);
 }
 
 static int tb_usb3_max_link_rate(struct tb_port *up, struct tb_port *down)
