@@ -128,6 +128,8 @@ struct tbstream_ring {
  * @index: Unique identifier for the character device
  * @in_hopid: In HopID
  * @out_hopid: Out HopID
+ * @in_hopid_alloc: Allocated @in_hopid, %0 if not allocated
+ * @out_hopid_alloc: Allocated @out_hopid, %0 if not allocated
  * @ring_size: Size of the rings
  * @throttling: Interrupt throttling rate in ns
  * @busy_poll: Instead of interrupts, busy poll the rings
@@ -145,6 +147,11 @@ struct tbstream_ring {
  * @close_received is used on write side to notify the writer that the
  * other side sent CLOSE. @closed on the other hand is used on the read
  * side to make read(2) return EOF to the caller.
+ *
+ * @in_hopid and @out_hopid are the values configured by the user and
+ * stay (except %-1 which will be replaced by an automatically allocated
+ * HopID). @in_hopid_alloc and @out_hopid_alloc are the currently
+ * allocated values based on those.
  */
 struct tbstream_dev {
 	struct config_group group;
@@ -154,6 +161,8 @@ struct tbstream_dev {
 	int index;
 	int in_hopid;
 	int out_hopid;
+	int in_hopid_alloc;
+	int out_hopid_alloc;
 	unsigned int ring_size;
 	unsigned int throttling;
 	bool busy_poll;
@@ -308,10 +317,10 @@ static void tbstream_dev_release(struct kref *kref)
 	if (sdev->stream) {
 		struct tb_xdomain *xd = tbstream_dev_xdomain(sdev);
 
-		if (sdev->out_hopid > 0)
-			tb_xdomain_release_out_hopid(xd, sdev->out_hopid);
-		if (sdev->in_hopid > 0)
-			tb_xdomain_release_in_hopid(xd, sdev->in_hopid);
+		if (sdev->out_hopid_alloc)
+			tb_xdomain_release_out_hopid(xd, sdev->out_hopid_alloc);
+		if (sdev->in_hopid_alloc)
+			tb_xdomain_release_in_hopid(xd, sdev->in_hopid_alloc);
 
 		tbstream_put(sdev->stream);
 	}
@@ -344,7 +353,7 @@ static inline int tbstream_dev_valid(const struct tbstream_dev *sdev)
 
 	if (!tbstream_valid(stream))
 		return -ENXIO;
-	if (sdev->in_hopid <= 0 || sdev->out_hopid <= 0)
+	if (!sdev->in_hopid_alloc || !sdev->out_hopid_alloc)
 		return -EINVAL;
 	return 0;
 }
@@ -660,10 +669,10 @@ static int tbstream_dev_start(struct tbstream_dev *sdev)
 	}
 	sdev->rx_ring.ring = ring;
 
-	ret = tb_xdomain_enable_paths(xd, sdev->out_hopid,
-				     sdev->tx_ring.ring->hop,
-				     sdev->in_hopid,
-				     sdev->rx_ring.ring->hop);
+	ret = tb_xdomain_enable_paths(xd, sdev->out_hopid_alloc,
+				      sdev->tx_ring.ring->hop,
+				      sdev->in_hopid_alloc,
+				      sdev->rx_ring.ring->hop);
 	if (ret)
 		goto err_free_rx;
 
@@ -730,9 +739,9 @@ static void tbstream_dev_stop(struct tbstream_dev *sdev)
 
 	xd = tbstream_dev_xdomain(sdev);
 	if (xd) {
-		tb_xdomain_disable_paths(xd, sdev->out_hopid,
+		tb_xdomain_disable_paths(xd, sdev->out_hopid_alloc,
 					 sdev->tx_ring.ring->hop,
-					 sdev->in_hopid,
+					 sdev->in_hopid_alloc,
 					 sdev->rx_ring.ring->hop);
 	}
 
@@ -1325,7 +1334,8 @@ static int tbstream_dev_update_properties(struct tbstream_dev *sdev)
 
 	ret = service_update_properties(stream->svc,
 					config_item_name(&sdev->group.cg_item),
-					sdev->in_hopid, sdev->out_hopid);
+					sdev->in_hopid_alloc,
+					sdev->out_hopid_alloc);
 	if (!ret)
 		tb_service_properties_changed(stream->svc);
 
@@ -1338,9 +1348,15 @@ static int tbstream_dev_alloc_in_hopid(struct tbstream_dev *sdev, int hopid)
 	struct tb_xdomain *xd = tbstream_dev_xdomain(sdev);
 	int ret;
 
-	if (sdev->in_hopid > 0 && sdev->in_hopid != hopid)
-		tb_xdomain_release_in_hopid(xd, sdev->in_hopid);
+	/* Already allocated */
+	if (hopid > 0 && hopid == sdev->in_hopid_alloc)
+		return 0;
+	if (hopid < 0 && sdev->in_hopid_alloc)
+		return 0;
 	if (!hopid) {
+		if (sdev->in_hopid_alloc)
+			tb_xdomain_release_in_hopid(xd, sdev->in_hopid_alloc);
+		sdev->in_hopid_alloc = 0;
 		sdev->in_hopid = hopid;
 		return 0;
 	}
@@ -1355,7 +1371,9 @@ static int tbstream_dev_alloc_in_hopid(struct tbstream_dev *sdev, int hopid)
 		tb_xdomain_release_in_hopid(xd, ret);
 		return -EBUSY;
 	}
-	sdev->in_hopid = ret;
+	if (sdev->in_hopid_alloc)
+		tb_xdomain_release_in_hopid(xd, sdev->in_hopid_alloc);
+	sdev->in_hopid_alloc = sdev->in_hopid = ret;
 	return 0;
 }
 
@@ -1364,9 +1382,14 @@ static int tbstream_dev_alloc_out_hopid(struct tbstream_dev *sdev, int hopid)
 	struct tb_xdomain *xd = tbstream_dev_xdomain(sdev);
 	int ret;
 
-	if (sdev->out_hopid > 0 && sdev->out_hopid != hopid)
-		tb_xdomain_release_out_hopid(xd, sdev->out_hopid);
+	if (hopid > 0 && hopid == sdev->out_hopid_alloc)
+		return 0;
+	if (hopid < 0 && sdev->out_hopid_alloc)
+		return 0;
 	if (!hopid) {
+		if (sdev->out_hopid_alloc)
+			tb_xdomain_release_out_hopid(xd, sdev->out_hopid_alloc);
+		sdev->out_hopid_alloc = 0;
 		sdev->out_hopid = hopid;
 		return 0;
 	}
@@ -1377,7 +1400,9 @@ static int tbstream_dev_alloc_out_hopid(struct tbstream_dev *sdev, int hopid)
 		tb_xdomain_release_out_hopid(xd, ret);
 		return -EBUSY;
 	}
-	sdev->out_hopid = ret;
+	if (sdev->out_hopid_alloc)
+		tb_xdomain_release_out_hopid(xd, sdev->out_hopid_alloc);
+	sdev->out_hopid_alloc = sdev->out_hopid = ret;
 	return 0;
 }
 
@@ -1591,8 +1616,8 @@ tbstream_dev_attach_stream(struct tbstream_dev *sdev, struct tbstream_group *sg)
 			tbstream_dev_alloc_out_hopid(sdev, sdev->out_hopid);
 	}
 
-	service_update_properties(stream->svc, name, sdev->in_hopid,
-				  sdev->out_hopid);
+	service_update_properties(stream->svc, name, sdev->in_hopid_alloc,
+				  sdev->out_hopid_alloc);
 	tb_service_properties_changed(stream->svc);
 
 	/* Notify any openerers that the stream is now attached */
@@ -1611,10 +1636,14 @@ static void tbstream_dev_detach_stream(struct tbstream_dev *sdev)
 			return;
 		sdev->stream = NULL;
 		xd = tb_service_parent(stream->svc);
-		if (sdev->out_hopid > 0)
-			tb_xdomain_release_out_hopid(xd, sdev->out_hopid);
-		if (sdev->in_hopid > 0)
-			tb_xdomain_release_in_hopid(xd, sdev->in_hopid);
+		if (sdev->out_hopid_alloc) {
+			tb_xdomain_release_out_hopid(xd, sdev->out_hopid_alloc);
+			sdev->out_hopid_alloc = 0;
+		}
+		if (sdev->in_hopid_alloc) {
+			tb_xdomain_release_in_hopid(xd, sdev->in_hopid_alloc);
+			sdev->in_hopid_alloc = 0;
+		}
 	}
 
 	service_update_properties(stream->svc, name, 0, 0);
