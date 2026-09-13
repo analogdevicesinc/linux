@@ -90,12 +90,33 @@ static struct tb_switch *alloc_switch(struct kunit *test, u64 route,
 	return sw;
 }
 
+/*
+ * Allocates a domain for the host router. The routers of the domain need
+ * to be able to reach the host router as some of the parameters, such as
+ * the buffer allocation, are read from it.
+ */
+static int alloc_domain(struct kunit *test, struct tb_switch *host)
+{
+	struct tb *tb;
+
+	tb = kunit_kzalloc(test, sizeof(*tb), GFP_KERNEL);
+	if (!tb)
+		return -ENOMEM;
+
+	tb->root_switch = host;
+	host->tb = tb;
+	return 0;
+}
+
 static struct tb_switch *alloc_host(struct kunit *test)
 {
 	struct tb_switch *sw;
 
 	sw = alloc_switch(test, 0, 7, 13);
 	if (!sw)
+		return NULL;
+
+	if (alloc_domain(test, sw))
 		return NULL;
 
 	sw->config.vendor_id = 0x8086;
@@ -332,6 +353,8 @@ static struct tb_switch *alloc_dev_default(struct kunit *test,
 
 	if (!parent)
 		return sw;
+
+	sw->tb = parent->tb;
 
 	/* Link them */
 	upstream_port = tb_upstream_port(sw);
