@@ -2488,6 +2488,32 @@ out_rpm_put:
 }
 DEBUGFS_ATTR_RW(port_sb_regs);
 
+static void credits_show(const struct tb_port *port, struct seq_file *s)
+{
+	int i;
+
+	seq_puts(s, "# pool used total\n");
+
+	for (i = 0; i < USB4_CREDIT_NUM_POOLS; i++) {
+		const struct usb4_credit_pool *pool = &port->credit_pool[i];
+
+		seq_printf(s, "%s %u %u\n", usb4_credit_pool_name(pool),
+			   usb4_credit_pool_used(pool),
+			   usb4_credit_pool_total(pool));
+	}
+}
+
+static int port_credits_show(struct seq_file *s, void *not_used)
+{
+	const struct tb_port *port = s->private;
+
+	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &port->sw->tb->lock)
+		credits_show(port, s);
+
+	return 0;
+}
+DEBUGFS_ATTR_RO(port_credits);
+
 /**
  * tb_switch_debugfs_init() - Add debugfs entries for router
  * @sw: Pointer to the router
@@ -2527,6 +2553,9 @@ void tb_switch_debugfs_init(struct tb_switch *sw)
 		if (port->usb4)
 			debugfs_create_file("sb_regs", DEBUGFS_MODE, debugfs_dir,
 					    port, &port_sb_regs_fops);
+		if (port->credit_pool)
+			debugfs_create_file("credits", 0400, debugfs_dir,
+					    port, &port_credits_fops);
 	}
 
 	margining_switch_init(sw);

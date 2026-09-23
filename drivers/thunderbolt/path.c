@@ -547,7 +547,7 @@ int tb_path_activate(struct tb_path *path)
 		hop.drop_packages = path->drop_packages;
 		hop.counter = path->hops[i].in_counter_index;
 		hop.counter_enable = path->hops[i].in_counter_index != -1;
-		hop.egress_fc = path->egress_fc_enable & out_mask;
+		hop.egress_fc = path->hops[i].egress_fc_enable;
 		hop.egress_shared_buffer = path->egress_shared_buffer & out_mask;
 		/*
 		 * Protocol adapters IFC and ISE bits, and Path Credits
@@ -557,7 +557,7 @@ int tb_path_activate(struct tb_path *path)
 		if (tb_port_is_null(path->hops[i].in_port) ||
 		    !tb_switch_is_usb4(path->hops[i].in_port->sw)) {
 			hop.initial_credits = path->hops[i].initial_credits;
-			hop.ingress_fc = path->ingress_fc_enable & in_mask;
+			hop.ingress_fc = path->hops[i].ingress_fc_enable;
 			hop.ingress_shared_buffer =
 				path->ingress_shared_buffer & in_mask;
 		}

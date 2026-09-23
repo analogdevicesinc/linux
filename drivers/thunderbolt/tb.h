@@ -244,6 +244,113 @@ struct tb_bandwidth_group {
 };
 
 /**
+ * enum usb4_credit_pool_type - Types of credit pools
+ * @USB4_CREDIT_POOL_COMMON: Contains credits usable for on-demand allocation
+ *			     after reserved below have been taken away from it
+ * @USB4_CREDIT_POOL_DP: Credits reserved for DP tunneling
+ * @USB4_CREDIT_POOL_PCI: Credits reserved for PCIe tunneling
+ * @USB4_CREDIT_POOL_USB3: Credits reserved for USB3 tunneling
+ * @USB4_CREDIT_POOL_DMA: Credits reserved for DMA tunnels
+ * @USB4_CREDIT_NUM_POOLS: Number of credit pools
+ *
+ * Each lane adapter has its own set of pools. They are accounting only,
+ * the hardware does not partition the buffers in any way. The pools
+ * make sure each tunnel type can always get at least a working amount
+ * of credits::
+ *
+ *   0 +------------+
+ *     |   control  | port->ctl_credits, not part of any pool.
+ *     +------------+
+ *     |   COMMON   | On-demand allocation, first come first served. This
+ *     |            | is what is left after the reservations below have
+ *     |            | been carved out.
+ *     |            |
+ *     +------------+
+ *     |     DP     | DP AUX for each DP IN adapter of the host router
+ *     |            | plus DP main link on the upstream adapter of a
+ *     |            | device router. DP takes from here first and from
+ *     |            | %USB4_CREDIT_POOL_COMMON when this runs out.
+ *     +------------+
+ *     |    PCIe    | Minimum to get a PCIe tunnel working. It takes from
+ *     |            | %USB4_CREDIT_POOL_COMMON first and only the minimum
+ *     |            | from here when that runs out. A lane adapter carries
+ *     |            | at most one PCIe tunnel, so while that tunnel uses
+ *     |            | the common pool, this reserve is returned there
+ *     |            | until the tunnel is released.
+ *     +------------+
+ *     |    USB3    | Same as %USB4_CREDIT_POOL_PCI but for USB3.
+ *     +------------+
+ *     |    DMA     | Minimum for DMA tunnels. Taken from
+ *     |            | %USB4_CREDIT_POOL_COMMON first, but this reserve
+ *     |            | is kept all the time.
+ *     +------------+ port->total_credits
+ *
+ * If an XDomain is connected to the adapter only DMA can go through, so
+ * all the credits stay in %USB4_CREDIT_POOL_COMMON. Lane 1 adapter of a
+ * bonded link has no credits.
+ */
+enum usb4_credit_pool_type {
+	USB4_CREDIT_POOL_COMMON,
+	USB4_CREDIT_POOL_DP,
+	USB4_CREDIT_POOL_PCI,
+	USB4_CREDIT_POOL_USB3,
+	USB4_CREDIT_POOL_DMA,
+	USB4_CREDIT_NUM_POOLS,
+};
+
+/**
+ * struct usb4_credit_pool - Credit pool accounting
+ * @name: Name of the pool
+ * @total: Total number of credits in this pool
+ * @used: Number of credits used from @total
+ */
+struct usb4_credit_pool {
+	const char *name;
+	unsigned int total;
+	unsigned int used;
+};
+
+static inline unsigned int
+usb4_credit_pool_used(const struct usb4_credit_pool *pool)
+{
+	return pool->used;
+}
+
+static inline unsigned int
+usb4_credit_pool_available(const struct usb4_credit_pool *pool)
+{
+	return pool->total - pool->used;
+}
+
+static inline unsigned int
+usb4_credit_pool_total(const struct usb4_credit_pool *pool)
+{
+	return pool->total;
+}
+
+static inline const char *
+usb4_credit_pool_name(const struct usb4_credit_pool *pool)
+{
+	return pool->name;
+}
+
+/**
+ * enum tb_credit_type - Type of credits to allocate
+ * @TB_CREDITS_DP_MAIN: DP main link credits (video stream)
+ * @TB_CREDITS_DP_AUX: DP AUX credits (control)
+ * @TB_CREDITS_PCI: Credits for PCIe path
+ * @TB_CREDITS_USB3: Credits for USB3 path
+ * @TB_CREDITS_DMA: Credits for host-to-host path
+ */
+enum tb_credit_type {
+	TB_CREDITS_DP_MAIN,
+	TB_CREDITS_DP_AUX,
+	TB_CREDITS_PCI,
+	TB_CREDITS_USB3,
+	TB_CREDITS_DMA,
+};
+
+/**
  * struct tb_port - a thunderbolt port, part of a tb_switch
  * @config: Cached port configuration read from registers
  * @sw: Switch the port belongs to
@@ -265,8 +372,7 @@ struct tb_bandwidth_group {
  * @list: Used to link ports to DP resources list
  * @total_credits: Total number of buffers available for this port
  * @ctl_credits: Buffers reserved for control path
- * @dma_credits: Number of credits allocated for DMA tunneling for all
- *		 DMA paths through this port.
+ * @credit_pool: Pool of credits used for tunneling (USB4 only)
  * @group: Bandwidth allocation group the adapter is assigned to. Only
  *	   used for DP IN adapters for now.
  * @group_list: The adapter is linked to the group's list of ports through this
@@ -299,7 +405,7 @@ struct tb_port {
 	struct list_head list;
 	unsigned int total_credits;
 	unsigned int ctl_credits;
-	unsigned int dma_credits;
+	struct usb4_credit_pool *credit_pool;
 	struct tb_bandwidth_group *group;
 	struct list_head group_list;
 	unsigned int max_bw;
@@ -368,6 +474,11 @@ struct tb_retimer {
  *		     the path
  * @nfc_credits: Number of non-flow controlled buffers allocated for the
  *		 @in_port.
+ * @ingress_fc_enable: Enable flow control in ingress adapter
+ * @egress_fc_enable: Enable flow control in egress adapter
+ * @credit_pool: Pointer to the credit pool used to hold
+ *		 @initial_credits or @nfc_credits (%NULL if not used)
+ * @credit_type: Type of credits allocated (valid when @credit_pool is set)
  * @pm_support: Set path PM packet support bit to 1 (for USB4 v2 routers)
  *
  * Hop configuration is always done on the IN port of a switch.
@@ -389,6 +500,10 @@ struct tb_path_hop {
 	int next_hop_index;
 	unsigned int initial_credits;
 	unsigned int nfc_credits;
+	bool ingress_fc_enable;
+	bool egress_fc_enable;
+	struct usb4_credit_pool *credit_pool;
+	enum tb_credit_type credit_type;
 	bool pm_support;
 };
 
@@ -414,8 +529,6 @@ enum tb_path_port {
  * @name: Name of the path (used for debugging)
  * @ingress_shared_buffer: Shared buffering used for ingress ports on the path
  * @egress_shared_buffer: Shared buffering used for egress ports on the path
- * @ingress_fc_enable: Flow control for ingress ports on the path
- * @egress_fc_enable: Flow control for egress ports on the path
  * @priority: Priority group if the path
  * @weight: Weight of the path inside the priority group
  * @drop_packages: Drop packages from queue tail or head
@@ -434,8 +547,6 @@ struct tb_path {
 	const char *name;
 	enum tb_path_port ingress_shared_buffer;
 	enum tb_path_port egress_shared_buffer;
-	enum tb_path_port ingress_fc_enable;
-	enum tb_path_port egress_fc_enable;
 
 	unsigned int priority:3;
 	int weight:4;
@@ -1208,12 +1319,23 @@ bool tb_path_port_on_path(const struct tb_path *path,
  * tb_path_for_each_hop() - Iterate over each hop on path
  * @path: Path whose hops to iterate
  * @hop: Hop used as iterator
+ * @index: Hop index
  *
  * Iterates over each hop on path.
  */
-#define tb_path_for_each_hop(path, hop)					\
-	for ((hop) = &(path)->hops[0];					\
-	     (hop) <= &(path)->hops[(path)->path_length - 1]; (hop)++)
+#define tb_path_for_each_hop(path, hop, index)				\
+	for ((index) = 0, (hop) = &(path)->hops[0];			\
+	     (index) < (path)->path_length;				\
+	     (index)++, (hop)++)
+
+/* Use flow control in ingress adapter */
+#define TB_HOP_IFC		BIT(0)
+/* Use flow control in egress adapter */
+#define TB_HOP_EFC		BIT(1)
+
+int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
+			 unsigned int flags);
+void tb_hop_release_credits(struct tb_path_hop *hop);
 
 int tb_drom_read(struct tb_switch *sw);
 int tb_drom_read_uid_only(struct tb_switch *sw, u64 *uid);
@@ -1343,6 +1465,8 @@ int usb4_switch_nvm_write(struct tb_switch *sw, unsigned int address,
 int usb4_switch_nvm_authenticate(struct tb_switch *sw);
 int usb4_switch_nvm_authenticate_status(struct tb_switch *sw, u32 *status);
 int usb4_switch_credits_init(struct tb_switch *sw);
+int usb4_switch_alloc_credit_pools(struct tb_switch *sw);
+void usb4_switch_free_credit_pools(struct tb_switch *sw);
 bool usb4_switch_query_dp_resource(struct tb_switch *sw, struct tb_port *in);
 int usb4_switch_alloc_dp_resource(struct tb_switch *sw, struct tb_port *in);
 int usb4_switch_dealloc_dp_resource(struct tb_switch *sw, struct tb_port *in);
@@ -1365,6 +1489,7 @@ int usb4_port_router_offline(struct tb_port *port);
 int usb4_port_router_online(struct tb_port *port);
 int usb4_port_enumerate_retimers(struct tb_port *port);
 bool usb4_port_clx_supported(struct tb_port *port);
+void usb4_port_update_credit_pools(struct tb_port *port);
 
 bool usb4_port_asym_supported(struct tb_port *port);
 int usb4_port_asym_set_link_width(struct tb_port *port, enum tb_link_width width);

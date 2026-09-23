@@ -49,19 +49,6 @@
 #define TB_DP_AUX_PRIORITY		2
 #define TB_DP_AUX_WEIGHT		1
 
-/* struct tb_regs_hop::initial_credits is 7 bits wide */
-#define TB_MAX_CREDITS			127
-
-/* Minimum number of credits needed for PCIe path */
-#define TB_MIN_PCIE_CREDITS		6U
-/*
- * Number of credits we try to allocate for each DMA path if not limited
- * by the host router baMaxHI.
- */
-#define TB_DMA_CREDITS			14
-/* Minimum number of credits for DMA path */
-#define TB_MIN_DMA_CREDITS		1
-
 #define TB_DMA_PRIORITY			5
 #define TB_DMA_WEIGHT			1
 
@@ -92,11 +79,6 @@ MODULE_PARM_DESC(dprx_timeout,
 		 "DPRX capability read timeout in ms, -1 waits forever (default: "
 		 __stringify(TB_DPRX_TIMEOUT) ")");
 
-static unsigned int dma_credits = TB_DMA_CREDITS;
-module_param(dma_credits, uint, 0444);
-MODULE_PARM_DESC(dma_credits, "specify custom credits for DMA tunnels (default: "
-		 __stringify(TB_DMA_CREDITS) ")");
-
 static bool bw_alloc_mode = true;
 module_param(bw_alloc_mode, bool, 0444);
 MODULE_PARM_DESC(bw_alloc_mode,
@@ -111,60 +93,6 @@ static const char * const tb_event_names[] = {
 	[TB_TUNNEL_LOW_BANDWIDTH] = "low bandwidth",
 	[TB_TUNNEL_NO_BANDWIDTH] = "insufficient bandwidth",
 };
-
-static inline unsigned int tb_usable_credits(const struct tb_port *port)
-{
-	return port->total_credits - port->ctl_credits;
-}
-
-/**
- * tb_available_credits() - Available credits for PCIe and DMA
- * @port: Lane adapter to check
- * @max_dp_streams: If non-%NULL stores maximum number of simultaneous DP
- *		    streams possible through this lane adapter
- *
- * Return: Number of available credits.
- */
-static unsigned int tb_available_credits(const struct tb_port *port,
-					 size_t *max_dp_streams)
-{
-	const struct tb_switch *sw = port->sw;
-	int credits, usb3, pcie, spare;
-	size_t ndp;
-
-	usb3 = tb_acpi_may_tunnel_usb3() ? sw->max_usb3_credits : 0;
-	pcie = tb_acpi_may_tunnel_pcie() ? sw->max_pcie_credits : 0;
-
-	if (tb_acpi_is_xdomain_allowed()) {
-		spare = min_not_zero(sw->max_dma_credits, dma_credits);
-		/* Add some credits for potential second DMA tunnel */
-		spare += TB_MIN_DMA_CREDITS;
-	} else {
-		spare = 0;
-	}
-
-	credits = tb_usable_credits(port);
-	if (tb_acpi_may_tunnel_dp()) {
-		/*
-		 * Maximum number of DP streams possible through the
-		 * lane adapter.
-		 */
-		if (sw->min_dp_aux_credits + sw->min_dp_main_credits)
-			ndp = (credits - (usb3 + pcie + spare)) /
-			      (sw->min_dp_aux_credits + sw->min_dp_main_credits);
-		else
-			ndp = 0;
-	} else {
-		ndp = 0;
-	}
-	credits -= ndp * (sw->min_dp_aux_credits + sw->min_dp_main_credits);
-	credits -= usb3;
-
-	if (max_dp_streams)
-		*max_dp_streams = ndp;
-
-	return credits > 0 ? credits : 0;
-}
 
 static void tb_init_pm_support(struct tb_path_hop *hop)
 {
@@ -200,10 +128,33 @@ static void tb_tunnel_get(struct tb_tunnel *tunnel)
 	kref_get(&tunnel->kref);
 }
 
+static void tb_path_release_credits(struct tb_path *path)
+{
+	struct tb_path_hop *hop;
+	int i;
+
+	tb_path_for_each_hop(path, hop, i)
+		tb_hop_release_credits(hop);
+}
+
+static void tb_tunnel_release_credits(struct tb_tunnel *tunnel)
+{
+	int i;
+
+	for (i = 0; i < tunnel->npaths; i++) {
+		if (!tunnel->paths[i])
+			continue;
+		tb_path_release_credits(tunnel->paths[i]);
+	}
+}
+
 static void tb_tunnel_destroy(struct kref *kref)
 {
 	struct tb_tunnel *tunnel = container_of(kref, typeof(*tunnel), kref);
 	int i;
+
+	/* Automatically release credits allocated for the tunnel */
+	tb_tunnel_release_credits(tunnel);
 
 	if (tunnel->destroy)
 		tunnel->destroy(tunnel);
@@ -392,49 +343,25 @@ static int tb_pci_activate(struct tb_tunnel *tunnel, bool activate)
 	return activate ? 0 : tb_pci_set_ext_encapsulation(tunnel, activate);
 }
 
-static int tb_pci_init_credits(struct tb_path_hop *hop)
-{
-	struct tb_port *port = hop->in_port;
-	struct tb_switch *sw = port->sw;
-	unsigned int credits;
-
-	if (tb_port_use_credit_allocation(port)) {
-		unsigned int available;
-
-		available = tb_available_credits(port, NULL);
-		credits = min(sw->max_pcie_credits, available);
-
-		if (credits < TB_MIN_PCIE_CREDITS)
-			return -ENOSPC;
-
-		credits = max(TB_MIN_PCIE_CREDITS, credits);
-	} else {
-		if (tb_port_is_null(port))
-			credits = port->bonded ? 32 : 16;
-		else
-			credits = 7;
-	}
-
-	hop->initial_credits = credits;
-	return 0;
-}
-
 static int tb_pci_init_path(struct tb_path *path)
 {
 	struct tb_path_hop *hop;
+	int i;
 
-	path->egress_fc_enable = TB_PATH_SOURCE | TB_PATH_INTERNAL;
 	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_fc_enable = TB_PATH_ALL;
 	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_PCI_PRIORITY;
 	path->weight = TB_PCI_WEIGHT;
 	path->drop_packages = 0;
 
-	tb_path_for_each_hop(path, hop) {
+	tb_path_for_each_hop(path, hop, i) {
+		unsigned int flags = TB_HOP_IFC;
 		int ret;
 
-		ret = tb_pci_init_credits(hop);
+		if (i < path->path_length - 1)
+			flags |= TB_HOP_EFC;
+
+		ret = tb_hop_alloc_credits(hop, TB_CREDITS_PCI, flags);
 		if (ret)
 			return ret;
 	}
@@ -481,7 +408,7 @@ struct tb_tunnel *tb_tunnel_discover_pci(struct tb *tb, struct tb_port *down)
 	}
 	tunnel->paths[TB_PCI_PATH_UP] = path;
 	if (tb_pci_init_path(tunnel->paths[TB_PCI_PATH_UP]))
-		goto err_free;
+		goto err_deactivate;
 
 	path = tb_path_discover(tunnel->dst_port, -1, down, TB_PCI_HOPID, NULL,
 				"PCIe Down");
@@ -1481,59 +1408,28 @@ static int tb_dp_consumed_bandwidth(struct tb_tunnel *tunnel, int *consumed_up,
 	return 0;
 }
 
-static void tb_dp_init_aux_credits(struct tb_path_hop *hop)
-{
-	struct tb_port *port = hop->in_port;
-	struct tb_switch *sw = port->sw;
-
-	if (tb_port_use_credit_allocation(port))
-		hop->initial_credits = sw->min_dp_aux_credits;
-	else
-		hop->initial_credits = 1;
-}
-
-static void tb_dp_init_aux_path(struct tb_path *path, bool pm_support)
+static int tb_dp_init_aux_path(struct tb_path *path, bool pm_support)
 {
 	struct tb_path_hop *hop;
+	int i;
 
-	path->egress_fc_enable = TB_PATH_SOURCE | TB_PATH_INTERNAL;
 	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_fc_enable = TB_PATH_ALL;
 	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_DP_AUX_PRIORITY;
 	path->weight = TB_DP_AUX_WEIGHT;
 
-	tb_path_for_each_hop(path, hop) {
-		tb_dp_init_aux_credits(hop);
+	tb_path_for_each_hop(path, hop, i) {
+		unsigned int flags = TB_HOP_IFC;
+		int ret;
+
+		if (i < path->path_length - 1)
+			flags |= TB_HOP_EFC;
+
+		ret = tb_hop_alloc_credits(hop, TB_CREDITS_DP_AUX, flags);
+		if (ret)
+			return ret;
 		if (pm_support)
 			tb_init_pm_support(hop);
-	}
-}
-
-static int tb_dp_init_video_credits(struct tb_path_hop *hop)
-{
-	struct tb_port *port = hop->in_port;
-	struct tb_switch *sw = port->sw;
-
-	if (tb_port_use_credit_allocation(port)) {
-		unsigned int nfc_credits;
-		size_t max_dp_streams;
-
-		tb_available_credits(port, &max_dp_streams);
-		/*
-		 * Read the number of currently allocated NFC credits
-		 * from the lane adapter. Since we only use them for DP
-		 * tunneling we can use that to figure out how many DP
-		 * tunnels already go through the lane adapter.
-		 */
-		nfc_credits = port->config.nfc_credits &
-				ADP_CS_4_NFC_BUFFERS_MASK;
-		if (nfc_credits / sw->min_dp_main_credits > max_dp_streams)
-			return -ENOSPC;
-
-		hop->nfc_credits = sw->min_dp_main_credits;
-	} else {
-		hop->nfc_credits = min(port->total_credits - 2, 12U);
 	}
 
 	return 0;
@@ -1542,18 +1438,17 @@ static int tb_dp_init_video_credits(struct tb_path_hop *hop)
 static int tb_dp_init_video_path(struct tb_path *path, bool pm_support)
 {
 	struct tb_path_hop *hop;
+	int i;
 
-	path->egress_fc_enable = TB_PATH_NONE;
 	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_fc_enable = TB_PATH_NONE;
 	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_DP_VIDEO_PRIORITY;
 	path->weight = TB_DP_VIDEO_WEIGHT;
 
-	tb_path_for_each_hop(path, hop) {
+	tb_path_for_each_hop(path, hop, i) {
 		int ret;
 
-		ret = tb_dp_init_video_credits(hop);
+		ret = tb_hop_alloc_credits(hop, TB_CREDITS_DP_MAIN, 0);
 		if (ret)
 			return ret;
 		if (pm_support)
@@ -1654,21 +1549,23 @@ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
 	}
 	tunnel->paths[TB_DP_VIDEO_PATH_OUT] = path;
 	if (tb_dp_init_video_path(tunnel->paths[TB_DP_VIDEO_PATH_OUT], false))
-		goto err_free;
+		goto err_deactivate;
 
 	path = tb_path_discover(in, TB_DP_AUX_TX_HOPID, NULL, -1, NULL,
 				"AUX TX");
 	if (!path)
 		goto err_deactivate;
 	tunnel->paths[TB_DP_AUX_PATH_OUT] = path;
-	tb_dp_init_aux_path(tunnel->paths[TB_DP_AUX_PATH_OUT], false);
+	if (tb_dp_init_aux_path(tunnel->paths[TB_DP_AUX_PATH_OUT], false))
+		goto err_deactivate;
 
 	path = tb_path_discover(tunnel->dst_port, -1, in, TB_DP_AUX_RX_HOPID,
 				&port, "AUX RX");
 	if (!path)
 		goto err_deactivate;
 	tunnel->paths[TB_DP_AUX_PATH_IN] = path;
-	tb_dp_init_aux_path(tunnel->paths[TB_DP_AUX_PATH_IN], false);
+	if (tb_dp_init_aux_path(tunnel->paths[TB_DP_AUX_PATH_IN], false))
+		goto err_deactivate;
 
 	/* Validate that the tunnel is complete */
 	if (!tb_port_is_dpout(tunnel->dst_port)) {
@@ -1761,22 +1658,25 @@ struct tb_tunnel *tb_tunnel_alloc_dp(struct tb *tb, struct tb_port *in,
 			     link_nr, "Video");
 	if (!path)
 		goto err_free;
-	tb_dp_init_video_path(path, pm_support);
 	paths[TB_DP_VIDEO_PATH_OUT] = path;
+	if (tb_dp_init_video_path(path, pm_support))
+		goto err_free;
 
 	path = tb_path_alloc(tb, in, TB_DP_AUX_TX_HOPID, out,
 			     TB_DP_AUX_TX_HOPID, link_nr, "AUX TX");
 	if (!path)
 		goto err_free;
-	tb_dp_init_aux_path(path, pm_support);
 	paths[TB_DP_AUX_PATH_OUT] = path;
+	if (tb_dp_init_aux_path(path, pm_support))
+		goto err_free;
 
 	path = tb_path_alloc(tb, out, TB_DP_AUX_RX_HOPID, in,
 			     TB_DP_AUX_RX_HOPID, link_nr, "AUX RX");
 	if (!path)
 		goto err_free;
-	tb_dp_init_aux_path(path, pm_support);
 	paths[TB_DP_AUX_PATH_IN] = path;
+	if (tb_dp_init_aux_path(path, pm_support))
+		goto err_free;
 
 	return tunnel;
 
@@ -1785,138 +1685,31 @@ err_free:
 	return NULL;
 }
 
-static unsigned int tb_dma_available_credits(const struct tb_port *port)
-{
-	const struct tb_switch *sw = port->sw;
-	int credits;
-
-	credits = tb_available_credits(port, NULL);
-	if (tb_acpi_may_tunnel_pcie())
-		credits -= sw->max_pcie_credits;
-	credits -= port->dma_credits;
-
-	return credits > 0 ? credits : 0;
-}
-
-static int tb_dma_reserve_credits(struct tb_path_hop *hop, unsigned int credits)
-{
-	struct tb_port *port = hop->in_port;
-
-	if (tb_port_use_credit_allocation(port)) {
-		unsigned int available = tb_dma_available_credits(port);
-
-		/*
-		 * Need to have at least TB_MIN_DMA_CREDITS, otherwise
-		 * DMA path cannot be established.
-		 */
-		if (available < TB_MIN_DMA_CREDITS)
-			return -ENOSPC;
-
-		credits = min(credits, available);
-
-		tb_port_dbg(port, "reserving %u credits for DMA path\n",
-			    credits);
-
-		port->dma_credits += credits;
-	} else {
-		if (tb_port_is_null(port))
-			credits = port->bonded ? 14 : 6;
-		else
-			credits = min(port->total_credits, credits);
-	}
-
-	hop->initial_credits = credits;
-	return 0;
-}
-
-/* Path from lane adapter to NHI */
-static int tb_dma_init_rx_path(struct tb_path *path, unsigned int credits)
+static int tb_dma_init_path(struct tb_path *path)
 {
 	struct tb_path_hop *hop;
-	unsigned int i, tmp;
-
-	path->egress_fc_enable = TB_PATH_SOURCE | TB_PATH_INTERNAL;
-	path->ingress_fc_enable = TB_PATH_ALL;
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
-	path->priority = TB_DMA_PRIORITY;
-	path->weight = TB_DMA_WEIGHT;
-	path->clear_fc = true;
-
-	/*
-	 * First lane adapter is the one connected to the remote host.
-	 * We don't tunnel other traffic over this link so we can use
-	 * all the credits (except the ones reserved for control traffic).
-	 */
-	hop = &path->hops[0];
-	tmp = min(tb_usable_credits(hop->in_port), credits);
-	hop->initial_credits = tmp;
-	hop->in_port->dma_credits += tmp;
-
-	for (i = 1; i < path->path_length; i++) {
-		int ret;
-
-		ret = tb_dma_reserve_credits(&path->hops[i], credits);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
-}
-
-/* Path from NHI to lane adapter */
-static int tb_dma_init_tx_path(struct tb_path *path, unsigned int credits)
-{
-	struct tb_path_hop *hop;
-
-	path->egress_fc_enable = TB_PATH_ALL;
-	path->ingress_fc_enable = TB_PATH_ALL;
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
-	path->priority = TB_DMA_PRIORITY;
-	path->weight = TB_DMA_WEIGHT;
-	path->clear_fc = true;
-
-	tb_path_for_each_hop(path, hop) {
-		int ret;
-
-		ret = tb_dma_reserve_credits(hop, credits);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
-}
-
-static void tb_dma_release_credits(struct tb_path_hop *hop)
-{
-	struct tb_port *port = hop->in_port;
-
-	if (tb_port_use_credit_allocation(port)) {
-		port->dma_credits -= hop->initial_credits;
-
-		tb_port_dbg(port, "released %u DMA path credits\n",
-			    hop->initial_credits);
-	}
-}
-
-static void tb_dma_destroy_path(struct tb_path *path)
-{
-	struct tb_path_hop *hop;
-
-	tb_path_for_each_hop(path, hop)
-		tb_dma_release_credits(hop);
-}
-
-static void tb_dma_destroy(struct tb_tunnel *tunnel)
-{
 	int i;
 
-	for (i = 0; i < tunnel->npaths; i++) {
-		if (!tunnel->paths[i])
-			continue;
-		tb_dma_destroy_path(tunnel->paths[i]);
+	path->egress_shared_buffer = TB_PATH_NONE;
+	path->ingress_shared_buffer = TB_PATH_NONE;
+	path->priority = TB_DMA_PRIORITY;
+	path->weight = TB_DMA_WEIGHT;
+	path->clear_fc = true;
+
+	tb_path_for_each_hop(path, hop, i) {
+		unsigned int flags = TB_HOP_IFC;
+		int ret;
+
+		/* No EFC towards the host interface */
+		if (!tb_port_is_nhi(hop->out_port))
+			flags |= TB_HOP_EFC;
+
+		ret = tb_hop_alloc_credits(hop, TB_CREDITS_DMA, flags);
+		if (ret)
+			return ret;
 	}
+
+	return 0;
 }
 
 /**
@@ -1941,7 +1734,6 @@ struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
 	struct tb_tunnel *tunnel;
 	size_t npaths = 0, i = 0;
 	struct tb_path *path;
-	unsigned int credits;
 
 	/* Ring 0 is reserved for control channel */
 	if (WARN_ON(!receive_ring || !transmit_ring))
@@ -1961,14 +1753,6 @@ struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
 
 	tunnel->src_port = nhi;
 	tunnel->dst_port = dst;
-	tunnel->destroy = tb_dma_destroy;
-
-	credits = min_not_zero(dma_credits, nhi->sw->max_dma_credits);
-	if (credits > TB_MAX_CREDITS) {
-		tb_tunnel_dbg(tunnel, "%u credits do not fit a hop, using %u\n",
-			      credits, TB_MAX_CREDITS);
-		credits = TB_MAX_CREDITS;
-	}
 
 	if (receive_ring > 0) {
 		path = tb_path_alloc(tb, dst, receive_path, nhi, receive_ring, 0,
@@ -1976,7 +1760,7 @@ struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
 		if (!path)
 			goto err_free;
 		tunnel->paths[i++] = path;
-		if (tb_dma_init_rx_path(path, credits)) {
+		if (tb_dma_init_path(path)) {
 			tb_tunnel_dbg(tunnel, "not enough buffers for RX path\n");
 			goto err_free;
 		}
@@ -1988,7 +1772,7 @@ struct tb_tunnel *tb_tunnel_alloc_dma(struct tb *tb, struct tb_port *nhi,
 		if (!path)
 			goto err_free;
 		tunnel->paths[i++] = path;
-		if (tb_dma_init_tx_path(path, credits)) {
+		if (tb_dma_init_path(path)) {
 			tb_tunnel_dbg(tunnel, "not enough buffers for TX path\n");
 			goto err_free;
 		}
@@ -2195,38 +1979,30 @@ static void tb_usb3_reclaim_available_bandwidth(struct tb_tunnel *tunnel,
 		      tunnel->allocated_up, tunnel->allocated_down);
 }
 
-static void tb_usb3_init_credits(struct tb_path_hop *hop)
-{
-	struct tb_port *port = hop->in_port;
-	struct tb_switch *sw = port->sw;
-	unsigned int credits;
-
-	if (tb_port_use_credit_allocation(port)) {
-		credits = sw->max_usb3_credits;
-	} else {
-		if (tb_port_is_null(port))
-			credits = port->bonded ? 32 : 16;
-		else
-			credits = 7;
-	}
-
-	hop->initial_credits = credits;
-}
-
-static void tb_usb3_init_path(struct tb_path *path)
+static int tb_usb3_init_path(struct tb_path *path)
 {
 	struct tb_path_hop *hop;
+	int i;
 
-	path->egress_fc_enable = TB_PATH_SOURCE | TB_PATH_INTERNAL;
 	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_fc_enable = TB_PATH_ALL;
 	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_USB3_PRIORITY;
 	path->weight = TB_USB3_WEIGHT;
 	path->drop_packages = 0;
 
-	tb_path_for_each_hop(path, hop)
-		tb_usb3_init_credits(hop);
+	tb_path_for_each_hop(path, hop, i) {
+		unsigned int flags = TB_HOP_IFC;
+		int ret;
+
+		if (i < path->path_length - 1)
+			flags |= TB_HOP_EFC;
+
+		ret = tb_hop_alloc_credits(hop, TB_CREDITS_USB3, flags);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
 }
 
 /**
@@ -2267,14 +2043,16 @@ struct tb_tunnel *tb_tunnel_discover_usb3(struct tb *tb, struct tb_port *down)
 		goto err_free;
 	}
 	tunnel->paths[TB_USB3_PATH_DOWN] = path;
-	tb_usb3_init_path(tunnel->paths[TB_USB3_PATH_DOWN]);
+	if (tb_usb3_init_path(tunnel->paths[TB_USB3_PATH_DOWN]))
+		goto err_deactivate;
 
 	path = tb_path_discover(tunnel->dst_port, -1, down, TB_USB3_HOPID, NULL,
 				"USB3 Up");
 	if (!path)
 		goto err_deactivate;
 	tunnel->paths[TB_USB3_PATH_UP] = path;
-	tb_usb3_init_path(tunnel->paths[TB_USB3_PATH_UP]);
+	if (tb_usb3_init_path(tunnel->paths[TB_USB3_PATH_UP]))
+		goto err_deactivate;
 
 	/* Validate that the tunnel is complete */
 	if (!tb_port_is_usb3_up(tunnel->dst_port)) {
@@ -2381,15 +2159,17 @@ struct tb_tunnel *tb_tunnel_alloc_usb3(struct tb *tb, struct tb_port *up,
 			     "USB3 Down");
 	if (!path)
 		goto err_free;
-	tb_usb3_init_path(path);
 	tunnel->paths[TB_USB3_PATH_DOWN] = path;
+	if (tb_usb3_init_path(path))
+		goto err_free;
 
 	path = tb_path_alloc(tb, up, TB_USB3_HOPID, down, TB_USB3_HOPID, 0,
 			     "USB3 Up");
 	if (!path)
 		goto err_free;
-	tb_usb3_init_path(path);
 	tunnel->paths[TB_USB3_PATH_UP] = path;
+	if (tb_usb3_init_path(path))
+		goto err_free;
 
 	if (!tb_route(down->sw)) {
 		tunnel->allocated_up = min(max_rate, max_up);
