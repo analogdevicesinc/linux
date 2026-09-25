@@ -194,7 +194,6 @@
 #define AD4170_SPI_INST_PHASE_LEN			2
 #define AD4170_SPI_MAX_XFER_LEN				6
 #define AD4170_NUM_CURRENT_SRC				4
-#define AD4170_DEFAULT_SAMP_RATE			(125 * HZ_PER_KHZ)
 
 #define AD4170_INT_REF_2_5V				2500000
 
@@ -211,6 +210,7 @@
 #define AD4170_SINC5_MIN_FS				1
 #define AD4170_SINC5_MAX_FS				256
 
+#define AD4170_FILTER_FS_REG_DEFAULT			4
 #define AD4170_GAIN_REG_DEFAULT				0x555555
 
 #define AD4170_ADC_CTRL_CONT_READ_EXIT			0xA5
@@ -374,18 +374,22 @@ static const char * const ad4170_sensor_type[] = {
 
 struct ad4170_chip_info {
 	const char *name;
+	unsigned int clock_div;
 };
 
 static const struct ad4170_chip_info ad4170_chip_info = {
 	.name = "ad4170-4",
+	.clock_div = 1,
 };
 
 static const struct ad4170_chip_info ad4190_chip_info = {
 	.name = "ad4190-4",
+	.clock_div = 2,
 };
 
 static const struct ad4170_chip_info ad4195_chip_info = {
 	.name = "ad4195-4",
+	.clock_div = 2,
 };
 
 /*
@@ -437,6 +441,7 @@ static const char * const ad4170_filt_names[] = {
 
 struct ad4170_state {
 	struct mutex lock; /* Protect read-modify-write and multi write sequences */
+	const struct ad4170_chip_info *chip;
 	int vrefs_uv[AD4170_MAX_SUP];
 	u32 mclk_hz;
 	struct ad4170_setup_info setup_infos[AD4170_MAX_SETUPS];
@@ -2479,7 +2484,7 @@ static int ad4170_clock_select(struct iio_dev *indio_dev)
 
 	if (!ext_clk) {
 		/* Use internal clock reference */
-		st->mclk_hz = AD4170_INT_CLOCK_16MHZ;
+		st->mclk_hz = AD4170_INT_CLOCK_16MHZ / st->chip->clock_div;
 		st->clock_ctrl |= FIELD_PREP(AD4170_CLOCK_CTRL_CLOCKSEL_MSK,
 					     AD4170_CLOCK_CTRL_CLOCKSEL_INT_OUT);
 
@@ -2505,6 +2510,8 @@ static int ad4170_clock_select(struct iio_dev *indio_dev)
 				     "Invalid external clock frequency %u\n",
 				     st->mclk_hz);
 	}
+
+	st->mclk_hz /= st->chip->clock_div;
 
 	return 0;
 }
@@ -2622,6 +2629,7 @@ static int ad4170_initial_config(struct iio_dev *indio_dev)
 		chan_info = &st->chan_infos[chan->address];
 
 		setup = &chan_info->setup;
+		setup->filter_fs = AD4170_FILTER_FS_REG_DEFAULT;
 		setup->gain = AD4170_GAIN_REG_DEFAULT;
 		ret = ad4170_write_channel_setup(st, chan->address, false);
 		if (ret)
@@ -2635,12 +2643,6 @@ static int ad4170_initial_config(struct iio_dev *indio_dev)
 		if (ret)
 			return dev_err_probe(dev, ret,
 					     "Failed to write CHAN_MAP_REG\n");
-
-		ret = ad4170_set_channel_freq(st, chan,
-					      AD4170_DEFAULT_SAMP_RATE, 0);
-		if (ret)
-			return dev_err_probe(dev, ret,
-					     "Failed to set channel freq\n");
 
 		ret = ad4170_fill_scale_tbl(indio_dev, chan);
 		if (ret)
@@ -2934,6 +2936,7 @@ static int ad4170_probe(struct spi_device *spi)
 	if (!chip)
 		return -EINVAL;
 
+	st->chip = chip;
 	indio_dev->name = chip->name;
 	indio_dev->info = &ad4170_info;
 
