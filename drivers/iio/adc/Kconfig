@@ -149,8 +149,14 @@ config AD4170_4
 	depends on COMMON_CLK
 	depends on GPIOLIB
 	help
-	  Say yes here to build support for Analog Devices AD4170-4 SPI analog
-	  to digital converters (ADC).
+	  This driver supports the following Analog Devices SPI ADCs.
+
+	    - AD4170-4
+	    - AD4171-8
+	    - AD4190-4
+	    - AD4190-8
+	    - AD4195-4
+	    - AD4195-8
 
 	  To compile this driver as a module, choose M here: the module will be
 	  called ad4170-4.
