@@ -112,9 +112,6 @@ static const char * const tb_event_names[] = {
 	[TB_TUNNEL_NO_BANDWIDTH] = "insufficient bandwidth",
 };
 
-/* Synchronizes kref_get()/put() of struct tb_tunnel */
-static DEFINE_MUTEX(tb_tunnel_lock);
-
 static inline unsigned int tb_usable_credits(const struct tb_port *port)
 {
 	return port->total_credits - port->ctl_credits;
@@ -200,9 +197,7 @@ static struct tb_tunnel *tb_tunnel_alloc(struct tb *tb, size_t npaths,
 
 static void tb_tunnel_get(struct tb_tunnel *tunnel)
 {
-	mutex_lock(&tb_tunnel_lock);
 	kref_get(&tunnel->kref);
-	mutex_unlock(&tb_tunnel_lock);
 }
 
 static void tb_tunnel_destroy(struct kref *kref)
@@ -221,11 +216,16 @@ static void tb_tunnel_destroy(struct kref *kref)
 	kfree(tunnel);
 }
 
+/**
+ * tb_tunnel_put() - Drop tunnel reference
+ * @tunnel: Tunnel to release
+ *
+ * Drops tunnel reference and if it is last one releases the object.
+ * Must be called with tb->lock held.
+ */
 void tb_tunnel_put(struct tb_tunnel *tunnel)
 {
-	mutex_lock(&tb_tunnel_lock);
 	kref_put(&tunnel->kref, tb_tunnel_destroy);
-	mutex_unlock(&tb_tunnel_lock);
 }
 
 /**
@@ -1134,9 +1134,9 @@ static void tb_dp_dprx_work(struct work_struct *work)
 			tb_tunnel_set_active(tunnel, true);
 	}
 	tunnel->callback(tunnel);
+	tb_tunnel_put(tunnel);
 	mutex_unlock(&tb->lock);
 
-	tb_tunnel_put(tunnel);
 	tb_domain_put(tb);
 }
 
