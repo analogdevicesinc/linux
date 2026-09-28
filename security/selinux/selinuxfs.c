@@ -297,10 +297,10 @@ static int sel_make_classes(struct selinux_policy *newpolicy,
 
 /* declaration for sel_make_class_dirs */
 static struct dentry *sel_make_dir(struct dentry *dir, const char *name,
-				   u64 *ino);
+				   u64 ino);
 
 /* declaration for sel_make_policy_nodes */
-static struct dentry *sel_make_swapover_dir(struct super_block *sb, u64 *ino);
+static struct dentry *sel_make_swapover_dir(struct super_block *sb, u64 ino);
 
 static ssize_t sel_read_mls(struct file *filp, char __user *buf,
 				size_t count, loff_t *ppos)
@@ -444,21 +444,21 @@ static int sel_make_policy_nodes(struct selinux_fs_info *fsi,
 	unsigned int bool_num = 0;
 	char **bool_names = NULL;
 	int *bool_values = NULL;
-	u64 tmp_ino = fsi->last_ino; /* Don't increment last_ino in this function */
 
-	tmp_parent = sel_make_swapover_dir(fsi->sb, &tmp_ino);
+	/* Don't increment last_ino in this function */
+	tmp_parent = sel_make_swapover_dir(fsi->sb, fsi->last_ino + 1);
 	if (IS_ERR(tmp_parent))
 		return PTR_ERR(tmp_parent);
 
-	tmp_ino = fsi->bool_dir->d_inode->i_ino - 1; /* sel_make_dir will increment and set */
-	tmp_bool_dir = sel_make_dir(tmp_parent, BOOL_DIR_NAME, &tmp_ino);
+	tmp_bool_dir = sel_make_dir(tmp_parent, BOOL_DIR_NAME,
+				    d_inode(fsi->bool_dir)->i_ino);
 	if (IS_ERR(tmp_bool_dir)) {
 		ret = PTR_ERR(tmp_bool_dir);
 		goto out;
 	}
 
-	tmp_ino = fsi->class_dir->d_inode->i_ino - 1; /* sel_make_dir will increment and set */
-	tmp_class_dir = sel_make_dir(tmp_parent, CLASS_DIR_NAME, &tmp_ino);
+	tmp_class_dir = sel_make_dir(tmp_parent, CLASS_DIR_NAME,
+				     d_inode(fsi->class_dir)->i_ino);
 	if (IS_ERR(tmp_class_dir)) {
 		ret = PTR_ERR(tmp_class_dir);
 		goto out;
@@ -1587,7 +1587,7 @@ static int sel_make_class_dir_entries(struct selinux_policy *newpolicy,
 	if (err)
 		return err;
 
-	dentry = sel_make_dir(dir, "perms", &fsi->last_class_ino);
+	dentry = sel_make_dir(dir, "perms", ++fsi->last_class_ino);
 	if (IS_ERR(dentry))
 		return PTR_ERR(dentry);
 
@@ -1613,7 +1613,7 @@ static int sel_make_classes(struct selinux_policy *newpolicy,
 		struct dentry *class_name_dir;
 
 		class_name_dir = sel_make_dir(class_dir, classes[i],
-					      &fsi->last_class_ino);
+					      ++fsi->last_class_ino);
 		if (IS_ERR(class_name_dir)) {
 			rc = PTR_ERR(class_name_dir);
 			goto out;
@@ -1659,7 +1659,7 @@ static int sel_make_policycap(struct dentry *dir)
 }
 
 static struct dentry *sel_make_dir(struct dentry *dir, const char *name,
-				   u64 *ino)
+				   u64 ino)
 {
 	struct inode *inode;
 
@@ -1669,7 +1669,7 @@ static struct dentry *sel_make_dir(struct dentry *dir, const char *name,
 
 	inode->i_op = &simple_dir_inode_operations;
 	inode->i_fop = &simple_dir_operations;
-	inode->i_ino = ++(*ino);
+	inode->i_ino = ino;
 	/* directory inodes start off with i_nlink == 2 (for "." entry) */
 	inc_nlink(inode);
 	/* bump link count on parent directory, too */
@@ -1688,7 +1688,7 @@ static const struct inode_operations swapover_dir_inode_operations = {
 	.permission	= reject_all,
 };
 
-static struct dentry *sel_make_swapover_dir(struct super_block *sb, u64 *ino)
+static struct dentry *sel_make_swapover_dir(struct super_block *sb, u64 ino)
 {
 	struct dentry *dentry;
 	struct inode *inode;
@@ -1704,7 +1704,7 @@ static struct dentry *sel_make_swapover_dir(struct super_block *sb, u64 *ino)
 	}
 
 	inode->i_op = &swapover_dir_inode_operations;
-	inode->i_ino = ++(*ino);
+	inode->i_ino = ino;
 	/* directory inodes start off with i_nlink == 2 (for "." entry) */
 	inc_nlink(inode);
 	d_make_persistent(dentry, inode);
@@ -1769,7 +1769,7 @@ static int sel_fill_super(struct super_block *sb, struct fs_context *fc)
 	sel_mark_immutable(sb->s_root, selinux_files[SEL_POLICY].name);
 
 	fsi = sb->s_fs_info;
-	fsi->bool_dir = sel_make_dir(sb->s_root, BOOL_DIR_NAME, &fsi->last_ino);
+	fsi->bool_dir = sel_make_dir(sb->s_root, BOOL_DIR_NAME, ++fsi->last_ino);
 	if (IS_ERR(fsi->bool_dir)) {
 		ret = PTR_ERR(fsi->bool_dir);
 		fsi->bool_dir = NULL;
@@ -1792,7 +1792,7 @@ static int sel_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (ret)
 		goto err;
 
-	dentry = sel_make_dir(sb->s_root, "avc", &fsi->last_ino);
+	dentry = sel_make_dir(sb->s_root, "avc", ++fsi->last_ino);
 	if (IS_ERR(dentry)) {
 		ret = PTR_ERR(dentry);
 		goto err;
@@ -1802,7 +1802,7 @@ static int sel_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (ret)
 		goto err;
 
-	dentry = sel_make_dir(sb->s_root, "ss", &fsi->last_ino);
+	dentry = sel_make_dir(sb->s_root, "ss", ++fsi->last_ino);
 	if (IS_ERR(dentry)) {
 		ret = PTR_ERR(dentry);
 		goto err;
@@ -1812,7 +1812,7 @@ static int sel_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (ret)
 		goto err;
 
-	dentry = sel_make_dir(sb->s_root, "initial_contexts", &fsi->last_ino);
+	dentry = sel_make_dir(sb->s_root, "initial_contexts", ++fsi->last_ino);
 	if (IS_ERR(dentry)) {
 		ret = PTR_ERR(dentry);
 		goto err;
@@ -1822,14 +1822,14 @@ static int sel_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (ret)
 		goto err;
 
-	fsi->class_dir = sel_make_dir(sb->s_root, CLASS_DIR_NAME, &fsi->last_ino);
+	fsi->class_dir = sel_make_dir(sb->s_root, CLASS_DIR_NAME, ++fsi->last_ino);
 	if (IS_ERR(fsi->class_dir)) {
 		ret = PTR_ERR(fsi->class_dir);
 		fsi->class_dir = NULL;
 		goto err;
 	}
 
-	dentry = sel_make_dir(sb->s_root, "policy_capabilities", &fsi->last_ino);
+	dentry = sel_make_dir(sb->s_root, "policy_capabilities", ++fsi->last_ino);
 	if (IS_ERR(dentry)) {
 		ret = PTR_ERR(dentry);
 		goto err;
