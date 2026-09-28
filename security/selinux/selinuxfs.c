@@ -569,22 +569,17 @@ static const struct file_operations sel_load_ops = {
 	.llseek		= generic_file_llseek,
 };
 
-static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
+/*
+ * Store the context of @sid as the response of a transaction based
+ * write method in @buf and return its length.
+ */
+static ssize_t sel_sid_to_payload(u32 sid, char *buf)
 {
-	char *canon = NULL;
-	u32 sid, len;
+	char *con = NULL;
+	u32 len;
 	ssize_t length;
 
-	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
-			      SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
-	if (length)
-		goto out;
-
-	length = security_context_to_sid(buf, size, &sid, GFP_KERNEL);
-	if (length)
-		goto out;
-
-	length = security_sid_to_context(sid, &canon, &len);
+	length = security_sid_to_context(sid, &con, &len);
 	if (length)
 		goto out;
 
@@ -595,11 +590,28 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
 		goto out;
 	}
 
-	memcpy(buf, canon, len);
+	memcpy(buf, con, len);
 	length = len;
 out:
-	kfree(canon);
+	kfree(con);
 	return length;
+}
+
+static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
+{
+	u32 sid;
+	ssize_t length;
+
+	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
+			      SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
+	if (length)
+		return length;
+
+	length = security_context_to_sid(buf, size, &sid, GFP_KERNEL);
+	if (length)
+		return length;
+
+	return sel_sid_to_payload(sid, buf);
 }
 
 static ssize_t sel_read_checkreqprot(struct file *filp, char __user *buf,
@@ -813,8 +825,6 @@ static ssize_t sel_write_create(struct file *file, char *buf, size_t size)
 	u32 ssid, tsid, newsid;
 	u16 tclass;
 	ssize_t length;
-	char *newcon = NULL;
-	u32 len;
 	int nargs;
 
 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
@@ -886,21 +896,8 @@ static ssize_t sel_write_create(struct file *file, char *buf, size_t size)
 	if (length)
 		goto out;
 
-	length = security_sid_to_context(newsid, &newcon, &len);
-	if (length)
-		goto out;
-
-	length = -ERANGE;
-	if (len > SIMPLE_TRANSACTION_LIMIT) {
-		pr_err("SELinux: %s:  context size (%u) exceeds "
-			"payload max\n", __func__, len);
-		goto out;
-	}
-
-	memcpy(buf, newcon, len);
-	length = len;
+	length = sel_sid_to_payload(newsid, buf);
 out:
-	kfree(newcon);
 	kfree(namebuf);
 	kfree(tcon);
 	kfree(scon);
@@ -913,8 +910,6 @@ static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
 	u32 ssid, tsid, newsid;
 	u16 tclass;
 	ssize_t length;
-	char *newcon = NULL;
-	u32 len;
 
 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
 			      SECCLASS_SECURITY, SECURITY__COMPUTE_RELABEL,
@@ -948,18 +943,8 @@ static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
 	if (length)
 		goto out;
 
-	length = security_sid_to_context(newsid, &newcon, &len);
-	if (length)
-		goto out;
-
-	length = -ERANGE;
-	if (len > SIMPLE_TRANSACTION_LIMIT)
-		goto out;
-
-	memcpy(buf, newcon, len);
-	length = len;
+	length = sel_sid_to_payload(newsid, buf);
 out:
-	kfree(newcon);
 	kfree(tcon);
 	kfree(scon);
 	return length;
@@ -980,8 +965,6 @@ static ssize_t sel_write_member(struct file *file, char *buf, size_t size)
 	u32 ssid, tsid, newsid;
 	u16 tclass;
 	ssize_t length;
-	char *newcon = NULL;
-	u32 len;
 
 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
 			      SECCLASS_SECURITY, SECURITY__COMPUTE_MEMBER,
@@ -1015,21 +998,8 @@ static ssize_t sel_write_member(struct file *file, char *buf, size_t size)
 	if (length)
 		goto out;
 
-	length = security_sid_to_context(newsid, &newcon, &len);
-	if (length)
-		goto out;
-
-	length = -ERANGE;
-	if (len > SIMPLE_TRANSACTION_LIMIT) {
-		pr_err("SELinux: %s:  context size (%u) exceeds "
-			"payload max\n", __func__, len);
-		goto out;
-	}
-
-	memcpy(buf, newcon, len);
-	length = len;
+	length = sel_sid_to_payload(newsid, buf);
 out:
-	kfree(newcon);
 	kfree(tcon);
 	kfree(scon);
 	return length;
