@@ -293,8 +293,7 @@ static int sel_make_bools(struct selinux_policy *newpolicy, struct dentry *bool_
 			  unsigned int *bool_num, char ***bool_pending_names,
 			  int **bool_pending_values);
 static int sel_make_classes(struct selinux_policy *newpolicy,
-			    struct dentry *class_dir,
-			    u64 *last_class_ino);
+			    struct dentry *class_dir);
 
 /* declaration for sel_make_class_dirs */
 static struct dentry *sel_make_dir(struct dentry *dir, const char *name,
@@ -472,8 +471,7 @@ static int sel_make_policy_nodes(struct selinux_fs_info *fsi,
 	if (ret)
 		goto out;
 
-	ret = sel_make_classes(newpolicy, tmp_class_dir,
-			       &fsi->last_class_ino);
+	ret = sel_make_classes(newpolicy, tmp_class_dir);
 	if (ret)
 		goto out;
 
@@ -1661,9 +1659,9 @@ static int sel_make_class_dir_entries(struct selinux_policy *newpolicy,
 }
 
 static int sel_make_classes(struct selinux_policy *newpolicy,
-			    struct dentry *class_dir,
-			    u64 *last_class_ino)
+			    struct dentry *class_dir)
 {
+	struct selinux_fs_info *fsi = class_dir->d_sb->s_fs_info;
 	u32 i, nclasses;
 	int rc;
 	char **classes;
@@ -1673,13 +1671,13 @@ static int sel_make_classes(struct selinux_policy *newpolicy,
 		return rc;
 
 	/* +2 since classes are 1-indexed */
-	*last_class_ino = sel_class_to_ino(nclasses + 2);
+	fsi->last_class_ino = sel_class_to_ino(nclasses + 2);
 
 	for (i = 0; i < nclasses; i++) {
 		struct dentry *class_name_dir;
 
 		class_name_dir = sel_make_dir(class_dir, classes[i],
-					      last_class_ino);
+					      &fsi->last_class_ino);
 		if (IS_ERR(class_name_dir)) {
 			rc = PTR_ERR(class_name_dir);
 			goto out;
