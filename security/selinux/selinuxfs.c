@@ -1440,22 +1440,14 @@ static const struct file_operations sel_avc_cache_stats_ops = {
 };
 #endif
 
-static int sel_make_avc_files(struct dentry *dir)
+static int sel_make_files(struct dentry *dir, const struct tree_descr *files,
+			  unsigned int nfiles)
 {
-	struct super_block *sb = dir->d_sb;
-	struct selinux_fs_info *fsi = sb->s_fs_info;
+	struct selinux_fs_info *fsi = dir->d_sb->s_fs_info;
 	unsigned int i;
 	int err = 0;
-	static const struct tree_descr files[] = {
-		{ "cache_threshold",
-		  &sel_avc_cache_threshold_ops, S_IRUGO|S_IWUSR },
-		{ "hash_stats", &sel_avc_hash_stats_ops, S_IRUGO },
-#ifdef CONFIG_SECURITY_SELINUX_AVC_STATS
-		{ "cache_stats", &sel_avc_cache_stats_ops, S_IRUGO },
-#endif
-	};
 
-	for (i = 0; !err && i < ARRAY_SIZE(files); i++) {
+	for (i = 0; !err && i < nfiles; i++) {
 		struct inode *inode;
 
 		inode = sel_make_inode(dir->d_sb, S_IFREG|files[i].mode);
@@ -1471,30 +1463,27 @@ static int sel_make_avc_files(struct dentry *dir)
 	return err;
 }
 
+static int sel_make_avc_files(struct dentry *dir)
+{
+	static const struct tree_descr files[] = {
+		{ "cache_threshold",
+		  &sel_avc_cache_threshold_ops, S_IRUGO|S_IWUSR },
+		{ "hash_stats", &sel_avc_hash_stats_ops, S_IRUGO },
+#ifdef CONFIG_SECURITY_SELINUX_AVC_STATS
+		{ "cache_stats", &sel_avc_cache_stats_ops, S_IRUGO },
+#endif
+	};
+
+	return sel_make_files(dir, files, ARRAY_SIZE(files));
+}
+
 static int sel_make_ss_files(struct dentry *dir)
 {
-	struct super_block *sb = dir->d_sb;
-	struct selinux_fs_info *fsi = sb->s_fs_info;
-	unsigned int i;
-	int err = 0;
 	static const struct tree_descr files[] = {
 		{ "sidtab_hash_stats", &sel_sidtab_hash_stats_ops, S_IRUGO },
 	};
 
-	for (i = 0; !err && i < ARRAY_SIZE(files); i++) {
-		struct inode *inode;
-
-		inode = sel_make_inode(dir->d_sb, S_IFREG|files[i].mode);
-		if (!inode)
-			return -ENOMEM;
-
-		inode->i_fop = files[i].ops;
-		inode->i_ino = ++fsi->last_ino;
-
-		err = sel_attach_file(dir, files[i].name, inode);
-	}
-
-	return err;
+	return sel_make_files(dir, files, ARRAY_SIZE(files));
 }
 
 static ssize_t sel_read_initcon(struct file *file, char __user *buf,
