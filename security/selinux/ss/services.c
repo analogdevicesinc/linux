@@ -2482,13 +2482,10 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else {
 		*out_sid = SECINITSID_PORT;
 	}
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2535,12 +2532,9 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else
 		*out_sid = SECINITSID_UNLABELED;
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2588,12 +2582,9 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else
 		*out_sid = SECINITSID_UNLABELED;
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2644,12 +2635,9 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else
 		*if_sid = SECINITSID_NETIF;
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2899,8 +2887,6 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else {
 		rc = __security_genfs_sid(policy, fstype, "/",
 					SECCLASS_DIR, &sbsec->sid);
@@ -2916,7 +2902,6 @@ retry:
 		}
 	}
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
