@@ -78,7 +78,6 @@ struct selinux_fs_info {
 	struct dentry *class_dir;
 	u64 last_class_ino;
 	u64 last_ino;
-	struct super_block *sb;
 };
 
 static int selinux_fs_info_create(struct super_block *sb)
@@ -90,7 +89,6 @@ static int selinux_fs_info_create(struct super_block *sb)
 		return -ENOMEM;
 
 	fsi->last_ino = SEL_INO_NEXT - 1;
-	fsi->sb = sb;
 	sb->s_fs_info = fsi;
 	return 0;
 }
@@ -435,9 +433,10 @@ static void sel_remove_old_bool_data(unsigned int bool_num, char **bool_names,
 	kfree(bool_values);
 }
 
-static int sel_make_policy_nodes(struct selinux_fs_info *fsi,
-				struct selinux_policy *newpolicy)
+static int sel_make_policy_nodes(struct super_block *sb,
+				 struct selinux_policy *newpolicy)
 {
+	struct selinux_fs_info *fsi = sb->s_fs_info;
 	int ret = 0;
 	struct dentry *tmp_parent, *tmp_bool_dir, *tmp_class_dir;
 	struct renamedata rd = {};
@@ -446,7 +445,7 @@ static int sel_make_policy_nodes(struct selinux_fs_info *fsi,
 	int *bool_values = NULL;
 
 	/* Don't increment last_ino in this function */
-	tmp_parent = sel_make_swapover_dir(fsi->sb, fsi->last_ino + 1);
+	tmp_parent = sel_make_swapover_dir(sb, fsi->last_ino + 1);
 	if (IS_ERR(tmp_parent))
 		return PTR_ERR(tmp_parent);
 
@@ -474,7 +473,7 @@ static int sel_make_policy_nodes(struct selinux_fs_info *fsi,
 		goto out;
 
 	rd.old_parent = tmp_parent;
-	rd.new_parent = fsi->sb->s_root;
+	rd.new_parent = sb->s_root;
 
 	/* booleans */
 	ret = start_renaming_two_dentries(&rd, tmp_bool_dir, fsi->bool_dir);
@@ -515,7 +514,6 @@ static ssize_t sel_write_load(struct file *file, const char __user *buf,
 			      size_t count, loff_t *ppos)
 
 {
-	struct selinux_fs_info *fsi;
 	struct selinux_load_state load_state;
 	ssize_t length;
 	void *data = NULL;
@@ -542,8 +540,8 @@ static ssize_t sel_write_load(struct file *file, const char __user *buf,
 		pr_warn_ratelimited("SELinux: failed to load policy\n");
 		goto out_unlock;
 	}
-	fsi = file_inode(file)->i_sb->s_fs_info;
-	length = sel_make_policy_nodes(fsi, load_state.policy);
+	length = sel_make_policy_nodes(file_inode(file)->i_sb,
+				       load_state.policy);
 	if (length) {
 		pr_warn_ratelimited("SELinux: failed to initialize selinuxfs\n");
 		selinux_policy_cancel(&load_state);
