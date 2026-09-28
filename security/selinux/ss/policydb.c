@@ -221,42 +221,35 @@ static void constraint_expr_destroy(struct constraint_expr *expr)
 	}
 }
 
+static void constraint_list_destroy(struct constraint_node *constraint)
+{
+	struct constraint_node *ctemp;
+	struct constraint_expr *e, *etmp;
+
+	while (constraint) {
+		e = constraint->expr;
+		while (e) {
+			etmp = e;
+			e = e->next;
+			constraint_expr_destroy(etmp);
+		}
+		ctemp = constraint;
+		constraint = constraint->next;
+		kfree(ctemp);
+	}
+}
+
 static int cls_destroy(void *key, void *datum, void *p)
 {
 	struct class_datum *cladatum;
-	struct constraint_node *constraint, *ctemp;
-	struct constraint_expr *e, *etmp;
 
 	kfree(key);
 	if (datum) {
 		cladatum = datum;
 		hashtab_map(&cladatum->permissions.table, perm_destroy, NULL);
 		hashtab_destroy(&cladatum->permissions.table);
-		constraint = cladatum->constraints;
-		while (constraint) {
-			e = constraint->expr;
-			while (e) {
-				etmp = e;
-				e = e->next;
-				constraint_expr_destroy(etmp);
-			}
-			ctemp = constraint;
-			constraint = constraint->next;
-			kfree(ctemp);
-		}
-
-		constraint = cladatum->validatetrans;
-		while (constraint) {
-			e = constraint->expr;
-			while (e) {
-				etmp = e;
-				e = e->next;
-				constraint_expr_destroy(etmp);
-			}
-			ctemp = constraint;
-			constraint = constraint->next;
-			kfree(ctemp);
-		}
+		constraint_list_destroy(cladatum->constraints);
+		constraint_list_destroy(cladatum->validatetrans);
 		kfree(cladatum->comkey);
 	}
 	kfree(datum);
