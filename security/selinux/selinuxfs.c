@@ -325,7 +325,7 @@ struct policy_load_memory {
 
 static int sel_open_policy(struct inode *inode, struct file *filp)
 {
-	struct policy_load_memory *plm = NULL;
+	struct policy_load_memory *plm;
 	int rc;
 
 	if (filp->f_mode & FMODE_WRITE)
@@ -357,8 +357,7 @@ static int sel_open_policy(struct inode *inode, struct file *filp)
 err:
 	mutex_unlock(&selinux_state.policy_mutex);
 
-	if (plm)
-		vfree(plm->data);
+	vfree(plm->data);
 	kfree(plm);
 	return rc;
 }
