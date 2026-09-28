@@ -116,13 +116,6 @@ static inline struct context *sidtab_search(struct sidtab *s, u32 sid)
 	return entry ? &entry->context : NULL;
 }
 
-static inline struct context *sidtab_search_force(struct sidtab *s, u32 sid)
-{
-	struct sidtab_entry *entry = sidtab_search_entry_force(s, sid);
-
-	return entry ? &entry->context : NULL;
-}
-
 int sidtab_convert(struct sidtab *s, struct sidtab_convert_params *params);
 
 void sidtab_cancel_convert(struct sidtab *s);
