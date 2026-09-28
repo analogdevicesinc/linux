@@ -3683,21 +3683,18 @@ static int selinux_inode_getsecurity(const struct mnt_idmap *idmap,
 	 */
 	isec = inode_security(inode);
 	if (has_cap_mac_admin(false))
-		error = security_sid_to_context_force(isec->sid, &context,
+		error = security_sid_to_context_force(isec->sid,
+						      alloc ? &context : NULL,
 						      &size);
 	else
 		error = security_sid_to_context(isec->sid,
-						&context, &size);
+						alloc ? &context : NULL,
+						&size);
 	if (error)
 		return error;
-	error = size;
-	if (alloc) {
+	if (alloc)
 		*buffer = context;
-		goto out_nofree;
-	}
-	kfree(context);
-out_nofree:
-	return error;
+	return size;
 }
 
 static int selinux_inode_setsecurity(struct inode *inode, const char *name,
