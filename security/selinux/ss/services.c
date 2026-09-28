@@ -40,6 +40,7 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/string_helpers.h>
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
 #include <linux/errno.h>
@@ -2960,11 +2961,7 @@ int security_get_bools(struct selinux_policy *policy,
 out:
 	return rc;
 err:
-	if (*names) {
-		for (i = 0; i < *len; i++)
-			kfree((*names)[i]);
-		kfree(*names);
-	}
+	kfree_strarray(*names, *len);
 	kfree(*values);
 	*len = 0;
 	*names = NULL;
@@ -3090,11 +3087,7 @@ static int security_preserve_bools(struct selinux_policy *oldpolicy,
 	evaluate_cond_nodes(&newpolicy->policydb);
 
 out:
-	if (bnames) {
-		for (i = 0; i < nbools; i++)
-			kfree(bnames[i]);
-	}
-	kfree(bnames);
+	kfree_strarray(bnames, nbools);
 	kfree(bvalues);
 	return rc;
 }
@@ -3336,9 +3329,7 @@ out:
 	return rc;
 
 err:
-	for (i = 0; i < *nclasses; i++)
-		kfree((*classes)[i]);
-	kfree(*classes);
+	kfree_strarray(*classes, *nclasses);
 	return rc;
 }
 
@@ -3359,7 +3350,6 @@ int security_get_permissions(struct selinux_policy *policy,
 			     const char *class, char ***perms, u32 *nperms)
 {
 	struct policydb *policydb;
-	u32 i;
 	int rc;
 	struct class_datum *match;
 
@@ -3395,9 +3385,7 @@ out:
 	return rc;
 
 err:
-	for (i = 0; i < *nperms; i++)
-		kfree((*perms)[i]);
-	kfree(*perms);
+	kfree_strarray(*perms, *nperms);
 	return rc;
 }
 

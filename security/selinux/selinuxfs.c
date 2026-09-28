@@ -24,6 +24,7 @@
 #include <linux/namei.h>
 #include <linux/init.h>
 #include <linux/string.h>
+#include <linux/string_helpers.h>
 #include <linux/security.h>
 #include <linux/major.h>
 #include <linux/seq_file.h>
@@ -96,12 +97,8 @@ static int selinux_fs_info_create(struct super_block *sb)
 
 static void selinux_fs_info_free(struct selinux_fs_info *fsi)
 {
-	unsigned int i;
-
 	if (fsi) {
-		for (i = 0; i < fsi->bool_num; i++)
-			kfree(fsi->bool_pending_names[i]);
-		kfree(fsi->bool_pending_names);
+		kfree_strarray(fsi->bool_pending_names, fsi->bool_num);
 		kfree(fsi->bool_pending_values);
 	}
 	kfree(fsi);
@@ -436,12 +433,8 @@ static const struct file_operations sel_policy_ops = {
 static void sel_remove_old_bool_data(unsigned int bool_num, char **bool_names,
 				     int *bool_values)
 {
-	u32 i;
-
 	/* bool_dir cleanup */
-	for (i = 0; i < bool_num; i++)
-		kfree(bool_names[i]);
-	kfree(bool_names);
+	kfree_strarray(bool_names, bool_num);
 	kfree(bool_values);
 }
 
@@ -1651,9 +1644,7 @@ static int sel_make_perm_files(struct selinux_policy *newpolicy,
 
 		rc = sel_attach_file(dir, perms[i], inode);
 	}
-	for (i = 0; i < nperms; i++)
-		kfree(perms[i]);
-	kfree(perms);
+	kfree_strarray(perms, nperms);
 	return rc;
 }
 
@@ -1718,9 +1709,7 @@ static int sel_make_classes(struct selinux_policy *newpolicy,
 	}
 	rc = 0;
 out:
-	for (i = 0; i < nclasses; i++)
-		kfree(classes[i]);
-	kfree(classes);
+	kfree_strarray(classes, nclasses);
 	return rc;
 }
 
