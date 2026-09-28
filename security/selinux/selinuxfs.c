@@ -536,13 +536,9 @@ static ssize_t sel_write_load(struct file *file, const char __user *buf,
 	if (length)
 		return length;
 
-	data = vmalloc(count);
-	if (!data)
-		return -ENOMEM;
-	if (copy_from_user(data, buf, count) != 0) {
-		length = -EFAULT;
-		goto out;
-	}
+	data = vmemdup_user(buf, count);
+	if (IS_ERR(data))
+		return PTR_ERR(data);
 
 	mutex_lock(&selinux_state.policy_mutex);
 	length = security_load_policy(data, count, &load_state);
@@ -567,8 +563,7 @@ static ssize_t sel_write_load(struct file *file, const char __user *buf,
 
 out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
-out:
-	vfree(data);
+	kvfree(data);
 	return length;
 }
 
