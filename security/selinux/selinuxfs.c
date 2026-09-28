@@ -1831,8 +1831,8 @@ static int sel_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (ret)
 		goto err;
 
-	sel_mark_immutable(sb->s_root, "status");
-	sel_mark_immutable(sb->s_root, "policy");
+	sel_mark_immutable(sb->s_root, selinux_files[SEL_STATUS].name);
+	sel_mark_immutable(sb->s_root, selinux_files[SEL_POLICY].name);
 
 	fsi = sb->s_fs_info;
 	fsi->bool_dir = sel_make_dir(sb->s_root, BOOL_DIR_NAME, &fsi->last_ino);
