@@ -1018,11 +1018,7 @@ int policydb_load_isids(struct policydb *p, struct sidtab *s)
 	bool isid_init;
 	int rc;
 
-	rc = sidtab_init(s);
-	if (rc) {
-		pr_err("SELinux:  out of memory on SID table init\n");
-		return rc;
-	}
+	sidtab_init(s);
 
 	isid_init = ebitmap_get_bit(&p->policycaps,
 				    POLICYDB_CAP_USERSPACE_INITIAL_CONTEXT);

@@ -104,7 +104,7 @@ struct sidtab {
 	DECLARE_HASHTABLE(context_to_sid, SIDTAB_HASH_BITS);
 };
 
-int sidtab_init(struct sidtab *s);
+void sidtab_init(struct sidtab *s);
 int sidtab_set_initial(struct sidtab *s, u32 sid, struct context *context);
 struct sidtab_entry *sidtab_search_entry(struct sidtab *s, u32 sid);
 struct sidtab_entry *sidtab_search_entry_force(struct sidtab *s, u32 sid);
