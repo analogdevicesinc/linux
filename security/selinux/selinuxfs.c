@@ -904,7 +904,10 @@ out:
 	return length;
 }
 
-static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
+static ssize_t sel_write_compute_sid(char *buf, size_t size, u32 perm,
+				     int (*compute_sid)(u32 ssid, u32 tsid,
+							u16 tclass,
+							u32 *out_sid))
 {
 	char *scon = NULL, *tcon = NULL;
 	u32 ssid, tsid, newsid;
@@ -912,8 +915,7 @@ static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
 	ssize_t length;
 
 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
-			      SECCLASS_SECURITY, SECURITY__COMPUTE_RELABEL,
-			      NULL);
+			      SECCLASS_SECURITY, perm, NULL);
 	if (length)
 		goto out;
 
@@ -939,7 +941,7 @@ static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
 	if (length)
 		goto out;
 
-	length = security_change_sid(ssid, tsid, tclass, &newsid);
+	length = compute_sid(ssid, tsid, tclass, &newsid);
 	if (length)
 		goto out;
 
@@ -948,6 +950,12 @@ out:
 	kfree(tcon);
 	kfree(scon);
 	return length;
+}
+
+static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
+{
+	return sel_write_compute_sid(buf, size, SECURITY__COMPUTE_RELABEL,
+				     security_change_sid);
 }
 
 static ssize_t sel_write_user(struct file *file, char *buf, size_t size)
@@ -961,48 +969,8 @@ static ssize_t sel_write_user(struct file *file, char *buf, size_t size)
 
 static ssize_t sel_write_member(struct file *file, char *buf, size_t size)
 {
-	char *scon = NULL, *tcon = NULL;
-	u32 ssid, tsid, newsid;
-	u16 tclass;
-	ssize_t length;
-
-	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
-			      SECCLASS_SECURITY, SECURITY__COMPUTE_MEMBER,
-			      NULL);
-	if (length)
-		goto out;
-
-	length = -ENOMEM;
-	scon = kzalloc(size + 1, GFP_KERNEL);
-	if (!scon)
-		goto out;
-
-	length = -ENOMEM;
-	tcon = kzalloc(size + 1, GFP_KERNEL);
-	if (!tcon)
-		goto out;
-
-	length = -EINVAL;
-	if (sscanf(buf, "%s %s %hu", scon, tcon, &tclass) != 3)
-		goto out;
-
-	length = security_context_str_to_sid(scon, &ssid, GFP_KERNEL);
-	if (length)
-		goto out;
-
-	length = security_context_str_to_sid(tcon, &tsid, GFP_KERNEL);
-	if (length)
-		goto out;
-
-	length = security_member_sid(ssid, tsid, tclass, &newsid);
-	if (length)
-		goto out;
-
-	length = sel_sid_to_payload(newsid, buf);
-out:
-	kfree(tcon);
-	kfree(scon);
-	return length;
+	return sel_write_compute_sid(buf, size, SECURITY__COMPUTE_MEMBER,
+				     security_member_sid);
 }
 
 static struct inode *sel_make_inode(struct super_block *sb, umode_t mode)
