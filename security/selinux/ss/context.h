@@ -93,7 +93,7 @@ static inline int mls_context_glblub(struct context *dst,
 {
 	struct mls_range *dr = &dst->range;
 	const struct mls_range *r1 = &c1->range, *r2 = &c2->range;
-	int rc = 0;
+	int rc;
 
 	if (r1->level[1].sens < r2->level[0].sens ||
 	    r2->level[1].sens < r1->level[0].sens)
@@ -109,24 +109,17 @@ static inline int mls_context_glblub(struct context *dst,
 	rc = ebitmap_and(&dr->level[0].cat, &r1->level[0].cat,
 			 &r2->level[0].cat);
 	if (rc)
-		goto out;
+		return rc;
 
-	rc = ebitmap_and(&dr->level[1].cat, &r1->level[1].cat,
-			 &r2->level[1].cat);
-	if (rc)
-		goto out;
-
-out:
-	return rc;
+	return ebitmap_and(&dr->level[1].cat, &r1->level[1].cat,
+			   &r2->level[1].cat);
 }
 
 static inline bool mls_context_equal(const struct context *c1,
 				     const struct context *c2)
 {
-	return ((c1->range.level[0].sens == c2->range.level[0].sens) &&
-		ebitmap_equal(&c1->range.level[0].cat, &c2->range.level[0].cat) &&
-		(c1->range.level[1].sens == c2->range.level[1].sens) &&
-		ebitmap_equal(&c1->range.level[1].cat, &c2->range.level[1].cat));
+	return mls_level_eq(&c1->range.level[0], &c2->range.level[0]) &&
+	       mls_level_eq(&c1->range.level[1], &c2->range.level[1]);
 }
 
 static inline void mls_context_destroy(struct context *c)
