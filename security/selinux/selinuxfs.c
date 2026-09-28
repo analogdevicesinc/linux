@@ -392,7 +392,7 @@ static vm_fault_t sel_mmap_policy_fault(struct vm_fault *vmf)
 	unsigned long offset;
 	struct page *page;
 
-	if (vmf->flags & (FAULT_FLAG_MKWRITE | FAULT_FLAG_WRITE))
+	if (vmf->flags & FAULT_FLAG_WRITE)
 		return VM_FAULT_SIGBUS;
 
 	offset = vmf->pgoff << PAGE_SHIFT;
@@ -409,7 +409,6 @@ static vm_fault_t sel_mmap_policy_fault(struct vm_fault *vmf)
 
 static const struct vm_operations_struct sel_mmap_policy_ops = {
 	.fault = sel_mmap_policy_fault,
-	.page_mkwrite = sel_mmap_policy_fault,
 };
 
 static int sel_mmap_prepare_policy(struct vm_area_desc *desc)
