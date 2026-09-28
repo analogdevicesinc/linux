@@ -1308,8 +1308,8 @@ static u32 perm_claimed_mask(u32 nprim)
 	return nprim ? U32_MAX >> (SEL_VEC_MAX - nprim) : 0;
 }
 
-static int perm_read(struct policydb *p, struct symtab *s,
-		     struct policy_file *fp, u32 *claimed)
+static int perm_read(struct symtab *s, struct policy_file *fp,
+		     u32 *claimed)
 {
 	char *key = NULL;
 	struct perm_datum *perdatum;
@@ -1394,7 +1394,7 @@ static int common_read(struct policydb *p, struct symtab *s, struct policy_file 
 		goto bad;
 
 	for (i = 0; i < nel; i++) {
-		rc = perm_read(p, &comdatum->permissions, fp, &claimed);
+		rc = perm_read(&comdatum->permissions, fp, &claimed);
 		if (rc)
 			goto bad;
 	}
@@ -1645,7 +1645,7 @@ static int class_read(struct policydb *p, struct symtab *s, struct policy_file *
 		}
 	}
 	for (i = 0; i < nel; i++) {
-		rc = perm_read(p, &cladatum->permissions, fp, &claimed);
+		rc = perm_read(&cladatum->permissions, fp, &claimed);
 		if (rc)
 			goto bad;
 	}
