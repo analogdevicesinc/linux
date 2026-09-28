@@ -3406,7 +3406,7 @@ static int role_allow_write(struct role_allow *r, struct policy_file *fp)
  * Write a security context structure
  * to a policydb binary representation file.
  */
-static int context_write(struct policydb *p, struct context *c, struct policy_file *fp)
+static int context_write(struct context *c, struct policy_file *fp)
 {
 	int rc;
 	__le32 buf[3];
@@ -3794,7 +3794,7 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(buf, sizeof(u32), 1, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3808,10 +3808,10 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(c->u.name, 1, len, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[1], fp);
+				rc = context_write(&c->context[1], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3822,7 +3822,7 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(buf, sizeof(u32), 3, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3832,7 +3832,7 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(nodebuf, sizeof(u32), 2, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3846,7 +3846,7 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(c->u.name, 1, len, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3862,7 +3862,7 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(nodebuf, sizeof(u32), 8, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3881,7 +3881,7 @@ static int ocontext_write(struct policydb *p,
 				rc = put_entry(buf, sizeof(u32), 2, fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3896,7 +3896,7 @@ static int ocontext_write(struct policydb *p,
 					       fp);
 				if (rc)
 					return rc;
-				rc = context_write(p, &c->context[0], fp);
+				rc = context_write(&c->context[0], fp);
 				if (rc)
 					return rc;
 				break;
@@ -3950,7 +3950,7 @@ static int genfs_write(struct policydb *p, struct policy_file *fp)
 			rc = put_entry(buf, sizeof(u32), 1, fp);
 			if (rc)
 				return rc;
-			rc = context_write(p, &c->context[0], fp);
+			rc = context_write(&c->context[0], fp);
 			if (rc)
 				return rc;
 		}
