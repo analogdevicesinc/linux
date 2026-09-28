@@ -158,17 +158,12 @@ void mls_sid_to_context(struct policydb *p, struct context *context,
 
 bool mls_level_isvalid(const struct policydb *p, const struct mls_level *l)
 {
-	const char *name;
 	const struct level_datum *levdatum;
 
 	if (!l->sens || l->sens > p->p_levels.nprim)
 		return false;
 
-	name = sym_name(p, SYM_LEVELS, l->sens - 1);
-	if (!name)
-		return false;
-
-	levdatum = symtab_search(&p->p_levels, name);
+	levdatum = p->level_val_to_struct[l->sens - 1];
 	if (!levdatum)
 		return false;
 

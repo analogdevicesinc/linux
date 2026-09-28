@@ -256,6 +256,8 @@ struct policydb {
 	struct role_datum **role_val_to_struct;
 	struct user_datum **user_val_to_struct;
 	struct type_datum **type_val_to_struct;
+	/* non-alias sensitivities indexed by (sens - 1) */
+	struct level_datum **level_val_to_struct;
 
 	/* type enforcement access vectors and transitions */
 	struct avtab te_avtab;

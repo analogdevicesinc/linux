@@ -658,6 +658,7 @@ static int sens_index(void *key, void *datum, void *datap)
 		if (p->sym_val_to_name[SYM_LEVELS][levdatum->level.sens - 1])
 			return -EINVAL;
 		p->sym_val_to_name[SYM_LEVELS][levdatum->level.sens - 1] = key;
+		p->level_val_to_struct[levdatum->level.sens - 1] = levdatum;
 	}
 
 	return 0;
@@ -850,6 +851,11 @@ static int policydb_index(struct policydb *p)
 	if (!p->type_val_to_struct)
 		return -ENOMEM;
 
+	p->level_val_to_struct = kvzalloc_objs(*p->level_val_to_struct,
+					       p->p_levels.nprim);
+	if (!p->level_val_to_struct)
+		return -ENOMEM;
+
 	rc = cond_init_bool_indexes(p);
 	if (rc)
 		goto out;
@@ -941,6 +947,7 @@ void policydb_destroy(struct policydb *p)
 	kfree(p->role_val_to_struct);
 	kfree(p->user_val_to_struct);
 	kvfree(p->type_val_to_struct);
+	kvfree(p->level_val_to_struct);
 
 	avtab_destroy(&p->te_avtab);
 
