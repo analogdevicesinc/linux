@@ -820,6 +820,19 @@ int tegra_bpmp_init_debugfs(struct tegra_bpmp *bpmp)
 	else
 		err = bpmp_populate_debugfs_shmem(bpmp);
 
+	/*
+	 * Before multi-socket support, node 0 was reachable as bpmp/debug via
+	 * a bpmp -> bpmp0 symlink. Keep that path resolving now that each
+	 * socket is nested under <node>-bpmp, since tools and tests still
+	 * reference it. Losing only the legacy alias is not fatal.
+	 */
+	if (!err && d != root && dev_to_node(bpmp->dev) == 0) {
+		char target[sizeof(name) + sizeof("/debug")];
+
+		snprintf(target, sizeof(target), "%s/debug", name);
+		debugfs_create_symlink("debug", root, target);
+	}
+
 out:
 	if (err < 0) {
 		if (!IS_ERR(d))
