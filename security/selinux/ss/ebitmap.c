@@ -87,7 +87,7 @@ int ebitmap_and(struct ebitmap *dst, const struct ebitmap *e1,
 	ebitmap_for_each_positive_bit(e1, n, bit)
 	{
 		if (ebitmap_get_bit(e2, bit)) {
-			rc = ebitmap_set_bit(dst, bit, 1);
+			rc = ebitmap_set_bit(dst, bit);
 			if (rc < 0)
 				return rc;
 		}
@@ -301,7 +301,7 @@ int ebitmap_get_bit(const struct ebitmap *e, u32 bit)
 	return 0;
 }
 
-int ebitmap_set_bit(struct ebitmap *e, u32 bit, int value)
+int ebitmap_set_bit(struct ebitmap *e, u32 bit)
 {
 	struct ebitmap_node *n, *prev, *new;
 
@@ -309,43 +309,12 @@ int ebitmap_set_bit(struct ebitmap *e, u32 bit, int value)
 	n = e->node;
 	while (n && n->startbit <= bit) {
 		if ((n->startbit + EBITMAP_SIZE) > bit) {
-			if (value) {
-				ebitmap_node_set_bit(n, bit);
-			} else {
-				u32 s;
-
-				ebitmap_node_clr_bit(n, bit);
-
-				s = find_first_bit(n->maps, EBITMAP_SIZE);
-				if (s < EBITMAP_SIZE)
-					return 0;
-
-				/* drop this node from the bitmap */
-				if (!n->next) {
-					/*
-					 * this was the highest map
-					 * within the bitmap
-					 */
-					if (prev)
-						e->highbit = prev->startbit +
-							     EBITMAP_SIZE;
-					else
-						e->highbit = 0;
-				}
-				if (prev)
-					prev->next = n->next;
-				else
-					e->node = n->next;
-				kmem_cache_free(ebitmap_node_cachep, n);
-			}
+			ebitmap_node_set_bit(n, bit);
 			return 0;
 		}
 		prev = n;
 		n = n->next;
 	}
-
-	if (!value)
-		return 0;
 
 	new = kmem_cache_zalloc(ebitmap_node_cachep, GFP_ATOMIC);
 	if (!new)

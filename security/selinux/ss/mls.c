@@ -318,7 +318,7 @@ int mls_context_to_sid(struct policydb *pol, char oldc, char *scontext,
 				return -EINVAL;
 
 			rc = ebitmap_set_bit(&context->range.level[l].cat,
-					     catdatum->value - 1, 1);
+					     catdatum->value - 1);
 			if (rc)
 				return rc;
 
@@ -335,7 +335,7 @@ int mls_context_to_sid(struct policydb *pol, char oldc, char *scontext,
 
 			for (i = catdatum->value; i < rngdatum->value; i++) {
 				rc = ebitmap_set_bit(
-					&context->range.level[l].cat, i, 1);
+					&context->range.level[l].cat, i);
 				if (rc)
 					return rc;
 			}
@@ -438,7 +438,7 @@ int mls_convert_context(struct policydb *oldp, struct policydb *newp,
 			if (!catdatum)
 				return -EINVAL;
 			rc = ebitmap_set_bit(&newc->range.level[l].cat,
-					     catdatum->value - 1, 1);
+					     catdatum->value - 1);
 			if (rc)
 				return rc;
 		}

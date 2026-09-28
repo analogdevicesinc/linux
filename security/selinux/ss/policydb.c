@@ -2381,13 +2381,13 @@ static int filename_trans_read_helper_compat(struct policydb *p, struct policy_f
 			name = NULL;
 
 			rc = ebitmap_set_bit(&p->filename_trans_ttypes,
-					     key.ttype, 1);
+					     key.ttype);
 			if (rc)
 				return rc;
 		}
 	}
 	kfree(name);
-	return ebitmap_set_bit(&datum->stypes, stype - 1, 1);
+	return ebitmap_set_bit(&datum->stypes, stype - 1);
 
 out:
 	kfree(ft);
@@ -2489,7 +2489,7 @@ static int filename_trans_read_helper(struct policydb *p, struct policy_file *fp
 	if (rc)
 		goto out;
 
-	return ebitmap_set_bit(&p->filename_trans_ttypes, ttype, 1);
+	return ebitmap_set_bit(&p->filename_trans_ttypes, ttype);
 
 out:
 	kfree(ft);
@@ -3211,7 +3211,7 @@ int policydb_read(struct policydb *p, struct policy_file *fp)
 			goto bad;
 
 		/* add the type itself as the degenerate case */
-		rc = ebitmap_set_bit(e, i, 1);
+		rc = ebitmap_set_bit(e, i);
 		if (rc)
 			goto bad;
 	}
