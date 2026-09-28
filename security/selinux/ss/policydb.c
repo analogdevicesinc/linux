@@ -2187,10 +2187,10 @@ u32 string_to_av_perm(struct policydb *p, u16 tclass, const char *name)
 	struct perm_datum *perdatum = NULL;
 	struct common_datum *comdatum;
 
-	if (!tclass || tclass > p->p_classes.nprim)
+	cladatum = policydb_class_datum(p, tclass);
+	if (!cladatum)
 		return 0;
 
-	cladatum = p->class_val_to_struct[tclass - 1];
 	comdatum = cladatum->comdatum;
 	if (comdatum)
 		perdatum = symtab_search(&comdatum->permissions, name);

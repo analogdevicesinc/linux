@@ -408,6 +408,15 @@ static inline const char *sym_name(const struct policydb *p, unsigned int sym_nu
 	return p->sym_val_to_name[sym_num][element_nr];
 }
 
+static inline struct class_datum *policydb_class_datum(const struct policydb *p,
+						       u16 tclass)
+{
+	if (!tclass || tclass > p->p_classes.nprim)
+		return NULL;
+
+	return p->class_val_to_struct[tclass - 1];
+}
+
 static inline bool val_is_boolean(u32 value)
 {
 	return value == 0 || value == 1;

@@ -641,12 +641,11 @@ static void context_struct_compute_av(struct policydb *policydb,
 		memset(xperms, 0, sizeof(*xperms));
 	}
 
-	if (unlikely(!tclass || tclass > policydb->p_classes.nprim)) {
+	tclass_datum = policydb_class_datum(policydb, tclass);
+	if (unlikely(!tclass_datum)) {
 		pr_warn_ratelimited("SELinux:  Invalid class %u\n", tclass);
 		return;
 	}
-
-	tclass_datum = policydb->class_val_to_struct[tclass - 1];
 
 	/*
 	 * If a specific type enforcement rule was defined for
@@ -784,11 +783,11 @@ static int security_compute_validatetrans(u32 oldsid, u32 newsid, u32 tasksid,
 	else
 		tclass = orig_tclass;
 
-	if (!tclass || tclass > policydb->p_classes.nprim) {
+	tclass_datum = policydb_class_datum(policydb, tclass);
+	if (!tclass_datum) {
 		rc = -EINVAL;
 		goto out;
 	}
-	tclass_datum = policydb->class_val_to_struct[tclass - 1];
 
 	oentry = sidtab_search_entry(sidtab, oldsid);
 	if (!oentry) {
@@ -1785,7 +1784,6 @@ static int security_compute_sid(u32 ssid,
 	}
 
 retry:
-	cladatum = NULL;
 	context_init(&newcontext);
 
 	rcu_read_lock();
@@ -1822,8 +1820,7 @@ retry:
 	scontext = &sentry->context;
 	tcontext = &tentry->context;
 
-	if (tclass && tclass <= policydb->p_classes.nprim)
-		cladatum = policydb->class_val_to_struct[tclass - 1];
+	cladatum = policydb_class_datum(policydb, tclass);
 
 	/* Set the user identity. */
 	switch (specified) {

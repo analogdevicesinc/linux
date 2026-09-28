@@ -464,11 +464,9 @@ int mls_compute_sid(struct policydb *p, struct context *scontext,
 		if (r)
 			return mls_range_set(newcontext, r);
 
-		if (tclass && tclass <= p->p_classes.nprim) {
-			cladatum = p->class_val_to_struct[tclass - 1];
-			if (cladatum)
-				default_range = cladatum->default_range;
-		}
+		cladatum = policydb_class_datum(p, tclass);
+		if (cladatum)
+			default_range = cladatum->default_range;
 
 		switch (default_range) {
 		case DEFAULT_SOURCE_LOW:
