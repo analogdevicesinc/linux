@@ -185,7 +185,7 @@ int ebitmap_netlbl_import(struct ebitmap *ebmap,
 						   GFP_ATOMIC);
 			if (e_iter == NULL)
 				goto netlbl_import_failure;
-			e_iter->startbit = offset - (offset % EBITMAP_SIZE);
+			e_iter->startbit = rounddown(offset, EBITMAP_SIZE);
 			if (e_prev == NULL)
 				ebmap->node = e_iter;
 			else
@@ -320,7 +320,7 @@ int ebitmap_set_bit(struct ebitmap *e, u32 bit)
 	if (!new)
 		return -ENOMEM;
 
-	new->startbit = bit - (bit % EBITMAP_SIZE);
+	new->startbit = rounddown(bit, EBITMAP_SIZE);
 	ebitmap_node_set_bit(new, bit);
 
 	if (!n)
@@ -383,9 +383,7 @@ int ebitmap_read(struct ebitmap *e, struct policy_file *fp)
 		goto bad;
 	}
 
-	/* round up e->highbit */
-	e->highbit += EBITMAP_SIZE - 1;
-	e->highbit -= (e->highbit % EBITMAP_SIZE);
+	e->highbit = roundup(e->highbit, EBITMAP_SIZE);
 
 	if (!e->highbit) {
 		e->node = NULL;
@@ -426,7 +424,7 @@ int ebitmap_read(struct ebitmap *e, struct policy_file *fp)
 				goto bad;
 			}
 			/* round down */
-			tmp->startbit = startbit - (startbit % EBITMAP_SIZE);
+			tmp->startbit = rounddown(startbit, EBITMAP_SIZE);
 			if (n)
 				n->next = tmp;
 			else
