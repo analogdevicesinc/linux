@@ -7,8 +7,9 @@
  */
 
 #include <linux/fs.h>
-#include <linux/slab.h>
+#include <linux/iomap.h>
 #include <linux/kernel.h>
+#include <linux/slab.h>
 
 #include "debug.h"
 #include "ntfs.h"
@@ -335,7 +336,7 @@ int attr_make_nonresident(struct ntfs_inode *ni, struct ATTRIB *attr,
 				goto out2;
 			}
 			folio_fill_tail(folio, 0, data, rsize);
-			folio_mark_uptodate(folio);
+			iomap_folio_mark_uptodate(folio);
 			folio_mark_dirty(folio);
 			folio_unlock(folio);
 			folio_put(folio);
