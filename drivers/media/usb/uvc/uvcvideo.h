@@ -126,6 +126,12 @@ struct uvc_control_mapping {
 	 */
 	u8 size;
 
+	/*
+	 * True if the mapping does not cover all bits between offset and
+	 * offset + size.
+	 */
+	bool scattered;
+
 	u8 offset;
 	enum v4l2_ctrl_type v4l2_type;
 	u32 data_type;
