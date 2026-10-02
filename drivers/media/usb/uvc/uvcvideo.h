@@ -567,7 +567,7 @@ struct uvc_status_streaming {
 struct uvc_status_control {
 	u8	bSelector;
 	u8	bAttribute;
-	u8	bValue[11];
+	u8	bValue[];
 } __packed;
 
 struct uvc_status {
@@ -629,6 +629,7 @@ struct uvc_device {
 		struct uvc_video_chain *chain;
 		struct uvc_control *ctrl;
 		const void *data;
+		size_t size;
 	} async_ctrl;
 
 	struct uvc_entity *gpio_unit;
@@ -771,9 +772,11 @@ int uvc_ctrl_init_device(struct uvc_device *dev);
 void uvc_ctrl_cleanup_device(struct uvc_device *dev);
 int uvc_ctrl_restore_values(struct uvc_device *dev);
 bool uvc_ctrl_status_event_async(struct urb *urb, struct uvc_video_chain *chain,
-				 struct uvc_control *ctrl, const u8 *data);
+				 struct uvc_control *ctrl, const u8 *data,
+				 size_t size);
 void uvc_ctrl_status_event(struct uvc_video_chain *chain,
-			   struct uvc_control *ctrl, const u8 *data);
+			   struct uvc_control *ctrl, const u8 *data,
+			   size_t size);
 
 int uvc_ctrl_begin(struct uvc_video_chain *chain);
 int __uvc_ctrl_commit(struct uvc_fh *handle, int rollback,

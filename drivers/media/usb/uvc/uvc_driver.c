@@ -1305,7 +1305,7 @@ static void uvc_gpio_event(struct uvc_device *dev)
 
 	/* GPIO entities are always on the first chain. */
 	chain = list_first_entry(&dev->chains, struct uvc_video_chain, list);
-	uvc_ctrl_status_event(chain, unit->controls, &new_val);
+	uvc_ctrl_status_event(chain, unit->controls, &new_val, sizeof(new_val));
 }
 
 static int uvc_gpio_get_cur(struct uvc_device *dev, struct uvc_entity *entity,
