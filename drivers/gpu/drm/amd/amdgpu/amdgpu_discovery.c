@@ -348,16 +348,12 @@ static int amdgpu_discovery_get_tmr_info(struct amdgpu_device *adev,
 		adev->discovery.offset = (vram_size << 20) - DISCOVERY_TMR_OFFSET;
 
 	if (amdgpu_sriov_vf(adev)) {
-		if (adev->virt.is_dynamic_crit_regn_enabled) {
-			adev->discovery.offset =
-				adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].offset;
-			adev->discovery.size =
-				adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].size_kb << 10;
-			if (!adev->discovery.size)
-				return -EINVAL;
-		} else {
+		if (!adev->virt.xchg.dynamic)
 			goto out;
-		}
+		adev->discovery.offset = adev->virt.xchg.tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].offset;
+		adev->discovery.size = adev->virt.xchg.tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].size_kb << 10;
+		if (!adev->discovery.size)
+			return -EINVAL;
 	} else {
 		if (adev->discovery.offset) {
 			u32 signature;

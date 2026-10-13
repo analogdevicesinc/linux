@@ -255,21 +255,19 @@ send_request:
 				dev_err(adev->dev, "Doesn't get msg:%d from pf, error=%d\n", event, r);
 				goto out;
 			} else /* host doesn't support REQ_GPU_INIT_DATA handshake */
-				adev->virt.req_init_data_ver = 0;
+				adev->virt.xchg.req_init_data_ver = 0;
 		} else {
 			if (req == IDH_REQ_GPU_INIT_DATA) {
 				switch (RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW1)) {
 				case GPU_CRIT_REGION_V2:
-					adev->virt.req_init_data_ver = GPU_CRIT_REGION_V2;
-					adev->virt.init_data_header.offset =
-						RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
-					adev->virt.init_data_header.size_kb =
-						RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW3);
+					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V2;
+					adev->virt.xchg.header.offset = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
+					adev->virt.xchg.header.size_kb = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW3);
 					break;
 				default:
-					adev->virt.req_init_data_ver = GPU_CRIT_REGION_V1;
-					adev->virt.init_data_header.offset = -1;
-					adev->virt.init_data_header.size_kb = 0;
+					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V1;
+					adev->virt.xchg.header.offset = -1;
+					adev->virt.xchg.header.size_kb = 0;
 					break;
 				}
 			}
@@ -277,7 +275,7 @@ send_request:
 
 		/* Retrieve checksum from mailbox2 */
 		if (req == IDH_REQ_GPU_INIT_ACCESS || req == IDH_REQ_GPU_RESET_ACCESS) {
-			adev->virt.fw_reserve.checksum_key =
+			adev->virt.xchg.checksum_key =
 				RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
 		}
 

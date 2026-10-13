@@ -191,18 +191,14 @@ static int xgpu_ai_send_access_requests(struct amdgpu_device *adev,
 		}
 		/* Retrieve checksum from mailbox2 */
 		if (req == IDH_REQ_GPU_INIT_ACCESS || req == IDH_REQ_GPU_RESET_ACCESS) {
-			adev->virt.fw_reserve.checksum_key =
+			adev->virt.xchg.checksum_key =
 				RREG32_NO_KIQ(SOC15_REG_OFFSET(NBIO, 0,
 					mmBIF_BX_PF0_MAILBOX_MSGBUF_RCV_DW2));
 		}
 	} else if (req == IDH_REQ_GPU_INIT_DATA){
 		/* Dummy REQ_GPU_INIT_DATA handling */
 		r = xgpu_ai_poll_msg(adev, IDH_REQ_GPU_INIT_DATA_READY);
-		/*
-		 * AI uses the GPU_CRIT_REGION_V1 layout in practice, so fix the
-		 * dummy version value to match the actual init-data format.
-		 */
-		adev->virt.req_init_data_ver = GPU_CRIT_REGION_V1;
+		adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V1;
 	}
 
 	return 0;

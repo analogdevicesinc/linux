@@ -2006,7 +2006,7 @@ static int amdgpu_device_ip_early_init(struct amdgpu_device *adev)
 		 * hosts publish the init data through VF FB, which lets us defer
 		 * full GPU access until after non-GPU early init work is done.
 		 */
-		early_full_gpu_access = (adev->virt.req_init_data_ver == 0);
+		early_full_gpu_access = (adev->virt.xchg.req_init_data_ver == 0);
 		if (early_full_gpu_access) {
 			r = amdgpu_virt_request_full_gpu(adev, true);
 			if (r)

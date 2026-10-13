@@ -157,12 +157,6 @@ void amdgpu_virt_request_init_data(struct amdgpu_device *adev)
 
 	if (virt->ops && virt->ops->req_init_data)
 		virt->ops->req_init_data(adev);
-
-	if (adev->virt.req_init_data_ver > 0)
-		dev_info(adev->dev, "host supports REQ_INIT_DATA handshake of critical_region_version %d\n",
-				 adev->virt.req_init_data_ver);
-	else
-		dev_warn(adev->dev, "host doesn't support REQ_INIT_DATA handshake\n");
 }
 
 /**
@@ -496,7 +490,6 @@ bool amdgpu_virt_ras_check_bad_page(struct amdgpu_device *adev,
 	return false;
 }
 
-
 static u32 amdgpu_virt_init_detect_asic(struct amdgpu_device *adev)
 {
 	uint32_t reg;
@@ -568,7 +561,6 @@ static bool amdgpu_virt_init_req_data(struct amdgpu_device *adev, u32 reg)
 		case CHIP_SIENNA_CICHLID:
 		case CHIP_IP_DISCOVERY:
 			nv_set_virt_ops(adev);
-			/* try send GPU_INIT_DATA request to host */
 			amdgpu_virt_request_init_data(adev);
 			break;
 		default: /* other chip doesn't support SRIOV */
@@ -1263,7 +1255,7 @@ static int amdgpu_virt_req_ras_err_count_internal(struct amdgpu_device *adev, bo
 		mutex_lock(&virt->ras.ras_telemetry_mutex);
 		if (!virt->ops->req_ras_err_count(adev))
 			amdgpu_virt_cache_host_error_counts(adev,
-				virt->fw_reserve.ras_telemetry);
+				virt->xchg.ras_telemetry);
 		mutex_unlock(&virt->ras.ras_telemetry_mutex);
 	}
 
@@ -1375,7 +1367,7 @@ static int amdgpu_virt_req_ras_cper_dump_internal(struct amdgpu_device *adev)
 	do {
 		if (!virt->ops->req_ras_cper_dump(adev, virt->ras.cper_rptr))
 			ret = amdgpu_virt_write_cpers_to_ring(
-				adev, virt->fw_reserve.ras_telemetry, &more);
+				adev, virt->xchg.ras_telemetry, &more);
 		else
 			ret = 0;
 	} while (more && !ret);
@@ -1486,7 +1478,7 @@ int amdgpu_virt_check_vf_critical_region(struct amdgpu_device *adev, u64 addr, b
 		mutex_lock(&virt->ras.ras_telemetry_mutex);
 		if (!virt->ops->req_ras_chk_criti(adev, addr))
 			r = amdgpu_virt_cache_chk_criti_hit(
-				adev, virt->fw_reserve.ras_telemetry, hit);
+				adev, virt->xchg.ras_telemetry, hit);
 		mutex_unlock(&virt->ras.ras_telemetry_mutex);
 	}
 

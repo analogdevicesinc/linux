@@ -34,7 +34,7 @@
 #define mmRCC_CONFIG_MEMSIZE    0xde3
 #define mmRCC_HW_DEBUG          0x10c01
 
-const char *amdgpu_virt_dynamic_crit_table_name[] = {
+const char *amdgpu_virt_table_name[] = {
 	"IP DISCOVERY",
 	"VBIOS IMG",
 	"RAS TELEMETRY",
@@ -44,7 +44,7 @@ const char *amdgpu_virt_dynamic_crit_table_name[] = {
 	"LAST",
 };
 
-static uint8_t amdgpu_virt_crit_region_calc_checksum(uint8_t *buf_start, uint8_t *buf_end)
+static uint8_t amdgpu_virt_calc_checksum(uint8_t *buf_start, uint8_t *buf_end)
 {
 	uint32_t sum = 0;
 
@@ -59,7 +59,7 @@ static uint8_t amdgpu_virt_crit_region_calc_checksum(uint8_t *buf_start, uint8_t
 
 static int amdgpu_virt_read_pf2vf_data(struct amdgpu_device *adev)
 {
-	struct amd_sriov_msg_pf2vf_info_header *pf2vf_info = adev->virt.fw_reserve.p_pf2vf;
+	struct amd_sriov_msg_pf2vf_info_header *pf2vf_info = adev->virt.xchg.p_pf2vf;
 	struct amdgim_pf2vf_info_v1 *pf2vf_v1;
 	struct amd_sriov_msg_pf2vf_info *pf2vf;
 
@@ -69,7 +69,7 @@ static int amdgpu_virt_read_pf2vf_data(struct amdgpu_device *adev)
 	uint32_t i;
 	uint32_t tmp;
 
-	if (adev->virt.fw_reserve.p_pf2vf == NULL)
+	if (!adev->virt.xchg.p_pf2vf)
 		return -EINVAL;
 
 	if (pf2vf_info->size > 1024) {
@@ -82,8 +82,8 @@ static int amdgpu_virt_read_pf2vf_data(struct amdgpu_device *adev)
 		pf2vf_v1 = (struct amdgim_pf2vf_info_v1 *)pf2vf_info;
 		checksum = pf2vf_v1->checksum;
 		checkval = amd_sriov_msg_checksum(
-			adev->virt.fw_reserve.p_pf2vf, pf2vf_info->size,
-			adev->virt.fw_reserve.checksum_key, checksum);
+			adev->virt.xchg.p_pf2vf, pf2vf_info->size,
+			adev->virt.xchg.checksum_key, checksum);
 		if (checksum != checkval) {
 			dev_err(adev->dev,
 				"invalid pf2vf message: header checksum=0x%x calculated checksum=0x%x\n",
@@ -98,7 +98,7 @@ static int amdgpu_virt_read_pf2vf_data(struct amdgpu_device *adev)
 		pf2vf = (struct amd_sriov_msg_pf2vf_info *)pf2vf_info;
 		checksum = pf2vf->checksum;
 		checkval = amd_sriov_msg_checksum(
-			adev->virt.fw_reserve.p_pf2vf, pf2vf_info->size,
+			adev->virt.xchg.p_pf2vf, pf2vf_info->size,
 			0, checksum);
 		if (checksum != checkval) {
 			dev_err(adev->dev,
@@ -161,9 +161,9 @@ static int amdgpu_virt_read_pf2vf_data(struct amdgpu_device *adev)
 static void amdgpu_virt_populate_vf2pf_ucode_info(struct amdgpu_device *adev)
 {
 	struct amd_sriov_msg_vf2pf_info *vf2pf_info;
-	vf2pf_info = (struct amd_sriov_msg_vf2pf_info *) adev->virt.fw_reserve.p_vf2pf;
+	vf2pf_info = (struct amd_sriov_msg_vf2pf_info *) adev->virt.xchg.p_vf2pf;
 
-	if (adev->virt.fw_reserve.p_vf2pf == NULL)
+	if (!adev->virt.xchg.p_vf2pf)
 		return;
 
 	POPULATE_UCODE_INFO(vf2pf_info, AMD_SRIOV_UCODE_ID_VCE,      adev->vce.fw_version);
@@ -196,9 +196,9 @@ static int amdgpu_virt_write_vf2pf_data(struct amdgpu_device *adev)
 {
 	struct amd_sriov_msg_vf2pf_info *vf2pf_info;
 
-	vf2pf_info = (struct amd_sriov_msg_vf2pf_info *) adev->virt.fw_reserve.p_vf2pf;
+	vf2pf_info = (struct amd_sriov_msg_vf2pf_info *) adev->virt.xchg.p_vf2pf;
 
-	if (adev->virt.fw_reserve.p_vf2pf == NULL)
+	if (!adev->virt.xchg.p_vf2pf)
 		return -EINVAL;
 
 	memset(vf2pf_info, 0, sizeof(struct amd_sriov_msg_vf2pf_info));
@@ -280,9 +280,9 @@ out:
 static int amdgpu_virt_read_exchange_data_from_mem(struct amdgpu_device *adev, uint32_t *pfvf_data)
 {
 	uint32_t dataexchange_offset =
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset;
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset;
 	uint32_t dataexchange_size =
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].size_kb << 10;
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].size_kb << 10;
 	uint64_t pos = 0;
 
 	dev_info(adev->dev,
@@ -316,8 +316,8 @@ void amdgpu_virt_init_data_exchange(struct amdgpu_device *adev)
 	void *fw_va = adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].cpu_ptr;
 	void *drv_va = adev->mman.resv_region[AMDGPU_RESV_DRV_VRAM_USAGE].cpu_ptr;
 
-	adev->virt.fw_reserve.p_pf2vf = NULL;
-	adev->virt.fw_reserve.p_vf2pf = NULL;
+	adev->virt.xchg.p_pf2vf = NULL;
+	adev->virt.xchg.p_vf2pf = NULL;
 	adev->virt.vf2pf_update_interval_ms = 0;
 	adev->virt.vf2pf_update_retry_cnt = 0;
 
@@ -330,9 +330,9 @@ void amdgpu_virt_init_data_exchange(struct amdgpu_device *adev)
 		schedule_delayed_work(&(adev->virt.vf2pf_work), msecs_to_jiffies(adev->virt.vf2pf_update_interval_ms));
 	} else if (adev->bios != NULL) {
 		/* got through this logic in early init stage to get necessary flags, e.g. rlcg_acc related*/
-		if (adev->virt.req_init_data_ver == GPU_CRIT_REGION_V2) {
+		if (adev->virt.xchg.req_init_data_ver == GPU_CRIT_REGION_V2) {
 			pfvf_data =
-				kzalloc(adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].size_kb << 10,
+				kzalloc(adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].size_kb << 10,
 					GFP_KERNEL);
 			if (!pfvf_data) {
 				dev_err(adev->dev, "Failed to allocate memory for pfvf_data\n");
@@ -342,7 +342,7 @@ void amdgpu_virt_init_data_exchange(struct amdgpu_device *adev)
 			if (amdgpu_virt_read_exchange_data_from_mem(adev, pfvf_data))
 				goto free_pfvf_data;
 
-			adev->virt.fw_reserve.p_pf2vf =
+			adev->virt.xchg.p_pf2vf =
 				(struct amd_sriov_msg_pf2vf_info_header *)pfvf_data;
 
 			amdgpu_virt_read_pf2vf_data(adev);
@@ -350,9 +350,9 @@ void amdgpu_virt_init_data_exchange(struct amdgpu_device *adev)
 free_pfvf_data:
 			kfree(pfvf_data);
 			pfvf_data = NULL;
-			adev->virt.fw_reserve.p_pf2vf = NULL;
+			adev->virt.xchg.p_pf2vf = NULL;
 		} else {
-			adev->virt.fw_reserve.p_pf2vf =
+			adev->virt.xchg.p_pf2vf =
 				(struct amd_sriov_msg_pf2vf_info_header *)
 				(adev->bios + (AMD_SRIOV_MSG_PF2VF_OFFSET_KB_V1 << 10));
 
@@ -402,37 +402,37 @@ void amdgpu_virt_exchange_data(struct amdgpu_device *adev)
 
 	if (fw_va || drv_va) {
 		if (fw_va) {
-			if (adev->virt.req_init_data_ver == GPU_CRIT_REGION_V2) {
-				adev->virt.fw_reserve.p_pf2vf =
+			if (adev->virt.xchg.req_init_data_ver == GPU_CRIT_REGION_V2) {
+				adev->virt.xchg.p_pf2vf =
 					(struct amd_sriov_msg_pf2vf_info_header *)
 					(fw_va +
-					adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset);
-				adev->virt.fw_reserve.p_vf2pf =
+					adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset);
+				adev->virt.xchg.p_vf2pf =
 					(struct amd_sriov_msg_vf2pf_info_header *)
 					(fw_va +
-					adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset +
+					adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset +
 					(AMD_SRIOV_MSG_SIZE_KB << 10));
-				adev->virt.fw_reserve.ras_telemetry =
+				adev->virt.xchg.ras_telemetry =
 					(fw_va +
-					adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID].offset);
+					adev->virt.xchg.tbl[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID].offset);
 			} else {
-				adev->virt.fw_reserve.p_pf2vf =
+				adev->virt.xchg.p_pf2vf =
 					(struct amd_sriov_msg_pf2vf_info_header *)
 					(fw_va + (AMD_SRIOV_MSG_PF2VF_OFFSET_KB_V1 << 10));
-				adev->virt.fw_reserve.p_vf2pf =
+				adev->virt.xchg.p_vf2pf =
 					(struct amd_sriov_msg_vf2pf_info_header *)
 					(fw_va + (AMD_SRIOV_MSG_VF2PF_OFFSET_KB_V1 << 10));
-				adev->virt.fw_reserve.ras_telemetry =
+				adev->virt.xchg.ras_telemetry =
 					(fw_va + (AMD_SRIOV_MSG_RAS_TELEMETRY_OFFSET_KB_V1 << 10));
 			}
 		} else if (drv_va) {
-			adev->virt.fw_reserve.p_pf2vf =
+			adev->virt.xchg.p_pf2vf =
 				(struct amd_sriov_msg_pf2vf_info_header *)
 				(drv_va + (AMD_SRIOV_MSG_PF2VF_OFFSET_KB_V1 << 10));
-			adev->virt.fw_reserve.p_vf2pf =
+			adev->virt.xchg.p_vf2pf =
 				(struct amd_sriov_msg_vf2pf_info_header *)
 				(drv_va + (AMD_SRIOV_MSG_VF2PF_OFFSET_KB_V1 << 10));
-			adev->virt.fw_reserve.ras_telemetry =
+			adev->virt.xchg.ras_telemetry =
 				(drv_va + (AMD_SRIOV_MSG_RAS_TELEMETRY_OFFSET_KB_V1 << 10));
 		}
 
@@ -440,8 +440,8 @@ void amdgpu_virt_exchange_data(struct amdgpu_device *adev)
 		amdgpu_virt_write_vf2pf_data(adev);
 
 		/* bad page handling for version 2 */
-		if (adev->virt.fw_reserve.p_pf2vf->version == 2) {
-			pf2vf_v2 = (struct amd_sriov_msg_pf2vf_info *)adev->virt.fw_reserve.p_pf2vf;
+		if (adev->virt.xchg.p_pf2vf->version == 2) {
+			pf2vf_v2 = (struct amd_sriov_msg_pf2vf_info *)adev->virt.xchg.p_pf2vf;
 
 			bp_block_offset = ((uint64_t)pf2vf_v2->bp_block_offset_low & 0xFFFFFFFF) |
 				((((uint64_t)pf2vf_v2->bp_block_offset_high) << 32) & 0xFFFFFFFF00000000);
@@ -459,15 +459,15 @@ void amdgpu_virt_exchange_data(struct amdgpu_device *adev)
 int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
 {
 	struct amd_sriov_msg_init_data_header *init_data_hdr = NULL;
-	u64 init_hdr_offset = adev->virt.init_data_header.offset;
-	u64 init_hdr_size = (u64)adev->virt.init_data_header.size_kb << 10; /* KB → bytes */
+	u64 init_hdr_offset = adev->virt.xchg.header.offset;
+	u64 init_hdr_size = (u64)adev->virt.xchg.header.size_kb << 10; /* KB → bytes */
 	u64 vram_size;
 	u64 end;
 	int r = 0;
 	uint8_t checksum = 0;
 
 	/* Skip below init if critical region version != v2 */
-	if (adev->virt.req_init_data_ver != GPU_CRIT_REGION_V2)
+	if (adev->virt.xchg.req_init_data_ver != GPU_CRIT_REGION_V2)
 		return 0;
 
 	vram_size = RREG32(mmRCC_CONFIG_MEMSIZE);
@@ -501,7 +501,7 @@ int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
 		goto out;
 	}
 
-	checksum = amdgpu_virt_crit_region_calc_checksum(
+	checksum = amdgpu_virt_calc_checksum(
 			(uint8_t *)&init_data_hdr->initdata_offset,
 			(uint8_t *)init_data_hdr +
 			sizeof(struct amd_sriov_msg_init_data_header));
@@ -512,11 +512,7 @@ int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
 		goto out;
 	}
 
-	memset(&adev->virt.crit_regn, 0, sizeof(adev->virt.crit_regn));
-	memset(adev->virt.crit_regn_tbl, 0, sizeof(adev->virt.crit_regn_tbl));
-
-	adev->virt.crit_regn.offset = init_data_hdr->initdata_offset;
-	adev->virt.crit_regn.size_kb = init_data_hdr->initdata_size_in_kb;
+	memset(adev->virt.xchg.tbl, 0, sizeof(adev->virt.xchg.tbl));
 
 	/* Validation and initialization for each table entry */
 	if (IS_SRIOV_CRIT_REGN_ENTRY_VALID(init_data_hdr, AMD_SRIOV_MSG_IPD_TABLE_ID)) {
@@ -524,89 +520,92 @@ int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
 				init_data_hdr->ip_discovery_size_in_kb >
 					(DISCOVERY_TMR_SIZE_SRIOV >> 10)) {
 			dev_err(adev->dev, "Invalid %s size: 0x%x\n",
-				amdgpu_virt_dynamic_crit_table_name[AMD_SRIOV_MSG_IPD_TABLE_ID],
+				amdgpu_virt_table_name[AMD_SRIOV_MSG_IPD_TABLE_ID],
 				init_data_hdr->ip_discovery_size_in_kb);
 			r = -EINVAL;
 			goto out;
 		}
 
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].offset =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].offset =
 			init_data_hdr->ip_discovery_offset;
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].size_kb =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].size_kb =
 			init_data_hdr->ip_discovery_size_in_kb;
 	}
 
 	if (IS_SRIOV_CRIT_REGN_ENTRY_VALID(init_data_hdr, AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID)) {
 		if (!init_data_hdr->vbios_img_size_in_kb) {
 			dev_err(adev->dev, "Invalid %s size: 0x%x\n",
-				amdgpu_virt_dynamic_crit_table_name[AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID],
+				amdgpu_virt_table_name[AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID],
 				init_data_hdr->vbios_img_size_in_kb);
 			r = -EINVAL;
 			goto out;
 		}
 
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID].offset =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID].offset =
 			init_data_hdr->vbios_img_offset;
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID].size_kb =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_VBIOS_IMG_TABLE_ID].size_kb =
 			init_data_hdr->vbios_img_size_in_kb;
 	}
 
 	if (IS_SRIOV_CRIT_REGN_ENTRY_VALID(init_data_hdr, AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID)) {
 		if (!init_data_hdr->ras_tele_info_size_in_kb) {
 			dev_err(adev->dev, "Invalid %s size: 0x%x\n",
-				amdgpu_virt_dynamic_crit_table_name[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID],
+				amdgpu_virt_table_name[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID],
 				init_data_hdr->ras_tele_info_size_in_kb);
 			r = -EINVAL;
 			goto out;
 		}
 
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID].offset =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID].offset =
 			init_data_hdr->ras_tele_info_offset;
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID].size_kb =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_RAS_TELEMETRY_TABLE_ID].size_kb =
 			init_data_hdr->ras_tele_info_size_in_kb;
 	}
 
 	if (IS_SRIOV_CRIT_REGN_ENTRY_VALID(init_data_hdr, AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID)) {
 		if (!init_data_hdr->dataexchange_size_in_kb) {
 			dev_err(adev->dev, "Invalid %s size: 0x%x\n",
-				amdgpu_virt_dynamic_crit_table_name[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID],
+				amdgpu_virt_table_name[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID],
 				init_data_hdr->dataexchange_size_in_kb);
 			r = -EINVAL;
 			goto out;
 		}
 
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].offset =
 			init_data_hdr->dataexchange_offset;
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].size_kb =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_DATAEXCHANGE_TABLE_ID].size_kb =
 			init_data_hdr->dataexchange_size_in_kb;
 	}
 
 	if (IS_SRIOV_CRIT_REGN_ENTRY_VALID(init_data_hdr, AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID)) {
 		if (!init_data_hdr->bad_page_size_in_kb) {
 			dev_err(adev->dev, "Invalid %s size: 0x%x\n",
-				amdgpu_virt_dynamic_crit_table_name[AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID],
+				amdgpu_virt_table_name[AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID],
 				init_data_hdr->bad_page_size_in_kb);
 			r = -EINVAL;
 			goto out;
 		}
 
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID].offset =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID].offset =
 			init_data_hdr->bad_page_info_offset;
-		adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID].size_kb =
+		adev->virt.xchg.tbl[AMD_SRIOV_MSG_BAD_PAGE_INFO_TABLE_ID].size_kb =
 			init_data_hdr->bad_page_size_in_kb;
 	}
 
+	adev->virt.xchg.offset = init_data_hdr->initdata_offset;
+	adev->virt.xchg.size = init_data_hdr->initdata_size_in_kb << 10;
+
 	/* reserved memory starts from crit region base offset with the size of 5MB */
 	amdgpu_ttm_init_vram_resv(adev, AMDGPU_RESV_FW_VRAM_USAGE,
-				  adev->virt.crit_regn.offset,
-				  adev->virt.crit_regn.size_kb << 10, true);
+				  adev->virt.xchg.offset,
+				  adev->virt.xchg.size, true);
 	dev_info(adev->dev,
 		"critical region v%d requested to reserve memory start at %08llx with %llu KB.\n",
 			init_data_hdr->version,
 			adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].offset,
 			adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].size >> 10);
 
-	adev->virt.is_dynamic_crit_regn_enabled = true;
+	adev->virt.xchg.dynamic = true;
 
 out:
 	kfree(init_data_hdr);
@@ -625,8 +624,8 @@ int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev,
 	if (data_table_id >= AMD_SRIOV_MSG_MAX_TABLE_ID)
 		return -EINVAL;
 
-	data_offset = adev->virt.crit_regn_tbl[data_table_id].offset;
-	data_size = adev->virt.crit_regn_tbl[data_table_id].size_kb << 10;
+	data_offset = adev->virt.xchg.tbl[data_table_id].offset;
+	data_size = adev->virt.xchg.tbl[data_table_id].size_kb << 10;
 
 	/* Validate on input params */
 	if (!binary || !size || *size < (uint64_t)data_size)
@@ -639,7 +638,7 @@ int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev,
 
 	dev_dbg(adev->dev,
 		"Got %s info from dynamic crit_region_table at offset 0x%x with size of 0x%x bytes.\n",
-		amdgpu_virt_dynamic_crit_table_name[data_id], data_offset, data_size);
+		amdgpu_virt_table_name[data_id], data_offset, data_size);
 
 	return 0;
 }
@@ -652,13 +651,13 @@ int amdgpu_virt_get_uniras_ras_caps(struct amdgpu_device *adev,
 	if (!adev || !caps)
 		return -EINVAL;
 
-	if (!adev->virt.fw_reserve.p_pf2vf)
+	if (!adev->virt.xchg.p_pf2vf)
 		return -EINVAL;
 
-	if (adev->virt.fw_reserve.p_pf2vf->version != AMD_SRIOV_MSG_FW_VRAM_PF2VF_VER)
+	if (adev->virt.xchg.p_pf2vf->version != AMD_SRIOV_MSG_FW_VRAM_PF2VF_VER)
 		return -EINVAL;
 
-	pf2vf_msg = (struct amd_sriov_msg_pf2vf_info *)adev->virt.fw_reserve.p_pf2vf;
+	pf2vf_msg = (struct amd_sriov_msg_pf2vf_info *)adev->virt.xchg.p_pf2vf;
 
 	if (pf2vf_msg->header.size > (AMD_SRIOV_MSG_SIZE_KB << 10) ||
 	    pf2vf_msg->header.size <
