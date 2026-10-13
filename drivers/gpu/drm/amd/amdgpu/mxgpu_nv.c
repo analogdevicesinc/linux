@@ -367,7 +367,7 @@ static int xgpu_nv_release_full_gpu_access(struct amdgpu_device *adev,
 static int xgpu_nv_request_init_data(struct amdgpu_device *adev)
 {
 	return xgpu_nv_send_access_requests_with_param(adev, IDH_REQ_GPU_INIT_DATA,
-			0, GPU_CRIT_REGION_V2, 0);
+			0, GPU_CRIT_REGION_V3, 0);
 }
 
 static int xgpu_nv_request_init_xchg_region(struct amdgpu_device *adev)
