@@ -488,8 +488,6 @@ void amdgpu_virt_free_mm_table(struct amdgpu_device *adev);
 bool amdgpu_virt_rcvd_ras_interrupt(struct amdgpu_device *adev);
 void amdgpu_virt_release_ras_err_handler_data(struct amdgpu_device *adev);
 void amdgpu_virt_init(struct amdgpu_device *adev);
-int amdgpu_virt_init_critical_region(struct amdgpu_device *adev);
-void amdgpu_virt_exchange_data(struct amdgpu_device *adev);
 
 bool amdgpu_virt_can_access_debugfs(struct amdgpu_device *adev);
 int amdgpu_virt_enable_access_debugfs(struct amdgpu_device *adev);
@@ -534,6 +532,9 @@ int amdgpu_virt_init_ras_err_handler_data(struct amdgpu_device *adev);
 void amdgpu_virt_update_vf2pf_work_item(struct work_struct *work);
 int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev, int data_id,
 				      uint8_t *binary, u32 *size);
-void amdgpu_virt_init_data_exchange(struct amdgpu_device *adev);
-void amdgpu_virt_fini_data_exchange(struct amdgpu_device *adev);
+void amdgpu_virt_read_pf2vf_data_early(struct amdgpu_device *adev);
+int amdgpu_virt_exchange_data(struct amdgpu_device *adev);
+int amdgpu_virt_init_critical_region(struct amdgpu_device *adev);
+int amdgpu_virt_xchg_start_work(struct amdgpu_device *adev);
+void amdgpu_virt_xchg_stop_work(struct amdgpu_device *adev);
 #endif

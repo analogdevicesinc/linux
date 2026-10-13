@@ -661,7 +661,7 @@ enum amdgpu_sriov_vf_mode amdgpu_virt_get_sriov_vf_mode(struct amdgpu_device *ad
 void amdgpu_virt_pre_reset(struct amdgpu_device *adev)
 {
 	/* stop the data exchange thread */
-	amdgpu_virt_fini_data_exchange(adev);
+	amdgpu_virt_xchg_stop_work(adev);
 	amdgpu_dpm_set_mp1_state(adev, PP_MP1_STATE_FLR);
 }
 

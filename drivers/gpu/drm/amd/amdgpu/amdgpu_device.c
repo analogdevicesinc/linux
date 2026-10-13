@@ -2186,9 +2186,8 @@ static int amdgpu_device_ip_early_init(struct amdgpu_device *adev)
 				}
 			}
 
-			/*get pf2vf msg info at it's earliest time*/
 			if (amdgpu_sriov_vf(adev))
-				amdgpu_virt_init_data_exchange(adev);
+				amdgpu_virt_read_pf2vf_data_early(adev);
 
 		}
 	}
@@ -2460,7 +2459,6 @@ static int amdgpu_device_ip_init(struct amdgpu_device *adev)
 			}
 			adev->ip_blocks[i].status.hw = true;
 		} else if (adev->ip_blocks[i].version->type == AMD_IP_BLOCK_TYPE_GMC) {
-			/* need to do gmc hw init early so we can allocate gpu mem */
 			/* Try to reserve bad pages early */
 			if (amdgpu_sriov_vf(adev))
 				amdgpu_virt_exchange_data(adev);
@@ -2509,7 +2507,7 @@ static int amdgpu_device_ip_init(struct amdgpu_device *adev)
 	}
 
 	if (amdgpu_sriov_vf(adev))
-		amdgpu_virt_init_data_exchange(adev);
+		amdgpu_virt_xchg_start_work(adev);
 
 	r = amdgpu_ib_pool_init(adev);
 	if (r) {
@@ -3296,7 +3294,7 @@ static int amdgpu_device_ip_suspend(struct amdgpu_device *adev)
 	int r;
 
 	if (amdgpu_sriov_vf(adev)) {
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		amdgpu_virt_request_full_gpu(adev, false);
 	}
 
@@ -4384,7 +4382,7 @@ void amdgpu_device_fini_hw(struct amdgpu_device *adev)
 	 */
 	if (amdgpu_sriov_vf(adev)) {
 		amdgpu_virt_request_full_gpu(adev, false);
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 	}
 
 	amdgpu_device_set_pg_state(adev, AMD_PG_STATE_UNGATE);
@@ -4648,7 +4646,7 @@ int amdgpu_device_suspend(struct drm_device *dev, bool notify_clients)
 	if (amdgpu_sriov_vf(adev)) {
 		if (!adev->in_runpm)
 			amdgpu_amdkfd_suspend_process(adev);
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		r = amdgpu_virt_request_full_gpu(adev, false);
 		if (r)
 			return r;
@@ -4847,7 +4845,7 @@ int amdgpu_device_resume(struct drm_device *dev, bool notify_clients)
 			   msecs_to_jiffies(AMDGPU_RESUME_MS));
 exit:
 	if (amdgpu_sriov_vf(adev)) {
-		amdgpu_virt_init_data_exchange(adev);
+		amdgpu_virt_xchg_start_work(adev);
 		amdgpu_virt_release_full_gpu(adev, true);
 
 		if (!r && !adev->in_runpm)
@@ -4934,7 +4932,7 @@ static int amdgpu_device_reset_sriov(struct amdgpu_device *adev,
 	if (r)
 		return r;
 
-	amdgpu_virt_init_data_exchange(adev);
+	amdgpu_virt_xchg_start_work(adev);
 
 	r = amdgpu_device_fw_loading(adev);
 	if (r)

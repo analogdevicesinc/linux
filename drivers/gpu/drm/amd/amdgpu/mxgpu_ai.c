@@ -288,7 +288,7 @@ static void xgpu_ai_mailbox_flr_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 	struct amdgpu_reset_context reset_context = { 0 };
 
-	amdgpu_virt_fini_data_exchange(adev);
+	amdgpu_virt_xchg_stop_work(adev);
 
 	/* Trigger recovery for world switch failure if no TDR */
 	if (amdgpu_device_should_recover_gpu(adev)
@@ -310,7 +310,7 @@ static void xgpu_ai_mailbox_req_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		amdgpu_virt_request_bad_pages(adev);
 		up_read(&adev->reset_domain->sem);
 	}
@@ -329,8 +329,8 @@ static void xgpu_ai_mailbox_handle_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
-		amdgpu_virt_init_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
+		amdgpu_virt_xchg_start_work(adev);
 		up_read(&adev->reset_domain->sem);
 	}
 }
