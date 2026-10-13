@@ -117,6 +117,7 @@ struct amdgpu_virt_ops {
 	int (*req_ras_chk_criti)(struct amdgpu_device *adev, u64 addr);
 	int (*req_remote_ras_cmd)(struct amdgpu_device *adev,
 			u32 param1, u32 param2, u32 param3);
+	int (*req_init_xchg_region)(struct amdgpu_device *adev);
 	int (*req_ptl_update)(struct amdgpu_device *adev,
 			u32 req_code, u32 ptl_state, u32 fmt1, u32 fmt2);
 };
@@ -297,6 +298,7 @@ struct amdgpu_virt_xchg {
 	struct amdgpu_virt_xchg_region header;
 	struct amdgpu_virt_xchg_region tbl[AMD_SRIOV_MSG_MAX_TABLE_ID];
 	bool dynamic;
+	bool sysmem;
 
 
 	struct amd_sriov_msg_pf2vf_info_header *p_pf2vf;
@@ -525,6 +527,7 @@ void amdgpu_virt_request_bad_pages(struct amdgpu_device *adev);
 int amdgpu_virt_check_vf_critical_region(struct amdgpu_device *adev, u64 addr, bool *hit);
 int amdgpu_virt_send_remote_ras_cmd(struct amdgpu_device *adev,
 		uint64_t buf, uint32_t buf_len);
+int amdgpu_virt_xchg_request_init_region(struct amdgpu_device *adev);
 bool amdgpu_virt_ras_check_bad_page(struct amdgpu_device *adev, uint64_t retired_page);
 void amdgpu_virt_ras_reserve_bps(struct amdgpu_device *adev);
 bool amdgpu_virt_ras_add_bps(struct amdgpu_device *adev, const struct eeprom_table_record *bps, int pages);
@@ -535,8 +538,11 @@ int amdgpu_virt_xchg_tbl_info(struct amdgpu_device *adev,
 			       uint64_t *offset, uint32_t *size);
 int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev, int data_id,
 				      uint8_t *binary, u32 *size);
+void amdgpu_virt_xchg_access(struct amdgpu_device *adev, uint64_t offset,
+			      void *buf, size_t size, bool write);
 void amdgpu_virt_read_pf2vf_data_early(struct amdgpu_device *adev);
 int amdgpu_virt_exchange_data(struct amdgpu_device *adev);
+int amdgpu_virt_xchg_notify_region(struct amdgpu_device *adev);
 int amdgpu_virt_xchg_init(struct amdgpu_device *adev);
 int amdgpu_virt_xchg_start_work(struct amdgpu_device *adev);
 void amdgpu_virt_xchg_stop_work(struct amdgpu_device *adev);

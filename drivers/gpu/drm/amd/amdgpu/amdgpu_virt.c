@@ -159,6 +159,16 @@ void amdgpu_virt_request_init_data(struct amdgpu_device *adev)
 		virt->ops->req_init_data(adev);
 }
 
+int amdgpu_virt_xchg_request_init_region(struct amdgpu_device *adev)
+{
+	struct amdgpu_virt *virt = &adev->virt;
+
+	if (virt->ops && virt->ops->req_init_xchg_region)
+		return virt->ops->req_init_xchg_region(adev);
+
+	return -EOPNOTSUPP;
+}
+
 /**
  * amdgpu_virt_ready_to_reset() - send ready to reset to host
  * @adev:	amdgpu device.
@@ -600,6 +610,7 @@ void amdgpu_virt_init(struct amdgpu_device *adev)
 	is_sriov = amdgpu_virt_init_req_data(adev, reg);
 
 	if (is_sriov) {
+		amdgpu_virt_xchg_notify_region(adev);
 		amdgpu_virt_init_ras(adev);
 
 		/*

@@ -222,6 +222,9 @@ send_request:
 	case IDH_REQ_GPU_INIT_DATA:
 		event = IDH_REQ_GPU_INIT_DATA_READY;
 		break;
+	case IDH_REQ_GPU_INIT_XCHG_REGION:
+		event = IDH_REQ_GPU_INIT_XCHG_REGION_READY;
+		break;
 	case IDH_RAS_POISON:
 		if (data1 != 0)
 			event = IDH_RAS_POISON_READY;
@@ -264,10 +267,26 @@ send_request:
 					adev->virt.xchg.header.offset = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
 					adev->virt.xchg.header.size_kb = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW3);
 					break;
+				case GPU_CRIT_REGION_V3:
+					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V3;
+					adev->virt.xchg.size = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
+					break;
 				default:
 					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V1;
 					adev->virt.xchg.header.offset = -1;
 					adev->virt.xchg.header.size_kb = 0;
+					break;
+				}
+			}
+			if (req == IDH_REQ_GPU_INIT_XCHG_REGION) {
+				switch (RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW1)) {
+				case GPU_CRIT_REGION_V3:
+					adev->virt.xchg.header.offset =
+						RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
+					adev->virt.xchg.header.size_kb =
+						RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW3);
+					break;
+				default:
 					break;
 				}
 			}
@@ -349,6 +368,15 @@ static int xgpu_nv_request_init_data(struct amdgpu_device *adev)
 {
 	return xgpu_nv_send_access_requests_with_param(adev, IDH_REQ_GPU_INIT_DATA,
 			0, GPU_CRIT_REGION_V2, 0);
+}
+
+static int xgpu_nv_request_init_xchg_region(struct amdgpu_device *adev)
+{
+	return xgpu_nv_send_access_requests_with_param(adev,
+						       IDH_REQ_GPU_INIT_XCHG_REGION,
+						       upper_32_bits(adev->virt.xchg.pa),
+						       lower_32_bits(adev->virt.xchg.pa),
+						       adev->virt.xchg.size);
 }
 
 static int xgpu_nv_mailbox_ack_irq(struct amdgpu_device *adev,
@@ -639,6 +667,7 @@ const struct amdgpu_virt_ops xgpu_nv_virt_ops = {
 	.req_full_gpu	= xgpu_nv_request_full_gpu_access,
 	.rel_full_gpu	= xgpu_nv_release_full_gpu_access,
 	.req_init_data  = xgpu_nv_request_init_data,
+	.req_init_xchg_region = xgpu_nv_request_init_xchg_region,
 	.reset_gpu = xgpu_nv_request_reset,
 	.ready_to_reset = xgpu_nv_ready_to_reset,
 	.wait_reset = xgpu_nv_wait_reset,

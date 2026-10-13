@@ -44,6 +44,27 @@ const char *amdgpu_virt_table_name[] = {
 	"LAST",
 };
 
+void amdgpu_virt_xchg_access(struct amdgpu_device *adev,
+				     uint64_t offset, void *buf,
+				     size_t size, bool write)
+{
+	if (adev->virt.xchg.sysmem) {
+		void *vaddr = memremap(adev->virt.xchg.pa + offset, size, MEMREMAP_WC);
+
+		if (!vaddr) {
+			dev_err(adev->dev, "memremap failed for xchg offset 0x%llx\n", offset);
+			return;
+		}
+		if (write)
+			memcpy(vaddr, buf, size);
+		else
+			memcpy(buf, vaddr, size);
+		memunmap(vaddr);
+	} else {
+		amdgpu_device_vram_access(adev, offset, buf, size, write);
+	}
+}
+
 static uint8_t amdgpu_virt_calc_checksum(uint8_t *buf_start, uint8_t *buf_end)
 {
 	uint32_t sum = 0;
@@ -94,6 +115,7 @@ static int amdgpu_virt_read_pf2vf_data(struct amdgpu_device *adev)
 		adev->virt.gim_feature = pf2vf_v1->feature_flags;
 		break;
 	case 2:
+	case 3:
 		/* TODO: missing key, need to add it later */
 		pf2vf = (struct amd_sriov_msg_pf2vf_info *)pf2vf_info;
 		checksum = pf2vf->checksum;
@@ -323,6 +345,7 @@ void amdgpu_virt_read_pf2vf_data_early(struct amdgpu_device *adev)
 
 	switch (adev->virt.xchg.req_init_data_ver) {
 	case GPU_CRIT_REGION_V2:
+	case GPU_CRIT_REGION_V3:
 		/*
 		 * This one time pass is expected only one time, before TTM has made
 		 * xchg reservations. Use a temporary buffer to get pf2vf data needed for init.
@@ -391,6 +414,7 @@ static int amdgpu_virt_xchg_set_data_table_va(struct amdgpu_device *adev)
 
 	switch (adev->virt.xchg.req_init_data_ver) {
 	case GPU_CRIT_REGION_V2:
+	case GPU_CRIT_REGION_V3:
 		adev->virt.xchg.p_pf2vf =
 			(struct amd_sriov_msg_pf2vf_info_header *)
 			(adev->virt.xchg.va +
@@ -454,39 +478,55 @@ int amdgpu_virt_xchg_start_work(struct amdgpu_device *adev)
 	return r;
 }
 
+static int amdgpu_virt_xchg_notify_region_v3(struct amdgpu_device *adev)
+{
+	uint64_t size;
+	int r;
+
+	r = amdgpu_acpi_find_gpu_memory_in_srat(adev, &adev->virt.xchg.pa, &size);
+	if (r)
+		return r;
+
+	if (adev->virt.xchg.size > size) {
+		dev_err(adev->dev, "Host requests invalid CRIT_REGION_V3 size");
+		return -EINVAL;
+	}
+
+	adev->virt.xchg.offset = 0;
+
+	r = amdgpu_virt_xchg_request_init_region(adev);
+	if (r)
+		return r;
+
+	return r;
+}
+
+int amdgpu_virt_xchg_notify_region(struct amdgpu_device *adev)
+{
+	switch (adev->virt.xchg.req_init_data_ver) {
+	/* Guest must pass the exchange region location. */
+	case GPU_CRIT_REGION_V3:
+		return amdgpu_virt_xchg_notify_region_v3(adev);
+	default:
+		return 0;
+	}
+}
+
 static int amdgpu_virt_xchg_init_tables(struct amdgpu_device *adev)
 {
 	struct amd_sriov_msg_init_data_header *init_data_hdr = NULL;
 	u64 init_hdr_offset = adev->virt.xchg.header.offset;
 	u64 init_hdr_size = sizeof(struct amd_sriov_msg_init_data_header);
-	u64 vram_size;
-	u64 end;
 	int r = 0;
 	uint8_t checksum = 0;
-
-	vram_size = RREG32(mmRCC_CONFIG_MEMSIZE);
-	/* Fall back to RCC_HW_DEBUG when RCC_CONFIG_MEMSIZE reads 0 on a VF. */
-	if (!vram_size)
-		vram_size = RREG32(mmRCC_HW_DEBUG);
-	if (!vram_size || vram_size == U32_MAX)
-		return -EINVAL;
-	vram_size <<= 20;
-
-	if (check_add_overflow(init_hdr_offset, init_hdr_size, &end) || end > vram_size) {
-		dev_err(adev->dev, "init_data_header exceeds VRAM size, exiting\n");
-		return -EINVAL;
-	}
 
 	/* Allocate for init_data_hdr */
 	init_data_hdr = kzalloc(init_hdr_size, GFP_KERNEL);
 	if (!init_data_hdr)
 		return -ENOMEM;
 
-	amdgpu_device_vram_access(adev,
-				  (uint64_t)init_hdr_offset,
-				  (uint32_t *)init_data_hdr,
-				  init_hdr_size,
-				  false);
+	amdgpu_virt_xchg_access(adev, init_hdr_offset, init_data_hdr,
+				init_hdr_size, false);
 
 	/* Table validation */
 	if (strncmp(init_data_hdr->signature,
@@ -614,7 +654,33 @@ out:
 static int amdgpu_virt_xchg_init_crit_region_v2(struct amdgpu_device *adev)
 {
 	int r;
+	u64 vram_size, end;
 
+	vram_size = RREG32(mmRCC_CONFIG_MEMSIZE);
+	/* Fall back to RCC_HW_DEBUG when RCC_CONFIG_MEMSIZE reads 0 on a VF. */
+	if (!vram_size)
+		vram_size = RREG32(mmRCC_HW_DEBUG);
+	if (!vram_size || vram_size == U32_MAX)
+		return -EINVAL;
+	vram_size <<= 20;
+
+	if (check_add_overflow(adev->virt.xchg.header.offset,
+			       sizeof(struct amd_sriov_msg_init_data_header), &end)
+			       || end > vram_size) {
+		dev_err(adev->dev, "init_data_header exceeds VRAM size, exiting\n");
+		return -EINVAL;
+	}
+
+	r = amdgpu_virt_xchg_init_tables(adev);
+
+	return r;
+}
+
+static int amdgpu_virt_xchg_init_crit_region_v3(struct amdgpu_device *adev)
+{
+	int r;
+
+	adev->virt.xchg.sysmem = true;
 	r = amdgpu_virt_xchg_init_tables(adev);
 
 	return r;
@@ -629,6 +695,12 @@ int amdgpu_virt_xchg_init(struct amdgpu_device *adev)
 	 */
 	case GPU_CRIT_REGION_V2:
 		return amdgpu_virt_xchg_init_crit_region_v2(adev);
+	/*
+	 * Guest assigned static exchange region location by mailbox.
+	 * Host assigned dynamic table locations.
+	 */
+	case GPU_CRIT_REGION_V3:
+		return amdgpu_virt_xchg_init_crit_region_v3(adev);
 	/*
 	 * Host assigned static exchange region location by mailbox.
 	 * Host assigned static table locations.
@@ -656,11 +728,7 @@ int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev,
 	if (!binary || !size || *size < (uint64_t)data_size)
 		return -EINVAL;
 
-	amdgpu_device_vram_access(adev,
-				  (uint64_t)data_offset,
-				  (uint32_t *)binary,
-				  data_size,
-				  false);
+	amdgpu_virt_xchg_access(adev, data_offset, binary, data_size, false);
 
 	*size = (uint64_t)data_size;
 
