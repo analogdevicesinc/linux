@@ -1099,6 +1099,9 @@ static const struct pci_device_id mhi_pci_id_table[] = {
 	/* NETPRISMA FCUN69 (SDX6X) */
 	{ PCI_DEVICE(PCI_VENDOR_ID_NETPRISMA, 0x1001),
 		.driver_data = (kernel_ulong_t) &mhi_netprisma_fcun69_info },
+	/* HP Snapdragon X72 5G (sdx75) */
+	{ PCI_DEVICE(PCI_VENDOR_ID_HP, 0x8e09),
+		.driver_data = (kernel_ulong_t) &mhi_qcom_sdx75_info },
 	{  }
 };
 MODULE_DEVICE_TABLE(pci, mhi_pci_id_table);
