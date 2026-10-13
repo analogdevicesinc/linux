@@ -255,6 +255,9 @@ static int pci_conf0_write_config(struct pci_bus *bus, unsigned int devfn,
 	if (res)
 		return PCIBIOS_DEVICE_NOT_FOUND;
 
+	/* PIC hangs on a config access behind an unflushed config write. */
+	bridge_read(bc, b_wid_tflush);
+
 	return PCIBIOS_SUCCESSFUL;
 }
 
@@ -295,6 +298,8 @@ static int pci_conf1_write_config(struct pci_bus *bus, unsigned int devfn,
 
 	if (res)
 		return PCIBIOS_DEVICE_NOT_FOUND;
+
+	bridge_read(bc, b_wid_tflush);
 
 	return PCIBIOS_SUCCESSFUL;
 }
