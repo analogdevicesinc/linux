@@ -530,6 +530,9 @@ void amdgpu_virt_ras_reserve_bps(struct amdgpu_device *adev);
 bool amdgpu_virt_ras_add_bps(struct amdgpu_device *adev, const struct eeprom_table_record *bps, int pages);
 int amdgpu_virt_init_ras_err_handler_data(struct amdgpu_device *adev);
 void amdgpu_virt_update_vf2pf_work_item(struct work_struct *work);
+int amdgpu_virt_xchg_tbl_info(struct amdgpu_device *adev,
+			       enum amd_sriov_msg_table_id_enum tbl_id,
+			       uint64_t *offset, uint32_t *size);
 int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev, int data_id,
 				      uint8_t *binary, u32 *size);
 void amdgpu_virt_read_pf2vf_data_early(struct amdgpu_device *adev);

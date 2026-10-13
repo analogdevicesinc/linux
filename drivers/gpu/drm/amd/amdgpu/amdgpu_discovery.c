@@ -350,9 +350,9 @@ static int amdgpu_discovery_get_tmr_info(struct amdgpu_device *adev,
 	if (amdgpu_sriov_vf(adev)) {
 		if (!adev->virt.xchg.dynamic)
 			goto out;
-		adev->discovery.offset = adev->virt.xchg.tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].offset;
-		adev->discovery.size = adev->virt.xchg.tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].size_kb << 10;
-		if (!adev->discovery.size)
+		if (amdgpu_virt_xchg_tbl_info(adev, AMD_SRIOV_MSG_IPD_TABLE_ID,
+					      &adev->discovery.offset,
+					      &adev->discovery.size))
 			return -EINVAL;
 	} else {
 		if (adev->discovery.offset) {

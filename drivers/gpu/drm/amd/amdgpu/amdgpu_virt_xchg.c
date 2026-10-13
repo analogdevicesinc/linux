@@ -615,15 +615,15 @@ out:
 int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev,
 	int data_id, uint8_t *binary, u32 *size)
 {
-	uint32_t data_offset = 0;
+	uint64_t data_offset = 0;
 	uint32_t data_size = 0;
 	enum amd_sriov_msg_table_id_enum data_table_id = data_id;
 
 	if (data_table_id >= AMD_SRIOV_MSG_MAX_TABLE_ID)
 		return -EINVAL;
 
-	data_offset = adev->virt.xchg.tbl[data_table_id].offset;
-	data_size = adev->virt.xchg.tbl[data_table_id].size_kb << 10;
+	if (amdgpu_virt_xchg_tbl_info(adev, data_table_id, &data_offset, &data_size))
+		return -EINVAL;
 
 	if (!binary || !size || *size < (uint64_t)data_size)
 		return -EINVAL;
@@ -637,7 +637,7 @@ int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev,
 	*size = (uint64_t)data_size;
 
 	dev_dbg(adev->dev,
-		"Got %s info from exchange table at offset 0x%x with size of 0x%x bytes.\n",
+		"Got %s info from exchange table at offset 0x%llx with size of 0x%x bytes.\n",
 		amdgpu_virt_table_name[data_id], data_offset, data_size);
 
 	return 0;
@@ -678,3 +678,23 @@ int amdgpu_virt_get_uniras_ras_caps(struct amdgpu_device *adev,
 	return 0;
 }
 
+
+int amdgpu_virt_xchg_tbl_info(struct amdgpu_device *adev,
+			       enum amd_sriov_msg_table_id_enum tbl_id,
+			       uint64_t *offset, uint32_t *size)
+{
+	uint32_t sz;
+
+	if (tbl_id >= AMD_SRIOV_MSG_MAX_TABLE_ID)
+		return -EINVAL;
+
+	sz = adev->virt.xchg.tbl[tbl_id].size_kb << 10;
+
+	if (!sz)
+		return -EINVAL;
+
+	*offset = adev->virt.xchg.offset + adev->virt.xchg.tbl[tbl_id].offset;
+	*size = sz;
+
+	return 0;
+}
