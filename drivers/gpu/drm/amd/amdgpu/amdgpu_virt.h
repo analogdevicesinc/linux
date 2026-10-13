@@ -527,4 +527,9 @@ void amdgpu_virt_request_bad_pages(struct amdgpu_device *adev);
 int amdgpu_virt_check_vf_critical_region(struct amdgpu_device *adev, u64 addr, bool *hit);
 int amdgpu_virt_send_remote_ras_cmd(struct amdgpu_device *adev,
 		uint64_t buf, uint32_t buf_len);
+bool amdgpu_virt_ras_check_bad_page(struct amdgpu_device *adev, uint64_t retired_page);
+void amdgpu_virt_ras_reserve_bps(struct amdgpu_device *adev);
+bool amdgpu_virt_ras_add_bps(struct amdgpu_device *adev, const struct eeprom_table_record *bps, int pages);
+int amdgpu_virt_init_ras_err_handler_data(struct amdgpu_device *adev);
+void amdgpu_virt_update_vf2pf_work_item(struct work_struct *work);
 #endif
