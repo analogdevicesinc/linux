@@ -1358,6 +1358,7 @@ properties:
       - items:
           - enum:
               - asus,vivobook-s15-x1p4
+              - hp,elitebook-6-g1q
               - hp,omnibook-x14-fe1
               - lenovo,thinkbook-16
               - qcom,x1p42100-crd
