@@ -537,7 +537,7 @@ int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev, int data_id,
 				      uint8_t *binary, u32 *size);
 void amdgpu_virt_read_pf2vf_data_early(struct amdgpu_device *adev);
 int amdgpu_virt_exchange_data(struct amdgpu_device *adev);
-int amdgpu_virt_init_critical_region(struct amdgpu_device *adev);
+int amdgpu_virt_xchg_init(struct amdgpu_device *adev);
 int amdgpu_virt_xchg_start_work(struct amdgpu_device *adev);
 void amdgpu_virt_xchg_stop_work(struct amdgpu_device *adev);
 #endif

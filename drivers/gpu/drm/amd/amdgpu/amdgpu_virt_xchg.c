@@ -454,19 +454,15 @@ int amdgpu_virt_xchg_start_work(struct amdgpu_device *adev)
 	return r;
 }
 
-int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
+static int amdgpu_virt_xchg_init_tables(struct amdgpu_device *adev)
 {
 	struct amd_sriov_msg_init_data_header *init_data_hdr = NULL;
 	u64 init_hdr_offset = adev->virt.xchg.header.offset;
-	u64 init_hdr_size = (u64)adev->virt.xchg.header.size_kb << 10; /* KB → bytes */
+	u64 init_hdr_size = sizeof(struct amd_sriov_msg_init_data_header);
 	u64 vram_size;
 	u64 end;
 	int r = 0;
 	uint8_t checksum = 0;
-
-	/* Skip below init if critical region version != v2 */
-	if (adev->virt.xchg.req_init_data_ver != GPU_CRIT_REGION_V2)
-		return 0;
 
 	vram_size = RREG32(mmRCC_CONFIG_MEMSIZE);
 	/* Fall back to RCC_HW_DEBUG when RCC_CONFIG_MEMSIZE reads 0 on a VF. */
@@ -482,12 +478,15 @@ int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
 	}
 
 	/* Allocate for init_data_hdr */
-	init_data_hdr = kzalloc_obj(struct amd_sriov_msg_init_data_header);
+	init_data_hdr = kzalloc(init_hdr_size, GFP_KERNEL);
 	if (!init_data_hdr)
 		return -ENOMEM;
 
-	amdgpu_device_vram_access(adev, (uint64_t)init_hdr_offset, (uint32_t *)init_data_hdr,
-					sizeof(struct amd_sriov_msg_init_data_header), false);
+	amdgpu_device_vram_access(adev,
+				  (uint64_t)init_hdr_offset,
+				  (uint32_t *)init_data_hdr,
+				  init_hdr_size,
+				  false);
 
 	/* Table validation */
 	if (strncmp(init_data_hdr->signature,
@@ -597,19 +596,48 @@ int amdgpu_virt_init_critical_region(struct amdgpu_device *adev)
 	amdgpu_ttm_init_vram_resv(adev, AMDGPU_RESV_FW_VRAM_USAGE,
 				  adev->virt.xchg.offset,
 				  adev->virt.xchg.size, true);
+
 	dev_info(adev->dev,
 		 "critical region v%d requested to reserve memory start at 0x%llx with %llu KB.\n",
-			init_data_hdr->version,
-			adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].offset,
-			adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].size >> 10);
+		 init_data_hdr->version,
+		 adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].offset,
+		 adev->mman.resv_region[AMDGPU_RESV_FW_VRAM_USAGE].size >> 10);
 
 	adev->virt.xchg.dynamic = true;
-
 out:
 	kfree(init_data_hdr);
 	init_data_hdr = NULL;
 
 	return r;
+}
+
+static int amdgpu_virt_xchg_init_crit_region_v2(struct amdgpu_device *adev)
+{
+	int r;
+
+	r = amdgpu_virt_xchg_init_tables(adev);
+
+	return r;
+}
+
+int amdgpu_virt_xchg_init(struct amdgpu_device *adev)
+{
+	switch (adev->virt.xchg.req_init_data_ver) {
+	/*
+	 * Host assigned static exchange region location from mailbox.
+	 * Host assigned dynamic table locations.
+	 */
+	case GPU_CRIT_REGION_V2:
+		return amdgpu_virt_xchg_init_crit_region_v2(adev);
+	/*
+	 * Host assigned static exchange region location by mailbox.
+	 * Host assigned static table locations.
+	 */
+	case GPU_CRIT_REGION_V1:
+	default:
+		/* V1 cannot init early as BIOS has not been parsed yet. */
+		return 0;
+	}
 }
 
 int amdgpu_virt_get_dynamic_data_info(struct amdgpu_device *adev,

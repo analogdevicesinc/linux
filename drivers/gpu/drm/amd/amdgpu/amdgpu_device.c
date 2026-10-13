@@ -2014,7 +2014,7 @@ static int amdgpu_device_ip_early_init(struct amdgpu_device *adev)
 			full_access_held = true;
 		}
 
-		r = amdgpu_virt_init_critical_region(adev);
+		r = amdgpu_virt_xchg_init(adev);
 		if (r)
 			goto err_release_full_gpu;
 	}
