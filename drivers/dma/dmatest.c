@@ -822,11 +822,11 @@ static int dmatest_func(void *data)
 		}
 
 		done->done = false;
-		if (!params->polled) {
-			tx->callback = dmatest_callback;
-			tx->callback_param = done;
-		}
-		cookie = tx->tx_submit(tx);
+		if (!params->polled)
+			dmaengine_desc_set_callback(tx, dmatest_callback, NULL,
+						    done);
+
+		cookie = dmaengine_submit(tx);
 
 		if (dma_submit_error(cookie)) {
 			result("submit error", total_tests, src->off,
