@@ -17,7 +17,6 @@
 
 #include <linux/init.h>
 #include <linux/module.h>
-#include <linux/async_tx.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/spinlock.h>
@@ -31,8 +30,8 @@
 #include <linux/platform_device.h>
 #include <asm/dcr.h>
 #include <asm/dcr-regs.h>
+
 #include "adma.h"
-#include "../dmaengine.h"
 
 enum ppc_adma_init_code {
 	PPC_ADMA_INIT_OK = 0,
