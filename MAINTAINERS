@@ -8268,6 +8268,8 @@ M:	Yogender Kumar Arya <yogender.kumar@alifsemi.com>
 L:	dri-devel@lists.freedesktop.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/display/tes,d2d-1.0.yaml
+F:	drivers/gpu/drm/d2d/
+F:	include/uapi/drm/alif_drm.h
 
 DRM DRIVER FOR TI DLPC3433 MIPI DSI TO DMD BRIDGE
 M:	Jagan Teki <jagan@amarulasolutions.com>

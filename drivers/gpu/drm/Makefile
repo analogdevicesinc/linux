@@ -254,3 +254,4 @@ $(obj)/%.hdrtest: $(src)/%.h FORCE
 	$(call if_changed_dep,hdrtest)
 obj-$(CONFIG_DRM_TES_CDC) += tes/
 obj-$(CONFIG_DRM_ALIF_DW_MIPI_DSI) += alif/
+obj-$(CONFIG_DRM_D2D) += d2d/
