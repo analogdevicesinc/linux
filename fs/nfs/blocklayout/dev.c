@@ -554,6 +554,9 @@ bl_parse_stripe(struct nfs_server *server, struct pnfs_block_dev *d,
 		len += d->children[i].len;
 	}
 
+	if (!v->stripe.chunk_size)
+		return -EINVAL;
+
 	d->len = len;
 	d->chunk_size = v->stripe.chunk_size;
 	d->map = bl_map_stripe;
