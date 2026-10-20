@@ -498,7 +498,7 @@ uart_get_baud_rate(struct uart_port *port, struct ktermios *termios,
 		altbaud = 460800;
 		break;
 	default:
-		altbaud = 38400;
+		altbaud = 0;
 		break;
 	}
 
@@ -509,7 +509,7 @@ uart_get_baud_rate(struct uart_port *port, struct ktermios *termios,
 		 * The spd_hi, spd_vhi, spd_shi, spd_warp kludge...
 		 * Die! Die! Die!
 		 */
-		if (try == 0 && baud == 38400)
+		if (altbaud && baud == 38400)
 			baud = altbaud;
 
 		/*
@@ -520,6 +520,8 @@ uart_get_baud_rate(struct uart_port *port, struct ktermios *termios,
 
 		if (baud >= min && baud <= max)
 			return baud;
+
+		altbaud = 0; /* No more spd_* kludge for next iterations. */
 
 		/*
 		 * If the range cannot be met then try again with
