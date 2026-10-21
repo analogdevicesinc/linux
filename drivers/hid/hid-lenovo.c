@@ -24,6 +24,7 @@
 /*
  */
 
+#include <linux/cleanup.h>
 #include <linux/module.h>
 #include <linux/sysfs.h>
 #include <linux/device.h>
@@ -51,6 +52,8 @@ struct lenovo_drvdata {
 	struct mutex led_report_mutex;
 	struct led_classdev led_mute;
 	struct led_classdev led_micmute;
+	struct led_classdev led_kbd_bl;
+	struct work_struct kbd_bl_sync_work;
 	struct work_struct fn_lock_sync_work;
 	struct hid_device *hdev;
 	int press_to_select;
@@ -75,9 +78,18 @@ struct lenovo_drvdata {
 #define TP10UBKBD_FN_LOCK_LED		0x54
 #define TP10UBKBD_MUTE_LED		0x64
 #define TP10UBKBD_MICMUTE_LED		0x74
+#define TP10UBKBD_KBD_BL_LED		0xc4
 
 #define TP10UBKBD_LED_OFF		1
 #define TP10UBKBD_LED_ON		2
+
+/* Above the levels, 0x04 selects the firmware's own automatic mode. */
+#define TP10UBKBD_KBD_BL_MAX		2
+
+static bool lenovo_has_kbd_backlight(struct hid_device *hdev)
+{
+	return hdev->product == USB_DEVICE_ID_LENOVO_X13_TAB;
+}
 
 /* Function to report raw_events as key events*/
 static inline void report_key_event(struct input_dev *input, int keycode)
@@ -87,8 +99,8 @@ static inline void report_key_event(struct input_dev *input, int keycode)
 	input_sync(input);
 }
 
-static int lenovo_led_set_tp10ubkbd(struct hid_device *hdev, u8 led_code,
-				    enum led_brightness value)
+static int lenovo_send_led_report_tp10ubkbd(struct hid_device *hdev, u8 led_code,
+					    u8 value)
 {
 	struct lenovo_drvdata *data = hid_get_drvdata(hdev);
 	int ret;
@@ -97,7 +109,7 @@ static int lenovo_led_set_tp10ubkbd(struct hid_device *hdev, u8 led_code,
 
 	data->led_report[0] = TP10UBKBD_LED_OUTPUT_REPORT;
 	data->led_report[1] = led_code;
-	data->led_report[2] = value ? TP10UBKBD_LED_ON : TP10UBKBD_LED_OFF;
+	data->led_report[2] = value;
 	ret = hid_hw_raw_request(hdev, data->led_report[0], data->led_report, 3,
 				 HID_OUTPUT_REPORT, HID_REQ_SET_REPORT);
 	if (ret != 3) {
@@ -112,6 +124,33 @@ static int lenovo_led_set_tp10ubkbd(struct hid_device *hdev, u8 led_code,
 	mutex_unlock(&data->led_report_mutex);
 
 	return ret;
+}
+
+static int lenovo_led_set_tp10ubkbd(struct hid_device *hdev, u8 led_code,
+				    enum led_brightness value)
+{
+	return lenovo_send_led_report_tp10ubkbd(hdev, led_code,
+			value ? TP10UBKBD_LED_ON : TP10UBKBD_LED_OFF);
+}
+
+static int lenovo_read_led_state_tp10ubkbd(struct hid_device *hdev, u8 led_code,
+					   u8 *state)
+{
+	struct lenovo_drvdata *data = hid_get_drvdata(hdev);
+	int ret;
+
+	guard(mutex)(&data->led_report_mutex);
+
+	data->led_report[0] = led_code;
+	ret = hid_hw_raw_request(hdev, data->led_report[0], data->led_report, 2,
+				 HID_FEATURE_REPORT, HID_REQ_GET_REPORT);
+
+	if (ret != 2)
+		return ret < 0 ? ret : -EIO;
+
+	*state = data->led_report[1];
+
+	return 0;
 }
 
 static void lenovo_tp10ubkbd_sync_fn_lock(struct work_struct *work)
@@ -737,6 +776,7 @@ static const struct attribute_group lenovo_attr_group_cptkbd = {
 /* Function to handle Lenovo Thinkpad TAB X12's HID raw inputs for fn keys*/
 static int lenovo_raw_event_TP_X12_tab(struct hid_device *hdev, u32 raw_data)
 {
+	struct lenovo_drvdata *data = hid_get_drvdata(hdev);
 	struct hid_input *hidinput;
 	struct input_dev *input = NULL;
 
@@ -776,6 +816,15 @@ static int lenovo_raw_event_TP_X12_tab(struct hid_device *hdev, u32 raw_data)
 			return 1;
 		case TP_X12_RAW_HOTKEY_FN_SPACE:
 			/* Keyboard LED backlight toggle*/
+			if (data && lenovo_has_kbd_backlight(hdev)) {
+				/*
+				 * The firmware has already cycled the
+				 * backlight; reporting the key as well would
+				 * have userspace change the level again.
+				 */
+				schedule_work(&data->kbd_bl_sync_work);
+				return 1;
+			}
 			report_key_event(input, KEY_KBDILLUMTOGGLE);
 			return 1;
 		default:
@@ -1206,6 +1255,60 @@ static int lenovo_led_brightness_set(struct led_classdev *led_cdev,
 	return ret;
 }
 
+static int lenovo_kbd_bl_brightness_set(struct led_classdev *led_cdev,
+					enum led_brightness value)
+{
+	struct hid_device *hdev = to_hid_device(led_cdev->dev->parent);
+
+	return lenovo_send_led_report_tp10ubkbd(hdev, TP10UBKBD_KBD_BL_LED,
+						value);
+}
+
+static enum led_brightness
+lenovo_kbd_bl_brightness_get(struct led_classdev *led_cdev)
+{
+	struct hid_device *hdev = to_hid_device(led_cdev->dev->parent);
+	u8 state;
+
+	if (lenovo_read_led_state_tp10ubkbd(hdev, TP10UBKBD_KBD_BL_LED, &state))
+		return led_cdev->brightness;
+
+	if (state > TP10UBKBD_KBD_BL_MAX)
+		return led_cdev->brightness;
+
+	return state;
+}
+
+/* Reading the state sleeps, so it cannot be done from the report handler. */
+static void lenovo_kbd_bl_sync(struct work_struct *work)
+{
+	struct lenovo_drvdata *data =
+		container_of(work, struct lenovo_drvdata, kbd_bl_sync_work);
+	enum led_brightness value;
+
+	value = lenovo_kbd_bl_brightness_get(&data->led_kbd_bl);
+	data->led_kbd_bl.brightness = value;
+	led_classdev_notify_brightness_hw_changed(&data->led_kbd_bl, value);
+}
+
+static int lenovo_register_kbd_backlight(struct hid_device *hdev)
+{
+	struct lenovo_drvdata *data = hid_get_drvdata(hdev);
+
+	data->led_kbd_bl.name = devm_kasprintf(&hdev->dev, GFP_KERNEL, "%s::%s",
+					       dev_name(&hdev->dev),
+					       LED_FUNCTION_KBD_BACKLIGHT);
+	if (!data->led_kbd_bl.name)
+		return -ENOMEM;
+
+	data->led_kbd_bl.max_brightness = TP10UBKBD_KBD_BL_MAX;
+	data->led_kbd_bl.brightness_set_blocking = lenovo_kbd_bl_brightness_set;
+	data->led_kbd_bl.brightness_get = lenovo_kbd_bl_brightness_get;
+	data->led_kbd_bl.flags = LED_HW_PLUGGABLE | LED_BRIGHT_HW_CHANGED;
+
+	return led_classdev_register(&hdev->dev, &data->led_kbd_bl);
+}
+
 static int lenovo_register_leds(struct hid_device *hdev)
 {
 	struct lenovo_drvdata *data = hid_get_drvdata(hdev);
@@ -1368,6 +1471,7 @@ static int lenovo_probe_tp10ubkbd(struct hid_device *hdev)
 		return -ENOMEM;
 
 	mutex_init(&data->led_report_mutex);
+	INIT_WORK(&data->kbd_bl_sync_work, lenovo_kbd_bl_sync);
 	INIT_WORK(&data->fn_lock_sync_work, lenovo_tp10ubkbd_sync_fn_lock);
 	data->hdev = hdev;
 
@@ -1398,7 +1502,16 @@ static int lenovo_probe_tp10ubkbd(struct hid_device *hdev)
 	if (ret)
 		goto err;
 
+	if (lenovo_has_kbd_backlight(hdev)) {
+		ret = lenovo_register_kbd_backlight(hdev);
+		if (ret)
+			goto err_leds;
+	}
+
 	return 0;
+err_leds:
+	led_classdev_unregister(&data->led_micmute);
+	led_classdev_unregister(&data->led_mute);
 err:
 	sysfs_remove_group(&hdev->dev.kobj, &lenovo_attr_group_tp10ubkbd);
 	return ret;
@@ -1505,6 +1618,9 @@ static void lenovo_remove_tp10ubkbd(struct hid_device *hdev)
 	if (data == NULL)
 		return;
 
+	cancel_work_sync(&data->kbd_bl_sync_work);
+
+	led_classdev_unregister(&data->led_kbd_bl);
 	led_classdev_unregister(&data->led_micmute);
 	led_classdev_unregister(&data->led_mute);
 
