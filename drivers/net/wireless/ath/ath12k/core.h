@@ -17,7 +17,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/average.h>
 #include <linux/of.h>
-#include <linux/rhashtable.h>
+#include <linux/hashtable.h>
 #include "qmi.h"
 #include "htc.h"
 #include "wmi.h"
@@ -526,8 +526,8 @@ struct ath12k_link_sta {
 	 /* for firmware use only */
 	u8 link_idx;
 
-	/* peer addr based rhashtable list pointer */
-	struct rhash_head rhash_addr;
+	/* node for ar->arsta_hlist, the peer addr keyed hash table */
+	struct hlist_node hash_node;
 };
 
 struct ath12k_sta {
@@ -676,11 +676,21 @@ struct ath12k {
 	/* protects the radio specific data like debug stats, ppdu_stats_info stats,
 	 * vdev_stop_status info, scan data, ath12k_sta info, ath12k_link_vif info,
 	 * channel context data, test mode data, regd_channel_update_queue,
-	 * peer_delete_waits.
+	 * peer_delete_waits, arsta hash table (arsta_hlist/arsta_hash_bits).
 	 */
 	spinlock_t data_lock;
 
 	struct list_head arvifs;
+
+	/* per-radio hash buckets for station address lookup */
+	struct hlist_head *arsta_hlist;
+
+	/*
+	 * Number of bits used to size arsta_hlist (arsta_hlist has
+	 * BIT(arsta_hash_bits) buckets).
+	 */
+	u8 arsta_hash_bits;
+
 	/* should never be NULL; needed for regular htt rx */
 	struct ieee80211_channel *rx_channel;
 
@@ -1170,9 +1180,6 @@ struct ath12k_base {
 	 * during the initial phase of probe later.
 	 */
 	const struct ieee80211_ops *ath12k_ops;
-
-	struct rhashtable *rhead_sta_addr;
-	struct rhashtable_params rhash_sta_addr_param;
 
 	struct {
 		const struct ath12k_msi_config *config;

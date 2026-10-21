@@ -7632,10 +7632,12 @@ static void ath12k_peer_sta_kickout_event(struct ath12k_base *ab, struct sk_buff
 {
 	struct wmi_peer_sta_kickout_arg arg = {};
 	struct ath12k_link_vif *arvif;
-	struct ieee80211_sta *sta;
-	struct ath12k_sta *ahsta;
 	struct ath12k_link_sta *arsta;
+	struct ieee80211_sta *sta;
+	struct ath12k_pdev *pdev;
 	struct ath12k *ar;
+	bool found = false;
+	int i;
 
 	if (ath12k_pull_peer_sta_kickout_ev(ab, skb, &arg) != 0) {
 		ath12k_warn(ab, "failed to extract peer sta kickout event");
@@ -7644,44 +7646,80 @@ static void ath12k_peer_sta_kickout_event(struct ath12k_base *ab, struct sk_buff
 
 	rcu_read_lock();
 
-	spin_lock_bh(&ab->base_lock);
+	/*
+	 * The same address can be present on more than one radio during a
+	 * roam/split-PHY overlap window, and the event carries no radio
+	 * identifier to disambiguate. Since the firmware could mean either
+	 * one, process every radio with a match instead of just the first.
+	 */
+	for (i = 0; i < ab->num_radios; i++) {
+		pdev = rcu_dereference(ab->pdevs_active[i]);
+		if (!pdev || !pdev->ar)
+			continue;
 
-	arsta = ath12k_link_sta_find_by_addr(ab, arg.mac_addr);
+		ar = pdev->ar;
 
-	if (!arsta) {
-		ath12k_warn(ab, "arsta not found %pM\n",
-			    arg.mac_addr);
-		goto exit;
-	}
-
-	arvif = arsta->arvif;
-	if (!arvif) {
-		ath12k_warn(ab, "invalid arvif in peer sta kickout ev for STA %pM",
-			    arg.mac_addr);
-		goto exit;
-	}
-
-	ar = arvif->ar;
-	ahsta = arsta->ahsta;
-	sta = ath12k_ahsta_to_sta(ahsta);
-
-	ath12k_dbg(ab, ATH12K_DBG_WMI,
-		   "peer sta kickout event %pM reason: %d rssi: %d\n",
-		   arg.mac_addr, arg.reason, arg.rssi);
-
-	switch (arg.reason) {
-	case WMI_PEER_STA_KICKOUT_REASON_INACTIVITY:
-		if (arvif->ahvif->vif->type == NL80211_IFTYPE_STATION) {
-			ath12k_mac_handle_beacon_miss(ar, arvif);
-			break;
+		spin_lock_bh(&ar->data_lock);
+		arsta = ath12k_link_sta_find_by_addr(ar, arg.mac_addr);
+		if (!arsta) {
+			spin_unlock_bh(&ar->data_lock);
+			ath12k_dbg(ab, ATH12K_DBG_WMI,
+				   "arsta %pM not found on radio %d in peer sta kickout event\n",
+				   arg.mac_addr, i);
+			continue;
 		}
-		fallthrough;
-	default:
-		ieee80211_report_low_ack(sta, 10);
+
+		arvif = arsta->arvif;
+		if (!arvif) {
+			spin_unlock_bh(&ar->data_lock);
+			ath12k_warn(ab, "invalid arvif in peer sta kickout ev for STA %pM\n",
+				    arg.mac_addr);
+			continue;
+		}
+
+		sta = ath12k_ahsta_to_sta(arsta->ahsta);
+		spin_unlock_bh(&ar->data_lock);
+
+		/*
+		 * arvif and sta remain valid for the duration of this
+		 * rcu_read_lock() section: every teardown path nulls the
+		 * pointer via rcu_assign_pointer() and calls synchronize_rcu()
+		 * before freeing arvif/arsta, so that grace period cannot
+		 * complete while this section is still active.
+		 */
+		found = true;
+
+		/*
+		 * A STA roaming between radios of the same AP can be present
+		 * in more than one radio's arsta table during the handover
+		 * window, and the firmware event carries no radio identifier.
+		 * Only the radio on which the STA is currently authorized
+		 * owns it; skip the stale radio(s) to avoid handling the same
+		 * kickout twice.
+		 */
+		if (arvif->ahvif->vif->type == NL80211_IFTYPE_AP &&
+		    arsta->ahsta->state != IEEE80211_STA_AUTHORIZED)
+			continue;
+
+		ath12k_dbg(ab, ATH12K_DBG_WMI,
+			   "peer sta kickout event %pM reason %d rssi %d\n",
+			   arg.mac_addr, arg.reason, arg.rssi);
+
+		switch (arg.reason) {
+		case WMI_PEER_STA_KICKOUT_REASON_INACTIVITY:
+			if (arvif->ahvif->vif->type == NL80211_IFTYPE_STATION) {
+				ath12k_mac_handle_beacon_miss(ar, arvif);
+				break;
+			}
+			fallthrough;
+		default:
+			ieee80211_report_low_ack(sta, 10);
+		}
 	}
 
-exit:
-	spin_unlock_bh(&ab->base_lock);
+	if (!found)
+		ath12k_warn(ab, "failed to find arsta %pM\n", arg.mac_addr);
+
 	rcu_read_unlock();
 }
 
@@ -8493,8 +8531,8 @@ static int ath12k_wmi_tlv_fw_stats_data_parse(struct ath12k_base *ab,
 
 		arvif = ath12k_mac_get_arvif(ar, le32_to_cpu(src->vdev_id));
 		if (arvif) {
-			spin_lock_bh(&ab->base_lock);
-			arsta = ath12k_link_sta_find_by_addr(ab, arvif->bssid);
+			spin_lock_bh(&ar->data_lock);
+			arsta = ath12k_link_sta_find_by_addr(ar, arvif->bssid);
 			if (arsta) {
 				arsta->rssi_beacon = le32_to_cpu(src->beacon_snr);
 				ath12k_dbg(ab, ATH12K_DBG_WMI,
@@ -8505,7 +8543,7 @@ static int ath12k_wmi_tlv_fw_stats_data_parse(struct ath12k_base *ab,
 					    "not found link sta with bssid %pM for vdev stat\n",
 					    arvif->bssid);
 			}
-			spin_unlock_bh(&ab->base_lock);
+			spin_unlock_bh(&ar->data_lock);
 		}
 
 		data += sizeof(*src);
@@ -8611,11 +8649,11 @@ static int ath12k_wmi_tlv_rssi_chain_parse(struct ath12k_base *ab,
 		   "stats bssid %pM vif %p\n",
 		   arvif->bssid, arvif->ahvif->vif);
 
-	guard(spinlock_bh)(&ab->base_lock);
-	arsta = ath12k_link_sta_find_by_addr(ab, arvif->bssid);
+	guard(spinlock_bh)(&ar->data_lock);
+	arsta = ath12k_link_sta_find_by_addr(ar, arvif->bssid);
 	if (!arsta) {
 		ath12k_warn(ab,
-			    "not found link sta with bssid %pM for rssi chain\n",
+			    "failed to find link sta with bssid %pM for rssi chain\n",
 			    arvif->bssid);
 		return -EPROTO;
 	}

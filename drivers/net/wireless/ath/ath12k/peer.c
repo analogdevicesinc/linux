@@ -452,121 +452,103 @@ int ath12k_peer_mlo_link_peers_delete(struct ath12k_vif *ahvif, struct ath12k_st
 	return err_ret;
 }
 
-static int ath12k_link_sta_rhash_insert(struct ath12k_base *ab,
-					struct ath12k_link_sta *arsta)
+static u64 ath12k_link_sta_hash_key(const u8 *addr)
 {
-	struct ath12k_link_sta *tmp;
-
-	lockdep_assert_held(&ab->base_lock);
-
-	tmp = rhashtable_lookup_get_insert_fast(ab->rhead_sta_addr, &arsta->rhash_addr,
-						ab->rhash_sta_addr_param);
-	if (!tmp)
-		return 0;
-	else if (IS_ERR(tmp))
-		return PTR_ERR(tmp);
-	else
-		return -EEXIST;
+	return ether_addr_to_u64(addr);
 }
 
-static int ath12k_link_sta_rhash_remove(struct ath12k_base *ab,
-					struct ath12k_link_sta *arsta)
+static u32 ath12k_link_sta_hash_idx(struct ath12k *ar, const u8 *addr)
 {
-	int ret;
+	u64 key = ath12k_link_sta_hash_key(addr);
 
-	lockdep_assert_held(&ab->base_lock);
-
-	ret = rhashtable_remove_fast(ab->rhead_sta_addr, &arsta->rhash_addr,
-				     ab->rhash_sta_addr_param);
-	if (ret && ret != -ENOENT)
-		return ret;
-
-	return 0;
+	return hash_min(key, ar->arsta_hash_bits);
 }
 
-int ath12k_link_sta_rhash_add(struct ath12k_base *ab,
+int ath12k_link_sta_hlist_add(struct ath12k *ar,
 			      struct ath12k_link_sta *arsta)
 {
-	int ret;
+	struct ath12k_link_sta *tmp;
+	struct hlist_head *bucket;
 
-	lockdep_assert_held(&ab->base_lock);
+	lockdep_assert_held(&ar->data_lock);
 
-	ret = ath12k_link_sta_rhash_insert(ab, arsta);
-	if (ret)
-		ath12k_warn(ab, "failed to add arsta %pM in rhash_addr ret %d\n",
-			    arsta->addr, ret);
-
-	return ret;
-}
-
-void ath12k_link_sta_rhash_delete(struct ath12k_base *ab,
-				  struct ath12k_link_sta *arsta)
-{
-	/*
-	 * Return type of this function is void since there is nothing to be
-	 * done in failure case
-	 */
-	int ret;
-
-	lockdep_assert_held(&ab->base_lock);
-
-	ret = ath12k_link_sta_rhash_remove(ab, arsta);
-	if (ret)
-		ath12k_warn(ab,
-			    "failed to remove arsta %pM in rhash_addr ret %d\n",
-			    arsta->addr, ret);
-}
-
-int ath12k_link_sta_rhash_tbl_init(struct ath12k_base *ab)
-{
-	struct rhashtable_params *param;
-	struct rhashtable *rhash_addr_tbl;
-	int ret;
-
-	rhash_addr_tbl = kzalloc_obj(*ab->rhead_sta_addr);
-	if (!rhash_addr_tbl)
-		return -ENOMEM;
-
-	param = &ab->rhash_sta_addr_param;
-
-	param->key_offset = offsetof(struct ath12k_link_sta, addr);
-	param->head_offset = offsetof(struct ath12k_link_sta, rhash_addr);
-	param->key_len = sizeof_field(struct ath12k_link_sta, addr);
-	param->automatic_shrinking = true;
-	param->nelem_hint = ab->num_radios * ath12k_core_get_max_peers_per_radio(ab);
-
-	ret = rhashtable_init(rhash_addr_tbl, param);
-	if (ret) {
-		ath12k_warn(ab, "failed to init peer addr rhash table %d\n",
-			    ret);
-		goto err_free;
+	bucket = &ar->arsta_hlist[ath12k_link_sta_hash_idx(ar, arsta->addr)];
+	hlist_for_each_entry(tmp, bucket, hash_node) {
+		if (ether_addr_equal(tmp->addr, arsta->addr)) {
+			ath12k_warn(ar->ab, "arsta %pM already present in hash table\n",
+				    arsta->addr);
+			return -EEXIST;
+		}
 	}
 
-	ab->rhead_sta_addr = rhash_addr_tbl;
+	hlist_add_head(&arsta->hash_node, bucket);
+	return 0;
+}
+
+void ath12k_link_sta_hlist_delete(struct ath12k *ar,
+				  struct ath12k_link_sta *arsta)
+{
+	lockdep_assert_held(&ar->data_lock);
+
+	hlist_del_init(&arsta->hash_node);
+}
+
+int ath12k_link_sta_hlist_allocate(struct ath12k *ar)
+{
+	struct hlist_head *arsta_hlist;
+	u32 sta_max, buckets;
+	u8 hash_bits;
+
+	sta_max = ath12k_core_get_max_station_per_radio(ar->ab);
+	hash_bits = order_base_2(sta_max);
+
+	buckets = BIT(hash_bits);
+	arsta_hlist = kcalloc(buckets, sizeof(*arsta_hlist), GFP_KERNEL);
+	if (!arsta_hlist)
+		return -ENOMEM;
+
+	__hash_init(arsta_hlist, buckets);
+
+	ar->arsta_hash_bits = hash_bits;
+	ar->arsta_hlist = arsta_hlist;
 
 	return 0;
-
-err_free:
-	kfree(rhash_addr_tbl);
-
-	return ret;
 }
 
-void ath12k_link_sta_rhash_tbl_destroy(struct ath12k_base *ab)
+void ath12k_link_sta_hlist_flush(struct ath12k *ar)
 {
-	if (!ab->rhead_sta_addr)
-		return;
+	struct ath12k_link_sta *arsta;
+	struct hlist_node *tmp;
+	u32 bkt;
 
-	rhashtable_destroy(ab->rhead_sta_addr);
-	kfree(ab->rhead_sta_addr);
-	ab->rhead_sta_addr = NULL;
+	lockdep_assert_held(&ar->data_lock);
+
+	for (bkt = 0; bkt < BIT(ar->arsta_hash_bits); bkt++) {
+		hlist_for_each_entry_safe(arsta, tmp, &ar->arsta_hlist[bkt], hash_node)
+			hlist_del_init(&arsta->hash_node);
+	}
 }
 
-struct ath12k_link_sta *ath12k_link_sta_find_by_addr(struct ath12k_base *ab,
+void ath12k_link_sta_hlist_destroy(struct ath12k *ar)
+{
+	kfree(ar->arsta_hlist);
+	ar->arsta_hlist = NULL;
+	ar->arsta_hash_bits = 0;
+}
+
+struct ath12k_link_sta *ath12k_link_sta_find_by_addr(struct ath12k *ar,
 						     const u8 *addr)
 {
-	lockdep_assert_held(&ab->base_lock);
+	struct ath12k_link_sta *arsta;
+	struct hlist_head *bucket;
 
-	return rhashtable_lookup_fast(ab->rhead_sta_addr, addr,
-				      ab->rhash_sta_addr_param);
+	lockdep_assert_held(&ar->data_lock);
+
+	bucket = &ar->arsta_hlist[ath12k_link_sta_hash_idx(ar, addr)];
+	hlist_for_each_entry(arsta, bucket, hash_node) {
+		if (ether_addr_equal(arsta->addr, addr))
+			return arsta;
+	}
+
+	return NULL;
 }
