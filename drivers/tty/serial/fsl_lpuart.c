@@ -2366,9 +2366,12 @@ lpuart32_set_termios(struct uart_port *port, struct ktermios *termios,
 
 	/*
 	 * disable CTS to ensure the transmit engine is not blocked by the flow
-	 * control when there is dirty data in TX FIFO
+	 * control when there is dirty data in TX FIFO, and deassert RTS to ask
+	 * the remote to stop sending before the receiver is disabled and the
+	 * baud rate is changed below
 	 */
-	lpuart32_write(port, modem & ~UARTMODIR_TXCTSE, UARTMODIR);
+	lpuart32_write(port, modem & ~(UARTMODIR_TXCTSE | UARTMODIR_RXRTSE),
+		       UARTMODIR);
 
 	/*
 	 * LPUART Transmission Complete Flag may never be set while queuing a break
@@ -2386,7 +2389,7 @@ lpuart32_set_termios(struct uart_port *port, struct ktermios *termios,
 	lpuart32_serial_setbrg(sport, baud);
 	/* restore control register */
 	lpuart32_write(port, ctrl, UARTCTRL);
-	/* re-enable the CTS if needed */
+	/* re-enable the CTS/RTS if needed */
 	lpuart32_write(port, modem, UARTMODIR);
 
 	if ((ctrl & (UARTCTRL_PE | UARTCTRL_M)) == UARTCTRL_PE)
