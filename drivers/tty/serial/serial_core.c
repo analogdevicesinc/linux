@@ -1094,7 +1094,13 @@ static int uart_tiocmget(struct tty_struct *tty)
 	guard(mutex)(&port->mutex);
 
 	uport = uart_port_check(state);
-	if (!uport || tty_io_error(tty))
+	/*
+	 * TTY_IO_ERROR alone does not tell whether the hardware can be
+	 * accessed: on last close it is set only after the port has been
+	 * powered down and port->mutex dropped. Check the power state too.
+	 */
+	if (!uport || tty_io_error(tty) ||
+	    state->pm_state != UART_PM_STATE_ON)
 		return -EIO;
 
 	guard(uart_port_lock_irq)(uport);
