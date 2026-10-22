@@ -1890,7 +1890,19 @@ static void lpuart32_hw_setup(struct lpuart_port *sport)
 static int lpuart32_startup(struct uart_port *port)
 {
 	struct lpuart_port *sport = container_of(port, struct lpuart_port, port);
-	u32 fifo;
+	u32 fifo, modem;
+
+	/*
+	 * The hardware flow control is configured by set_termios(), which the
+	 * serial core calls after startup() to apply the termios settings. Keep
+	 * it disabled until then, otherwise the RXRTSE left over from the
+	 * previous session asserts RTS as soon as the receiver is enabled
+	 * below, and the remote side may start sending while set_termios()
+	 * still reconfigures the receiver.
+	 */
+	modem = lpuart32_read(port, UARTMODIR);
+	modem &= ~(UARTMODIR_RXRTSE | UARTMODIR_TXCTSE);
+	lpuart32_write(port, modem, UARTMODIR);
 
 	/* determine FIFO size */
 	fifo = lpuart32_read(port, UARTFIFO);
