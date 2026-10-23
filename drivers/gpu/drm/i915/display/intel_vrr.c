@@ -182,14 +182,20 @@ int intel_vrr_vmax_vtotal(const struct intel_crtc_state *crtc_state)
 	return crtc_state->vrr.vmax;
 }
 
+static int vrr_vblank_start(const struct intel_crtc_state *crtc_state,
+			    int vtotal)
+{
+	return vtotal - crtc_state->vrr.guardband;
+}
+
 int intel_vrr_vmin_vblank_start(const struct intel_crtc_state *crtc_state)
 {
-	return intel_vrr_vmin_vtotal(crtc_state) - crtc_state->vrr.guardband;
+	return vrr_vblank_start(crtc_state, intel_vrr_vmin_vtotal(crtc_state));
 }
 
 int intel_vrr_vmax_vblank_start(const struct intel_crtc_state *crtc_state)
 {
-	return intel_vrr_vmax_vtotal(crtc_state) - crtc_state->vrr.guardband;
+	return vrr_vblank_start(crtc_state, intel_vrr_vmax_vtotal(crtc_state));
 }
 
 static bool intel_vrr_cmrr_possible(const struct intel_crtc_state *crtc_state)
@@ -309,12 +315,6 @@ static int intel_vrr_hw_value(const struct intel_crtc_state *crtc_state,
 		return value;
 	else
 		return value - crtc_state->set_context_latency;
-}
-
-static int vrr_vblank_start(const struct intel_crtc_state *crtc_state,
-			    int vtotal)
-{
-	return vtotal - crtc_state->vrr.guardband;
 }
 
 /*
@@ -634,8 +634,8 @@ void intel_vrr_compute_guardband(struct intel_crtc_state *crtc_state)
 	crtc_state->vrr.guardband = min(guardband, intel_vrr_max_guardband(crtc_state));
 
 	if (intel_vrr_always_use_vrr_tg(display)) {
-		adjusted_mode->crtc_vblank_start  =
-			adjusted_mode->crtc_vtotal - crtc_state->vrr.guardband;
+		adjusted_mode->crtc_vblank_start =
+			vrr_vblank_start(crtc_state, adjusted_mode->crtc_vtotal);
 		/*
 		 * pipe_mode has already been derived from the
 		 * original adjusted_mode, keep the two in sync.
@@ -1184,8 +1184,7 @@ void intel_vrr_get_config(struct intel_crtc_state *crtc_state)
 	 */
 	if (intel_vrr_always_use_vrr_tg(display))
 		crtc_state->hw.adjusted_mode.crtc_vblank_start =
-			crtc_state->hw.adjusted_mode.crtc_vtotal -
-			crtc_state->vrr.guardband;
+			vrr_vblank_start(crtc_state, crtc_state->hw.adjusted_mode.crtc_vtotal);
 }
 
 int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state)
