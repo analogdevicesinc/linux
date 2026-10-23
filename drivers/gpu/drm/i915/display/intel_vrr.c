@@ -311,8 +311,8 @@ static int intel_vrr_hw_value(const struct intel_crtc_state *crtc_state,
 		return value - crtc_state->set_context_latency;
 }
 
-static int intel_vrr_vblank_start(const struct intel_crtc_state *crtc_state,
-				  int vtotal)
+static int vrr_vblank_start(const struct intel_crtc_state *crtc_state,
+			    int vtotal)
 {
 	return vtotal - crtc_state->vrr.guardband;
 }
@@ -1231,7 +1231,7 @@ int intel_vrr_dcb_vmin_vblank_start_next(const struct intel_crtc_state *crtc_sta
 	if (REG_FIELD_GET(VRR_DCB_ADJ_FLIPLINE_CNT_MASK, tmp) == 0)
 		return -EINVAL;
 
-	return intel_vrr_vblank_start(crtc_state, VRR_DCB_ADJ_FLIPLINE(tmp) + 1);
+	return vrr_vblank_start(crtc_state, VRR_DCB_ADJ_FLIPLINE(tmp) + 1);
 }
 
 int intel_vrr_dcb_vmax_vblank_start_next(const struct intel_crtc_state *crtc_state)
@@ -1245,7 +1245,7 @@ int intel_vrr_dcb_vmax_vblank_start_next(const struct intel_crtc_state *crtc_sta
 	if (REG_FIELD_GET(VRR_DCB_ADJ_VMAX_CNT_MASK, tmp) == 0)
 		return -EINVAL;
 
-	return intel_vrr_vblank_start(crtc_state, VRR_DCB_ADJ_VMAX(tmp) + 1);
+	return vrr_vblank_start(crtc_state, VRR_DCB_ADJ_VMAX(tmp) + 1);
 }
 
 int intel_vrr_dcb_vmin_vblank_start_final(const struct intel_crtc_state *crtc_state)
@@ -1256,7 +1256,7 @@ int intel_vrr_dcb_vmin_vblank_start_final(const struct intel_crtc_state *crtc_st
 
 	tmp = intel_de_read(display, TRANS_VRR_DCB_FLIPLINE_LIVE(cpu_transcoder));
 
-	return intel_vrr_vblank_start(crtc_state, VRR_DCB_FLIPLINE(tmp) + 1);
+	return vrr_vblank_start(crtc_state, VRR_DCB_FLIPLINE(tmp) + 1);
 }
 
 int intel_vrr_dcb_vmax_vblank_start_final(const struct intel_crtc_state *crtc_state)
@@ -1267,7 +1267,7 @@ int intel_vrr_dcb_vmax_vblank_start_final(const struct intel_crtc_state *crtc_st
 
 	tmp = intel_de_read(display, TRANS_VRR_DCB_VMAX_LIVE(cpu_transcoder));
 
-	return intel_vrr_vblank_start(crtc_state, VRR_DCB_VMAX(tmp) + 1);
+	return vrr_vblank_start(crtc_state, VRR_DCB_VMAX(tmp) + 1);
 }
 
 static
