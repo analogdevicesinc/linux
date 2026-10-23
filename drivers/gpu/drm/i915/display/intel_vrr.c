@@ -529,11 +529,11 @@ intel_vrr_compute_config(struct intel_crtc_state *crtc_state,
 
 	if (HAS_AS_SDP(display)) {
 		crtc_state->vrr.vsync_start =
-			(crtc_state->hw.adjusted_mode.crtc_vtotal -
-			 crtc_state->hw.adjusted_mode.crtc_vsync_start);
+			(adjusted_mode->crtc_vtotal -
+			 adjusted_mode->crtc_vsync_start);
 		crtc_state->vrr.vsync_end =
-			(crtc_state->hw.adjusted_mode.crtc_vtotal -
-			 crtc_state->hw.adjusted_mode.crtc_vsync_end);
+			(adjusted_mode->crtc_vtotal -
+			 adjusted_mode->crtc_vsync_end);
 	}
 
 	intel_vrr_dc_balance_compute_config(crtc_state);
