@@ -69,6 +69,64 @@
  */
 
 /*
+ * Overview of vertical timings:
+ *
+ * Legacy timing generator (pre-TGL):
+ * ... vactive-|---vblank----|-vactive ...
+ *             |-"guardband"-|
+ *             |-FSD-|
+ *             ^     ^
+ *             |     frame start (vblank interrupt on gen2/3)
+ *             vblank
+ *
+ * Legacy timing generator (TGL+):
+ * ... vactive-|---------vblank---------|-vactive ...
+ *             |-window 2-|-"guardband"-|
+ *             |---SCL----|-FSD-|
+ *             ^          ^     ^
+ *             |          |     frame start
+ *             |          delayed vblank
+ *             undelayed vblank
+ *
+ * VRR timing generator (ICL):
+ * ... vactive-|---------------vblank---------------|-vactive ...
+ *             |-window 1-|-VRR stretch-|-guardband-|
+ *                                      |-FSD-|
+ *                                      ^     ^
+ *                                      |     frame start
+ *                                      vblank
+ *
+ * VRR timing generator (TGL-LNL):
+ * ... vactive-|--------------------vblank---------------------|-vactive ...
+ *             |-window 1-|-VRR stretch-|-window 2-|-guardband-|
+ *                                      |---SCL----|-FSD-|
+ *             |----DSB safe window-----|
+ *             ^                                   ^     ^
+ *             |                                   |     frame start
+ *             undelayed vblank                    delayed vblank
+ *
+ * VRR timing generator (PTL+):
+ * ... vactive-|--------------------vblank---------------------|-vactive ...
+ *             |-window 1-|-VRR stretch-|-window 2-|-guardband-|
+ *  |---SCL----|                        |---SCL----|-FSD-|
+ *  |----------DSB safe window----------|
+ *             ^                                   ^     ^
+ *             |                                   |     frame start
+ *             undelayed vblank                    delayed vblank
+ *
+ * SCL = set context latency
+ * FSD = frame start delay
+ *
+ * On ADL+ VRR guardband is configured directly, on ICL/TGL
+ * is is configured via pipeline_full.
+ *
+ * When DSB_CHICKEN is configured to wait for vblank, the signal
+ * is edge triggered on the undelayed vblank. When DSB_CHICKEN
+ * is configured to wait for safe window, the signal is level
+ * triggered on the entire DSB safe window period.
+ */
+
+/*
  * Called from drm generic code, passed a 'crtc', which we use as a pipe index.
  */
 u32 i915_get_vblank_counter(struct drm_crtc *crtc)
