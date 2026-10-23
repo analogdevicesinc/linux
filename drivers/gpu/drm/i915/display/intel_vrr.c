@@ -1099,6 +1099,7 @@ void intel_vrr_get_config(struct intel_crtc_state *crtc_state)
 {
 	struct intel_display *display = to_intel_display(crtc_state);
 	enum transcoder cpu_transcoder = crtc_state->cpu_transcoder;
+	struct drm_display_mode *adjusted_mode = &crtc_state->hw.adjusted_mode;
 	u32 trans_vrr_ctl, trans_vrr_vsync;
 	bool vrr_enable;
 
@@ -1148,7 +1149,7 @@ void intel_vrr_get_config(struct intel_crtc_state *crtc_state)
 
 		if (display->platform.novalake &&
 		    IS_DISPLAY_STEP(display, STEP_A0, STEP_B0))
-			crtc_state->hw.adjusted_mode.crtc_vtotal =
+			adjusted_mode->crtc_vtotal =
 				intel_vrr_vmin_vtotal(crtc_state);
 
 		if (HAS_AS_SDP(display)) {
@@ -1183,8 +1184,8 @@ void intel_vrr_get_config(struct intel_crtc_state *crtc_state)
 	 * paths as needed.
 	 */
 	if (intel_vrr_always_use_vrr_tg(display))
-		crtc_state->hw.adjusted_mode.crtc_vblank_start =
-			vrr_vblank_start(crtc_state, crtc_state->hw.adjusted_mode.crtc_vtotal);
+		adjusted_mode->crtc_vblank_start =
+			vrr_vblank_start(crtc_state, adjusted_mode->crtc_vtotal);
 }
 
 int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state)
