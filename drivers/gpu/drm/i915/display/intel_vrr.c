@@ -1250,12 +1250,40 @@ intel_vrr_dcb_vmin_vblank_start_live(const struct intel_crtc_state *crtc_state)
 	return vblank_start;
 }
 
+static int
+intel_vrr_dcb_vmax_vblank_start_live(const struct intel_crtc_state *crtc_state)
+{
+	int vblank_start;
+
+	vblank_start = intel_vrr_dcb_vmax_vblank_start_next_live(crtc_state);
+	if (vblank_start < 0)
+		vblank_start = intel_vrr_dcb_vmax_vblank_start_final_live(crtc_state);
+
+	return vblank_start;
+}
+
 static int intel_vrr_vmin_vblank_start_live(const struct intel_crtc_state *crtc_state)
 {
 	if (crtc_state->vrr.dc_balance.enable)
 		return intel_vrr_dcb_vmin_vblank_start_live(crtc_state);
 	else
 		return intel_vrr_vmin_vblank_start(crtc_state);
+}
+
+static int intel_vrr_vmax_vblank_start_live(const struct intel_crtc_state *crtc_state)
+{
+	if (crtc_state->vrr.dc_balance.enable)
+		return intel_vrr_dcb_vmax_vblank_start_live(crtc_state);
+	else
+		return intel_vrr_vmax_vblank_start(crtc_state);
+}
+
+int intel_vrr_vblank_start_live(const struct intel_crtc_state *crtc_state)
+{
+	if (intel_vrr_is_push_sent(crtc_state))
+		return intel_vrr_vmin_vblank_start_live(crtc_state);
+	else
+		return intel_vrr_vmax_vblank_start_live(crtc_state);
 }
 
 int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state)

@@ -636,34 +636,6 @@ intel_pre_commit_crtc_state(struct intel_atomic_state *state,
 	return pre_commit_crtc_state(old_crtc_state, new_crtc_state);
 }
 
-static int vrr_vblank_start(const struct intel_crtc_state *crtc_state)
-{
-	bool is_push_sent = intel_vrr_is_push_sent(crtc_state);
-	int vblank_start;
-
-	if (!crtc_state->vrr.dc_balance.enable) {
-		if (is_push_sent)
-			return intel_vrr_vmin_vblank_start(crtc_state);
-		else
-			return intel_vrr_vmax_vblank_start(crtc_state);
-	}
-
-	if (is_push_sent)
-		vblank_start = intel_vrr_dcb_vmin_vblank_start_next_live(crtc_state);
-	else
-		vblank_start = intel_vrr_dcb_vmax_vblank_start_next_live(crtc_state);
-
-	if (vblank_start >= 0)
-		return vblank_start;
-
-	if (is_push_sent)
-		vblank_start = intel_vrr_dcb_vmin_vblank_start_final_live(crtc_state);
-	else
-		vblank_start = intel_vrr_dcb_vmax_vblank_start_final_live(crtc_state);
-
-	return vblank_start;
-}
-
 void intel_vblank_evade_init(const struct intel_crtc_state *old_crtc_state,
 			     const struct intel_crtc_state *new_crtc_state,
 			     struct intel_vblank_evade_ctx *evade)
@@ -690,7 +662,7 @@ void intel_vblank_evade_init(const struct intel_crtc_state *old_crtc_state,
 		drm_WARN_ON(crtc->base.dev, intel_crtc_needs_modeset(new_crtc_state) ||
 			    new_crtc_state->update_m_n || new_crtc_state->update_lrr);
 
-		evade->vblank_start = vrr_vblank_start(crtc_state);
+		evade->vblank_start = intel_vrr_vblank_start_live(crtc_state);
 
 		vblank_delay = crtc_state->set_context_latency;
 	} else {
