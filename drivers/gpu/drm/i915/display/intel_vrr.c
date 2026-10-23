@@ -312,9 +312,9 @@ static int intel_vrr_hw_value(const struct intel_crtc_state *crtc_state,
 }
 
 static int intel_vrr_vblank_start(const struct intel_crtc_state *crtc_state,
-				  int vmin_vmax)
+				  int vtotal)
 {
-	return intel_vrr_hw_value(crtc_state, vmin_vmax) - crtc_state->vrr.guardband;
+	return vtotal - crtc_state->vrr.guardband;
 }
 
 /*
