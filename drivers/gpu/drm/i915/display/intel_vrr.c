@@ -1261,13 +1261,19 @@ int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state)
 		return crtc_state->hw.adjusted_mode.crtc_vdisplay;
 }
 
+static int vrr_safe_window_end(const struct intel_crtc_state *crtc_state,
+			       int vblank_start)
+{
+	return vblank_start - crtc_state->set_context_latency;
+}
+
 int intel_vrr_vmin_safe_window_end_live(const struct intel_crtc_state *crtc_state)
 {
 	int vmin_vblank_start = crtc_state->vrr.dc_balance.enable ?
 			intel_vrr_dcb_vmin_vblank_start_live(crtc_state) :
 			intel_vrr_vmin_vblank_start(crtc_state);
 
-	return vmin_vblank_start - crtc_state->set_context_latency;
+	return vrr_safe_window_end(crtc_state, vmin_vblank_start);
 }
 
 static
