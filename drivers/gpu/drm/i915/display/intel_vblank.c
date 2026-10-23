@@ -649,17 +649,17 @@ static int vrr_vblank_start(const struct intel_crtc_state *crtc_state)
 	}
 
 	if (is_push_sent)
-		vblank_start = intel_vrr_dcb_vmin_vblank_start_next(crtc_state);
+		vblank_start = intel_vrr_dcb_vmin_vblank_start_next_live(crtc_state);
 	else
-		vblank_start = intel_vrr_dcb_vmax_vblank_start_next(crtc_state);
+		vblank_start = intel_vrr_dcb_vmax_vblank_start_next_live(crtc_state);
 
 	if (vblank_start >= 0)
 		return vblank_start;
 
 	if (is_push_sent)
-		vblank_start = intel_vrr_dcb_vmin_vblank_start_final(crtc_state);
+		vblank_start = intel_vrr_dcb_vmin_vblank_start_final_live(crtc_state);
 	else
-		vblank_start = intel_vrr_dcb_vmax_vblank_start_final(crtc_state);
+		vblank_start = intel_vrr_dcb_vmax_vblank_start_final_live(crtc_state);
 
 	return vblank_start;
 }

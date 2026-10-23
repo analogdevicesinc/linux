@@ -1200,27 +1200,27 @@ int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state)
 }
 
 static int
-intel_vrr_dcb_vmin_vblank_start(const struct intel_crtc_state *crtc_state)
+intel_vrr_dcb_vmin_vblank_start_live(const struct intel_crtc_state *crtc_state)
 {
 	int vblank_start;
 
-	vblank_start = intel_vrr_dcb_vmin_vblank_start_next(crtc_state);
+	vblank_start = intel_vrr_dcb_vmin_vblank_start_next_live(crtc_state);
 	if (vblank_start < 0)
-		vblank_start = intel_vrr_dcb_vmin_vblank_start_final(crtc_state);
+		vblank_start = intel_vrr_dcb_vmin_vblank_start_final_live(crtc_state);
 
 	return vblank_start;
 }
 
-int intel_vrr_vmin_safe_window_end(const struct intel_crtc_state *crtc_state)
+int intel_vrr_vmin_safe_window_end_live(const struct intel_crtc_state *crtc_state)
 {
 	int vmin_vblank_start = crtc_state->vrr.dc_balance.enable ?
-			intel_vrr_dcb_vmin_vblank_start(crtc_state) :
+			intel_vrr_dcb_vmin_vblank_start_live(crtc_state) :
 			intel_vrr_vmin_vblank_start(crtc_state);
 
 	return vmin_vblank_start - crtc_state->set_context_latency;
 }
 
-int intel_vrr_dcb_vmin_vblank_start_next(const struct intel_crtc_state *crtc_state)
+int intel_vrr_dcb_vmin_vblank_start_next_live(const struct intel_crtc_state *crtc_state)
 {
 	struct intel_display *display = to_intel_display(crtc_state);
 	enum transcoder cpu_transcoder = crtc_state->cpu_transcoder;
@@ -1234,7 +1234,7 @@ int intel_vrr_dcb_vmin_vblank_start_next(const struct intel_crtc_state *crtc_sta
 	return vrr_vblank_start(crtc_state, VRR_DCB_ADJ_FLIPLINE(tmp) + 1);
 }
 
-int intel_vrr_dcb_vmax_vblank_start_next(const struct intel_crtc_state *crtc_state)
+int intel_vrr_dcb_vmax_vblank_start_next_live(const struct intel_crtc_state *crtc_state)
 {
 	struct intel_display *display = to_intel_display(crtc_state);
 	enum transcoder cpu_transcoder = crtc_state->cpu_transcoder;
@@ -1248,7 +1248,7 @@ int intel_vrr_dcb_vmax_vblank_start_next(const struct intel_crtc_state *crtc_sta
 	return vrr_vblank_start(crtc_state, VRR_DCB_ADJ_VMAX(tmp) + 1);
 }
 
-int intel_vrr_dcb_vmin_vblank_start_final(const struct intel_crtc_state *crtc_state)
+int intel_vrr_dcb_vmin_vblank_start_final_live(const struct intel_crtc_state *crtc_state)
 {
 	struct intel_display *display = to_intel_display(crtc_state);
 	enum transcoder cpu_transcoder = crtc_state->cpu_transcoder;
@@ -1259,7 +1259,7 @@ int intel_vrr_dcb_vmin_vblank_start_final(const struct intel_crtc_state *crtc_st
 	return vrr_vblank_start(crtc_state, VRR_DCB_FLIPLINE(tmp) + 1);
 }
 
-int intel_vrr_dcb_vmax_vblank_start_final(const struct intel_crtc_state *crtc_state)
+int intel_vrr_dcb_vmax_vblank_start_final_live(const struct intel_crtc_state *crtc_state)
 {
 	struct intel_display *display = to_intel_display(crtc_state);
 	enum transcoder cpu_transcoder = crtc_state->cpu_transcoder;

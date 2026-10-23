@@ -780,7 +780,7 @@ void intel_dsb_vblank_evade(struct intel_atomic_state *state,
 		int vblank_delay = crtc_state->set_context_latency;
 		int vmin_vblank_start, vmax_vblank_start;
 
-		vmin_vblank_start = intel_vrr_dcb_vmin_vblank_start_next(crtc_state);
+		vmin_vblank_start = intel_vrr_dcb_vmin_vblank_start_next_live(crtc_state);
 
 		if (vmin_vblank_start >= 0) {
 			end = vmin_vblank_start;
@@ -788,7 +788,7 @@ void intel_dsb_vblank_evade(struct intel_atomic_state *state,
 			intel_dsb_wait_scanline_out(state, dsb, start, end);
 		}
 
-		vmax_vblank_start = intel_vrr_dcb_vmax_vblank_start_next(crtc_state);
+		vmax_vblank_start = intel_vrr_dcb_vmax_vblank_start_next_live(crtc_state);
 
 		if (vmax_vblank_start >= 0) {
 			end = vmax_vblank_start;
@@ -796,12 +796,12 @@ void intel_dsb_vblank_evade(struct intel_atomic_state *state,
 			intel_dsb_wait_scanline_out(state, dsb, start, end);
 		}
 
-		vmin_vblank_start = intel_vrr_dcb_vmin_vblank_start_final(crtc_state);
+		vmin_vblank_start = intel_vrr_dcb_vmin_vblank_start_final_live(crtc_state);
 		end = vmin_vblank_start;
 		start = end - vblank_delay - latency;
 		intel_dsb_wait_scanline_out(state, dsb, start, end);
 
-		vmax_vblank_start = intel_vrr_dcb_vmax_vblank_start_final(crtc_state);
+		vmax_vblank_start = intel_vrr_dcb_vmax_vblank_start_final_live(crtc_state);
 		end = vmax_vblank_start;
 		start = end - vblank_delay - latency;
 		intel_dsb_wait_scanline_out(state, dsb, start, end);
@@ -936,7 +936,7 @@ void intel_dsb_wait_for_delayed_vblank(struct intel_atomic_state *state,
 		 */
 		intel_dsb_wait_scanline_out(state, dsb,
 					    intel_vrr_safe_window_start(crtc_state) - 1,
-					    intel_vrr_vmin_safe_window_end(crtc_state));
+					    intel_vrr_vmin_safe_window_end_live(crtc_state));
 		/*
 		 * When the push is sent during vblank it will trigger
 		 * on the next scanline, hence we have up to one extra
