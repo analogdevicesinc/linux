@@ -1303,6 +1303,18 @@ static int vrr_safe_window_end(const struct intel_crtc_state *crtc_state,
 	return vblank_start - crtc_state->set_context_latency;
 }
 
+int intel_vrr_vmin_safe_window_end(const struct intel_crtc_state *crtc_state)
+{
+	return vrr_safe_window_end(crtc_state,
+				   intel_vrr_vmin_vblank_start(crtc_state));
+}
+
+int intel_vrr_vmax_safe_window_end(const struct intel_crtc_state *crtc_state)
+{
+	return vrr_safe_window_end(crtc_state,
+				   intel_vrr_vmax_vblank_start(crtc_state));
+}
+
 int intel_vrr_vmin_safe_window_end_live(const struct intel_crtc_state *crtc_state)
 {
 	return vrr_safe_window_end(crtc_state,

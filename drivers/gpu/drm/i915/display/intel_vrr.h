@@ -50,6 +50,8 @@ void intel_vrr_dcb_reset(const struct intel_crtc_state *old_crtc_state,
 			 struct intel_crtc *crtc);
 bool intel_vrr_always_use_vrr_tg(struct intel_display *display);
 int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state);
+int intel_vrr_vmin_safe_window_end(const struct intel_crtc_state *crtc_state);
+int intel_vrr_vmax_safe_window_end(const struct intel_crtc_state *crtc_state);
 int intel_vrr_vmin_safe_window_end_live(const struct intel_crtc_state *crtc_state);
 
 int intel_vrr_dcb_vmin_vblank_start_next_live(const struct intel_crtc_state *crtc_state);
