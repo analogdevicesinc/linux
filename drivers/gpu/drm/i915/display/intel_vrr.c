@@ -1250,6 +1250,14 @@ intel_vrr_dcb_vmin_vblank_start_live(const struct intel_crtc_state *crtc_state)
 	return vblank_start;
 }
 
+static int intel_vrr_vmin_vblank_start_live(const struct intel_crtc_state *crtc_state)
+{
+	if (crtc_state->vrr.dc_balance.enable)
+		return intel_vrr_dcb_vmin_vblank_start_live(crtc_state);
+	else
+		return intel_vrr_vmin_vblank_start(crtc_state);
+}
+
 int intel_vrr_safe_window_start(const struct intel_crtc_state *crtc_state)
 {
 	struct intel_display *display = to_intel_display(crtc_state);
@@ -1269,11 +1277,8 @@ static int vrr_safe_window_end(const struct intel_crtc_state *crtc_state,
 
 int intel_vrr_vmin_safe_window_end_live(const struct intel_crtc_state *crtc_state)
 {
-	int vmin_vblank_start = crtc_state->vrr.dc_balance.enable ?
-			intel_vrr_dcb_vmin_vblank_start_live(crtc_state) :
-			intel_vrr_vmin_vblank_start(crtc_state);
-
-	return vrr_safe_window_end(crtc_state, vmin_vblank_start);
+	return vrr_safe_window_end(crtc_state,
+				   intel_vrr_vmin_vblank_start_live(crtc_state));
 }
 
 static
