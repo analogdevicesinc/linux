@@ -198,8 +198,8 @@ static int hinge_proc_event(struct hid_sensor_hub_device *hsdev,
 		if (!st->timestamp)
 			st->timestamp = iio_get_time_ns(indio_dev);
 
-		iio_push_to_buffers_with_timestamp(indio_dev, &st->scan,
-						   st->timestamp);
+		iio_push_to_buffers_with_ts(indio_dev, &st->scan,
+					    sizeof(st->scan), st->timestamp);
 
 		st->timestamp = 0;
 	}

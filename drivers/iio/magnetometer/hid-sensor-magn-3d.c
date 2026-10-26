@@ -37,8 +37,8 @@ struct magn_3d_state {
 	struct hid_sensor_common rot_attributes;
 	struct hid_sensor_hub_attribute_info magn[MAGN_3D_CHANNEL_MAX];
 
-	/* dynamically sized array to hold sensor values */
-	u32 *iio_vals;
+	/* array sized to hold maximum set of sensor values */
+	IIO_DECLARE_BUFFER_WITH_TS(u32, iio_vals, MAGN_3D_CHANNEL_MAX);
 	/* array of pointers to sensor value */
 	u32 *magn_val_addr[MAGN_3D_CHANNEL_MAX];
 
@@ -275,9 +275,10 @@ static int magn_3d_proc_event(struct hid_sensor_hub_device *hsdev,
 		if (!magn_state->timestamp)
 			magn_state->timestamp = iio_get_time_ns(indio_dev);
 
-		iio_push_to_buffers_with_timestamp(indio_dev,
-						   magn_state->iio_vals,
-						   magn_state->timestamp);
+		iio_push_to_buffers_with_ts(indio_dev,
+					    magn_state->iio_vals,
+					    sizeof(magn_state->iio_vals),
+					    magn_state->timestamp);
 		magn_state->timestamp = 0;
 	}
 
@@ -375,15 +376,6 @@ static int magn_3d_parse_report(struct platform_device *pdev,
 	if (!_channels) {
 		dev_err(&pdev->dev,
 			"failed to allocate space for iio channels\n");
-		return -ENOMEM;
-	}
-
-	/* attr_count include timestamp channel, and the iio_vals should be aligned to 8byte */
-	st->iio_vals = devm_kzalloc_objs(&pdev->dev, u32,
-					 ((attr_count + 1) % 2 + (attr_count + 1) / 2) * 2);
-	if (!st->iio_vals) {
-		dev_err(&pdev->dev,
-			"failed to allocate space for iio values array\n");
 		return -ENOMEM;
 	}
 

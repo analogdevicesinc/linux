@@ -182,8 +182,9 @@ static int gyro_3d_proc_event(struct hid_sensor_hub_device *hsdev,
 		if (!gyro_state->timestamp)
 			gyro_state->timestamp = iio_get_time_ns(indio_dev);
 
-		iio_push_to_buffers_with_timestamp(indio_dev, &gyro_state->scan,
-						   gyro_state->timestamp);
+		iio_push_to_buffers_with_ts(indio_dev, &gyro_state->scan,
+					    sizeof(gyro_state->scan),
+					    gyro_state->timestamp);
 
 		gyro_state->timestamp = 0;
 	}
