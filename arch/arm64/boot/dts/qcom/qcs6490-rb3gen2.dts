@@ -1230,6 +1230,22 @@
 			"VA DMIC2", "vdd-micb",
 			"VA DMIC3", "vdd-micb";
 
+	dp-dai-link {
+		link-name = "DisplayPort0 Playback";
+
+		codec {
+			sound-dai = <&mdss_dp>;
+		};
+
+		cpu {
+			sound-dai = <&q6apmbedai DISPLAY_PORT_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6apm>;
+		};
+	};
+
 	mi2s1-playback-dai-link {
 		link-name = "Secondary MI2S Playback";
 
