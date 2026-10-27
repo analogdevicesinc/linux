@@ -170,6 +170,11 @@ static int tdi_in_host_mode (struct ehci_hcd *ehci)
 {
 	u32		tmp;
 
+	if (ehci->has_usbmode_ex) {
+		tmp = ehci_readl(ehci, &ehci->regs->usbmode_ex);
+		return (tmp & USBMODE_EX_HC) == USBMODE_EX_HC;
+	}
+
 	tmp = ehci_readl(ehci, &ehci->regs->usbmode);
 	return (tmp & 3) == USBMODE_CM_HC;
 }

@@ -155,6 +155,16 @@ static int ehci_pci_setup(struct usb_hcd *hcd)
 	case PCI_VENDOR_ID_TDI:
 		if (pdev->device == PCI_DEVICE_ID_TDI_EHCI)
 			hcd->has_tt = 1;
+		/*
+		 * The Intel CE5300 core selects host mode in USBMODE_EX and
+		 * reports port speed in HOSTPC, as on Moorestown. USBMODE
+		 * reads as 0 on it, so host mode is read back from
+		 * USBMODE_EX too.
+		 */
+		if (is_intel_ce_tdi(pdev)) {
+			ehci->has_hostpc = 1;
+			ehci->has_usbmode_ex = 1;
+		}
 		break;
 	case PCI_VENDOR_ID_AMD:
 		/* AMD PLL quirk */
