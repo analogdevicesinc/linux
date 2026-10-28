@@ -90,6 +90,7 @@ struct pcc_chan_reg {
  * @cmd_update: PCC register bundle for the command complete update register
  * @error: PCC register bundle for the error status register
  * @plat_irq: platform interrupt
+ * @plat_gsi: ACPI GSI registered for the platform interrupt
  * @type: PCC subspace type
  * @plat_irq_flags: platform interrupt flags
  * @chan_in_use: lockless flag used by type 3 initiator subspaces to filter
@@ -106,6 +107,7 @@ struct pcc_chan_info {
 	struct pcc_chan_reg cmd_update;
 	struct pcc_chan_reg error;
 	int plat_irq;
+	u32 plat_gsi;
 	u8 type;
 	unsigned int plat_irq_flags;
 	bool chan_in_use;
@@ -611,6 +613,22 @@ pcc_chan_reg_init(struct pcc_chan_reg *reg, struct acpi_generic_address *gas,
 	return 0;
 }
 
+static void pcc_release_subspace(struct pcc_chan_info *pchan)
+{
+	if (pchan->error.vaddr)
+		iounmap(pchan->error.vaddr);
+	if (pchan->cmd_update.vaddr)
+		iounmap(pchan->cmd_update.vaddr);
+	if (pchan->cmd_complete.vaddr)
+		iounmap(pchan->cmd_complete.vaddr);
+	if (pchan->db.vaddr)
+		iounmap(pchan->db.vaddr);
+	if (pchan->plat_irq_ack.vaddr)
+		iounmap(pchan->plat_irq_ack.vaddr);
+	if (pchan->plat_irq > 0)
+		acpi_unregister_gsi(pchan->plat_gsi);
+}
+
 /**
  * pcc_parse_subspace_irq - Parse the PCC IRQ and PCC ACK register
  *
@@ -641,6 +659,7 @@ static int pcc_parse_subspace_irq(struct pcc_chan_info *pchan,
 		       pcct_ss->platform_interrupt);
 		return -EINVAL;
 	}
+	pchan->plat_gsi = pcct_ss->platform_interrupt;
 	pchan->plat_irq_flags = pcct_ss->flags;
 
 	if (pcct_ss->header.type == ACPI_PCCT_TYPE_HW_REDUCED_SUBSPACE_TYPE2) {
@@ -825,7 +844,7 @@ static int pcc_mbox_probe(struct platform_device *pdev)
 	struct acpi_subtable_header *pcct_entry;
 	struct acpi_table_pcct *acpi_pcct_tbl;
 	acpi_status status = AE_OK;
-	int i, rc, count = pcc_chan_count;
+	int idx = 0, rc, count = pcc_chan_count;
 
 	/* Search for PCCT */
 	status = acpi_get_table(ACPI_SIG_PCCT, 0, &pcct_tbl);
@@ -864,11 +883,12 @@ static int pcc_mbox_probe(struct platform_device *pdev)
 		pcc_mbox_ctrl->txdone_poll = true;
 	}
 
-	for (i = 0; i < count; i++) {
-		struct pcc_chan_info *pchan = chan_info + i;
+	while (idx < count) {
+		struct pcc_chan_info *pchan = chan_info + idx;
+		struct mbox_chan *chan = &pcc_mbox_channels[idx++];
 
-		pcc_mbox_channels[i].con_priv = pchan;
-		pchan->chan.mchan = &pcc_mbox_channels[i];
+		chan->con_priv = pchan;
+		pchan->chan.mchan = chan;
 
 		if (pcct_entry->type == ACPI_PCCT_TYPE_EXT_PCC_SLAVE_SUBSPACE &&
 		    !pcc_mbox_ctrl->txdone_irq) {
@@ -908,6 +928,8 @@ static int pcc_mbox_probe(struct platform_device *pdev)
 	else
 		return 0;
 err:
+	while (idx > 0)
+		pcc_release_subspace(&chan_info[--idx]);
 	acpi_put_table(pcct_tbl);
 	return rc;
 }
