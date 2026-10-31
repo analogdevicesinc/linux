@@ -40,6 +40,9 @@
 #define REPORT_TYPE_RFREPORT_FIRST		0x01
 #define REPORT_TYPE_RFREPORT_LAST		0x1F
 
+/* Vendor report sent by the G602 receiver (0xc537) on every click */
+#define REPORT_ID_G602_VENDOR			0x80
+
 /* Command Switch to DJ mode */
 #define REPORT_TYPE_CMD_SWITCH			0x80
 #define CMD_SWITCH_PARAM_DEVBITFIELD		0x00
@@ -1245,7 +1248,13 @@ static void logi_dj_recv_forward_input_report(struct hid_device *hdev,
 	int i;
 
 	if (report > REPORT_TYPE_RFREPORT_LAST) {
-		hid_err(hdev, "Unexpected input report number %d\n", report);
+		/*
+		 * No paired device consumes the G602 vendor report, and HID
+		 * core still handles it on the receiver, so drop it quietly.
+		 */
+		if (report != REPORT_ID_G602_VENDOR)
+			hid_err(hdev, "Unexpected input report number %d\n",
+				report);
 		return;
 	}
 
