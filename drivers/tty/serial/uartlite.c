@@ -908,7 +908,6 @@ static void ulite_remove(struct platform_device *pdev)
 	clk_unprepare(pdata->clk);
 	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
 }
 
 /* work with hotplug and coldplug */
