@@ -72,7 +72,8 @@ static inline void deallocate_hqd(struct device_queue_manager *dqm,
 				struct queue *q);
 static int allocate_hqd(struct device_queue_manager *dqm, struct queue *q);
 static int allocate_sdma_queue(struct device_queue_manager *dqm,
-				struct queue *q, const uint32_t *restore_sdma_id);
+				struct queue *q, struct qcm_process_device *qpd,
+				const uint32_t *restore_sdma_id);
 
 static int reset_queues_on_hws_hang(struct device_queue_manager *dqm, bool is_sdma);
 static struct queue *find_queue_by_doorbell_offset(struct device_queue_manager *dqm,
@@ -804,7 +805,7 @@ static int create_queue_nocpsch(struct device_queue_manager *dqm,
 			q->pipe, q->queue);
 	} else if (q->properties.type == KFD_QUEUE_TYPE_SDMA ||
 		q->properties.type == KFD_QUEUE_TYPE_SDMA_XGMI) {
-		retval = allocate_sdma_queue(dqm, q, qd ? &qd->sdma_id : NULL);
+		retval = allocate_sdma_queue(dqm, q, qpd, qd ? &qd->sdma_id : NULL);
 		if (retval)
 			goto deallocate_vmid;
 		dqm->asic_ops.init_sdma_vm(dqm, q, qpd);
@@ -1954,8 +1955,131 @@ static int stop_nocpsch(struct device_queue_manager *dqm)
 	return 0;
 }
 
+/*
+ * Count how many of one physical SDMA engine's queue slots are already
+ * claimed by a queue, by any process sharing this device. Per-engine slots
+ * are interleaved in the bitmap with a stride of num_engines, i.e. engine
+ * "engine" owns bits {engine, engine + num_engines, engine + 2*num_engines, ...}.
+ */
+static uint32_t sdma_engine_busy_slots(unsigned long *bitmap, uint32_t num_engines,
+					uint32_t num_queues, uint32_t engine)
+{
+	uint32_t slot, busy = 0;
+
+	for (slot = engine; slot < num_queues; slot += num_engines)
+		if (!test_bit(slot, bitmap))
+			busy++;
+
+	return busy;
+}
+
+/*
+ * Count how many of this engine's busy slots (per sdma_engine_busy_slots())
+ * are already owned by the calling process itself, by walking its own
+ * (typically short) queue list rather than every queue on the device.
+ */
+static uint32_t sdma_engine_own_slots(struct qcm_process_device *qpd, uint32_t num_engines,
+				       bool is_xgmi, uint32_t engine)
+{
+	struct queue *cur;
+	uint32_t count = 0;
+
+	list_for_each_entry(cur, &qpd->queues_list, list) {
+		bool cur_is_xgmi = cur->properties.type == KFD_QUEUE_TYPE_SDMA_XGMI;
+
+		if (cur->properties.type != KFD_QUEUE_TYPE_SDMA &&
+		    cur->properties.type != KFD_QUEUE_TYPE_SDMA_XGMI)
+			continue;
+		if (cur_is_xgmi != is_xgmi)
+			continue;
+		if ((cur->sdma_id % num_engines) == engine)
+			count++;
+	}
+
+	return count;
+}
+
+/*
+ * KFD_QUEUE_TYPE_SDMA_BY_ENG_ID callers (ROCr in particular) always ask for
+ * one concrete engine id, picked with no visibility into what other
+ * processes sharing this GPU have already claimed. When several independent
+ * processes make the same locally-reasonable choice -- e.g. each one's
+ * round-robin or recommended-engine logic lands on "the first XGMI peer I
+ * ever talked to" -- they collide on one physical SDMA engine while sibling
+ * engines sit completely idle, splitting that one engine's bandwidth across
+ * every colliding process instead of spreading the traffic out.
+ *
+ * dqm->sdma_bitmap / xgmi_sdma_bitmap already record per-engine slot
+ * occupancy across every process on this device. Reuse that existing,
+ * cross-process-shared state with redirecting preferred order: requested
+ * engine not foreign-shared and still has room, a fully idle sibling,
+ * a sibling used only by this process, the requested engine if it still
+ * has room, then any sibling with room.
+ */
+static uint32_t pick_sdma_engine(struct qcm_process_device *qpd, unsigned long *bitmap,
+				  uint32_t num_engines, uint32_t num_queues, uint32_t reserved,
+				  bool is_xgmi, uint32_t requested_engine)
+{
+	uint32_t eng, user_busy, own, user_slots = num_queues / num_engines - reserved;
+	bool requested_has_room;
+	int fallback_own_eng = -1, fallback_any_eng = -1;
+
+	/*
+	 * Reserved slots are permanently cleared in the bitmap but belong to
+	 * no process, so exclude them before the idle and owner checks.
+	 */
+	user_busy = sdma_engine_busy_slots(bitmap, num_engines, num_queues,
+					   requested_engine) - reserved;
+	if (user_busy == 0)
+		return requested_engine;
+
+	requested_has_room = user_busy < user_slots;
+	own = sdma_engine_own_slots(qpd, num_engines, is_xgmi, requested_engine);
+	if (own == user_busy && requested_has_room)
+		return requested_engine;
+
+	/*
+	 * Single pass over sibling engines: return an idle one immediately.
+	 * Otherwise remember the first sibling with room, split into a
+	 * same-process-only candidate and a general one, so a fallback that
+	 * is merely shared with ourselves outranks one shared with another
+	 * process.
+	 */
+	for (eng = 0; eng < num_engines; eng++) {
+		uint32_t eng_busy, eng_own;
+
+		if (eng == requested_engine)
+			continue;
+
+		eng_busy = sdma_engine_busy_slots(bitmap, num_engines, num_queues, eng) -
+			   reserved;
+		if (eng_busy == 0)
+			return eng;
+		if (eng_busy >= user_slots)
+			continue;
+
+		if (fallback_any_eng < 0)
+			fallback_any_eng = eng;
+
+		if (fallback_own_eng < 0) {
+			eng_own = sdma_engine_own_slots(qpd, num_engines, is_xgmi, eng);
+			if (eng_own == eng_busy)
+				fallback_own_eng = eng;
+		}
+	}
+
+	if (fallback_own_eng >= 0)
+		return (uint32_t)fallback_own_eng;
+
+	if (requested_has_room)
+		return requested_engine;
+
+	return fallback_any_eng >= 0 ? (uint32_t)fallback_any_eng : requested_engine;
+}
+
 static int allocate_sdma_queue(struct device_queue_manager *dqm,
-				struct queue *q, const uint32_t *restore_sdma_id)
+				struct queue *q, struct qcm_process_device *qpd,
+				const uint32_t *restore_sdma_id)
 {
 	struct device *dev = dqm->dev->adev->dev;
 	int bit;
@@ -2026,7 +2150,9 @@ static int allocate_sdma_queue(struct device_queue_manager *dqm,
 			kfd_get_num_xgmi_sdma_engines(dqm->dev);
 	} else if (q->properties.type == KFD_QUEUE_TYPE_SDMA_BY_ENG_ID) {
 		int i, num_queues, num_engines, eng_offset = 0, start_engine;
+		uint32_t requested_engine;
 		bool free_bit_found = false, is_xgmi = false;
+		unsigned long *engine_bitmap;
 
 		if (q->properties.sdma_engine_id < kfd_get_num_sdma_engines(dqm->dev)) {
 			num_queues = get_num_sdma_queues(dqm);
@@ -2039,16 +2165,30 @@ static int allocate_sdma_queue(struct device_queue_manager *dqm,
 			q->properties.type = KFD_QUEUE_TYPE_SDMA_XGMI;
 			is_xgmi = true;
 		}
+		engine_bitmap = is_xgmi ? dqm->xgmi_sdma_bitmap : dqm->sdma_bitmap;
+
+		/*
+		 * Treat the caller's engine id as a preference, not a mandate:
+		 * redirect onto an idle sibling engine if the requested one is
+		 * already shared by another queue. See pick_sdma_engine().
+		 */
+		requested_engine = q->properties.sdma_engine_id - eng_offset;
+		start_engine = pick_sdma_engine(qpd, engine_bitmap, num_engines, num_queues,
+						dqm->dev->kfd->device_info.num_reserved_sdma_queues_per_engine,
+						is_xgmi, requested_engine);
+		if (start_engine != requested_engine)
+			pr_debug("SDMA engine %u shared or full, redirecting queue to engine %u\n",
+				 requested_engine + eng_offset, start_engine + eng_offset);
 
 		/* Scan available bit based on target engine ID. */
-		start_engine = q->properties.sdma_engine_id - eng_offset;
 		for (i = start_engine; i < num_queues; i += num_engines) {
 
-			if (!test_bit(i, is_xgmi ? dqm->xgmi_sdma_bitmap : dqm->sdma_bitmap))
+			if (!test_bit(i, engine_bitmap))
 				continue;
 
-			clear_bit(i, is_xgmi ? dqm->xgmi_sdma_bitmap : dqm->sdma_bitmap);
+			clear_bit(i, engine_bitmap);
 			q->sdma_id = i;
+			q->properties.sdma_engine_id = start_engine + eng_offset;
 			q->properties.sdma_queue_id = q->sdma_id / num_engines;
 			free_bit_found = true;
 			break;
@@ -2423,7 +2563,7 @@ static int create_queue_cpsch(struct device_queue_manager *dqm, struct queue *q,
 		q->properties.type == KFD_QUEUE_TYPE_SDMA_XGMI ||
 		q->properties.type == KFD_QUEUE_TYPE_SDMA_BY_ENG_ID) {
 		dqm_lock(dqm);
-		retval = allocate_sdma_queue(dqm, q, qd ? &qd->sdma_id : NULL);
+		retval = allocate_sdma_queue(dqm, q, qpd, qd ? &qd->sdma_id : NULL);
 		dqm_unlock(dqm);
 		if (retval)
 			goto out;
