@@ -66,8 +66,7 @@ static u32 tegra20_fuse_read(struct tegra_fuse *fuse, unsigned int offset)
 	if (!dma_desc)
 		goto out;
 
-	dma_desc->callback = apb_dma_complete;
-	dma_desc->callback_param = fuse;
+	dmaengine_desc_set_callback(dma_desc, apb_dma_complete, NULL, fuse);
 
 	reinit_completion(&fuse->apbdma.wait);
 
