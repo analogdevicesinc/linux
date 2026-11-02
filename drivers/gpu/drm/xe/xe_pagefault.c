@@ -229,7 +229,8 @@ static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
 			}
 
 			if (bo) {
-				ttm_bo_move_to_lru_tail_unlocked(&bo->ttm);
+				scoped_guard(spinlock, &vm->xe->ttm.lru_lock)
+					xe_bo_bump_lru_locked(bo);
 			}
 		}
 		xe_validation_ctx_fini(&ctx);
