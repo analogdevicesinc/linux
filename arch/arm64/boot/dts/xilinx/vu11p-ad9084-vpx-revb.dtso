@@ -584,6 +584,9 @@
 			io-channels = <&adf4030 1>, <&adf4382 0>;
 			io-channel-names = "bsync", "clk";
 #endif /* WITH_AION */
+
+			adi,clock-align-delay-adjust-gpio-num = /bits/ 8 <29>;
+			adi,clock-align-delay-strobe-gpio-num = /bits/ 8 <30>;
 		};
 
 	};
