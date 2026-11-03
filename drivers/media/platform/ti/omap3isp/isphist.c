@@ -209,8 +209,7 @@ static int hist_buf_dma(struct ispstat *hist)
 		goto error;
 	}
 
-	tx->callback = hist_dma_cb;
-	tx->callback_param = hist;
+	dmaengine_desc_set_callback(tx, hist_dma_cb, NULL, hist);
 	cookie = dmaengine_submit(tx);
 	if (dma_submit_error(cookie)) {
 		dev_dbg(hist->isp->dev, "hist: DMA submission failed\n");
