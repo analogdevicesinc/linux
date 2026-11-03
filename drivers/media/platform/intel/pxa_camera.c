@@ -832,16 +832,18 @@ static int pxa_init_dma_channel(struct pxa_camera_dev *pcdev,
 		goto fail;
 	}
 
-	tx->callback_param = pcdev;
 	switch (channel) {
 	case 0:
-		tx->callback = pxa_camera_dma_irq_y;
+		dmaengine_desc_set_callback(tx, pxa_camera_dma_irq_y, NULL,
+					    pcdev);
 		break;
 	case 1:
-		tx->callback = pxa_camera_dma_irq_u;
+		dmaengine_desc_set_callback(tx, pxa_camera_dma_irq_u, NULL,
+					    pcdev);
 		break;
 	case 2:
-		tx->callback = pxa_camera_dma_irq_v;
+		dmaengine_desc_set_callback(tx, pxa_camera_dma_irq_v, NULL,
+					    pcdev);
 		break;
 	}
 
