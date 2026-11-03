@@ -903,7 +903,7 @@ static void pxa_dma_add_tail_buf(struct pxa_camera_dev *pcdev,
 		buf->cookie[i] = dmaengine_submit(buf->descs[i]);
 		dev_dbg(pcdev_to_dev(pcdev),
 			"%s (channel=%d) : submit vb=%p cookie=%d\n",
-			__func__, i, buf, buf->descs[i]->cookie);
+			__func__, i, buf, buf->cookie[i]);
 	}
 }
 
