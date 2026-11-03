@@ -92,8 +92,7 @@ async_tx_channel_switch(struct dma_async_tx_descriptor *depend_tx,
 		intr_tx = NULL;
 
 	if (intr_tx) {
-		intr_tx->callback = NULL;
-		intr_tx->callback_param = NULL;
+		dmaengine_desc_set_callback(intr_tx, NULL, NULL, NULL);
 		/* safe to chain outside the lock since we know we are
 		 * not submitted yet
 		 */
@@ -145,8 +144,7 @@ async_tx_submit(struct dma_chan *chan, struct dma_async_tx_descriptor *tx,
 {
 	struct dma_async_tx_descriptor *depend_tx = submit->depend_tx;
 
-	tx->callback = submit->cb_fn;
-	tx->callback_param = submit->cb_param;
+	dmaengine_desc_set_callback(tx, submit->cb_fn, NULL, submit->cb_param);
 
 	if (depend_tx) {
 		enum submit_disposition s;
