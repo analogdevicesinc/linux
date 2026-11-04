@@ -182,10 +182,7 @@ static const struct iio_chan_spec sx9360_channels[] = {
  * The interval is not linear, but given there is 2047 possible value,
  * Returns the fake increment of (Max-Min)/2047
  */
-static const struct {
-	int val;
-	int val2;
-} sx9360_samp_freq_interval[] = {
+static const int sx9360_samp_freq_interval[][2] = {
 	{ 0, 238535 },  /* 4MHz / (8192 * 2047) */
 	{ 0, 238419 },
 	{ 488, 281250 },  /* 4MHz / 8192 */
@@ -377,7 +374,7 @@ static int sx9360_read_avail(struct iio_dev *indio_dev,
 	case IIO_CHAN_INFO_SAMP_FREQ:
 		*type = IIO_VAL_INT_PLUS_MICRO;
 		*length = ARRAY_SIZE(sx9360_samp_freq_interval) * 2;
-		*vals = (int *)sx9360_samp_freq_interval;
+		*vals = (const int *)sx9360_samp_freq_interval;
 		return IIO_AVAIL_RANGE;
 	default:
 		return -EINVAL;
