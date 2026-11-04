@@ -66,6 +66,19 @@ HYP_EVENT(selftest,
 	RE_PRINTK("id=%llu", __entry->id)
 );
 
+HYP_EVENT(guest_hvc,
+	HE_PROTO(u32 id, u64 x0),
+	HE_STRUCT(
+		he_field(u32, id)
+		he_field(u64, x0)
+	),
+	HE_ASSIGN(
+		__entry->id = id;
+		__entry->x0 = x0;
+	),
+	HE_PRINTK("id=0x%x x0=0x%llx", __entry->id, __entry->x0)
+);
+
 /*
  * trace_hyp_printk() has too many specificities to be declared with HYP_EVENT().
  * However, we can use a REMOTE_EVENT macro to automatically do the declaration
