@@ -5435,7 +5435,8 @@ static void commit_planes_for_stream(struct dc *dc,
 			continue;
 
 		if (dc->hwss.program_cursor_offload_now)
-			dc->hwss.program_cursor_offload_now(dc, pipe_ctx);
+			dc->hwss.program_cursor_offload_now(dc->ctx->dmub_srv,
+					pipe_ctx->stream_res.tg->inst);
 		if (pipe_ctx->stream_res.tg->funcs->program_manual_trigger)
 			pipe_ctx->stream_res.tg->funcs->program_manual_trigger(pipe_ctx->stream_res.tg);
 	}

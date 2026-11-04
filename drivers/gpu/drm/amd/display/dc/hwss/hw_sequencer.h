@@ -597,8 +597,8 @@ struct control_cm_hist_params {
 };
 
 struct program_cursor_update_now_params {
-	struct dc *dc;
-	struct pipe_ctx *pipe_ctx;
+	struct dc_dmub_srv *dmub_srv;
+	uint32_t otg_inst;
 };
 
 struct hubp_wait_pipe_read_start_params {
@@ -2050,7 +2050,7 @@ struct hw_sequencer_funcs {
 			const struct hubp *hubp);
 	void (*notify_cursor_offload_drr_update)(struct dc *dc, struct dc_state *context,
 						 const struct dc_stream_state *stream);
-	void (*program_cursor_offload_now)(struct dc *dc, const struct pipe_ctx *pipe);
+	void (*program_cursor_offload_now)(struct dc_dmub_srv *dc_dmub_srv, uint32_t otg_inst);
 
 	/* Colour Related */
 	void (*program_gamut_remap)(struct program_gamut_remap_params *params);
@@ -3225,6 +3225,10 @@ void hwss_add_update_cursor_offload_pipe(struct block_sequence_state *seq_state,
 void hwss_add_commit_cursor_offload_update(struct block_sequence_state *seq_state,
 		struct dc *dc,
 		struct pipe_ctx *pipe_ctx);
+
+void hwss_add_program_cursor_update_now(struct block_sequence_state *seq_state,
+		struct dc_dmub_srv *dmub_srv,
+		uint32_t otg_inst);
 
 void hwss_add_stream_enc_update_hdmi_info_packets(struct block_sequence_state *seq_state,
 		struct pipe_ctx *pipe_ctx);

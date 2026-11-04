@@ -1715,12 +1715,9 @@ void hwss_build_fast_sequence(struct dc *dc,
 					current_mpc_pipe->stream && current_mpc_pipe->plane_state &&
 					current_mpc_pipe->plane_state->update_bits.addr_update &&
 					!current_mpc_pipe->plane_state->skip_manual_trigger) {
-				if (dc->hwss.program_cursor_offload_now) {
-					block_sequence[*num_steps].params.program_cursor_update_now_params.dc = dc;
-					block_sequence[*num_steps].params.program_cursor_update_now_params.pipe_ctx = current_mpc_pipe;
-					block_sequence[*num_steps].func = PROGRAM_CURSOR_UPDATE_NOW;
-					(*num_steps)++;
-				}
+				if (dc->hwss.program_cursor_offload_now)
+					hwss_add_program_cursor_update_now(&seq_state, dc->ctx->dmub_srv,
+							current_mpc_pipe->stream_res.tg->inst);
 
 				hwss_add_optc_program_manual_trigger(&seq_state, current_mpc_pipe->stream_res.tg);
 			}
@@ -1849,8 +1846,8 @@ void hwss_execute_sequence(struct dc *dc,
 			break;
 		case PROGRAM_CURSOR_UPDATE_NOW:
 			dc->hwss.program_cursor_offload_now(
-				params->program_cursor_update_now_params.dc,
-				params->program_cursor_update_now_params.pipe_ctx);
+				params->program_cursor_update_now_params.dmub_srv,
+				params->program_cursor_update_now_params.otg_inst);
 			break;
 		case HUBP_WAIT_PIPE_READ_START:
 			params->hubp_wait_pipe_read_start_params.hubp->funcs->hubp_wait_pipe_read_start(
@@ -6435,6 +6432,21 @@ void hwss_add_abort_cursor_offload_update(struct block_sequence_state *seq_state
 		p->dmub = dc->ctx->dmub_srv->dmub;
 		p->stream_idx = top_pipe->pipe_idx;
 		p->pipe_count = hwss_build_cursor_offload_pipe_list(pipe_ctx, p->dpp, p->hubp);
+		(*seq_state->num_steps)++;
+	}
+}
+
+void hwss_add_program_cursor_update_now(struct block_sequence_state *seq_state,
+		struct dc_dmub_srv *dmub_srv,
+		uint32_t otg_inst)
+{
+	struct program_cursor_update_now_params *p;
+
+	if (*seq_state->num_steps < MAX_HWSS_BLOCK_SEQUENCE_SIZE) {
+		seq_state->steps[*seq_state->num_steps].func = PROGRAM_CURSOR_UPDATE_NOW;
+		p = &seq_state->steps[*seq_state->num_steps].params.program_cursor_update_now_params;
+		p->dmub_srv = dmub_srv;
+		p->otg_inst = otg_inst;
 		(*seq_state->num_steps)++;
 	}
 }
