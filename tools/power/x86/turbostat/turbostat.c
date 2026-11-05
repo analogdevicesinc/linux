@@ -8502,12 +8502,12 @@ void print_cpu_set(char *s, cpu_set_t *set)
 
 	assert(MAX_BIC < CPU_SETSIZE);
 
-	printf("%s:", s);
+	fprintf(stderr,"%s:", s);
 
 	for (i = 0; i <= topo.max_cpu_num; ++i)
 		if (CPU_ISSET(i, set))
-			printf(" %d", i);
-	putchar('\n');
+			fprintf(stderr, " %d", i);
+	fputc('\n', stderr);
 }
 
 void linux_perf_init_hybrid_cpus(void)
