@@ -3467,6 +3467,8 @@ static int i3c_master_i2c_attach(struct i2c_adapter *adap, struct i2c_client *cl
 	if (ret)
 		goto out_free_dev;
 
+	i2cdev->dev = client;
+
 	return 0;
 
 out_free_dev:
