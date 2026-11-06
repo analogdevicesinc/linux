@@ -1935,6 +1935,7 @@ struct dc_scratch_space {
 
 	struct ddc_service *ddc;
 	struct link_dpms_ctx *dpms_ctx;
+	struct link_tx *tx_inst;
 
 	enum dp_panel_mode panel_mode;
 	bool panel_mode_initialized;

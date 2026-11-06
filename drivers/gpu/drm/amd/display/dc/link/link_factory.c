@@ -47,6 +47,9 @@
 #include "protocols/link_hpd.h"
 #include "gpio_service_interface.h"
 #include "atomfirmware.h"
+#include "dc/inc/link_tx.h"
+#include "dc/link/tx/link_tx_v1.h"
+#include "dc/link/tx/link_tx_v2.h"
 
 #define DC_LOGGER \
 	dc_ctx->logger
@@ -434,9 +437,16 @@ static struct link_dpms_ctx *link_create_dpms_ctx(struct dc_link *link)
 
 	*ctx = (struct link_dpms_ctx){
 		.link = link,
+		.tx = link->tx_inst,
 	};
 
 	return ctx;
+}
+
+static void link_destroy_tx(struct link_tx *tx)
+{
+	if (tx && tx->funcs && tx->funcs->destroy)
+		tx->funcs->destroy(tx);
 }
 
 static void link_destruct(struct dc_link *link)
@@ -471,6 +481,9 @@ static void link_destruct(struct dc_link *link)
 
 	if (link->dpms_ctx)
 		link_destroy_dpms_ctx(link->dpms_ctx);
+
+	if (link->tx_inst)
+		link_destroy_tx(link->tx_inst);
 }
 
 static enum channel_id get_ddc_line(struct dc_link *link)
@@ -922,12 +935,21 @@ static bool construct_phy(struct dc_link *link,
 		}
 	}
 
-	if (init_params->dc->config.enable_dpms_v2) {
+	if (!init_params->dc->config.enable_dpms_v2) {
+		link->tx_inst = link_tx_create_v1(link);
+	} else {
+		link->tx_inst = link_tx_create_v2(link);
+
 		link->dpms_ctx = link_create_dpms_ctx(link);
 		if (!link->dpms_ctx) {
 			DC_ERROR("Failed to create dpms_ctx!\n");
 			goto fail;
 		}
+	}
+
+	if (!link->tx_inst) {
+		DC_ERROR("Failed to create tx!\n");
+		goto fail;
 	}
 
 	link->psr_settings.psr_vtotal_control_support = false;
@@ -952,6 +974,8 @@ create_fail:
 		link->link_enc->funcs->destroy(&link->link_enc);
 	if (link->dpms_ctx)
 		link_destroy_dpms_ctx(link->dpms_ctx);
+	if (link->tx_inst)
+		link_destroy_tx(link->tx_inst);
 
 	DC_LOG_DC("BIOS object table - %s failed.\n", __func__);
 	return false;
@@ -1006,12 +1030,21 @@ static bool construct_dpia(struct dc_link *link,
 		goto fail;
 	}
 
-	if (init_params->dc->config.enable_dpms_v2) {
+	if (!init_params->dc->config.enable_dpms_v2) {
+		link->tx_inst = link_tx_create_v1(link);
+	} else {
+		link->tx_inst = link_tx_create_v2(link);
+
 		link->dpms_ctx = link_create_dpms_ctx(link);
 		if (!link->dpms_ctx) {
 			DC_ERROR("Failed to create dpms_ctx!\n");
 			goto fail;
 		}
+	}
+
+	if (!link->tx_inst) {
+		DC_ERROR("Failed to create tx!\n");
+		goto fail;
 	}
 
 	/* Set dpia port index : 0 to number of dpia ports */
@@ -1033,6 +1066,8 @@ fail:
 		link_destroy_ddc_service(&link->ddc);
 	if (link->dpms_ctx)
 		link_destroy_dpms_ctx(link->dpms_ctx);
+	if (link->tx_inst)
+		link_destroy_tx(link->tx_inst);
 
 	return false;
 }
