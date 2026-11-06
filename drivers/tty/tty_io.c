@@ -383,7 +383,7 @@ struct tty_driver *tty_find_polling_driver(char *name, int *line)
 	char *str, *stp;
 
 	for (str = name; *str; str++)
-		if ((*str >= '0' && *str <= '9') || *str == ',')
+		if (isdigit(*str) || *str == ',')
 			break;
 	if (!*str)
 		return NULL;
