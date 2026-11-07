@@ -39,7 +39,7 @@
 
 #include "amiga.h"
 
-static unsigned long amiga_model;
+static unsigned long amiga_model __initdata;
 
 unsigned long amiga_eclock;
 EXPORT_SYMBOL(amiga_eclock);
