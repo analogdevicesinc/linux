@@ -86,8 +86,8 @@ int hv_call_withdraw_memory(u64 count, int node, u64 partition_id)
 }
 
 int hv_call_create_partition(u64 flags,
-			     struct hv_partition_creation_properties creation_properties,
-			     union hv_partition_isolation_properties isolation_properties,
+			     struct hv_partition_creation_properties *cr_prop,
+			     union hv_partition_isolation_properties *isol_prop,
 			     u64 *partition_id)
 {
 	struct hv_input_create_partition *input;
@@ -105,11 +105,11 @@ int hv_call_create_partition(u64 flags,
 		input->flags = flags;
 		input->compatibility_version = HV_COMPATIBILITY_21_H2;
 
-		memcpy(&input->partition_creation_properties, &creation_properties,
-		       sizeof(creation_properties));
+		memcpy(&input->partition_creation_properties, cr_prop,
+		       sizeof(*cr_prop));
 
-		memcpy(&input->isolation_properties, &isolation_properties,
-		       sizeof(isolation_properties));
+		memcpy(&input->isolation_properties, isol_prop,
+		       sizeof(*isol_prop));
 
 		status = hv_do_hypercall(HVCALL_CREATE_PARTITION,
 					 input, output);
