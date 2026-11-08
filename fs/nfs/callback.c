@@ -61,9 +61,11 @@ static int nfs4_callback_up_net(struct svc_serv *serv, struct net *net)
 		dprintk("NFS: Callback listener port = %u (af %u, net %x)\n",
 			nn->nfs_callback_tcpport6, PF_INET6, net->ns.inum);
 	} else if (ret != -EAFNOSUPPORT)
-		goto out_err;
+		goto out_destroy_xprts;
 	return 0;
 
+out_destroy_xprts:
+	svc_xprt_destroy_all(serv, net, false);
 out_err:
 	return (ret) ? ret : -ENOMEM;
 }
