@@ -13,6 +13,7 @@
 #define pr_fmt(fmt)  "[nandsim]" fmt
 
 #include <linux/init.h>
+#include <linux/limits.h>
 #include <linux/types.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -2303,6 +2304,12 @@ static int __init ns_init_module(void)
 		targetsize = nanddev_target_size(&chip->base);
 		chip->chip_shift = ffs(nsmtd->erasesize) + overridesize - 1;
 		chip->pagemask = (targetsize >> chip->page_shift) - 1;
+	}
+
+	if (div_u64(nsmtd->size, nsmtd->writesize) > INT_MAX) {
+		NS_ERR("too many pages for the simulator\n");
+		ret = -EINVAL;
+		goto cleanup_nand;
 	}
 
 	ret = ns_setup_wear_reporting(nsmtd);
