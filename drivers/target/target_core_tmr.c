@@ -222,7 +222,7 @@ static void core_tmr_drain_tmr_list(
 		spin_unlock(&sess->sess_cmd_lock);
 
 		if (!rc) {
-			printk("LUN_RESET TMR: non-zero kref_get_unless_zero\n");
+			pr_info("LUN_RESET TMR: drain skipped request\n");
 			continue;
 		}
 
