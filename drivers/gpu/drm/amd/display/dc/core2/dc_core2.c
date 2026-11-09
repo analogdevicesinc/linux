@@ -417,6 +417,8 @@ static void core2_update_done(struct dc *dc, struct dc_state *context,
 		vm_helper_mark_vmid_used(dc->vm_helper, plane->address.vmid,
 				(uint8_t)hubp->inst);
 		plane->status.requested_address = plane->address;
+		if (plane->flip_immediate)
+			plane->status.current_address = plane->address;
 		hubp->opp_id = pipe->stream_res.opp->inst;
 		hubp->mpcc_id = hubp->inst;
 		hubp->power_gated = false;

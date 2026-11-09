@@ -825,6 +825,24 @@ static bool check_no_immediate_flip(const struct dc *dc,
 }
 
 /*
+ * DC1 waits for the DCC meta data to propagate before an immediate flip of
+ * a DCC surface. The flip does not emit that wait.
+ */
+static bool check_no_immediate_dcc_flip(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	struct dc_state_facts facts;
+
+	(void)current_state;
+	(void)dc;
+	dc_state_facts_derive(new_state, &facts);
+	return !dc_state_facts_any_plane(&facts, (uint8_t)i,
+			DC_TRAIT_MATCH(DC_PLANE_TRAIT_FLIP_IMMEDIATE |
+			DC_PLANE_TRAIT_DCC, 0));
+}
+
+/*
  * DC1 translates a distributed-points curve into a LUT while it programs
  * the plane. The update programs only the predefined and bypass curves.
  */
@@ -1081,7 +1099,7 @@ static enum bls_builder_result dcn401_check_flip(const struct dc *dc,
 	CHECK_UPDATE(one_address_only_plane,
 			"stream has odm, or not one plane with an address-only update");
 	CHECK_CONDITION(triple_buffer, "triple buffer is disabled");
-	CHECK_UPDATE(no_immediate_flip, "flip is immediate");
+	CHECK_UPDATE(no_immediate_dcc_flip, "immediate flip of a dcc surface");
 	CHECK_UPDATE(no_mcm_luts, "an mcm lut is enabled");
 	return BLS_BUILD_SUCCESS;
 }
@@ -2318,6 +2336,8 @@ static void dcn401_add_step(struct block_sequence_state *sequence,
 		break;
 	case HUBP_SET_FLIP_CONTROL_GSL:
 		p->set_flip_control_gsl_params.hubp = pipe->plane_res.hubp;
+		p->set_flip_control_gsl_params.flip_immediate =
+				plane->flip_immediate;
 		break;
 	case HUBP_CLK_CNTL:
 		p->hubp_clk_cntl_params.hubp = pipe->plane_res.hubp;
