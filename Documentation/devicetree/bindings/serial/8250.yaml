@@ -111,6 +111,7 @@ properties:
           - aspeed,ast2400-vuart
           - aspeed,ast2500-vuart
           - intel,xscale-uart
+          - microchip,core16550-rtl-v3
           - mrvl,pxa-uart
           - nuvoton,npcm750-uart
           - nuvoton,wpcm450-uart
