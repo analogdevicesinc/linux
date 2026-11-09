@@ -18,7 +18,7 @@ AI 编程助手
 
 有关 AI 编程助手生成内容的准则，参见：
 
-* Documentation/process/generated-content.rst
+* Documentation/translations/zh_CN/process/generated-content.rst
 
 许可和法律要求
 ==============
@@ -66,9 +66,9 @@ AI 代理 **不得** 添加 Signed-off-by 标签。只有人类才能依法作�
 8. 说明哪些工作未能完成。如果修复无法构建或测试，或者无法编写复现程序，
    应明确说明：维护者目前在分析未经验证的报告和未经测试的修复上浪费了
    太多时间。
-9. 阅读 Documentation/process/threat-model.rst，判断缺陷属于漏洞
-   还是普通缺陷，并将结论交由报告者复核（助手绝不能自行发送任何
-   内容）。普通缺陷按以下文档所述方式投稿：
+9. 阅读 Documentation/translations/zh_CN/process/threat-model.rst，
+   判断缺陷属于漏洞还是普通缺陷，并将结论交由报告者复核（AI 助手绝不能
+   自行发送任何内容）。普通缺陷按以下文档所述方式投稿：
    Documentation/translations/zh_CN/process/submitting-patches.rst；
    漏洞按以下文档所述方式报告：
    Documentation/translations/zh_CN/process/security-bugs.rst。
