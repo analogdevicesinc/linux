@@ -40,6 +40,7 @@ struct vdso_arch_data {
 			 BIT(CLOCK_MONOTONIC_COARSE))
 #define VDSO_RAW	(BIT(CLOCK_MONOTONIC_RAW))
 #define VDSO_AUX	__GENMASK(CLOCK_AUX_LAST, CLOCK_AUX)
+#define VDSO_ALARM	0
 
 /**
  * struct vdso_timestamp - basetime per clock_id
@@ -113,7 +114,7 @@ struct vdso_clock {
  * @tz_minuteswest:	minutes west of Greenwich
  * @tz_dsttime:		type of DST correction
  * @hrtimer_res:	hrtimer resolution
- * @__unused:		unused
+ * @alarmclock_mask:	Mask to enable alarmclock readout at runtime
  *
  * vdso_time_data will be accessed by 64 bit and compat code at the same time
  * so we should be careful before modifying this structure.
@@ -132,7 +133,7 @@ struct vdso_time_data {
 	s32				tz_minuteswest;
 	s32				tz_dsttime;
 	u32				hrtimer_res;
-	u32				__unused;
+	u32				alarmclock_mask;
 } ____cacheline_aligned;
 
 /**
