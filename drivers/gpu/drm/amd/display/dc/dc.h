@@ -1269,6 +1269,7 @@ struct dc_debug_options {
 	bool enable_dp_dig_pixel_rate_div_policy;
 	bool using_dml21;
 	enum lttpr_mode lttpr_mode_override;
+	enum dc_link_rate force_dp_link_rate;
 	unsigned int dsc_delay_factor_wa_x1000;
 	unsigned int min_prefetch_in_strobe_ns;
 	bool disable_unbounded_requesting;
