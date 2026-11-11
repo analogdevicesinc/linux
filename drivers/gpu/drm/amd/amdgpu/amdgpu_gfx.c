@@ -2594,14 +2594,17 @@ int amdgpu_gfx_reset_mes_compute(struct amdgpu_device *adev,
 	 * reset detect will return the array of bad queue doorbells
 	 */
 	r = amdgpu_mes_suspend(adev, xcc_id);
+	dev_dbg(adev->dev, "Suspend all returns %d. xcc_id %d\n", r, xcc_id);
+
+	if (!amdgpu_gpu_recovery)
+		goto remove_bad_queue;
+
 	/* if suspend all success, it should no hang queue */
-	if (!r) {
-		dev_dbg(adev->dev, "Suspend all succeeds. xcc_id %d\n", xcc_id);
+	if (!r)
 		/* always reset the KCQ/userq since we need to signal the fence
 		 * and we could be stuck in a loop which is preemptable.
 		 */
 		goto fence_reset;
-	}
 	r = amdgpu_mes_detect_and_reset_hung_queues(adev, AMDGPU_RING_TYPE_COMPUTE,
 						    true, &num_hung, adev->gfx.mec.mes_hung_db_array, xcc_id);
 	if (r) {
@@ -2662,6 +2665,7 @@ fence_reset:
 			goto out;
 	}
 
+remove_bad_queue:
 	/* MES doesn't detect any hung queue but we have a known bad queue
 	 * and it is not KCQ
 	 */
