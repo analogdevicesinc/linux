@@ -935,7 +935,7 @@
 			#size-cells = <0>;
 			compatible = "snps,dw-apb-gpio";
 			reg = <0x49009000 0x1000>;
-			status = "disabled";
+			status = "okay";
 
 			port10: gpio-port@0 {
 				compatible = "snps,dw-apb-gpio-port";
