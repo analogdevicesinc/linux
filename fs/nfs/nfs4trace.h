@@ -1987,10 +1987,37 @@ TRACE_DEFINE_ENUM(PNFS_UPDATE_LAYOUT_EXIT);
 		{ PNFS_UPDATE_LAYOUT_FOUND_CACHED, "found cached" },	\
 		{ PNFS_UPDATE_LAYOUT_RETURN, "layoutreturn" },		\
 		{ PNFS_UPDATE_LAYOUT_BLOCKED, "layouts blocked" },	\
+		{ PNFS_UPDATE_LAYOUT_DRAIN, "draining" },		\
 		{ PNFS_UPDATE_LAYOUT_INVALID_OPEN, "invalid open" },	\
 		{ PNFS_UPDATE_LAYOUT_RETRY, "retrying" },	\
 		{ PNFS_UPDATE_LAYOUT_SEND_LAYOUTGET, "sent layoutget" }, \
 		{ PNFS_UPDATE_LAYOUT_EXIT, "exit" })
+
+TRACE_DEFINE_ENUM(NFS_LAYOUT_RO_FAILED);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_RW_FAILED);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_BULK_RECALL);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_RETURN);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_RETURN_LOCK);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_RETURN_REQUESTED);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_INVALID_STID);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_FIRST_LAYOUTGET);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_INODE_FREEING);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_HASHED);
+TRACE_DEFINE_ENUM(NFS_LAYOUT_DRAIN);
+
+#define show_pnfs_layout_flags(flags)					\
+	__print_flags(flags, "|",					\
+		{ BIT(NFS_LAYOUT_RO_FAILED), "RO_FAILED" },		\
+		{ BIT(NFS_LAYOUT_RW_FAILED), "RW_FAILED" },		\
+		{ BIT(NFS_LAYOUT_BULK_RECALL), "BULK_RECALL" },		\
+		{ BIT(NFS_LAYOUT_RETURN), "RETURN" },			\
+		{ BIT(NFS_LAYOUT_RETURN_LOCK), "RETURN_LOCK" },		\
+		{ BIT(NFS_LAYOUT_RETURN_REQUESTED), "RETURN_REQUESTED" }, \
+		{ BIT(NFS_LAYOUT_INVALID_STID), "INVALID_STID" },	\
+		{ BIT(NFS_LAYOUT_FIRST_LAYOUTGET), "FIRST_LAYOUTGET" },	\
+		{ BIT(NFS_LAYOUT_INODE_FREEING), "INODE_FREEING" },	\
+		{ BIT(NFS_LAYOUT_HASHED), "HASHED" },			\
+		{ BIT(NFS_LAYOUT_DRAIN), "DRAIN" })
 
 TRACE_EVENT(pnfs_update_layout,
 		TP_PROTO(struct inode *inode,
@@ -2011,6 +2038,8 @@ TRACE_EVENT(pnfs_update_layout,
 			__field(enum pnfs_iomode, iomode)
 			__field(int, layoutstateid_seq)
 			__field(u32, layoutstateid_hash)
+			__field(unsigned long, layoutflags)
+			__field(int, outstanding)
 			__field(long, lseg)
 			__field(enum pnfs_update_layout_reason, reason)
 		),
@@ -2022,6 +2051,14 @@ TRACE_EVENT(pnfs_update_layout,
 			__entry->count = count;
 			__entry->iomode = iomode;
 			__entry->reason = reason;
+			if (lo != NULL) {
+				__entry->layoutflags = lo->plh_flags;
+				__entry->outstanding =
+				atomic_read(&lo->plh_outstanding);
+			} else {
+				__entry->layoutflags = 0;
+				__entry->outstanding = 0;
+			}
 			if (lo != NULL && pnfs_layout_is_valid(lo)) {
 				__entry->layoutstateid_seq =
 				be32_to_cpu(lo->plh_stateid.seqid);
@@ -2036,7 +2073,8 @@ TRACE_EVENT(pnfs_update_layout,
 		TP_printk(
 			"fileid=%02x:%02x:%llu fhandle=0x%08x "
 			"iomode=%s pos=%llu count=%llu "
-			"layoutstateid=%d:0x%08x lseg=0x%lx (%s)",
+			"layoutstateid=%d:0x%08x layoutflags=%s "
+			"outstanding=%d lseg=0x%lx (%s)",
 			MAJOR(__entry->dev), MINOR(__entry->dev),
 			(unsigned long long)__entry->fileid,
 			__entry->fhandle,
@@ -2044,6 +2082,8 @@ TRACE_EVENT(pnfs_update_layout,
 			(unsigned long long)__entry->pos,
 			(unsigned long long)__entry->count,
 			__entry->layoutstateid_seq, __entry->layoutstateid_hash,
+			show_pnfs_layout_flags(__entry->layoutflags),
+			__entry->outstanding,
 			__entry->lseg,
 			show_pnfs_update_layout_reason(__entry->reason)
 		)
