@@ -206,6 +206,12 @@ static bool is_master_pipe_for_link(const struct dc_link *link,
 			pipe->stream->link == link;
 }
 
+bool link_dpms_impl_is_master_pipe_for_link(const struct dc_link *link,
+		const struct pipe_ctx *pipe)
+{
+	return is_master_pipe_for_link(link, pipe);
+}
+
 /*
  * This function finds all master pipes feeding to a given link with dpms set to
  * on in given dc state.
@@ -327,6 +333,13 @@ static bool get_ext_hdmi_settings(
 			return false;
 	}
 	return true;
+}
+
+bool link_dpms_impl_get_ext_hdmi_settings(const struct integrated_info *info,
+					  enum engine_id eng_id,
+					  struct ext_hdmi_settings *settings)
+{
+	return get_ext_hdmi_settings(info, eng_id, settings);
 }
 
 static bool write_i2c(
@@ -472,6 +485,14 @@ static bool write_i2c_retimer_setting(
 	return true;
 }
 
+bool link_dpms_impl_write_i2c_retimer_setting(
+	const struct dc_link *link, bool is_vga_mode, bool is_over_340mhz,
+	struct ext_hdmi_settings *settings)
+{
+	return write_i2c_retimer_setting(link, is_vga_mode, is_over_340mhz,
+					 settings);
+}
+
 static bool write_i2c_default_retimer_setting(
 		const struct dc_link *link,
 		bool is_vga_mode,
@@ -503,6 +524,13 @@ static bool write_i2c_default_retimer_setting(
 	return true;
 }
 
+bool link_dpms_impl_write_i2c_default_retimer_setting(
+	const struct dc_link *link, bool is_vga_mode, bool is_over_340mhz)
+{
+	return write_i2c_default_retimer_setting(link, is_vga_mode,
+						 is_over_340mhz);
+}
+
 static bool write_i2c_redriver_setting(
 		const struct dc_link *link,
 		bool is_over_340mhz)
@@ -526,6 +554,12 @@ static bool write_i2c_redriver_setting(
 	if (!success)
 		DC_LOG_DEBUG("Set redriver failed");
 	return success;
+}
+
+bool link_dpms_impl_write_i2c_redriver_setting(const struct dc_link *link,
+					       bool is_over_340mhz)
+{
+	return write_i2c_redriver_setting(link, is_over_340mhz);
 }
 
 static struct link_encoder *get_link_encoder(struct pipe_ctx *pipe_ctx)
@@ -611,6 +645,12 @@ static void update_psp_stream_config(struct pipe_ctx *pipe_ctx, bool dpms_off)
 	cp_psp->funcs.update_stream_config(cp_psp->handle, &config);
 }
 
+void link_dpms_impl_update_psp_stream_config(struct pipe_ctx *pipe_ctx,
+					     bool dpms_off)
+{
+	update_psp_stream_config(pipe_ctx, dpms_off);
+}
+
 void link_wait_for_unlocked(struct dc_link *link)
 {
 	unsigned long long enter_timestamp;
@@ -654,6 +694,11 @@ static void set_avmute(struct pipe_ctx *pipe_ctx, bool enable)
 		return;
 
 	dc->hwss.set_avmute(pipe_ctx, enable);
+}
+
+void link_dpms_impl_set_avmute(struct pipe_ctx *pipe_ctx, bool enable)
+{
+	set_avmute(pipe_ctx, enable);
 }
 
 static void enable_mst_on_sink(struct dc_link *link, bool enable)
@@ -1387,6 +1432,11 @@ static enum dc_status deallocate_mst_payload(struct pipe_ctx *pipe_ctx)
 	return DC_OK;
 }
 
+enum dc_status link_dpms_impl_deallocate_mst_payload(struct pipe_ctx *pipe_ctx)
+{
+	return deallocate_mst_payload(pipe_ctx);
+}
+
 /* convert link_mst_stream_alloc_table to dm dp_mst_stream_alloc_table
  * because stream_encoder is not exposed to dm
  */
@@ -1466,6 +1516,11 @@ static enum dc_status allocate_mst_payload(struct pipe_ctx *pipe_ctx)
 				avg_time_slots_per_mtp);
 
 	return DC_OK;
+}
+
+enum dc_status link_dpms_impl_allocate_mst_payload(struct pipe_ctx *pipe_ctx)
+{
+	return allocate_mst_payload(pipe_ctx);
 }
 
 struct fixed31_32 link_calculate_sst_avg_time_slots_per_mtp(
@@ -1679,6 +1734,12 @@ static enum dc_status update_sst_payload(struct pipe_ctx *pipe_ctx,
 	return DC_OK;
 }
 
+enum dc_status link_dpms_impl_update_sst_payload(struct pipe_ctx *pipe_ctx,
+						 bool allocate)
+{
+	return update_sst_payload(pipe_ctx, allocate);
+}
+
 enum dc_status link_reduce_mst_payload(struct pipe_ctx *pipe_ctx, uint32_t bw_in_kbps)
 {
 	struct dc_stream_state *stream = pipe_ctx->stream;
@@ -1861,6 +1922,13 @@ static void disable_link(struct dc_link *link,
 	} else {
 		link->link_status.link_active = false;
 	}
+}
+
+void link_dpms_impl_disable_link(struct dc_link *link,
+				 const struct link_resource *link_res,
+				 enum signal_type signal)
+{
+	disable_link(link, link_res, signal);
 }
 
 static void enable_link_hdmi(struct pipe_ctx *pipe_ctx)
@@ -2366,6 +2434,12 @@ static bool allocate_usb4_bandwidth_for_stream(struct dc_stream_state *stream, i
 	return true;
 }
 
+bool link_dpms_impl_allocate_usb4_bandwidth_for_stream(
+	struct dc_stream_state *stream, int stream_bw)
+{
+	return allocate_usb4_bandwidth_for_stream(stream, stream_bw);
+}
+
 static bool allocate_usb4_bandwidth(struct dc_stream_state *stream)
 {
 	ASSERT(stream->sink);
@@ -2393,6 +2467,11 @@ static bool deallocate_usb4_bandwidth(struct dc_stream_state *stream)
 	return ret;
 }
 
+bool link_dpms_impl_deallocate_usb4_bandwidth(struct dc_stream_state *stream)
+{
+	return deallocate_usb4_bandwidth(stream);
+}
+
 static struct vpg *get_vpg(struct pipe_ctx *pipe_ctx)
 {
 	if (dc_is_hdmi_frl_signal(pipe_ctx->stream->signal))
@@ -2401,6 +2480,11 @@ static struct vpg *get_vpg(struct pipe_ctx *pipe_ctx)
 		return pipe_ctx->stream_res.hpo_dp_stream_enc->vpg;
 	else
 		return pipe_ctx->stream_res.stream_enc->vpg;
+}
+
+struct vpg *link_dpms_impl_get_vpg(struct pipe_ctx *pipe_ctx)
+{
+	return get_vpg(pipe_ctx);
 }
 
 enum dc_status link_set_dpms_off_v1(struct pipe_ctx *pipe_ctx)
