@@ -449,6 +449,38 @@ out:
 }
 
 /*
+ * Ask any LAYOUTGETs that are still in flight to be forgotten, and make
+ * new callers of pnfs_update_layout() wait for them.
+ *
+ * NFS_LAYOUT_DRAIN is only ever cleared by nfs_layoutget_end(), when the
+ * last outstanding LAYOUTGET completes. Setting it once plh_outstanding
+ * has already reached zero would leave it set with nothing left that
+ * could clear it, and a waiter that reaches wait_on_bit() would never be
+ * woken again.
+ *
+ * Callers hold the inode->i_lock, so plh_outstanding cannot grow here,
+ * but nfs_layoutget_end() runs without it and may be dropping the last
+ * reference concurrently. Re-check once the bit is visible, and clear it
+ * again if that LAYOUTGET got there first.
+ *
+ * Note that caller must hold inode->i_lock.
+ */
+void pnfs_set_layout_drain(struct pnfs_layout_hdr *lo)
+{
+	if (atomic_read(&lo->plh_outstanding) == 0)
+		return;
+	set_bit(NFS_LAYOUT_DRAIN, &lo->plh_flags);
+	/* Pairs with the atomic_dec_and_test() in nfs_layoutget_end() */
+	smp_mb__after_atomic();
+	if (atomic_read(&lo->plh_outstanding) == 0 &&
+	    test_and_clear_bit(NFS_LAYOUT_DRAIN, &lo->plh_flags)) {
+		/* Order the clear against the waitqueue check in wake_up_bit() */
+		smp_mb__after_atomic();
+		wake_up_bit(&lo->plh_flags, NFS_LAYOUT_DRAIN);
+	}
+}
+
+/*
  * Mark a pnfs_layout_hdr and all associated layout segments as invalid
  *
  * In order to continue using the pnfs_layout_hdr, a full recovery
@@ -473,7 +505,7 @@ pnfs_mark_layout_stateid_invalid(struct pnfs_layout_hdr *lo,
 		pnfs_clear_lseg_state(lseg, lseg_list);
 	pnfs_clear_layoutreturn_info(lo);
 	pnfs_free_returned_lsegs(lo, lseg_list, &range, 0);
-	set_bit(NFS_LAYOUT_DRAIN, &lo->plh_flags);
+	pnfs_set_layout_drain(lo);
 	if (test_bit(NFS_LAYOUT_RETURN, &lo->plh_flags) &&
 	    !test_and_set_bit(NFS_LAYOUT_RETURN_LOCK, &lo->plh_flags))
 		pnfs_clear_layoutreturn_waitbit(lo);

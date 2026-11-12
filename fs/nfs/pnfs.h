@@ -328,6 +328,7 @@ int pnfs_mark_matching_lsegs_return(struct pnfs_layout_hdr *lo,
 				const struct nfs4_deviceid *devid);
 int pnfs_mark_layout_stateid_invalid(struct pnfs_layout_hdr *lo,
 		struct list_head *lseg_list);
+void pnfs_set_layout_drain(struct pnfs_layout_hdr *lo);
 bool pnfs_roc(struct inode *ino, struct nfs4_layoutreturn_args *args,
 	      struct nfs4_layoutreturn_res *res, const struct cred *cred,
 	      bool sync);
