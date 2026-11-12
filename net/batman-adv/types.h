@@ -1344,7 +1344,8 @@ struct batadv_priv_mcast {
 
 	/**
 	 * @want_lists_lock: lock for protecting modifications to mcasts
-	 *  want_all_{unsnoopables,ipv4,ipv6}_list (traversals are rcu-locked)
+	 *  want_all_{unsnoopables,ipv4,ipv6,rtr4,rtr6}_list (traversals are
+	 *  rcu-locked)
 	 */
 	spinlock_t want_lists_lock;
 
