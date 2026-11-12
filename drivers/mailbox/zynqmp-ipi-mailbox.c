@@ -696,6 +696,7 @@ static int versal_ipi_setup(struct zynqmp_ipi_mbox *ipi_mbox,
 	mdev = &ipi_mbox->dev;
 
 	host_idx = zynqmp_ipi_mbox_get_buf_res(parent_node, "msg", &host_res);
+	of_node_put(parent_node);
 	remote_idx = zynqmp_ipi_mbox_get_buf_res(node, "msg", &remote_res);
 
 	/*
