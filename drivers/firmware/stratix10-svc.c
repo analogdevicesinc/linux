@@ -2769,15 +2769,15 @@ static struct platform_driver stratix10_svc_driver = {
 
 static int __init stratix10_svc_init(void)
 {
-	struct device_node *fw_np;
+	struct device_node *fw_np __free(device_node) =
+		of_find_node_by_name(NULL, "firmware");
 	struct device_node *np;
 	int ret;
 
-	fw_np = of_find_node_by_name(NULL, "firmware");
 	if (!fw_np)
 		return -ENODEV;
 
-	np = of_find_matching_node(fw_np, stratix10_svc_drv_match);
+	np = of_find_matching_node(of_node_get(fw_np), stratix10_svc_drv_match);
 	if (!np)
 		return -ENODEV;
 
