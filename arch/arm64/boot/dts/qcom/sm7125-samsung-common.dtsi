@@ -214,7 +214,6 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		vdd_cx_wlan:
 		vreg_l9a_0p8: ldo9 {
 			regulator-min-microvolt = <488000>;
 			regulator-max-microvolt = <800000>;
