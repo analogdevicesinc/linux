@@ -53,6 +53,22 @@ static u64 gfxhub_v12_1_get_fb_location(struct amdgpu_device *adev)
 
 static u64 gfxhub_v12_1_get_mc_fb_offset(struct amdgpu_device *adev)
 {
+	/* SPM VRAM starts at the SRAT address. */
+	if (amdgpu_virt_vram_is_spm(adev)) {
+		u64 fb_offset, seg_size;
+		int r;
+
+		r = amdgpu_acpi_find_gpu_memory_in_srat(adev, &fb_offset,
+							&seg_size);
+		if (r) {
+			dev_err(adev->dev,
+				"Failed to find SPM VRAM in SRAT: %d\n", r);
+			return 0;
+		}
+
+		return fb_offset;
+	}
+
 	return (u64)(RREG32_SOC15(GC, GET_INST(GC, 0),
 				  regGCMC_VM_FB_OFFSET) << 24);
 }
