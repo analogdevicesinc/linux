@@ -343,6 +343,7 @@ struct uart_amba_port {
 };
 
 static unsigned int pl011_tx_empty(struct uart_port *port);
+static void pl011_rs485_tx_stop(struct uart_amba_port *uap);
 
 static unsigned int pl011_reg_to_offset(const struct uart_amba_port *uap,
 					unsigned int reg)
@@ -876,6 +877,11 @@ __acquires(&uap->port.lock)
 		uap->dmacr &= ~UART011_TXDMAE;
 		pl011_write(uap->dmacr, uap, REG_DMACR);
 	}
+
+	/* Without PIO the TX path won't run again, end an RS485 transmission */
+	if ((port->rs485.flags & SER_RS485_ENABLED) &&
+	    uap->rs485_tx_state == SEND && !(uap->im & UART011_TXIM))
+		pl011_rs485_tx_stop(uap);
 }
 
 static void pl011_dma_rx_callback(void *data);
