@@ -153,6 +153,8 @@ struct dcn_hubbub_state {
 	uint32_t test_debug_data;
 	uint32_t watermark_change_cntl;
 	uint32_t dram_state_cntl;
+	uint32_t timeout_detection_ctrl2;
+	uint32_t timeout_interrupt_status;
 };
 
 struct dcn_hubbub_reg_state {

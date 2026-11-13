@@ -133,6 +133,7 @@ bool dcn50_program_mcache_pipe_config(struct dc_state *context,
 	SR(DCHUBBUB_MEM_PWR_MODE_CTRL),                                          \
 	SR(DCHUBBUB_TIMEOUT_DETECTION_CTRL1),                                    \
 	SR(DCHUBBUB_TIMEOUT_DETECTION_CTRL2),                                    \
+	SR(DCHUBBUB_TIMEOUT_INTERRUPT_STATUS),                                  \
 	SR(DCHUBBUB_CTRL_STATUS),                                                \
 	SR(DCHUBBUB_PERFORMANCE_MEASUREMENT_CNTL),                               \
 	SR(DCHUBBUB_PERFORMANCE_MEASUREMENT_CNTL2),                              \
