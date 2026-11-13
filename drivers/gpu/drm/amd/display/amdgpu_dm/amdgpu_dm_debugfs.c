@@ -3739,6 +3739,37 @@ DEFINE_SHOW_ATTRIBUTE(cacp_ace_curve_area);
 DEFINE_SHOW_ATTRIBUTE(ips_status);
 DEFINE_SHOW_ATTRIBUTE(ips_residency);
 
+/* Reports the pstate method of this connector's active CRTC. */
+static int pstate_switch_method_show(struct seq_file *m, void *unused)
+{
+	struct amdgpu_dm_connector *connector = to_amdgpu_dm_connector(m->private);
+	struct amdgpu_device *adev = drm_to_adev(connector->base.dev);
+	struct dm_crtc_state *crtc_state;
+	struct dc_state *context;
+	unsigned int i;
+	int method = P_STATE_UNKNOWN;
+
+	if (connector->base.state && connector->base.state->crtc) {
+		crtc_state = to_dm_crtc_state(connector->base.state->crtc->state);
+		mutex_lock(&adev->dm.dc_lock);
+		context = adev->dm.dc->current_state;
+		for (i = 0; i < adev->dm.dc->res_pool->pipe_count; i++) {
+			struct pipe_ctx *pipe = &context->res_ctx.pipe_ctx[i];
+
+			if (pipe->stream == crtc_state->stream && pipe->plane_state) {
+				method = pipe->p_state_type;
+				break;
+			}
+		}
+		mutex_unlock(&adev->dm.dc_lock);
+	}
+
+	seq_printf(m, "%d\n", method);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(pstate_switch_method);
+
 static const struct {
 	char *name;
 	const struct file_operations *fops;
@@ -3906,6 +3937,9 @@ void connector_debugfs_init(struct amdgpu_dm_connector *connector)
 {
 	int i;
 	struct dentry *dir = connector->base.debugfs_entry;
+
+	debugfs_create_file("pstate_switch_method", 0444, dir, connector,
+			    &pstate_switch_method_fops);
 
 	if (connector->base.connector_type == DRM_MODE_CONNECTOR_DisplayPort ||
 	    connector->base.connector_type == DRM_MODE_CONNECTOR_eDP) {
