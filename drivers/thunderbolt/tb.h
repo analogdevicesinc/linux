@@ -285,6 +285,10 @@ struct tb_bandwidth_group {
  *     |            | is kept all the time.
  *     +------------+ port->total_credits
  *
+ * Shared buffers follow the same rule as DMA. They are carved out of
+ * %USB4_CREDIT_POOL_COMMON if there is room, otherwise the minimum from
+ * the corresponding reserved pool.
+ *
  * If an XDomain is connected to the adapter only DMA can go through, so
  * all the credits stay in %USB4_CREDIT_POOL_COMMON. Lane 1 adapter of a
  * bonded link has no credits.
@@ -373,6 +377,12 @@ enum tb_credit_type {
  * @total_credits: Total number of buffers available for this port
  * @ctl_credits: Buffers reserved for control path
  * @credit_pool: Pool of credits used for tunneling (USB4 only)
+ * @shared_buffering: Lane adapter supports shared buffering
+ * @shared_paths: Number of paths going through this adapter using
+ *		  shared buffering
+ * @shared_users: Number of paths that have allocated shared buffers
+ * @shared_credits: Number of allocated shared buffers
+ * @shared_pool: Credit pool where shared credits are allocated from (USB4 only)
  * @group: Bandwidth allocation group the adapter is assigned to. Only
  *	   used for DP IN adapters for now.
  * @group_list: The adapter is linked to the group's list of ports through this
@@ -406,6 +416,11 @@ struct tb_port {
 	unsigned int total_credits;
 	unsigned int ctl_credits;
 	struct usb4_credit_pool *credit_pool;
+	bool shared_buffering;
+	unsigned int shared_paths;
+	unsigned int shared_users;
+	unsigned int shared_credits;
+	struct usb4_credit_pool *shared_pool;
 	struct tb_bandwidth_group *group;
 	struct list_head group_list;
 	unsigned int max_bw;
@@ -476,6 +491,8 @@ struct tb_retimer {
  *		 @in_port.
  * @ingress_fc_enable: Enable flow control in ingress adapter
  * @egress_fc_enable: Enable flow control in egress adapter
+ * @ingress_shared_buffer: Enable shared buffering for ingress adapter
+ * @egress_shared_buffer: Enable shared buffering for egress adapter
  * @credit_pool: Pointer to the credit pool used to hold
  *		 @initial_credits or @nfc_credits (%NULL if not used)
  * @credit_type: Type of credits allocated (valid when @credit_pool is set)
@@ -502,33 +519,17 @@ struct tb_path_hop {
 	unsigned int nfc_credits;
 	bool ingress_fc_enable;
 	bool egress_fc_enable;
+	bool ingress_shared_buffer;
+	bool egress_shared_buffer;
 	struct usb4_credit_pool *credit_pool;
 	enum tb_credit_type credit_type;
 	bool pm_support;
 };
 
 /**
- * enum tb_path_port - path options mask
- * @TB_PATH_NONE: Do not activate on any hop on path
- * @TB_PATH_SOURCE: Activate on the first hop (out of src)
- * @TB_PATH_INTERNAL: Activate on the intermediate hops (not the first/last)
- * @TB_PATH_DESTINATION: Activate on the last hop (into dst)
- * @TB_PATH_ALL: Activate on all hops on the path
- */
-enum tb_path_port {
-	TB_PATH_NONE = 0,
-	TB_PATH_SOURCE = 1,
-	TB_PATH_INTERNAL = 2,
-	TB_PATH_DESTINATION = 4,
-	TB_PATH_ALL = 7,
-};
-
-/**
  * struct tb_path - a unidirectional path between two ports
  * @tb: Pointer to the domain structure
  * @name: Name of the path (used for debugging)
- * @ingress_shared_buffer: Shared buffering used for ingress ports on the path
- * @egress_shared_buffer: Shared buffering used for egress ports on the path
  * @priority: Priority group if the path
  * @weight: Weight of the path inside the priority group
  * @drop_packages: Drop packages from queue tail or head
@@ -545,9 +546,6 @@ enum tb_path_port {
 struct tb_path {
 	struct tb *tb;
 	const char *name;
-	enum tb_path_port ingress_shared_buffer;
-	enum tb_path_port egress_shared_buffer;
-
 	unsigned int priority:3;
 	int weight:4;
 	bool drop_packages;
@@ -1211,6 +1209,7 @@ void tb_switch_xhci_disconnect(struct tb_switch *sw);
 int tb_port_state(struct tb_port *port);
 int tb_wait_for_port(struct tb_port *port, bool wait_if_unplugged);
 int tb_port_add_nfc_credits(struct tb_port *port, int credits);
+int tb_port_enable_shared_buffering(struct tb_port *port, bool enable);
 int tb_port_clear_counter(struct tb_port *port, int counter);
 int tb_port_unlock(struct tb_port *port);
 int tb_port_enable(struct tb_port *port);
@@ -1332,6 +1331,10 @@ bool tb_path_port_on_path(const struct tb_path *path,
 #define TB_HOP_IFC		BIT(0)
 /* Use flow control in egress adapter */
 #define TB_HOP_EFC		BIT(1)
+/* Enable shared buffering in ingress adapter */
+#define TB_HOP_ISE		BIT(2)
+/* Enable shared buffering in egress adapter */
+#define TB_HOP_ESE		BIT(3)
 
 int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 			 unsigned int flags);

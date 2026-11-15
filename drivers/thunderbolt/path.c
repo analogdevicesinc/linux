@@ -368,6 +368,25 @@ static void __tb_path_deallocate_nfc(struct tb_path *path, int first_hop)
 	}
 }
 
+static void __tb_path_deallocate_shared(struct tb_path *path, int first_hop)
+{
+	int i;
+
+	for (i = first_hop; i < path->path_length; i++) {
+		int ret;
+
+		if (!path->hops[i].ingress_shared_buffer)
+			continue;
+
+		ret = tb_port_enable_shared_buffering(path->hops[i].in_port,
+						      false);
+		if (ret)
+			tb_port_warn(path->hops[i].in_port,
+				     "shared credits deallocation failed for hop %d\n",
+				     i);
+	}
+}
+
 static int __tb_path_deactivate_hop(struct tb_port *port, int hop_index,
 				    bool clear_fc)
 {
@@ -469,6 +488,7 @@ void tb_path_deactivate(struct tb_path *path)
 	       tb_route(path->hops[path->path_length - 1].out_port->sw),
 	       path->hops[path->path_length - 1].out_port->port);
 	__tb_path_deactivate_hops(path, 0);
+	__tb_path_deallocate_shared(path, 0);
 	__tb_path_deallocate_nfc(path, 0);
 	path->activated = false;
 }
@@ -485,7 +505,6 @@ void tb_path_deactivate(struct tb_path *path)
 int tb_path_activate(struct tb_path *path)
 {
 	int i, res;
-	enum tb_path_port out_mask, in_mask;
 	if (path->activated) {
 		tb_WARN(path->tb, "trying to activate already activated path\n");
 		return -EINVAL;
@@ -513,8 +532,20 @@ int tb_path_activate(struct tb_path *path)
 		res = tb_port_add_nfc_credits(path->hops[i].in_port,
 					      path->hops[i].nfc_credits);
 		if (res) {
-			__tb_path_deallocate_nfc(path, i);
+			__tb_path_deallocate_nfc(path, i + 1);
 			goto err;
+		}
+	}
+
+	/* Add shared credits */
+	for (i = path->path_length - 1; i >= 0; i--) {
+		if (!path->hops[i].ingress_shared_buffer)
+			continue;
+		res = tb_port_enable_shared_buffering(path->hops[i].in_port,
+						      true);
+		if (res) {
+			__tb_path_deallocate_shared(path, i + 1);
+			goto err_nfc;
 		}
 	}
 
@@ -529,8 +560,10 @@ int tb_path_activate(struct tb_path *path)
 		/* Needed for USB4 routers, read path config space before write */
 		res = tb_port_read(path->hops[i].in_port, &hop, TB_CFG_HOPS,
 				   2 * path->hops[i].in_hop_index, 2);
-		if (res)
-			goto err;
+		if (res) {
+			__tb_path_deactivate_hops(path, 0);
+			goto err_shared;
+		}
 
 		hop.next_hop = path->hops[i].next_hop_index;
 		hop.out_port = path->hops[i].out_port->port;
@@ -538,9 +571,6 @@ int tb_path_activate(struct tb_path *path)
 		hop.unknown1 = 0;
 		hop.enable = 1;
 
-		out_mask = (i == path->path_length - 1) ?
-				TB_PATH_DESTINATION : TB_PATH_INTERNAL;
-		in_mask = (i == 0) ? TB_PATH_SOURCE : TB_PATH_INTERNAL;
 		hop.weight = path->weight;
 		hop.unknown2 = 0;
 		hop.priority = path->priority;
@@ -548,7 +578,7 @@ int tb_path_activate(struct tb_path *path)
 		hop.counter = path->hops[i].in_counter_index;
 		hop.counter_enable = path->hops[i].in_counter_index != -1;
 		hop.egress_fc = path->hops[i].egress_fc_enable;
-		hop.egress_shared_buffer = path->egress_shared_buffer & out_mask;
+		hop.egress_shared_buffer = path->hops[i].egress_shared_buffer;
 		/*
 		 * Protocol adapters IFC and ISE bits, and Path Credits
 		 * Allocated are vendor defined in the USB4 spec so we
@@ -559,7 +589,7 @@ int tb_path_activate(struct tb_path *path)
 			hop.initial_credits = path->hops[i].initial_credits;
 			hop.ingress_fc = path->hops[i].ingress_fc_enable;
 			hop.ingress_shared_buffer =
-				path->ingress_shared_buffer & in_mask;
+				path->hops[i].ingress_shared_buffer;
 		}
 
 		hop.unknown3 = 0;
@@ -570,13 +600,17 @@ int tb_path_activate(struct tb_path *path)
 				    2 * path->hops[i].in_hop_index, 2);
 		if (res) {
 			__tb_path_deactivate_hops(path, 0);
-			__tb_path_deallocate_nfc(path, 0);
-			goto err;
+			goto err_shared;
 		}
 	}
 	path->activated = true;
 	tb_dbg(path->tb, "%s path activation complete\n", path->name);
 	return 0;
+
+err_shared:
+	__tb_path_deallocate_shared(path, 0);
+err_nfc:
+	__tb_path_deallocate_nfc(path, 0);
 err:
 	tb_warn(path->tb, "%s path activation failed: %d\n", path->name, res);
 	return res;

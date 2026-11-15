@@ -2501,6 +2501,20 @@ static void credits_show(const struct tb_port *port, struct seq_file *s)
 			   usb4_credit_pool_used(pool),
 			   usb4_credit_pool_total(pool));
 	}
+
+	if (port->shared_buffering) {
+		const char *name;
+
+		if (port->shared_pool)
+			name = usb4_credit_pool_name(port->shared_pool);
+		else
+			name = "-";
+
+		seq_puts(s, "# shared pool credits users paths\n");
+		seq_printf(s, "shared %s %u %u %u\n", name,
+			   port->shared_credits, port->shared_users,
+			   port->shared_paths);
+	}
 }
 
 static int port_credits_show(struct seq_file *s, void *not_used)

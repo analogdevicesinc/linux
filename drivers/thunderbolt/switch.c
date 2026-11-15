@@ -459,6 +459,8 @@ static void tb_dump_port(struct tb *tb, const struct tb_port *port)
 	tb_dbg(tb, "  NFC Credits: %#x\n", regs->nfc_credits);
 	tb_dbg(tb, "  Credits (total/control): %u/%u\n", port->total_credits,
 	       port->ctl_credits);
+	tb_dbg(tb, "  Shared buffering: %s\n",
+	       str_yes_no(port->shared_buffering));
 }
 
 /**
@@ -587,7 +589,8 @@ int tb_wait_for_port(struct tb_port *port, bool wait_if_unplugged)
  */
 int tb_port_add_nfc_credits(struct tb_port *port, int credits)
 {
-	u32 nfc_credits;
+	u32 nfc_credits, val;
+	int ret;
 
 	if (credits == 0 || port->sw->is_unplugged)
 		return 0;
@@ -608,11 +611,78 @@ int tb_port_add_nfc_credits(struct tb_port *port, int credits)
 	tb_port_dbg(port, "adding %d NFC credits to %lu", credits,
 		    port->config.nfc_credits & ADP_CS_4_NFC_BUFFERS_MASK);
 
-	port->config.nfc_credits &= ~ADP_CS_4_NFC_BUFFERS_MASK;
-	port->config.nfc_credits |= nfc_credits;
+	val = port->config.nfc_credits & ~ADP_CS_4_NFC_BUFFERS_MASK;
+	val |= nfc_credits;
 
-	return tb_port_write(port, &port->config.nfc_credits,
-			     TB_CFG_PORT, ADP_CS_4, 1);
+	ret = tb_port_write(port, &val, TB_CFG_PORT, ADP_CS_4, 1);
+	if (ret)
+		return ret;
+
+	port->config.nfc_credits = val;
+	return 0;
+}
+
+static int tb_port_set_shared_credits(struct tb_port *port,
+				      unsigned int credits)
+{
+	u32 val, lca;
+	int ret;
+
+	ret = tb_port_read(port, &val, TB_CFG_PORT, ADP_CS_5, 1);
+	if (ret)
+		return ret;
+
+	lca = FIELD_GET(ADP_CS_5_LCA_MASK, val);
+	if (lca == credits)
+		return 0;
+
+	val &= ~ADP_CS_5_LCA_MASK;
+	val |= FIELD_PREP(ADP_CS_5_LCA_MASK, credits);
+
+	return tb_port_write(port, &val, TB_CFG_PORT, ADP_CS_5, 1);
+}
+
+/**
+ * tb_port_enable_shared_buffering() - Enable/disable shared buffering
+ * @port: Ingress lane adapter to enable shared buffering
+ * @enable: Enable or disable shared buffering
+ *
+ * Enables/disables shared buffering for an ingress lane adapter. The
+ * credits should be set in @port->shared_credits before this is called.
+ * Can be called several times, the actual enable/disable happens only
+ * on first/last caller.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int tb_port_enable_shared_buffering(struct tb_port *port, bool enable)
+{
+	int ret;
+
+	if (port->sw->is_unplugged)
+		return 0;
+
+	if (enable) {
+		if (WARN_ON(!port->shared_credits))
+			return -EINVAL;
+		ret = tb_port_set_shared_credits(port, port->shared_credits);
+		if (ret) {
+			tb_port_warn(port, "failed to set shared buffers\n");
+			return ret;
+		}
+		port->shared_paths++;
+	} else {
+		if (WARN_ON(!port->shared_paths))
+			return -EINVAL;
+		if (--port->shared_paths)
+			return 0;
+		ret = tb_port_set_shared_credits(port, 0);
+		if (ret) {
+			tb_port_warn(port, "failed to clear shared buffers\n");
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 /**
@@ -770,9 +840,12 @@ static int tb_init_port(struct tb_port *port)
 		 */
 		if (port->cap_usb4) {
 			struct tb_regs_hop hop;
+			u32 val;
 
 			if (!tb_port_read(port, &hop, TB_CFG_HOPS, 0, 2))
 				port->ctl_credits = hop.initial_credits;
+			if (!tb_port_read(port, &val, TB_CFG_PORT, ADP_CS_3, 1))
+				port->shared_buffering = !!(val & ADP_CS_3_SBC);
 		}
 		if (!port->ctl_credits)
 			port->ctl_credits = 2;

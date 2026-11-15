@@ -32,6 +32,7 @@
  * @common_first: Try first from the common pool
  * @single_user: At most one tunnel of this type goes through a lane
  *		 adapter (only meaningful with @common_first)
+ * @shared: Allow shared buffering to be used
  *
  * If @common_first is true then allocations are first tried from
  * %USB4_CREDIT_POOL_COMMON and if there is not enough room then the
@@ -49,6 +50,7 @@ struct credit_policy {
 	enum usb4_credit_pool_type pool;
 	bool common_first;
 	bool single_user;
+	bool shared;
 };
 
 static const struct credit_policy credit_policy[] = {
@@ -71,6 +73,7 @@ static const struct credit_policy credit_policy[] = {
 	[TB_CREDITS_DMA] = {
 		.pool = USB4_CREDIT_POOL_DMA,
 		.common_first = true,
+		.shared = true,
 	},
 };
 
@@ -362,15 +365,13 @@ static unsigned int tb_switch_dma_credits(const struct tb_switch *sw)
 	return min(credits, MAX_PATH_CREDITS);
 }
 
-static int usb4_port_alloc_credits(struct tb_port *port,
-				   const struct credit_policy *policy,
-				   unsigned int min, unsigned int max,
-				   struct usb4_credit_pool **ppool)
+static int __usb4_port_alloc_credits(struct tb_port *port,
+				     const struct credit_policy *policy,
+				     unsigned int min, unsigned int max,
+				     struct usb4_credit_pool **ppool)
 {
 	enum usb4_credit_pool_type primary, secondary, resolved;
 	int ret;
-
-	guard(mutex)(&credits_lock);
 
 	if (policy->common_first) {
 		primary = USB4_CREDIT_POOL_COMMON;
@@ -397,6 +398,58 @@ static int usb4_port_alloc_credits(struct tb_port *port,
 	}
 
 	*ppool = &port->credit_pool[resolved];
+	return ret;
+}
+
+static inline unsigned int
+usb4_port_total_shared_credits(const struct tb_port *port)
+{
+	/* For now only DMA uses shared credits so LCA == PCA */
+	return tb_switch_dma_credits(port->sw);
+}
+
+static int usb4_port_alloc_shared_credits(struct tb_port *port,
+					  const struct credit_policy *policy,
+					  unsigned int min, unsigned int max,
+					  struct usb4_credit_pool **ppool)
+{
+	int ret;
+
+	if (WARN_ON(!policy->shared))
+		return -EINVAL;
+
+	if (!port->shared_users) {
+		unsigned int lca = usb4_port_total_shared_credits(port);
+
+		ret = __usb4_port_alloc_credits(port, policy, min, lca, ppool);
+		if (ret < 0)
+			return ret;
+		port->shared_pool = *ppool;
+		port->shared_credits = ret;
+	} else if (min > port->shared_credits) {
+		return -ENOBUFS;
+	}
+
+	port->shared_users++;
+	ret = min(max, port->shared_credits);
+	*ppool = port->shared_pool;
+
+	tb_port_dbg(port, "credits: allocated shared: %u users: %u\n", ret,
+		    port->shared_users);
+
+	return ret;
+}
+
+static int usb4_port_alloc_dedicated_credits(struct tb_port *port,
+					     const struct credit_policy *policy,
+					     unsigned int min, unsigned int max,
+					     struct usb4_credit_pool **ppool)
+{
+	int ret;
+
+	ret = __usb4_port_alloc_credits(port, policy, min, max, ppool);
+	if (ret < 0)
+		return ret;
 
 	/* Single user took from common, so return the minimum back there */
 	if (policy->single_user &&
@@ -409,18 +462,52 @@ static int usb4_port_alloc_credits(struct tb_port *port,
 	return ret;
 }
 
+static int usb4_port_alloc_credits(struct tb_port *port,
+				   const struct credit_policy *policy,
+				   unsigned int min, unsigned int max,
+				   bool shared, struct usb4_credit_pool **ppool)
+{
+	guard(mutex)(&credits_lock);
+
+	if (shared)
+		return usb4_port_alloc_shared_credits(port, policy, min, max,
+						      ppool);
+	return usb4_port_alloc_dedicated_credits(port, policy, min, max, ppool);
+}
+
 static void usb4_port_release_credits(struct tb_port *port,
-				      unsigned int credits,
+				      unsigned int credits, bool shared,
 				      struct usb4_credit_pool *pool,
 				      const struct credit_policy *policy)
 {
 	guard(mutex)(&credits_lock);
 
-	usb4_credit_pool_free(pool, credits);
-	/* The minimum went to common at allocation, reserve it again */
-	if (policy->single_user &&
-	    pool == &port->credit_pool[USB4_CREDIT_POOL_COMMON])
-		usb4_port_reserve_credits(port, policy->pool);
+	if (shared) {
+		const struct usb4_credit_pool *shared_pool = port->shared_pool;
+		unsigned int tmp = port->shared_credits;
+
+		if (WARN_ON(!port->shared_users))
+			return;
+
+		if (!--port->shared_users) {
+			usb4_credit_pool_free(port->shared_pool,
+					      port->shared_credits);
+			port->shared_pool = NULL;
+			port->shared_credits = 0;
+		}
+		tb_port_dbg(port,
+			    "credits: released shared %s: %u users: %u\n",
+			    usb4_credit_pool_name(shared_pool), tmp,
+			    port->shared_users);
+	} else {
+		usb4_credit_pool_free(pool, credits);
+		/* The minimum went to common at allocation, reserve it again */
+		if (policy->single_user &&
+		    pool == &port->credit_pool[USB4_CREDIT_POOL_COMMON])
+			usb4_port_reserve_credits(port, policy->pool);
+		tb_port_dbg(port, "credits: released %s: %u\n",
+			    usb4_credit_pool_name(pool), credits);
+	}
 }
 
 /**
@@ -465,7 +552,7 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 {
 	struct tb_port *port = hop->in_port;
 	struct tb_switch *sw = port->sw;
-	bool dedicated;
+	bool dedicated, shared;
 	int ret;
 
 	/* Only DP main link is supposed to use flow control disabled */
@@ -473,12 +560,15 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 		return -EINVAL;
 
 	dedicated = flags & TB_HOP_IFC;
+	shared = flags & TB_HOP_ISE;
 
 	if (tb_switch_is_usb4(sw) && !tb_port_is_null(port)) {
 		/*
-		 * USB4 protocol adapter path credits allocated is
-		 * vendor defined.
+		 * USB4 protocol adapter path credits allocated and ISE
+		 * bit are vendor defined.
 		 */
+		if (WARN_ON(shared))
+			return -EINVAL;
 		ret = 0;
 	} else if (tb_port_use_credit_allocation(port)) {
 		unsigned int min, max;
@@ -512,11 +602,14 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 			return -ENOBUFS;
 
 		ret = usb4_port_alloc_credits(port, &credit_policy[type], min,
-					      max, &hop->credit_pool);
+					      max, shared, &hop->credit_pool);
 		if (ret < 0)
 			return ret;
 		hop->credit_type = type;
 	} else {
+		if (WARN_ON(shared))
+			return -EINVAL;
+
 		switch (type) {
 		case TB_CREDITS_DP_MAIN:
 			ret = min(port->total_credits - 2, 12U);
@@ -547,8 +640,12 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 		hop->initial_credits = ret;
 		hop->ingress_fc_enable = true;
 	}
+	if (shared)
+		hop->ingress_shared_buffer = true;
 	if (flags & TB_HOP_EFC)
 		hop->egress_fc_enable = true;
+	if (flags & TB_HOP_ESE)
+		hop->egress_shared_buffer = true;
 	if (!flags)
 		hop->nfc_credits = ret;
 
@@ -573,12 +670,15 @@ void tb_hop_release_credits(struct tb_path_hop *hop)
 			credits = hop->initial_credits;
 
 		usb4_port_release_credits(hop->in_port, credits,
+					  hop->ingress_shared_buffer,
 					  hop->credit_pool,
 					  &credit_policy[hop->credit_type]);
 	}
 
 	hop->ingress_fc_enable = false;
 	hop->egress_fc_enable = false;
+	hop->ingress_shared_buffer = false;
+	hop->egress_shared_buffer = false;
 	hop->credit_pool = NULL;
 	hop->initial_credits = 0;
 	hop->nfc_credits = 0;

@@ -348,8 +348,6 @@ static int tb_pci_init_path(struct tb_path *path)
 	struct tb_path_hop *hop;
 	int i;
 
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_PCI_PRIORITY;
 	path->weight = TB_PCI_WEIGHT;
 	path->drop_packages = 0;
@@ -1413,8 +1411,6 @@ static int tb_dp_init_aux_path(struct tb_path *path, bool pm_support)
 	struct tb_path_hop *hop;
 	int i;
 
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_DP_AUX_PRIORITY;
 	path->weight = TB_DP_AUX_WEIGHT;
 
@@ -1440,8 +1436,6 @@ static int tb_dp_init_video_path(struct tb_path *path, bool pm_support)
 	struct tb_path_hop *hop;
 	int i;
 
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_DP_VIDEO_PRIORITY;
 	path->weight = TB_DP_VIDEO_WEIGHT;
 
@@ -1690,8 +1684,6 @@ static int tb_dma_init_path(struct tb_path *path)
 	struct tb_path_hop *hop;
 	int i;
 
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_DMA_PRIORITY;
 	path->weight = TB_DMA_WEIGHT;
 	path->clear_fc = true;
@@ -1984,8 +1976,6 @@ static int tb_usb3_init_path(struct tb_path *path)
 	struct tb_path_hop *hop;
 	int i;
 
-	path->egress_shared_buffer = TB_PATH_NONE;
-	path->ingress_shared_buffer = TB_PATH_NONE;
 	path->priority = TB_USB3_PRIORITY;
 	path->weight = TB_USB3_WEIGHT;
 	path->drop_packages = 0;
