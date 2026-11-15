@@ -83,6 +83,9 @@ struct tb_hotplug_event {
 	int retry;
 };
 
+static void __tb_disconnect_xdomain_paths(struct tb *tb, struct tb_xdomain *xd,
+					  int transmit_path, int transmit_ring,
+					  int receive_path, int receive_ring);
 static void tb_scan_port(struct tb_port *port);
 static void tb_handle_hotplug(struct work_struct *work);
 static void tb_dp_resource_unavailable(struct tb *tb, struct tb_port *port,
@@ -454,6 +457,23 @@ static void tb_scan_xdomain(struct tb_port *port)
 		tb_port_configure_xdomain(port, xd);
 		tb_xdomain_add(xd);
 	}
+}
+
+static void tb_remove_xdomain(struct tb_port *port)
+{
+	struct tb_xdomain *xd = tb_xdomain_get(port->xdomain);
+	struct tb *tb = xd->tb;
+
+	/*
+	 * Paths are torn down here so make tb_xdomain_disable_paths()
+	 * from the service drivers no-op.
+	 */
+	xd->is_unplugged = true;
+	tb_xdomain_remove(port->xdomain);
+	port->xdomain = NULL;
+	__tb_disconnect_xdomain_paths(tb, xd, -1, -1, -1, -1);
+	tb_port_unconfigure_xdomain(port);
+	tb_xdomain_put(xd);
 }
 
 /*
@@ -1352,11 +1372,8 @@ static void tb_scan_port(struct tb_port *port)
 	 * If there was previously another domain connected remove it
 	 * first.
 	 */
-	if (port->xdomain) {
-		tb_xdomain_remove(port->xdomain);
-		tb_port_unconfigure_xdomain(port);
-		port->xdomain = NULL;
-	}
+	if (port->xdomain)
+		tb_remove_xdomain(port);
 
 	/*
 	 * Do not send uevents until we have discovered all existing
@@ -2491,22 +2508,8 @@ static void tb_handle_hotplug(struct work_struct *work)
 			tb_recalc_estimated_bandwidth(tb);
 			tb_tunnel_dp(tb);
 		} else if (port->xdomain) {
-			struct tb_xdomain *xd = tb_xdomain_get(port->xdomain);
-
 			tb_port_dbg(port, "xdomain unplugged\n");
-			/*
-			 * Service drivers are unbound during
-			 * tb_xdomain_remove() so setting XDomain as
-			 * unplugged here prevents deadlock if they call
-			 * tb_xdomain_disable_paths(). We will tear down
-			 * all the tunnels below.
-			 */
-			xd->is_unplugged = true;
-			tb_xdomain_remove(xd);
-			port->xdomain = NULL;
-			__tb_disconnect_xdomain_paths(tb, xd, -1, -1, -1, -1);
-			tb_xdomain_put(xd);
-			tb_port_unconfigure_xdomain(port);
+			tb_remove_xdomain(port);
 		} else if (tb_port_is_dpout(port) || tb_port_is_dpin(port)) {
 			tb_dp_resource_unavailable(tb, port, "adapter unplug");
 		} else if (!port->port) {
@@ -3167,9 +3170,7 @@ static void tb_free_unplugged_xdomains(struct tb_switch *sw)
 			continue;
 		if (port->xdomain && port->xdomain->is_unplugged) {
 			tb_retimer_remove_all(port);
-			tb_xdomain_remove(port->xdomain);
-			tb_port_unconfigure_xdomain(port);
-			port->xdomain = NULL;
+			tb_remove_xdomain(port);
 		} else if (port->remote) {
 			tb_free_unplugged_xdomains(port->remote->sw);
 		}
