@@ -1090,6 +1090,24 @@ static int tb_dp_wait_dprx(struct tb_tunnel *tunnel, int timeout_msec)
 	return -ETIMEDOUT;
 }
 
+static int tb_dp_dprx_poll(struct tb_tunnel *tunnel)
+{
+	int ret;
+
+	ret = tb_dp_wait_dprx(tunnel, TB_DPRX_WAIT_TIMEOUT);
+	switch (ret) {
+	case 0:
+		return 0;
+	case -ESHUTDOWN:
+		/* Control channel is frozen, ignore the timeout */
+		return -EINPROGRESS;
+	default:
+		if (ktime_before(ktime_get(), tunnel->dprx_timeout))
+			return -EINPROGRESS;
+		return ret;
+	}
+}
+
 static void tb_dp_dprx_work(struct work_struct *work)
 {
 	struct tb_tunnel *tunnel = container_of(work, typeof(*tunnel), dprx_work.work);
@@ -1103,17 +1121,19 @@ static void tb_dp_dprx_work(struct work_struct *work)
 	 */
 	mutex_lock(&tb->lock);
 	if (!tunnel->dprx_canceled) {
-		if (tb_dp_is_usb4(tunnel->src_port->sw) &&
-		    tb_dp_wait_dprx(tunnel, TB_DPRX_WAIT_TIMEOUT)) {
-			if (ktime_before(ktime_get(), tunnel->dprx_timeout)) {
+		int ret = 0;
+
+		if (tb_dp_is_usb4(tunnel->src_port->sw)) {
+			ret = tb_dp_dprx_poll(tunnel);
+			if (ret == -EINPROGRESS) {
 				queue_delayed_work(tb->wq, &tunnel->dprx_work,
-						   msecs_to_jiffies(TB_DPRX_POLL_DELAY));
+					msecs_to_jiffies(TB_DPRX_POLL_DELAY));
 				mutex_unlock(&tb->lock);
 				return;
 			}
-		} else {
-			tb_tunnel_set_active(tunnel, true);
 		}
+		if (!ret)
+			tb_tunnel_set_active(tunnel, true);
 	}
 	tunnel->callback(tunnel);
 	mutex_unlock(&tb->lock);

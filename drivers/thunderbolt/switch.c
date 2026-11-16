@@ -21,6 +21,8 @@
 
 /* How long a hop is given to drain when a path is deactivated */
 #define TB_PORT_PENDING_TIMEOUT		500 /* ms */
+/* Maximum time we wait after link reset */
+#define TB_RESET_LINK_TIMEOUT		5000 /* ms */
 
 /* Switch NVM support */
 
@@ -493,6 +495,11 @@ static bool tb_port_state_is_up(enum tb_port_state state)
 	default:
 		return false;
 	}
+}
+
+static inline bool tb_port_link_is_up(struct tb_port *port)
+{
+	return tb_port_state_is_up(tb_port_state(port));
 }
 
 /**
@@ -1649,6 +1656,15 @@ static int tb_plug_events_active(struct tb_switch *sw, bool active)
 			   sw->cap_plug_events + 1, 1);
 }
 
+/*
+ * USB4 ports whose link is expected to come back after host reset
+ * because something was connected before.
+ */
+static bool tb_port_should_reconnect(const struct tb_port *port)
+{
+	return tb_port_has_remote(port) || (port->xdomain && port->usb4);
+}
+
 static int tb_switch_reset_host_ports(struct tb_switch *sw)
 {
 	struct tb_port *port;
@@ -1698,12 +1714,63 @@ static int tb_switch_reset_host_ports(struct tb_switch *sw)
 	return 0;
 }
 
+static void tb_switch_wait_for_reconnect(struct tb_switch *sw)
+{
+	ktime_t timeout = ktime_add_ms(ktime_get(), TB_RESET_LINK_TIMEOUT);
+	struct tb_port *port;
+
+	tb_switch_for_each_port(sw, port) {
+		if (!tb_port_should_reconnect(port))
+			continue;
+
+		/*
+		 * It's fine to wait just for one port. The others train
+		 * in parallel.
+		 */
+		while (!tb_port_link_is_up(port)) {
+			if (ktime_after(ktime_get(), timeout)) {
+				tb_port_dbg(port, "link not up after reset\n");
+				break;
+			}
+			msleep(20);
+		}
+	}
+}
+
+static void tb_switch_hotplug_disable(struct tb_switch *sw)
+{
+	struct tb_port *port;
+
+	tb_plug_events_active(sw, false);
+	tb_switch_for_each_port(sw, port) {
+		if (!port->cap_usb4 || !tb_port_should_reconnect(port))
+			continue;
+		usb4_port_hotplug_disable(port);
+	}
+}
+
+static void tb_switch_hotplug_enable(struct tb_switch *sw)
+{
+	struct tb_port *port;
+
+	tb_switch_for_each_port(sw, port) {
+		if (!port->cap_usb4 || !tb_port_should_reconnect(port))
+			continue;
+		usb4_port_hotplug_enable(port);
+	}
+	tb_plug_events_active(sw, true);
+}
+
 static int tb_switch_reset_host(struct tb_switch *sw)
 {
 	if (sw->generation > 1) {
 		int ret;
 
+		tb_switch_hotplug_disable(sw);
 		ret = tb_switch_reset_host_ports(sw);
+		if (!ret)
+			tb_switch_wait_for_reconnect(sw);
+		tb_switch_hotplug_enable(sw);
 		if (ret)
 			return ret;
 	} else {
@@ -3617,6 +3684,15 @@ int tb_switch_resume(struct tb_switch *sw, bool runtime)
 
 	/* Disable wakes */
 	tb_switch_set_wake(sw, 0, true);
+
+	/*
+	 * Restore link back to dual if it was asymmetric. This will be
+	 * updated once DP tunnels are created.
+	 */
+	if (sw->link_width > TB_LINK_WIDTH_DUAL)
+		sw->link_width = TB_LINK_WIDTH_DUAL;
+
+	tb_switch_clx_init(sw);
 
 	err = tb_switch_tmu_init(sw);
 	if (err)

@@ -57,6 +57,7 @@ MODULE_PARM_DESC(asym_threshold,
  *		    events and exit if this is not set (it needs to
  *		    acquire the lock one more time). Used to drain wq
  *		    after cfg has been paused.
+ * @rescan_on_complete: Topology rescan is needed in tb_complete()
  * @remove_work: Work used to remove any unplugged routers after
  *		 runtime resume
  * @tunnel_dp_work: Work used to delay DP tunnel creation
@@ -66,6 +67,7 @@ struct tb_cm {
 	struct list_head tunnel_list;
 	struct list_head dp_resources;
 	bool hotplug_active;
+	bool rescan_on_complete;
 	struct delayed_work remove_work;
 	struct delayed_work tunnel_dp_work;
 	struct tb_bandwidth_group groups[MAX_GROUPS];
@@ -3201,21 +3203,24 @@ static void tb_free_unplugged_xdomains(struct tb_switch *sw)
 	}
 }
 
-static int tb_resume_noirq(struct tb *tb)
+static int tb_resume_noirq(struct tb *tb, bool hibernate)
 {
 	struct tb_cm *tcm = tb_priv(tb);
 	struct tb_tunnel *tunnel, *n;
-	unsigned int usb3_delay = 0;
-	LIST_HEAD(tunnels);
+	bool usb3_delay = false;
 
 	tb_dbg(tb, "resuming...\n");
 
 	/*
-	 * For non-USB4 hosts (Apple systems) remove any PCIe devices
-	 * the firmware might have setup.
+	 * Resume from suspend-to-disk or non-USB4 Apple systems reset
+	 * the topology to get rid of the tunnels the restore kernel or
+	 * boot firmware created.
 	 */
-	if (!tb_switch_is_usb4(tb->root_switch))
+	if (hibernate || !tb_switch_is_usb4(tb->root_switch)) {
 		tb_switch_reset(tb->root_switch);
+		/* Plug events were masked over domain reset */
+		tcm->rescan_on_complete = true;
+	}
 
 	tb_switch_resume(tb->root_switch, false);
 	tb_free_invalid_tunnels(tb);
@@ -3223,27 +3228,23 @@ static int tb_resume_noirq(struct tb *tb)
 	tb_free_unplugged_xdomains(tb->root_switch);
 	tb_restore_children(tb->root_switch);
 
-	/*
-	 * If we get here from suspend to disk the boot firmware or the
-	 * restore kernel might have created tunnels of its own. Since
-	 * we cannot be sure they are usable for us we find and tear
-	 * them down.
-	 */
-	tb_switch_discover_tunnels(tb->root_switch, &tunnels, false);
-	list_for_each_entry_safe_reverse(tunnel, n, &tunnels, list) {
-		if (tb_tunnel_is_usb3(tunnel))
-			usb3_delay = 500;
-		tb_tunnel_deactivate(tunnel);
-		tb_tunnel_put(tunnel);
+	if (hibernate) {
+		tb_disconnect_and_release_dp(tb);
+		tb_add_dp_resources(tb->root_switch);
+		tb_switch_exit_redrive(tb->root_switch);
+		usb3_delay = true;
 	}
 
 	/* Re-create our tunnels now */
 	list_for_each_entry_safe(tunnel, n, &tcm->tunnel_list, list) {
-		/* USB3 requires delay before it can be re-activated */
-		if (tb_tunnel_is_usb3(tunnel)) {
-			msleep(usb3_delay);
-			/* Only need to do it once */
-			usb3_delay = 0;
+		/*
+		 * USB3 requires delay before it can be re-activated.
+		 * If we have it saved assume the restore kernel had it
+		 * as well.
+		 */
+		if (usb3_delay && tb_tunnel_is_usb3(tunnel)) {
+			msleep(500);
+			usb3_delay = false;
 		}
 		tb_tunnel_activate(tunnel);
 		if (tb_tunnel_is_pci(tunnel))
@@ -3283,14 +3284,19 @@ static int tb_thaw_noirq(struct tb *tb)
 
 static void tb_complete(struct tb *tb)
 {
+	struct tb_cm *tcm = tb_priv(tb);
+	bool rescan;
+
+	rescan = tb_domain_unregister_unplugged_xdomains(tb);
+
+	guard(mutex)(&tb->lock);
 	/*
-	 * Unregister unplugged XDomains and if there is a case where
-	 * another domain is swapped in place of unplugged XDomain we
-	 * need to run another rescan.
+	 * Rescan if an unplugged XDomain was replaced by another
+	 * domain, or after host router reset.
 	 */
-	if (tb_domain_unregister_unplugged_xdomains(tb)) {
-		scoped_guard(mutex, &tb->lock)
-			tb_scan_switch(tb->root_switch);
+	if (rescan || tcm->rescan_on_complete) {
+		tcm->rescan_on_complete = false;
+		tb_scan_switch(tb->root_switch);
 	}
 }
 
