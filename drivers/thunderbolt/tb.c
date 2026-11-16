@@ -59,6 +59,7 @@ MODULE_PARM_DESC(asym_threshold,
  *		    after cfg has been paused.
  * @remove_work: Work used to remove any unplugged routers after
  *		 runtime resume
+ * @tunnel_dp_work: Work used to delay DP tunnel creation
  * @groups: Bandwidth groups used in this domain.
  */
 struct tb_cm {
@@ -66,6 +67,7 @@ struct tb_cm {
 	struct list_head dp_resources;
 	bool hotplug_active;
 	struct delayed_work remove_work;
+	struct delayed_work tunnel_dp_work;
 	struct tb_bandwidth_group groups[MAX_GROUPS];
 };
 
@@ -2128,6 +2130,23 @@ static void tb_tunnel_dp(struct tb *tb)
 		tb_dbg(tb, "no suitable DP IN adapter available, not tunneling\n");
 }
 
+static void tb_tunnel_dp_work(struct work_struct *work)
+{
+	struct tb_cm *tcm = container_of(work, struct tb_cm,
+					 tunnel_dp_work.work);
+	struct tb *tb = tcm_to_tb(tcm);
+
+	pm_runtime_get_sync(&tb->dev);
+
+	scoped_guard(mutex, &tb->lock) {
+		if (tcm->hotplug_active)
+			tb_tunnel_dp(tb);
+	}
+
+	pm_runtime_mark_last_busy(&tb->dev);
+	pm_runtime_put_autosuspend(&tb->dev);
+}
+
 static void tb_enter_redrive(struct tb_port *port)
 {
 	struct tb_switch *sw = port->sw;
@@ -2205,6 +2224,7 @@ static void tb_switch_exit_redrive(struct tb_switch *sw)
 static void tb_dp_resource_unavailable(struct tb *tb, struct tb_port *port,
 				       const char *reason)
 {
+	struct tb_cm *tcm = tb_priv(tb);
 	struct tb_port *in, *out;
 	struct tb_tunnel *tunnel;
 
@@ -2230,7 +2250,7 @@ static void tb_dp_resource_unavailable(struct tb *tb, struct tb_port *port,
 	 * to create another tunnel.
 	 */
 	tb_recalc_estimated_bandwidth(tb);
-	tb_tunnel_dp(tb);
+	queue_delayed_work(tb->wq, &tcm->tunnel_dp_work, 0);
 }
 
 static void tb_dp_resource_available(struct tb *tb, struct tb_port *port)
@@ -2966,6 +2986,7 @@ static void tb_stop(struct tb *tb)
 	struct tb_tunnel *n;
 
 	cancel_delayed_work(&tcm->remove_work);
+	cancel_delayed_work(&tcm->tunnel_dp_work);
 	/* tunnels are only present after everything has been initialized */
 	list_for_each_entry_safe(tunnel, n, &tcm->tunnel_list, list) {
 		/*
@@ -3361,6 +3382,7 @@ struct tb *tb_probe(struct tb_nhi *nhi)
 	INIT_LIST_HEAD(&tcm->tunnel_list);
 	INIT_LIST_HEAD(&tcm->dp_resources);
 	INIT_DELAYED_WORK(&tcm->remove_work, tb_remove_work);
+	INIT_DELAYED_WORK(&tcm->tunnel_dp_work, tb_tunnel_dp_work);
 	tb_init_bandwidth_groups(tcm);
 
 	tb_dbg(tb, "using software connection manager\n");
