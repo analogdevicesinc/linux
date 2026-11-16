@@ -1358,6 +1358,7 @@ properties:
 
       - items:
           - enum:
+              - asus,vivobook-16-x1607qa
               - asus,vivobook-s15-x1p4
               - asus,vivobook-s16-s3607qa
               - hp,elitebook-6-g1q
