@@ -25,10 +25,28 @@
 
 #include "dc/link/link_dpms_v2.h"
 
+#include "dc/inc/core_types.h"
+#include "dc/inc/link_tx.h"
+
+// TODO: This should be moved to dc_update_state_prepare
+static void link_dpms_ctx_init(struct link_dpms_ctx *dpms_ctx,
+			  struct pipe_ctx *pipe_ctx)
+{
+	dpms_ctx->link_config = pipe_ctx->link_config;
+
+	// TODO: Implement
+	dpms_ctx->stream_descriptor = (struct link_dpms_stream_descriptor){
+		.dummy = 0,
+	};
+}
+
 enum dc_status link_set_dpms_off_v2(struct pipe_ctx *pipe_ctx)
 {
+	struct dc_link *link = pipe_ctx->stream->link;
+
+	link_dpms_ctx_init(link->dpms_ctx, pipe_ctx);
+
 	// TODO: Implement
-	(void)pipe_ctx;
 	ASSERT(false);
 	return DC_ERROR_UNEXPECTED;
 }
@@ -36,9 +54,12 @@ enum dc_status link_set_dpms_off_v2(struct pipe_ctx *pipe_ctx)
 enum dc_status link_set_dpms_on_v2(struct dc_state *state,
 				   struct pipe_ctx *pipe_ctx)
 {
+	struct dc_link *link = pipe_ctx->stream->link;
+
+	link_dpms_ctx_init(link->dpms_ctx, pipe_ctx);
+
 	// TODO: Implement
 	(void)state;
-	(void)pipe_ctx;
 	ASSERT(false);
 	return DC_ERROR_UNEXPECTED;
 }
