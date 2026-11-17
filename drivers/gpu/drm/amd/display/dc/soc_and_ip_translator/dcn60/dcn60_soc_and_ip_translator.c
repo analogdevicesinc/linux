@@ -129,6 +129,20 @@ static void dcn60_update_soc_bb_with_values_from_software_policy(struct dml2_soc
 				dc->bb_overrides.sr_lp_enter_plus_exit_time_ns / 1000.0;
 }
 
+/* Derive DSCCLK range from the final dispclk table. */
+static void dcn60_update_soc_bb_dscclk_from_dispclk(struct dml2_soc_bb *soc_bb)
+{
+	const struct dml2_clk_table *dispclk = &soc_bb->clk_table.dispclk;
+
+	if (dispclk->num_clk_values == 0)
+		return;
+
+	soc_bb->clk_table.dscclk.clk_values_khz[0] = 0;
+	soc_bb->clk_table.dscclk.clk_values_khz[1] =
+			dispclk->clk_values_khz[dispclk->num_clk_values - 1] / 6;
+	soc_bb->clk_table.dscclk.num_clk_values = 2;
+}
+
 static void apply_soc_bb_updates(struct dml2_soc_bb *soc_bb, const struct dc *dc, const struct dml2_configuration_options *config)
 {
 	/* Individual modification can be overwritten even if it was obtained by a previous function.
@@ -140,6 +154,7 @@ static void apply_soc_bb_updates(struct dml2_soc_bb *soc_bb, const struct dc *dc
 	dcn401_update_soc_bb_with_values_from_clk_mgr(soc_bb, dc, config);
 	dcn401_update_soc_bb_with_values_from_vbios(soc_bb, dc);
 	dcn60_update_soc_bb_with_values_from_software_policy(soc_bb, dc);
+	dcn60_update_soc_bb_dscclk_from_dispclk(soc_bb);
 }
 
 static void dcn60_get_soc_bb(struct dml2_soc_bb *soc_bb, const struct dc *dc, const struct dml2_configuration_options *config)
