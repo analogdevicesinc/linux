@@ -1063,8 +1063,9 @@ fn pt_unmap(dev: &Device, pt: &IoPageTable<'_, ARM64LPAES1>, range: Range<u64>) 
             return Err(EINVAL);
         }
 
-        bytes_left_to_unmap -= u64::from_safe_cast(unmapped);
-        iova += u64::from_safe_cast(unmapped);
+        let unmapped = u64::from_safe_cast(unmapped);
+        bytes_left_to_unmap = bytes_left_to_unmap.checked_sub(unmapped).ok_or(EINVAL)?;
+        iova += unmapped;
     }
 
     Ok(())
