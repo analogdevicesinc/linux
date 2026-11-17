@@ -662,8 +662,21 @@ struct f2fs_filename {
 	 * we fall back to treating the name as an opaque byte sequence.
 	 */
 	struct qstr cf_name;
+	/*
+	 * The casefolded name is F2FS_NAME_LEN bytes or longer.  Older kernels
+	 * could not fold such names and hashed them as given, so a lookup has
+	 * to search linearly before it can conclude that the name is absent.
+	 * This stays set after cf_name is freed.
+	 */
+	bool cf_name_long;
 #endif
 };
+
+/*
+ * Canonical decomposition can make a name up to three times longer, and
+ * utf8_casefold() also writes a terminating NUL.
+ */
+#define F2FS_CF_NAME_LEN	(3 * F2FS_NAME_LEN + 1)
 
 struct f2fs_dentry_ptr {
 	struct inode *inode;

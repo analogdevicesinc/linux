@@ -98,7 +98,7 @@ int f2fs_init_casefolded_name(const struct inode *dir,
 			return -ENOMEM;
 
 		len = utf8_casefold(sb->s_encoding, fname->usr_fname,
-				    buf, F2FS_NAME_LEN);
+				    buf, F2FS_CF_NAME_LEN);
 		if (len <= 0) {
 			kmem_cache_free(f2fs_cf_name_slab, buf);
 			if (sb_has_strict_encoding(sb))
@@ -108,6 +108,7 @@ int f2fs_init_casefolded_name(const struct inode *dir,
 		}
 		fname->cf_name.name = buf;
 		fname->cf_name.len = len;
+		fname->cf_name_long = len >= F2FS_NAME_LEN;
 	}
 
 	return 0;
@@ -413,8 +414,9 @@ start_find_entry:
 
 out:
 #if IS_ENABLED(CONFIG_UNICODE)
-	if (f2fs_should_fallback_to_linear(dir) &&
-		IS_CASEFOLDED(dir) && !de && use_hash) {
+	if ((f2fs_should_fallback_to_linear(dir) || fname->cf_name_long) &&
+		IS_CASEFOLDED(dir) && !de && !IS_ERR(*dentry_block) &&
+		use_hash) {
 		use_hash = false;
 		goto start_find_entry;
 	}
