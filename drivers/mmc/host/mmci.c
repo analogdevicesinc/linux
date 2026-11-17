@@ -2582,7 +2582,12 @@ static int mmci_runtime_resume(struct device *dev)
 
 	if (mmc) {
 		struct mmci_host *host = mmc_priv(mmc);
-		clk_prepare_enable(host->clk);
+		int ret;
+
+		ret = clk_prepare_enable(host->clk);
+		if (ret)
+			return ret;
+
 		mmci_restore(host);
 		pinctrl_select_default_state(dev);
 	}
