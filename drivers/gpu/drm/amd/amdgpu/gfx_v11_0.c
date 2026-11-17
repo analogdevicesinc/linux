@@ -4258,6 +4258,10 @@ static void gfx_v11_0_compute_mqd_set_cu_mask(struct amdgpu_device *adev,
 		mqd->compute_static_thread_mgmt_se1 = wa_mask;
 		mqd->compute_static_thread_mgmt_se2 = wa_mask;
 		mqd->compute_static_thread_mgmt_se3 = wa_mask;
+		mqd->compute_static_thread_mgmt_se4 = wa_mask;
+		mqd->compute_static_thread_mgmt_se5 = wa_mask;
+		mqd->compute_static_thread_mgmt_se6 = wa_mask;
+		mqd->compute_static_thread_mgmt_se7 = wa_mask;
 		return;
 	}
 

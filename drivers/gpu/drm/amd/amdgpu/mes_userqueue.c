@@ -156,7 +156,13 @@ static int mes_userq_map(struct amdgpu_usermode_queue *queue)
 	if (fpriv->vm.trap_obj) {
 		queue_input.tba_addr = fpriv->vm.trap_obj->tba_gpu_va_addr;
 		queue_input.tma_addr = fpriv->vm.trap_obj->tma_gpu_va_addr;
-		queue_input.trap_en = !amdgpu_trap_has_dbg_wa(adev);
+		/*
+		 * Only the queues restricted to the CUs that can enter the
+		 * trap handler get traps enabled with the workaround.
+		 */
+		queue_input.trap_en = !amdgpu_trap_has_dbg_wa(adev) ||
+			(userq_props->cu_flags &
+			 AMDGPU_UPDATE_FLAG_DBG_WA_ENABLE);
 	}
 
 	if (mes->use_rs64mem) {
@@ -456,6 +462,11 @@ static int mes_userq_mqd_create(struct amdgpu_usermode_queue *queue,
 		userq_props->hqd_active = false;
 		userq_props->tmz_queue =
 			mqd_user->flags & AMDGPU_USERQ_CREATE_FLAGS_QUEUE_SECURE;
+
+		/* Keep the waves where they can enter the trap handler */
+		if (amdgpu_trap_vm_dbg_wa(adev,
+					  uq_mgr_to_fpriv(queue->userq_mgr)->vm.trap_obj))
+			userq_props->cu_flags = AMDGPU_UPDATE_FLAG_DBG_WA_ENABLE;
 
 		kfree(compute_mqd);
 	} else if (queue->queue_type == AMDGPU_HW_IP_GFX) {

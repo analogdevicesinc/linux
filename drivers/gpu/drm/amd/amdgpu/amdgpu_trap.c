@@ -703,6 +703,8 @@ int amdgpu_trap_vm_set_l2_trap(struct amdgpu_device *adev,
 		goto out_unreserve;
 
 	r = amdgpu_trap_update_l2_handler(trap_obj, tba_va, tma_va);
+	if (!r)
+		trap_obj->l2_trap = true;
 
 out_unreserve:
 	amdgpu_bo_unreserve(vm->root.bo);
@@ -736,6 +738,8 @@ int amdgpu_trap_vm_clear_l2_trap(struct amdgpu_device *adev,
 	}
 
 	r = amdgpu_trap_clear_l2_handler(vm, trap_obj);
+	if (!r)
+		trap_obj->l2_trap = false;
 
 out_unreserve:
 	amdgpu_bo_unreserve(vm->root.bo);

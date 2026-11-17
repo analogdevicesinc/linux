@@ -46,6 +46,9 @@ struct amdgpu_trap_obj {
 	struct amdgpu_bo *tma_bo;
 	struct amdgpu_bo_va *tba_va;
 	struct amdgpu_bo_va *tma_va;
+
+	/* A second-level trap handler is installed for the GPUVM */
+	bool l2_trap;
 };
 
 struct amdgpu_trap_info {
@@ -106,6 +109,24 @@ static inline bool amdgpu_trap_has_dbg_wa(struct amdgpu_device *adev)
 
 	return gc_ver >= IP_VERSION(11, 0, 0) &&
 	       gc_ver <= IP_VERSION(11, 0, 3);
+}
+
+/**
+ * amdgpu_trap_vm_dbg_wa - check if user queues need the trap workaround
+ * @adev: AMDGPU device
+ * @trap_obj: first-level trap object of the GPUVM
+ *
+ * On GFX 11.0.0-11.0.3 only waves in the first shader array of each SE can
+ * enter the trap handler, so traps stay disabled there. Compute user queues
+ * created while the GPUVM has a second-level trap handler are restricted to
+ * the first shader array of each SE instead, and get traps enabled.
+ *
+ * Return: true if new compute user queues of the GPUVM need the workaround.
+ */
+static inline bool amdgpu_trap_vm_dbg_wa(struct amdgpu_device *adev,
+					 struct amdgpu_trap_obj *trap_obj)
+{
+	return amdgpu_trap_has_dbg_wa(adev) && trap_obj && trap_obj->l2_trap;
 }
 
 /**
