@@ -231,6 +231,18 @@ config PINCTRL_MT7988
 	default ARM64 && ARCH_MEDIATEK
 	select PINCTRL_MTK_MOORE
 
+config PINCTRL_MT8163
+	tristate "MediaTek MT8163 pin control"
+	depends on OF
+	depends on ARM64 || COMPILE_TEST
+	default ARM64 && ARCH_MEDIATEK
+	select PINCTRL_MTK_PARIS
+	help
+	  Say yes here to enable support for the pin controller on the
+	  MediaTek MT8163 SoC, which provides pin multiplexing, pin
+	  configuration, GPIO and external interrupt support.
+	  This driver can also be built as a module.
+
 config PINCTRL_MT8167
 	tristate "MediaTek MT8167 pin control"
 	depends on OF
