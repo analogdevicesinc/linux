@@ -786,7 +786,6 @@ msm_vma_job_free(struct drm_sched_job *_job)
 	job_foreach_bo (obj, job)
 		drm_gem_object_put(obj);
 
-	msm_submitqueue_put(job->queue);
 	dma_fence_put(job->fence);
 
 	/* In error paths, we could have unexecuted ops: */
@@ -798,6 +797,12 @@ msm_vma_job_free(struct drm_sched_job *_job)
 	}
 
 	wake_up(&vm->prealloc_throttle.wait);
+
+	/*
+	 * The queue may hold the last reference to the context, and so to the
+	 * VM, so put it only once we are done with the VM.
+	 */
+	msm_submitqueue_put(job->queue);
 
 	kfree(job);
 }
