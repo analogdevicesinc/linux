@@ -1606,21 +1606,21 @@ static void __kernfs_remove(struct kernfs_node *kn)
 
 	/*
 	 * Prevent new usage by marking all nodes removing and deactivating.
+	 * KERNFS_REMOVING is only set here, under kernfs_rwsem.
+	 * kernfs_dir_nlink() reads it without that lock.
 	 *
 	 * Clear i_nlink before a node turns inactive.  From then on
 	 * kernfs_dop_revalidate() fails and a lookup can kill the node's
 	 * dentries, and only a dentry dying with i_nlink at 0 sends
 	 * IN_DELETE_SELF.
 	 */
-	down_write(&kernfs_root(kn)->kernfs_iattr_rwsem);
 	pos = NULL;
 	while ((pos = kernfs_next_descendant_post(pos, kn))) {
 		kernfs_clear_inode_nlink(pos);
-		pos->flags |= KERNFS_REMOVING;
+		WRITE_ONCE(pos->flags, pos->flags | KERNFS_REMOVING);
 		if (kernfs_active(pos))
 			atomic_add(KN_DEACTIVATED_BIAS, &pos->active);
 	}
-	up_write(&kernfs_root(kn)->kernfs_iattr_rwsem);
 
 	/* deactivate and unlink the subtree node-by-node */
 	do {
