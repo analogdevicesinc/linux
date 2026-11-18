@@ -481,6 +481,20 @@ int tb_port_state(struct tb_port *port)
 	return phy.state;
 }
 
+static bool tb_port_state_is_up(enum tb_port_state state)
+{
+	switch (state) {
+	case TB_PORT_UP:
+	case TB_PORT_TX_CL0S:
+	case TB_PORT_RX_CL0S:
+	case TB_PORT_CL1:
+	case TB_PORT_CL2:
+		return true;
+	default:
+		return false;
+	}
+}
+
 /**
  * tb_wait_for_port() - wait for a port to become ready
  * @port: Port to wait
@@ -529,15 +543,12 @@ int tb_wait_for_port(struct tb_port *port, bool wait_if_unplugged)
 			tb_port_dbg(port, "is unplugged (state: 7)\n");
 			return 0;
 
-		case TB_PORT_UP:
-		case TB_PORT_TX_CL0S:
-		case TB_PORT_RX_CL0S:
-		case TB_PORT_CL1:
-		case TB_PORT_CL2:
-			tb_port_dbg(port, "is connected, link is up (state: %d)\n", state);
-			return 1;
-
 		default:
+			if (tb_port_state_is_up(state)) {
+				tb_port_dbg(port, "is connected, link is up (state: %d)\n",
+					    state);
+				return 1;
+			}
 			if (state < 0)
 				return state;
 
