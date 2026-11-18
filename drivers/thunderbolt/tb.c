@@ -382,8 +382,7 @@ static int tb_enable_tmu(struct tb_switch *sw)
 }
 
 static void tb_switch_discover_tunnels(struct tb_switch *sw,
-				       struct list_head *list,
-				       bool alloc_hopids)
+				       struct list_head *list)
 {
 	struct tb *tb = sw->tb;
 	struct tb_port *port;
@@ -393,17 +392,17 @@ static void tb_switch_discover_tunnels(struct tb_switch *sw,
 
 		switch (port->config.type) {
 		case TB_TYPE_DP_HDMI_IN:
-			tunnel = tb_tunnel_discover_dp(tb, port, alloc_hopids,
+			tunnel = tb_tunnel_discover_dp(tb, port,
 						       tb_dp_tunnel_active);
 			tb_increase_tmu_accuracy(tunnel);
 			break;
 
 		case TB_TYPE_PCIE_DOWN:
-			tunnel = tb_tunnel_discover_pci(tb, port, alloc_hopids);
+			tunnel = tb_tunnel_discover_pci(tb, port);
 			break;
 
 		case TB_TYPE_USB3_DOWN:
-			tunnel = tb_tunnel_discover_usb3(tb, port, alloc_hopids);
+			tunnel = tb_tunnel_discover_usb3(tb, port);
 			break;
 
 		default:
@@ -415,10 +414,8 @@ static void tb_switch_discover_tunnels(struct tb_switch *sw,
 	}
 
 	tb_switch_for_each_port(sw, port) {
-		if (tb_port_has_remote(port)) {
-			tb_switch_discover_tunnels(port->remote->sw, list,
-						   alloc_hopids);
-		}
+		if (tb_port_has_remote(port))
+			tb_switch_discover_tunnels(port->remote->sw, list);
 	}
 }
 
@@ -1719,7 +1716,7 @@ static void tb_discover_tunnels(struct tb *tb)
 	struct tb_cm *tcm = tb_priv(tb);
 	struct tb_tunnel *tunnel;
 
-	tb_switch_discover_tunnels(tb->root_switch, &tcm->tunnel_list, true);
+	tb_switch_discover_tunnels(tb->root_switch, &tcm->tunnel_list);
 
 	list_for_each_entry(tunnel, &tcm->tunnel_list, list) {
 		if (tb_tunnel_is_pci(tunnel)) {

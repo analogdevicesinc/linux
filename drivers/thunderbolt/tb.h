@@ -423,7 +423,6 @@ enum tb_path_port {
  * @clear_fc: Clear all flow control from the path config space entries
  *	      when deactivating this path
  * @path_length: How many hops the path uses
- * @alloc_hopid: Does this path consume port HopID
  * @hops: Path hops
  *
  * A path consists of a number of hops (see &struct tb_path_hop). To
@@ -444,7 +443,6 @@ struct tb_path {
 	bool activated;
 	bool clear_fc;
 	int path_length;
-	bool alloc_hopid;
 
 	struct tb_path_hop hops[] __counted_by(path_length);
 };
@@ -1194,8 +1192,7 @@ int tb_dp_port_enable(struct tb_port *port, bool enable);
 
 struct tb_path *tb_path_discover(struct tb_port *src, int src_hopid,
 				 struct tb_port *dst, int dst_hopid,
-				 struct tb_port **last, const char *name,
-				 bool alloc_hopid);
+				 struct tb_port **last, const char *name);
 struct tb_path *tb_path_alloc(struct tb *tb, struct tb_port *src, int src_hopid,
 			      struct tb_port *dst, int dst_hopid, int link_nr,
 			      const char *name);
