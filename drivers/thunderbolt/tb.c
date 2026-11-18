@@ -1930,8 +1930,6 @@ static void tb_dp_tunnel_active(struct tb_tunnel *tunnel)
 	struct tb_port *out = tunnel->dst_port;
 	struct tb *tb = tunnel->tb;
 
-	mutex_lock(&tb->lock);
-
 	/*
 	 * If the DPRX read was canceled the tunnel is already being torn
 	 * down by whoever canceled it. Do not touch the adapters here
@@ -1939,7 +1937,6 @@ static void tb_dp_tunnel_active(struct tb_tunnel *tunnel)
 	 */
 	if (tunnel->dprx_canceled) {
 		tb_tunnel_dbg(tunnel, "DPRX read canceled, not activating\n");
-		mutex_unlock(&tb->lock);
 		return;
 	}
 
@@ -1996,7 +1993,6 @@ static void tb_dp_tunnel_active(struct tb_tunnel *tunnel)
 		tb_tunnel_warn(tunnel, "not active, tearing down\n");
 		tb_dp_resource_unavailable(tb, in, "DPRX negotiation failed");
 	}
-	mutex_unlock(&tb->lock);
 }
 
 static void tb_tunnel_one_dp(struct tb *tb, struct tb_port *in,

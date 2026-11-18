@@ -1115,9 +1115,9 @@ static void tb_dp_dprx_work(struct work_struct *work)
 			tb_tunnel_set_active(tunnel, true);
 		}
 	}
+	tunnel->callback(tunnel);
 	mutex_unlock(&tb->lock);
 
-	tunnel->callback(tunnel);
 	tb_tunnel_put(tunnel);
 	tb_domain_put(tb);
 }
@@ -1703,7 +1703,7 @@ err_free:
  * once the tunnel has been fully activated. It can call
  * tb_tunnel_is_active() to check if activation was successful (or if it
  * returns %false there was some sort of issue). The @callback is called
- * without @tb->lock held.
+ * with @tb->lock held.
  *
  * Return: Pointer to @struct tb_tunnel or %NULL in case of failure.
  */
