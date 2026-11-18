@@ -7769,6 +7769,11 @@ void kvm_mmu_invalidate_mmio_sptes(struct kvm *kvm, u64 gen)
 
 static void mmu_destroy_caches(void)
 {
+	/*
+	 * Let the RCU callbacks that free TDP MMU pages of destroyed VMs
+	 * return their headers to mmu_page_header_cache before destroying it.
+	 */
+	rcu_barrier();
 	kmem_cache_destroy(pte_list_desc_cache);
 	pte_list_desc_cache = NULL;
 	kmem_cache_destroy(mmu_page_header_cache);
