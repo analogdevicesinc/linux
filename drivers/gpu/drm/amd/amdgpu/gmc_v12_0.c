@@ -987,7 +987,7 @@ static int gmc_v12_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	r = gmc_v12_0_gart_init(adev);
 	if (r)
-		return r;
+		goto err_bo_fini;
 
 	if (amdgpu_ip_version(adev, GC_HWIP, 0) == IP_VERSION(12, 1, 0))
 		gmc_v12_1_init_nps_details(adev);
@@ -1021,12 +1021,20 @@ static int gmc_v12_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	r = amdgpu_gmc_ras_sw_init(adev);
 	if (r)
-		return r;
+		goto err_vm_fini;
 
 	if (amdgpu_ip_version(adev, GC_HWIP, 0) == IP_VERSION(12, 1, 0))
 		amdgpu_gmc_sysfs_init(adev);
 
 	return 0;
+
+err_vm_fini:
+	amdgpu_vm_manager_fini(adev);
+err_bo_fini:
+	amdgpu_gart_table_vram_free(adev);
+	amdgpu_bo_free_kernel(&adev->gmc.pdb0_bo, NULL, &adev->gmc.ptr_pdb0);
+	amdgpu_bo_fini(adev);
+	return r;
 }
 
 /**

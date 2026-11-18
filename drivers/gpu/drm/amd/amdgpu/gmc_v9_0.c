@@ -2026,7 +2026,7 @@ static int gmc_v9_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	r = gmc_v9_0_gart_init(adev);
 	if (r)
-		return r;
+		goto err_bo_fini;
 
 	gmc_v9_0_init_nps_details(adev);
 	/*
@@ -2066,12 +2066,25 @@ static int gmc_v9_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	r = amdgpu_gmc_ras_sw_init(adev);
 	if (r)
-		return r;
+		goto err_vm_fini;
 
 	if (amdgpu_is_multi_aid(adev))
 		amdgpu_gmc_sysfs_init(adev);
 
 	return 0;
+
+err_vm_fini:
+	amdgpu_vm_manager_fini(adev);
+err_bo_fini:
+	if (!adev->gmc.real_vram_size) {
+		/* GART bo may not exist if gart_init failed early */
+		if (adev->gart.bo)
+			amdgpu_gart_table_ram_free(adev);
+	} else
+		amdgpu_gart_table_vram_free(adev);
+	amdgpu_bo_free_kernel(&adev->gmc.pdb0_bo, NULL, &adev->gmc.ptr_pdb0);
+	amdgpu_bo_fini(adev);
+	return r;
 }
 
 static int gmc_v9_0_sw_fini(struct amdgpu_ip_block *ip_block)
