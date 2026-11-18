@@ -13,6 +13,7 @@
 #include "edac_module.h"
 
 #define ECC_CS_COUNT_REG	0x18
+#define DSM_UUID		"65d0431b-7eb8-46df-b914-b7d568553140"
 
 /* Memory controller index invalid due to inability to read it from ACPI, etc */
 #define MC_IDX_INVALID		BIT(16)
@@ -68,13 +69,40 @@ static void loongson_check(struct mem_ctl_info *mci)
 			     0, 0, 0, 0, 0, -1, "error", other_detail);
 }
 
+static u32 get_dimm_size_acpi(struct device *dev)
+{
+	acpi_handle handle = ACPI_HANDLE(dev);
+	union acpi_object *obj;
+	u32 size_mb = 1;
+	guid_t guid;
+
+	if (!handle)
+		return size_mb;
+
+	if (guid_parse(DSM_UUID, &guid))
+		return size_mb;
+
+	/* 1 = DSM get DIMM size */
+	obj = acpi_evaluate_dsm(handle, &guid, 0, 1, NULL);
+	if (!obj)
+		return size_mb;
+
+	if (obj->type == ACPI_TYPE_INTEGER)
+		size_mb = (u32)obj->integer.value;
+
+	ACPI_FREE(obj);
+
+	return size_mb;
+}
+
 static void dimm_config_init(struct mem_ctl_info *mci)
 {
+	struct device *dev = mci->pdev;
 	struct dimm_info *dimm;
 	u32 size, npages;
 
-	/* size not used */
-	size = -1;
+	size = get_dimm_size_acpi(dev);
+
 	npages = MiB_TO_PAGES(size);
 
 	dimm = edac_get_dimm(mci, 0, 0, 0);
