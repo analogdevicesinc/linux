@@ -1168,10 +1168,11 @@ bool out_of_memory(struct oom_control *oc)
 		pr_warn("Out of memory and no killable processes...\n");
 		/*
 		 * If we got here due to an actual allocation at the
-		 * system level, we cannot survive this and will enter
-		 * an endless loop in the allocator. Bail out now.
+		 * system level without any constrains, we cannot survive this
+		 * and will enter an endless loop in the allocator.
+		 * Bail out now.
 		 */
-		if (!is_sysrq_oom(oc) && !is_memcg_oom(oc))
+		if (!is_sysrq_oom(oc) && oc->constraint == CONSTRAINT_NONE)
 			panic("System is deadlocked on memory\n");
 	}
 	if (oc->chosen && oc->chosen != (void *)-1UL)
