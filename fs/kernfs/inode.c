@@ -157,27 +157,23 @@ static inline void set_inode_attr(struct inode *inode,
 {
 	inode->i_uid = attrs->ia_uid;
 	inode->i_gid = attrs->ia_gid;
-	inode_set_atime_to_ts(inode, attrs->ia_atime);
-	inode_set_mtime_to_ts(inode, attrs->ia_mtime);
-	inode_set_ctime_to_ts(inode, attrs->ia_ctime);
 }
 
 /*
- * Get the link count of a directory: its subdirectories plus two.
- * Return false for other nodes and for a directory being removed.
+ * Get a directory's link count: its subdirectories plus two, or 0 once
+ * its removal has started.  Return false for other nodes.
  */
 static bool kernfs_dir_nlink(struct kernfs_node *kn, unsigned int *nlink)
 {
-	if (kernfs_type(kn) != KERNFS_DIR || (kn->flags & KERNFS_REMOVING))
+	if (kernfs_type(kn) != KERNFS_DIR)
 		return false;
-	*nlink = kn->dir.subdirs + 2;
+	*nlink = (kn->flags & KERNFS_REMOVING) ? 0 : kn->dir.subdirs + 2;
 	return true;
 }
 
 static void kernfs_refresh_inode(struct kernfs_node *kn, struct inode *inode)
 {
 	struct kernfs_iattrs *attrs;
-	unsigned int nlink;
 
 	inode->i_mode = kn->mode;
 	attrs = kernfs_iattrs_noalloc(kn);
@@ -187,9 +183,6 @@ static void kernfs_refresh_inode(struct kernfs_node *kn, struct inode *inode)
 		 * persistent copy in kernfs_node.
 		 */
 		set_inode_attr(inode, attrs);
-
-	if (kernfs_dir_nlink(kn, &nlink))
-		set_nlink(inode, nlink);
 }
 
 int kernfs_iop_getattr(const struct mnt_idmap *idmap,
@@ -207,8 +200,8 @@ int kernfs_iop_getattr(const struct mnt_idmap *idmap,
 	generic_fillattr(&nop_mnt_idmap, request_mask, inode, stat);
 
 	/*
-	 * Other refreshes may store older times or link counts in the
-	 * inode at the same time.  Report the values from the node.
+	 * The inode's times and link count are not kept up to date.
+	 * Report them from the node.
 	 */
 	attrs = kernfs_iattrs_noalloc(kn);
 	if (attrs) {
@@ -225,6 +218,8 @@ int kernfs_iop_getattr(const struct mnt_idmap *idmap,
 
 static void kernfs_init_inode(struct kernfs_node *kn, struct inode *inode)
 {
+	unsigned int nlink;
+
 	kernfs_get(kn);
 	inode->i_private = kn;
 	inode->i_mapping->a_ops = &ram_aops;
@@ -238,6 +233,14 @@ static void kernfs_init_inode(struct kernfs_node *kn, struct inode *inode)
 	/* initialize inode according to type */
 	switch (kernfs_type(kn)) {
 	case KERNFS_DIR:
+		/*
+		 * The link count is set only here; getattr reports it from
+		 * the node.  Holding kernfs_rwsem keeps this from racing
+		 * with __kernfs_remove() clearing it.
+		 */
+		lockdep_assert_held(&kernfs_root(kn)->kernfs_rwsem);
+		if (kernfs_dir_nlink(kn, &nlink))
+			set_nlink(inode, nlink);
 		inode->i_op = &kernfs_dir_iops;
 		inode->i_fop = &kernfs_dir_fops;
 		if (kn->flags & KERNFS_EMPTY_DIR)
@@ -267,7 +270,8 @@ static void kernfs_init_inode(struct kernfs_node *kn, struct inode *inode)
  *	locked.
  *
  *	Locking:
- *	Kernel thread context (may sleep).
+ *	Kernel thread context (may sleep).  Not for directories: kernfs
+ *	sets up their inodes itself, with kernfs_rwsem held.
  *
  *	Return:
  *	Pointer to allocated inode on success, %NULL on failure.
