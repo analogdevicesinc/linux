@@ -973,7 +973,6 @@ static void totals(void)
 	/* Per object object sizes */
 	avg_objsize = total_used / total_objects;
 	avg_objwaste = total_objwaste / total_objects;
-	avg_partobj = total_partobj * 100 / total_objects;
 	avg_memobj = total_objsize / total_objects;
 
 	printf("Slabcache Totals\n");
