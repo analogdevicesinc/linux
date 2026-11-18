@@ -2478,6 +2478,9 @@ static int __init amd_pstate_param(char *str)
 
 static int __init amd_prefcore_param(char *str)
 {
+	if (!str)
+		return -EINVAL;
+
 	if (!strcmp(str, "disable"))
 		amd_pstate_prefcore = false;
 
