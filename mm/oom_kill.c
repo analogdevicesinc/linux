@@ -1164,8 +1164,20 @@ bool out_of_memory(struct oom_control *oc)
 	select_bad_process(oc);
 	/* Found nothing?!?! */
 	if (!oc->chosen) {
-		dump_header(oc);
-		pr_warn("Out of memory and no killable processes...\n");
+		static DEFINE_RATELIMIT_STATE(memcg_rs, DEFAULT_RATELIMIT_INTERVAL,
+					      DEFAULT_RATELIMIT_BURST);
+
+		/*
+		 * A memcg oom does not panic, and its caller goes on. A memcg
+		 * memcg with no killable task gets here with each charge that
+		 * calls the oom killer, and with each write to memory.max, so do
+		 * not dump each time.
+		 */
+		if (!is_memcg_oom(oc) || __ratelimit(&memcg_rs)) {
+			dump_header(oc);
+			pr_warn("Out of memory and no killable processes...\n");
+		}
+
 		/*
 		 * If we got here due to an actual allocation at the
 		 * system level without any constrains, we cannot survive this
