@@ -738,12 +738,18 @@ static void amd_pstate_update_min_max_limit(struct cpufreq_policy *policy)
 {
 	struct amd_cpudata *cpudata = policy->driver_data;
 	union perf_cached perf = READ_ONCE(cpudata->perf);
+	/*
+	 * This can run without policy->rwsem held; snapshot the limits so
+	 * the programmed perf values and the cached frequencies agree.
+	 */
+	unsigned int policy_max = READ_ONCE(policy->max);
+	unsigned int policy_min = READ_ONCE(policy->min);
 
-	if (policy->max >= READ_ONCE(cpudata->max_freq))
+	if (policy_max >= READ_ONCE(cpudata->max_freq))
 		perf.max_limit_perf = perf.highest_perf;
 	else
-		perf.max_limit_perf = freq_to_perf(perf, cpudata->nominal_freq, policy->max);
-	WRITE_ONCE(cpudata->max_limit_freq, policy->max);
+		perf.max_limit_perf = freq_to_perf(perf, cpudata->nominal_freq, policy_max);
+	WRITE_ONCE(cpudata->max_limit_freq, policy_max);
 
 	if (cpudata->policy == CPUFREQ_POLICY_PERFORMANCE) {
 		u8 min_limit_perf = perf.bios_min_perf ?: perf.nominal_perf;
@@ -770,10 +776,10 @@ static void amd_pstate_update_min_max_limit(struct cpufreq_policy *policy)
 		min_limit_freq = perf_to_freq(perf, cpudata->nominal_freq, min_limit_perf);
 		perf.min_limit_perf = min_limit_perf;
 
-		WRITE_ONCE(cpudata->min_limit_freq, min(min_limit_freq, cpudata->max_limit_freq));
+		WRITE_ONCE(cpudata->min_limit_freq, min(min_limit_freq, policy_max));
 	} else {
-		perf.min_limit_perf = freq_to_perf(perf, cpudata->nominal_freq, policy->min);
-		WRITE_ONCE(cpudata->min_limit_freq, policy->min);
+		perf.min_limit_perf = freq_to_perf(perf, cpudata->nominal_freq, policy_min);
+		WRITE_ONCE(cpudata->min_limit_freq, policy_min);
 	}
 
 	WRITE_ONCE(cpudata->perf, perf);
