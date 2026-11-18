@@ -238,7 +238,8 @@ static inline int get_mode_idx_from_str(const char *str, size_t size)
 	int i;
 
 	for (i = 0; i < AMD_PSTATE_MAX; i++) {
-		if (!strncmp(str, amd_pstate_mode_string[i], size))
+		if (size == strlen(amd_pstate_mode_string[i]) &&
+		    !strncmp(str, amd_pstate_mode_string[i], size))
 			return i;
 	}
 	return -EINVAL;
