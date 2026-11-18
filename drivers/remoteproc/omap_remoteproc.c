@@ -418,11 +418,14 @@ start_timers:
 		}
 	}
 	if (ret) {
-		while (i >= 0) {
+		while (i--)
 			omap_rproc_stop_timer(&timers[i]);
-			i--;
-		}
-		goto put_node;
+
+		if (!configure)
+			return ret;
+
+		i = num_timers;
+		goto free_timers;
 	}
 	return 0;
 
