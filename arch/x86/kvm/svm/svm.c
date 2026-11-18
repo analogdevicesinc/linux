@@ -1622,9 +1622,7 @@ static void svm_set_vintr(struct vcpu_svm *svm)
 	 */
 	control = &svm->vmcb->control;
 	control->int_vector = 0x0;
-	control->int_ctl &= ~V_INTR_PRIO_MASK;
-	control->int_ctl |= V_IRQ_MASK |
-		((/*control->int_vector >> 4*/ 0xf) << V_INTR_PRIO_SHIFT);
+	control->int_ctl |= V_IRQ_INJECTION_BITS_MASK;
 	vmcb_mark_dirty(svm->vmcb, VMCB_INTR);
 }
 
