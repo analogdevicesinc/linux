@@ -278,7 +278,7 @@ static int shmem_get_epp(struct amd_cpudata *cpudata)
 		return ret;
 	}
 
-	return FIELD_GET(AMD_CPPC_EPP_PERF_MASK, epp);
+	return (u8)epp;
 }
 
 static int msr_update_perf(struct cpufreq_policy *policy, u8 min_perf,
