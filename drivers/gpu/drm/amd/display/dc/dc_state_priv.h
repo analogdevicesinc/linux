@@ -136,12 +136,18 @@ struct dc_state_pipe_flags {
 	bool has_plane;
 	/* The DET size from hubp_regs. */
 	uint32_t det_size;
+	/* What dc_core changed on the plane of the pipe. */
+	struct pipe_update_bits plane;
 };
 
-/* The facts of pipe i in the current and in the target state. */
+/*
+ * The facts of pipe i in the current and in the target state, and what
+ * dc_core changed on stream i of the target state.
+ */
 struct dc_state_update_flags {
 	struct dc_state_pipe_flags cur_pipes[MAX_PIPES];
 	struct dc_state_pipe_flags new_pipes[MAX_PIPES];
+	union stream_update_flags streams[MAX_STREAMS];
 };
 
 /* Pure: reads both states and writes only out_flags. */
