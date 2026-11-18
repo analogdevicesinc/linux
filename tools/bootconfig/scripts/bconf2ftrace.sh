@@ -163,7 +163,7 @@ print_one_histogram() { # prefix
 	print_hist_actions ${1} "onmatch" "event"
 
 	if xbc_has_key "${1}.filter"; then
-		echo -n " if "`xbc_get_val ${1}.filter`
+		printf ' if %s' "$(xbc_get_val ${1}.filter)"
 	fi
 }
 
