@@ -206,6 +206,12 @@
 	};
 };
 
+&spi2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi2_default>;
+	status = "okay";
+};
+
 &xspi0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&xspi0_default>;
@@ -272,6 +278,13 @@
 			  ADSP_SC846_PB10__SPI1_D2
 			  ADSP_SC846_PB11__SPI1_D3
 			  ADSP_SC846_PC15__SPI1_CLK>;
+	};
+
+	spi2_default: spi2-default-pins {
+		pinmux = <ADSP_SC846_PC00__SPI2_CITO
+			  ADSP_SC846_PC01__SPI2_COTI
+			  ADSP_SC846_PC04__SPI2_CLK
+			  ADSP_SC846_PC05__SPI2_SEL1>;
 	};
 
 	i2c5_pins: i2c5-default-pins {
