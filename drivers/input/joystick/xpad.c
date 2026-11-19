@@ -1223,6 +1223,32 @@ static void xpadone_process_packet(struct usb_xpad *xpad, u16 cmd, unsigned char
 		input_sync(dev);
 }
 
+/*
+ * Some third-party pads occasionally send truncated input reports, which
+ * xpad360_process_packet() would parse with stick data in the button
+ * fields. Byte 1 of an Xbox 360 input report holds the report length, so
+ * treat an input report as truncated if it is shorter than the 14 bytes
+ * the parser reads or than the length it declares.
+ */
+static bool xpad360_is_truncated(struct usb_xpad *xpad, u32 len)
+{
+	const unsigned char *data = xpad->idata;
+
+	if (!len)
+		return true;
+
+	if (data[0] != 0x00)
+		return false;
+
+	if (len >= 14 && data[1] >= 14 && len >= data[1])
+		return false;
+
+	dev_dbg(&xpad->intf->dev,
+		"dropping truncated report, %u bytes: %*ph\n",
+		len, (int)len, data);
+	return true;
+}
+
 static void xpad_irq_in(struct urb *urb)
 {
 	struct usb_xpad *xpad = urb->context;
@@ -1250,6 +1276,8 @@ static void xpad_irq_in(struct urb *urb)
 
 	switch (xpad->xtype) {
 	case XTYPE_XBOX360:
+		if (xpad360_is_truncated(xpad, urb->actual_length))
+			break;
 		xpad360_process_packet(xpad, xpad->dev, 0, xpad->idata);
 		break;
 	case XTYPE_XBOX360W:
