@@ -1948,7 +1948,9 @@ static int igen6_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 	igen6_debug_setup();
 	return 0;
 fail4:
-	unregister_nmi_handler(NMI_SERR, IGEN6_NMI_NAME);
+	unregister_err_handler();
+	irq_work_sync(&ecclog_irq_work);
+	flush_work(&ecclog_work);
 fail3:
 	gen_pool_destroy(ecclog_pool);
 fail2:
