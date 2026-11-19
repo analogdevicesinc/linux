@@ -1273,7 +1273,8 @@ void rpciod_down(void)
  */
 static int rpciod_start(void)
 {
-	const unsigned int wq_flags = WQ_MEM_RECLAIM | WQ_UNBOUND | WQ_SYSFS;
+	const unsigned int wq_flags = WQ_MEM_RECLAIM | WQ_UNBOUND | WQ_SYSFS |
+				      WQ_FREEZABLE;
 	struct workqueue_struct *wq;
 
 	/*
