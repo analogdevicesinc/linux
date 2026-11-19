@@ -266,6 +266,7 @@ extern int amdgpu_rebar;
 extern int amdgpu_wbrf;
 extern int amdgpu_user_queue;
 extern int amdgpu_ptl;
+extern char *amdgpu_ptl_format;
 
 extern uint amdgpu_hdmi_hpd_debounce_delay_ms;
 

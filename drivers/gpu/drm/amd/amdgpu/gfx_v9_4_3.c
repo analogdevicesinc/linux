@@ -2429,14 +2429,26 @@ static int gfx_v9_4_3_perf_monitor_ptl_init(struct amdgpu_device *adev, bool ena
 		return -EOPNOTSUPP;
 
 	if (ptl->hw_supported_state == AMDGPU_PTL_HW_UNINIT) {
+		enum amdgpu_ptl_fmt f1, f2;
+
 		fmt1 = GFX_FTYPE_VECTOR;
 		fmt2 = GFX_FTYPE_F8;
+		if (amdgpu_ptl_format) {
+			if (!amdgpu_ptl_parse_formats(amdgpu_ptl_format, &f1, &f2)) {
+				fmt1 = f1;
+				fmt2 = f2;
+			} else {
+				dev_warn(adev->dev,
+					 "Invalid amdgpu.ptl_format=%s, using VECTOR,F8\n",
+					 amdgpu_ptl_format);
+			}
+		}
 	} else {
 		fmt1 = ptl->fmt1;
 		fmt2 = ptl->fmt2;
 	}
 
-	/* initialize PTL with default formats: GFX_FTYPE_VECTOR & GFX_FTYPE_F8 */
+	/* Defaults or amdgpu.ptl_format on first init, cached formats after */
 	r = amdgpu_ptl_perf_monitor_ctrl(adev, PSP_PTL_PERF_MON_SET, &ptl_state,
 							&fmt1, &fmt2);
 	if (r) {
