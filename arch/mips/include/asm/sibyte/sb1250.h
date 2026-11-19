@@ -38,7 +38,6 @@ void sb1_cache_error(void);
 void check_bus_watcher(void);
 #endif
 
-int sb1250_m3_workaround_needed(void);
 void sb1250_setup(void);
 void sb1250_clockevent_init(void);
 void sb1250_clocksource_init(void);
