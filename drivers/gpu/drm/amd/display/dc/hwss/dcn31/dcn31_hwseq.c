@@ -138,6 +138,8 @@ void dcn31_init_hw(struct dc *dc)
 	if (dc->ctx->dc_bios->fw_info_valid) {
 		res_pool->ref_clocks.xtalin_clock_inKhz =
 				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
+		res_pool->ref_clocks.dmub_timer_refclk_khz =
+				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
 
 		if (res_pool->hubbub) {
 

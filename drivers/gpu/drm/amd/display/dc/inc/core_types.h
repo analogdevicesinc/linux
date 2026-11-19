@@ -317,6 +317,7 @@ struct resource_pool {
 		unsigned int xtalin_clock_inKhz;
 		unsigned int dccg_ref_clock_inKhz;
 		unsigned int dchub_ref_clock_inKhz;
+		unsigned int dmub_timer_refclk_khz;
 	} ref_clocks;
 	unsigned int timing_generator_count;
 	unsigned int mpcc_count;

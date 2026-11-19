@@ -107,6 +107,8 @@ enum dcn60_clk_src_array_id {
 static const uint32_t MCACHE_ID_UNASSIGNED = 0xF;
 static const uint32_t SPLIT_LOCATION_UNDEFINED = 0xFFFF;
 
+#define DCN60_DMUB_TIMER_REFCLK_KHZ 100000
+
 /* DCN */
 #define BASE_INNER(seg) ctx->dcn_reg_offsets[seg]
 
@@ -2007,6 +2009,8 @@ static bool dcn60_resource_construct(
 	ctx->dc_bios->regs = &bios_regs;
 
 	pool->base.res_cap = &res_cap_dcn6_0;
+
+	pool->base.ref_clocks.dmub_timer_refclk_khz = DCN60_DMUB_TIMER_REFCLK_KHZ;
 
 	/* max number of pipes for ASIC before checking for pipe fuses */
 	num_pipes  = pool->base.res_cap->num_timing_generator;
