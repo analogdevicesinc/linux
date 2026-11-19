@@ -2315,6 +2315,21 @@ static int tb_disconnect_pci(struct tb *tb, struct tb_switch *sw)
 	return 0;
 }
 
+static void tb_pci_post_activate(struct tb_tunnel *tunnel)
+{
+	struct tb_switch *sw = tunnel->dst_port->sw;
+
+	/*
+	 * PCIe L1 is needed to enable CL0s for Titan Ridge so enable it
+	 * here.
+	 */
+	if (tb_switch_pcie_l1_enable(sw))
+		tb_sw_warn(sw, "failed to enable PCIe L1 for Titan Ridge\n");
+
+	if (tb_switch_xhci_connect(sw))
+		tb_sw_warn(sw, "failed to connect xHCI\n");
+}
+
 static int tb_tunnel_pci(struct tb *tb, struct tb_switch *sw)
 {
 	struct tb_port *up, *down, *port;
@@ -2345,15 +2360,7 @@ static int tb_tunnel_pci(struct tb *tb, struct tb_switch *sw)
 		return -EIO;
 	}
 
-	/*
-	 * PCIe L1 is needed to enable CL0s for Titan Ridge so enable it
-	 * here.
-	 */
-	if (tb_switch_pcie_l1_enable(sw))
-		tb_sw_warn(sw, "failed to enable PCIe L1 for Titan Ridge\n");
-
-	if (tb_switch_xhci_connect(sw))
-		tb_sw_warn(sw, "failed to connect xHCI\n");
+	tb_pci_post_activate(tunnel);
 
 	list_add_tail(&tunnel->list, &tcm->tunnel_list);
 	return 0;
@@ -3239,6 +3246,8 @@ static int tb_resume_noirq(struct tb *tb)
 			usb3_delay = 0;
 		}
 		tb_tunnel_activate(tunnel);
+		if (tb_tunnel_is_pci(tunnel))
+			tb_pci_post_activate(tunnel);
 	}
 	if (!list_empty(&tcm->tunnel_list)) {
 		/*
