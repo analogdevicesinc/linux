@@ -125,6 +125,10 @@ struct dcn401_commit_step_args {
 	const struct dc_state_update_flags *update_flags;
 	/* stream is in both states on the same pipes, planes and blocks. */
 	bool stream_unchanged;
+	/* update_flags: a pipe of stream changes its blocks, plane or DET. */
+	bool hardware_remapped;
+	/* update_flags: a stream change or a non-address plane change. */
+	bool pipe_configs_changed;
 };
 
 /*
@@ -133,6 +137,9 @@ struct dcn401_commit_step_args {
  * of that state, the OTG master first. A builder lists its sub-sequences
  * in emission order. A sequence longer than DC2_BLS_MAX_STEPS keeps its
  * count and only the first entries; Core rejects it.
+ *
+ * A per-DPP-pipe sub-sequence can hold a group of named stages instead of
+ * steps. Each pipe then emits every stage before the next pipe starts.
  */
 #define DCN401_CURRENT_STATE			(1u << 0)
 #define DCN401_NEW_STATE			(1u << 1)
@@ -140,10 +147,17 @@ struct dcn401_commit_step_args {
 #define DCN401_PER_STREAM_PER_OPP_HEAD		(1u << 3)
 #define DCN401_PER_STREAM_PER_DPP_PIPE		(1u << 4)
 
+struct dcn401_stage {
+	const struct dcn401_commit_step *steps;
+	unsigned int count;
+};
+
 struct dcn401_sub_sequence {
 	uint32_t flags;
 	const struct dcn401_commit_step *steps;
 	unsigned int count;
+	const struct dcn401_stage *stages;
+	unsigned int stage_count;
 };
 
 /* The support check found an OTG master for each stream it expands. */
