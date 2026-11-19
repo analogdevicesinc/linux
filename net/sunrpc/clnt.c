@@ -32,6 +32,8 @@
 #include <linux/in.h>
 #include <linux/in6.h>
 #include <linux/un.h>
+#include <linux/suspend.h>
+#include <net/net_namespace.h>
 
 #include <linux/sunrpc/clnt.h>
 #include <linux/sunrpc/addr.h>
@@ -888,6 +890,65 @@ int rpc_clnt_iterate_for_each_xprt(struct rpc_clnt *clnt,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rpc_clnt_iterate_for_each_xprt);
+
+/*
+ * TCP may have acknowledged data from the server after the hibernation
+ * snapshot was taken, which the restored kernel has never seen. Disconnect
+ * every client transport after resume, so that outstanding requests are
+ * retransmitted on a new connection.
+ *
+ * Each transport on a switch's list holds a reference that is dropped only
+ * after it is removed under xps_lock, and xprt_force_disconnect() does not
+ * sleep.
+ */
+static int rpc_pm_notify(struct notifier_block *nb, unsigned long action,
+			 void *data)
+{
+	struct net *net;
+
+	if (action != PM_POST_HIBERNATION)
+		return NOTIFY_DONE;
+
+	down_read(&net_rwsem);
+	for_each_net(net) {
+		struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
+		struct rpc_clnt *clnt;
+
+		spin_lock(&sn->rpc_client_lock);
+		rcu_read_lock();
+		list_for_each_entry(clnt, &sn->all_clients, cl_clients) {
+			struct rpc_xprt_switch *xps;
+			struct rpc_xprt *xprt;
+
+			xps = rcu_dereference(clnt->cl_xpi.xpi_xpswitch);
+			if (!xps)
+				continue;
+			spin_lock(&xps->xps_lock);
+			list_for_each_entry(xprt, &xps->xps_xprt_list,
+					    xprt_switch)
+				xprt_force_disconnect(xprt);
+			spin_unlock(&xps->xps_lock);
+		}
+		rcu_read_unlock();
+		spin_unlock(&sn->rpc_client_lock);
+	}
+	up_read(&net_rwsem);
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block rpc_pm_nb = {
+	.notifier_call = rpc_pm_notify,
+};
+
+int rpc_pm_notifier_register(void)
+{
+	return register_pm_notifier(&rpc_pm_nb);
+}
+
+void rpc_pm_notifier_unregister(void)
+{
+	unregister_pm_notifier(&rpc_pm_nb);
+}
 
 /*
  * Kill all tasks for the given client.
