@@ -8242,6 +8242,7 @@ DRM DRIVER FOR ANAPASS ANA38407 PANELS
 M:	Nizat Mikayilli <nacht@dxdmail.cc>
 S:	Maintained
 F:	Documentation/devicetree/bindings/display/panel/anapass,ana38407.yaml
+F:	drivers/gpu/drm/panel/panel-anapass-ana38407.c
 
 DRM DRIVER FOR APPLE TOUCH BARS
 M:	Aun-Ali Zaidi <admin@kodeit.net>
