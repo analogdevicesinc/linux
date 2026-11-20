@@ -337,14 +337,17 @@ static bool core2_surfaces_supported(
 		const struct dc_update_scratch_space *scratch)
 {
 	struct pipe_ctx *dpp_pipes[MAX_PIPES];
+	struct dc_stream_status *status;
 	int i, j, n;
 
 	if (!scratch->surface_updates)
 		return false;
+	status = dc_state_get_stream_status(scratch->new_context,
+			scratch->stream);
+	if (!status || status->plane_count != scratch->surface_count)
+		return false;
 	n = resource_get_dpp_pipes_for_stream(scratch->stream,
 			&scratch->new_context->res_ctx, dpp_pipes);
-	if (n != scratch->surface_count)
-		return false;
 	for (i = 0; i < scratch->surface_count; i++) {
 		for (j = 0; j < n; j++)
 			if (dpp_pipes[j]->plane_state ==
