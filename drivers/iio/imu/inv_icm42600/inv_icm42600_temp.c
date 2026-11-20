@@ -23,6 +23,16 @@ static int inv_icm42600_temp_read(struct inv_icm42600_state *st, s16 *temp)
 	pm_runtime_get_sync(dev);
 	mutex_lock(&st->lock);
 
+	/*
+	 * The temperature sensor only measures while the accel or gyro is
+	 * on; with both off, its data register holds a stale value.
+	 */
+	if (st->conf.gyro.mode == INV_ICM42600_SENSOR_MODE_OFF &&
+	    st->conf.accel.mode == INV_ICM42600_SENSOR_MODE_OFF) {
+		ret = -EBUSY;
+		goto exit;
+	}
+
 	ret = inv_icm42600_set_temp_conf(st, true, NULL);
 	if (ret)
 		goto exit;
