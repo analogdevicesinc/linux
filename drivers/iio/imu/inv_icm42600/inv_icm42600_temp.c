@@ -33,10 +33,6 @@ static int inv_icm42600_temp_read(struct inv_icm42600_state *st, s16 *temp)
 		goto exit;
 	}
 
-	ret = inv_icm42600_set_temp_conf(st, true, NULL);
-	if (ret)
-		goto exit;
-
 	raw = (__be16 *)&st->buffer[0];
 	ret = regmap_bulk_read(st->map, INV_ICM42600_REG_TEMP_DATA, raw, sizeof(*raw));
 	if (ret)
