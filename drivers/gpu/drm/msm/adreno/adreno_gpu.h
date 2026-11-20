@@ -619,6 +619,11 @@ static inline int adreno_is_x285_family(const struct adreno_gpu *gpu)
 	       gpu->info->chip_ids[0] == 0x44070001;
 }
 
+static inline int adreno_is_a829(struct adreno_gpu *gpu)
+{
+	return gpu->info->chip_ids[0] == 0x44030a00;
+}
+
 static inline int adreno_is_a830(struct adreno_gpu *gpu)
 {
 	return gpu->info->chip_ids[0] == 0x44050001;
