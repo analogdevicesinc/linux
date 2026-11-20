@@ -1457,8 +1457,23 @@ static int f_midi2_setup(struct usb_function *fn,
 static void f_midi2_disable(struct usb_function *fn)
 {
 	struct f_midi2 *midi2 = func_to_midi2(fn);
+	struct f_midi2_ep *ep;
+	int i;
 
 	midi2->operation_mode = MIDI_OP_MODE_UNSET;
+
+	if (midi2->midi1_ep_in.usb_ep)
+		usb_ep_disable(midi2->midi1_ep_in.usb_ep);
+	if (midi2->midi1_ep_out.usb_ep)
+		usb_ep_disable(midi2->midi1_ep_out.usb_ep);
+
+	for (i = 0; i < midi2->num_eps; i++) {
+		ep = &midi2->midi2_eps[i];
+		if (ep->ep_in.usb_ep)
+			usb_ep_disable(ep->ep_in.usb_ep);
+		if (ep->ep_out.usb_ep)
+			usb_ep_disable(ep->ep_out.usb_ep);
+	}
 }
 
 /*
