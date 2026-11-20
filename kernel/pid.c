@@ -918,7 +918,7 @@ static int pidfd_getfd(struct pid *pid, int fd)
 	 * Require the target to be visible in the caller's pid namespace,
 	 * like the pidfs ioctls that grant access to its resources.
 	 */
-	if (!pid_vnr(pid))
+	if (!pid_in_current_pidns(pid))
 		return -EREMOTE;
 
 	task = get_pid_task(pid, PIDTYPE_PID);
