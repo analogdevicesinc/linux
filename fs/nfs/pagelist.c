@@ -1299,6 +1299,8 @@ static int nfs_do_recoalesce(struct nfs_pageio_descriptor *desc)
 			req = list_first_entry(&head, struct nfs_page, wb_list);
 			if (__nfs_pageio_add_request(desc, req))
 				continue;
+			/* pg_init may have switched to the MDS and freed the mirrors */
+			mirror = nfs_pgio_current_mirror(desc);
 			if (desc->pg_error < 0) {
 				list_splice_tail(&head, &mirror->pg_list);
 				mirror->pg_recoalesce = 1;
@@ -1457,8 +1459,12 @@ void nfs_pageio_complete(struct nfs_pageio_descriptor *desc)
 {
 	u32 midx;
 
-	for (midx = 0; midx < desc->pg_mirror_count; midx++)
+	for (midx = 0; midx < desc->pg_mirror_count; midx++) {
+		/* A failed pg_init may have released what the next mirror needs */
+		if (desc->pg_error < 0)
+			break;
 		nfs_pageio_complete_mirror(desc, midx);
+	}
 
 	if (desc->pg_error < 0)
 		nfs_pageio_error_cleanup(desc);
