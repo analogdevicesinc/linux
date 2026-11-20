@@ -13146,7 +13146,8 @@ static inline void calculate_imbalance(struct lb_env *env, struct sd_lb_stats *s
 			return;
 		}
 
-		if (busiest->group_weight == 1 || sds->prefer_sibling) {
+		if (busiest->group_weight == 1 || sds->prefer_sibling ||
+				sds->busiest->cores != sds->local->cores) {
 			/*
 			 * When prefer sibling, evenly spread running tasks on
 			 * groups.
