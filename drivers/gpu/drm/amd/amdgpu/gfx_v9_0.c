@@ -29,6 +29,7 @@
 
 #include "amdgpu.h"
 #include "amdgpu_gfx.h"
+#include "amdgpu_trap.h"
 #include "soc15.h"
 #include "soc15d.h"
 #include "amdgpu_atomfirmware.h"
@@ -2575,14 +2576,25 @@ static void gfx_v9_0_setup_rb(struct amdgpu_device *adev)
 }
 
 static void gfx_v9_0_debug_trap_config_init(struct amdgpu_device *adev,
-				uint32_t vmid_mask)
+					    uint32_t vmid_mask)
 {
 	uint32_t data;
+	u32 trap_config_vmid_mask;
 
-	data = REG_SET_FIELD(0, SPI_GDBG_TRAP_CONFIG,
-			VMID_SEL, vmid_mask);
+	data = RREG32(SOC15_REG_OFFSET(GC, 0, mmSPI_GDBG_TRAP_CONFIG));
+
+	trap_config_vmid_mask =
+		REG_GET_FIELD(data, SPI_GDBG_TRAP_CONFIG, VMID_SEL);
+
+	/* Add the requested VMIDs to the existing trap configuration. */
+	trap_config_vmid_mask |= vmid_mask;
+
 	data = REG_SET_FIELD(data, SPI_GDBG_TRAP_CONFIG,
-			TRAP_EN, 1);
+			     VMID_SEL, trap_config_vmid_mask);
+
+	data = REG_SET_FIELD(data, SPI_GDBG_TRAP_CONFIG,
+			     TRAP_EN, 1);
+
 	WREG32(SOC15_REG_OFFSET(GC, 0, mmSPI_GDBG_TRAP_CONFIG), data);
 	WREG32(SOC15_REG_OFFSET(GC, 0, mmSPI_GDBG_TRAP_MASK), 0);
 
@@ -4051,6 +4063,20 @@ static int gfx_v9_0_hw_init(struct amdgpu_ip_block *ip_block)
 	if (r)
 		return r;
 
+	if (amdgpu_trap_is_supported(adev)) {
+		/*
+		 * Kernel queue VMIDs get the first-level TBA/TMA from the
+		 * gfxhub, enable traps for them as well as for the user queue
+		 * VMIDs.
+		 */
+		unsigned long vmid_mask = GENMASK(AMDGPU_NUM_VMID - 1, 1);
+
+		if (amdgpu_ip_version(adev, GC_HWIP, 0) == IP_VERSION(9, 4, 2))
+			gfx_v9_4_2_debug_trap_config_init(adev, vmid_mask);
+		else
+			gfx_v9_0_debug_trap_config_init(adev, vmid_mask);
+	}
+
 	if (amdgpu_ip_version(adev, GC_HWIP, 0) == IP_VERSION(9, 4, 2) &&
 	    !amdgpu_sriov_vf(adev))
 		gfx_v9_4_2_set_power_brake_sequence(adev);
@@ -4979,7 +5005,8 @@ static int gfx_v9_0_late_init(struct amdgpu_ip_block *ip_block)
 		return r;
 
 	if (amdgpu_ip_version(adev, GC_HWIP, 0) == IP_VERSION(9, 4, 2))
-		gfx_v9_4_2_debug_trap_config_init(adev);
+		gfx_v9_4_2_debug_trap_config_init(adev,
+			adev->vm_manager.vmid_uq_mask_gfxhub);
 	else
 		gfx_v9_0_debug_trap_config_init(adev,
 			adev->vm_manager.vmid_uq_mask_gfxhub);
