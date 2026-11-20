@@ -482,15 +482,16 @@ pnfs_mark_layout_stateid_invalid(struct pnfs_layout_hdr *lo,
 
 static int pnfs_mark_layout_stateid_return(struct pnfs_layout_hdr *lo,
 					   struct list_head *lseg_list,
-					   enum pnfs_iomode iomode, u32 seq)
+					   enum pnfs_iomode iomode, u32 seq,
+					   bool cancel_io)
 {
 	struct pnfs_layout_range range = {
 		.iomode = iomode,
 		.length = NFS4_MAX_UINT64,
 	};
 
-	return pnfs_mark_matching_lsegs_return(lo, lseg_list, &range, seq, true,
-					       NULL);
+	return pnfs_mark_matching_lsegs_return(lo, lseg_list, &range, seq,
+					       cancel_io, NULL);
 }
 
 static int
@@ -908,7 +909,7 @@ pnfs_layout_free_bulk_destroy_list(struct list_head *layout_list,
 		list_del_init(&lo->plh_bulk_destroy);
 		if (mode == PNFS_LAYOUT_FILE_BULK_RETURN) {
 			pnfs_mark_layout_stateid_return(lo, &lseg_list,
-							IOMODE_ANY, 0);
+							IOMODE_ANY, 0, true);
 		} else if (pnfs_mark_layout_stateid_invalid(lo, &lseg_list)) {
 			if (mode == PNFS_LAYOUT_BULK_RETURN)
 				set_bit(NFS_LAYOUT_BULK_RECALL, &lo->plh_flags);
@@ -1411,7 +1412,8 @@ pnfs_layout_need_return(struct pnfs_layout_hdr *lo)
 		return false;
 	return pnfs_mark_layout_stateid_return(lo, &lo->plh_return_segs,
 					       lo->plh_return_iomode,
-					       lo->plh_return_seq) != -EBUSY;
+					       lo->plh_return_seq,
+					       false) != -EBUSY;
 }
 
 static void pnfs_layoutreturn_before_put_layout_hdr(struct pnfs_layout_hdr *lo)
