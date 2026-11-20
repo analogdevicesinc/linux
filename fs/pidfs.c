@@ -327,16 +327,6 @@ static __poll_t pidfd_poll(struct file *file, struct poll_table_struct *pts)
 	return poll_flags;
 }
 
-static inline bool pid_in_current_pidns(const struct pid *pid)
-{
-	const struct pid_namespace *ns = task_active_pid_ns(current);
-
-	if (ns->level <= pid->level)
-		return pid->numbers[ns->level].ns == ns;
-
-	return false;
-}
-
 static __u32 pidfs_coredump_mask(enum task_dumpable dumpable)
 {
 	switch (dumpable) {
@@ -1028,7 +1018,7 @@ static struct pid *pidfs_ino_get_pid(u64 ino)
 	if (test_bit(PIDFS_ATTR_BIT_EXIT, &attr->attr_mask))
 		return NULL;
 	/* Within our pid namespace hierarchy? */
-	if (pid_vnr(pid) == 0)
+	if (!pid_in_current_pidns(pid))
 		return NULL;
 	return get_pid(pid);
 }
