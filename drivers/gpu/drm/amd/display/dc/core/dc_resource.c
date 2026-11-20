@@ -4296,6 +4296,48 @@ static void mark_seamless_boot_stream(const struct dc  *dc,
 }
 
 /*
+ * Some ASICs (e.g. DCN 2.0.1 and DCN 4.2B) have more pipes than OTGs. A pipe
+ * without its own OTG can only be a secondary DPP pipe. As an OTG master it
+ * would share the OTG and OPP of another stream.
+ */
+static bool can_pipe_be_otg_master(const struct resource_pool *pool,
+		int pipe_idx)
+{
+	return pipe_idx >= 0 &&
+			(unsigned int)pipe_idx < pool->timing_generator_count;
+}
+
+/*
+ * Remove the ODM slices of the first stream that has more than one and return
+ * the first free pipe. DML re-evaluates the ODM slice count of that stream
+ * during validation. It adds the slices back if the timing needs them and
+ * enough OPPs are left, and fails validation otherwise.
+ */
+static int release_odm_slices_of_a_stream(
+		const struct dc_state *cur_ctx,
+		struct dc_state *new_ctx,
+		const struct resource_pool *pool)
+{
+	unsigned int i;
+
+	for (i = 0; i < pool->pipe_count; i++) {
+		struct pipe_ctx *otg_master = &new_ctx->res_ctx.pipe_ctx[i];
+
+		if (!resource_is_pipe_type(otg_master, OTG_MASTER) ||
+				resource_get_odm_slice_count(otg_master) == 1)
+			continue;
+
+		if (!resource_update_pipes_for_stream_with_slice_count(new_ctx,
+				cur_ctx, pool, otg_master->stream, 1))
+			return FREE_PIPE_INDEX_NOT_FOUND;
+
+		return resource_find_any_free_pipe(&new_ctx->res_ctx, pool);
+	}
+
+	return FREE_PIPE_INDEX_NOT_FOUND;
+}
+
+/*
  * Acquire a pipe as OTG master and assign to the stream in new dc context.
  * return - true if OTG master pipe is acquired and new dc context is updated.
  * false if it fails to acquire an OTG master pipe for this stream.
@@ -4349,7 +4391,7 @@ static bool acquire_otg_master_pipe_for_stream(
 	 * Try to acquire a pipe not used in current resource context to avoid
 	 * pipe swapping.
 	 */
-	if (pipe_idx == FREE_PIPE_INDEX_NOT_FOUND)
+	if (!can_pipe_be_otg_master(pool, pipe_idx))
 		pipe_idx = recource_find_free_pipe_not_used_in_cur_res_ctx(
 				&cur_ctx->res_ctx, &new_ctx->res_ctx, pool);
 	/*
@@ -4357,12 +4399,19 @@ static bool acquire_otg_master_pipe_for_stream(
 	 * secondary DPP pipe in current state as we prioritize to support more
 	 * streams over supporting MPO planes.
 	 */
-	if (pipe_idx == FREE_PIPE_INDEX_NOT_FOUND)
+	if (!can_pipe_be_otg_master(pool, pipe_idx))
 		pipe_idx = resource_find_free_pipe_used_as_cur_sec_dpp(
 				&cur_ctx->res_ctx, &new_ctx->res_ctx, pool);
-	if (pipe_idx == FREE_PIPE_INDEX_NOT_FOUND)
+	if (!can_pipe_be_otg_master(pool, pipe_idx))
 		pipe_idx = resource_find_any_free_pipe(&new_ctx->res_ctx, pool);
-	if (pipe_idx != FREE_PIPE_INDEX_NOT_FOUND) {
+	/*
+	 * If the only free pipes have no OTG (e.g. pipe 3 on DCN 4.2B), free a
+	 * pipe that has one by removing the ODM slices of another stream.
+	 */
+	if (pipe_idx != FREE_PIPE_INDEX_NOT_FOUND &&
+			!can_pipe_be_otg_master(pool, pipe_idx))
+		pipe_idx = release_odm_slices_of_a_stream(cur_ctx, new_ctx, pool);
+	if (can_pipe_be_otg_master(pool, pipe_idx)) {
 		pipe_ctx = &new_ctx->res_ctx.pipe_ctx[pipe_idx];
 		memset(pipe_ctx, 0, sizeof(*pipe_ctx));
 		pipe_ctx->pipe_idx = (uint8_t)pipe_idx;
@@ -4375,13 +4424,6 @@ static bool acquire_otg_master_pipe_for_stream(
 		pipe_ctx->stream_res.opp = pool->opps[pipe_idx];
 		if (pool->dpps[pipe_idx])
 			pipe_ctx->plane_res.mpcc_inst = (uint8_t)pool->dpps[pipe_idx]->inst;
-
-		if ((unsigned int)pipe_idx >= pool->timing_generator_count && pool->timing_generator_count != 0) {
-			int tg_inst = pool->timing_generator_count - 1;
-
-			pipe_ctx->stream_res.tg = pool->timing_generators[tg_inst];
-			pipe_ctx->stream_res.opp = pool->opps[tg_inst];
-		}
 
 		pipe_ctx->stream = stream;
 	} else {
