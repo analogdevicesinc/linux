@@ -1979,7 +1979,7 @@ sd_init(struct sched_domain_topology_level *tl,
 		.busy_factor		= 16,
 		.imbalance_pct		= 117,
 
-		.cache_nice_tries	= 0,
+		.cache_nice_tries	= 1,
 
 		.flags			= 1*SD_BALANCE_NEWIDLE
 					| 1*SD_BALANCE_EXEC
@@ -2018,10 +2018,7 @@ sd_init(struct sched_domain_topology_level *tl,
 	 */
 	if (sd->flags & SD_SHARE_CPUCAPACITY) {
 		sd->imbalance_pct = 110;
-
-	} else if (sd->flags & SD_SHARE_LLC) {
-		sd->imbalance_pct = 117;
-		sd->cache_nice_tries = 1;
+		sd->cache_nice_tries = 0;
 
 #ifdef CONFIG_NUMA
 	} else if (sd->flags & SD_NUMA) {
@@ -2036,8 +2033,6 @@ sd_init(struct sched_domain_topology_level *tl,
 		}
 
 #endif /* CONFIG_NUMA */
-	} else {
-		sd->cache_nice_tries = 1;
 	}
 
 	sd->private = sdd;
