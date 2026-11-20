@@ -636,9 +636,11 @@ struct pid *pidfd_get_pid(unsigned int fd, unsigned int *flags)
  *
  * Return the task associated with @pidfd. The function takes a reference on
  * the returned task. The caller is responsible for releasing that reference.
+ * The task must be visible in the caller's pid namespace.
  *
  * Return: On success, the task_struct associated with the pidfd.
- *	   On error, a negative errno number will be returned.
+ *	   On error, a negative errno number will be returned. If the task
+ *	   isn't visible in the caller's pid namespace -EREMOTE is returned.
  */
 struct task_struct *pidfd_get_task(int pidfd, unsigned int *flags)
 {
@@ -660,6 +662,10 @@ struct task_struct *pidfd_get_task(int pidfd, unsigned int *flags)
 		pid = pidfd_get_pid(pidfd, &f_flags);
 		if (IS_ERR(pid))
 			return ERR_CAST(pid);
+		if (!pid_in_current_pidns(pid)) {
+			put_pid(pid);
+			return ERR_PTR(-EREMOTE);
+		}
 		type = PIDTYPE_TGID;
 		break;
 	}
