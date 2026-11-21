@@ -581,7 +581,8 @@ static int iommufd_hwpt_attach_device(struct iommufd_hw_pagetable *hwpt,
 	if (!handle)
 		return -ENOMEM;
 
-	handle->idev = idev;
+	handle->igroup = idev->igroup;
+	handle->dev_id = idev->obj.id;
 	if (pasid == IOMMU_NO_PASID)
 		rc = iommu_attach_group_handle(hwpt->domain, idev->igroup->group,
 					       &handle->handle);
@@ -654,7 +655,8 @@ static int iommufd_hwpt_replace_device(struct iommufd_device *idev,
 	if (!handle)
 		return -ENOMEM;
 
-	handle->idev = idev;
+	handle->igroup = idev->igroup;
+	handle->dev_id = idev->obj.id;
 	if (pasid == IOMMU_NO_PASID)
 		rc = iommu_replace_group_handle(idev->igroup->group,
 						hwpt->domain, &handle->handle);

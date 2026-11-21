@@ -589,9 +589,16 @@ struct iommufd_eventq {
 	struct wait_queue_head wait_queue;
 };
 
+/*
+ * Devices attached to the same PASID in an IOMMU group share this
+ * handle until the attachment is replaced or its last device detaches.
+ * Each bound device holds an igroup reference, so the group remains
+ * valid even if the device that created the handle is unbound.
+ */
 struct iommufd_attach_handle {
 	struct iommu_attach_handle handle;
-	struct iommufd_device *idev;
+	struct iommufd_group *igroup;
+	u32 dev_id;
 };
 
 /* Convert an iommu attach handle to iommufd handle. */
