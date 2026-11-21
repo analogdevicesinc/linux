@@ -103,19 +103,11 @@
 	 */
 };
 
-&gmac0 {
-	status = "disabled";
-};
-
-&gmac1 {
-	status = "disabled";
-};
 &gmac2 {
+	status = "okay";
+
 	nvmem-cell-names = "mac-address";
 	nvmem-cells = <&mac_address>;
-};
-&gmac3 {
-	status = "disabled";
 };
 
 &pwm {
