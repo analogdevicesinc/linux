@@ -13054,6 +13054,7 @@ ILITEK ILI97680A PANEL DRIVER
 M:	Venkat Yadlapati <venkat.yadlapati@yahoo.com>
 S:	Maintained
 F:	Documentation/devicetree/bindings/display/panel/ilitek,ili97680a.yaml
+F:	drivers/gpu/drm/panel/panel-ilitek-ili97680a.c
 
 IMAGIS TOUCHSCREEN DRIVER
 M:	Markuss Broks <markuss.broks@gmail.com>
