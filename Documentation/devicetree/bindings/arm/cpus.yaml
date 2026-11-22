@@ -170,6 +170,7 @@ properties:
           - arm,cortex-m1
           - arm,cortex-m3
           - arm,cortex-m4
+          - arm,cortex-m33
           - arm,cortex-r4
           - arm,cortex-r5
           - arm,cortex-r7
