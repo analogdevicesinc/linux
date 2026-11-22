@@ -141,6 +141,7 @@ config MFD_ASUS_TRANSFORMER_EC
 	tristate "ASUS Transformer's embedded controller"
 	select MFD_CORE
 	depends on I2C && OF
+	depends on ARCH_TEGRA || COMPILE_TEST
 	help
 	  Select this to enable support for the Embedded Controller (EC)
 	  found in Tegra based ASUS Transformer series tablets and mobile
