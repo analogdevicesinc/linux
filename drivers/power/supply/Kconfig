@@ -125,7 +125,8 @@ config BATTERY_CHAGALL
 
 config BATTERY_ASUS_TRANSFORMER_EC
 	tristate "Asus Transformer's battery driver"
-	depends on MFD_ASUS_TRANSFORMER_EC
+	depends on I2C
+	depends on MFD_ASUS_TRANSFORMER_EC || COMPILE_TEST
 	help
 	  Say Y to enable support for battery status access on Tegra based
 	  ASUS Transformer devices.
