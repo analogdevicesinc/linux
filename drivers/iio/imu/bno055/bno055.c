@@ -587,12 +587,15 @@ static int bno055_get_regmask(struct bno055_priv *priv, int *val, int *val2,
 		return ret;
 
 	idx = (hwval & mask) >> shift;
-	if (attr->hw_xlate)
+	if (attr->hw_xlate) {
 		for (i = 0; i < attr->hw_xlate_len; i++)
 			if (attr->hw_xlate[i] == idx) {
 				idx = i;
 				break;
 			}
+		if (i == attr->hw_xlate_len)
+			return -ERANGE;
+	}
 	if (attr->type == IIO_VAL_INT) {
 		*val = attr->vals[idx];
 	} else { /* IIO_VAL_INT_PLUS_MICRO or IIO_VAL_FRACTIONAL */
