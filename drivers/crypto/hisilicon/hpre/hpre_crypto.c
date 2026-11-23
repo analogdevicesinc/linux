@@ -1484,9 +1484,10 @@ static int hpre_ecdh_src_data_init(struct hpre_asym_request *hpre_req,
 	int shift;
 
 	/* Src_data include gx and gy. */
-	shift = ctx->key_sz - (len >> 1);
-	if (unlikely(shift < 0))
+	if (unlikely(!len || (len & 1) || len > (ctx->key_sz << 1)))
 		return -EINVAL;
+
+	shift = ctx->key_sz - (len >> 1);
 
 	ptr = dma_alloc_coherent(dev, ctx->key_sz << 2, &dma, gfp);
 	if (unlikely(!ptr))
