@@ -501,7 +501,7 @@ static const struct of_device_id lm3533_match_table[] = {
 MODULE_DEVICE_TABLE(of, lm3533_match_table);
 
 static const struct i2c_device_id lm3533_i2c_ids[] = {
-	{ "lm3533" },
+	{ .name = "lm3533" },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, lm3533_i2c_ids);
