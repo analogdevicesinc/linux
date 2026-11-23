@@ -2314,7 +2314,8 @@ uart_set_options(struct uart_port *port, struct console *co,
 	 * some uarts on other side don't support no flow control.
 	 * So we set * DTR in host uart to make them happy
 	 */
-	port->mctrl |= TIOCM_DTR;
+	scoped_guard(uart_port_lock_irqsave, port)
+		port->mctrl |= TIOCM_DTR;
 
 	port->ops->set_termios(port, &termios, &dummy);
 
