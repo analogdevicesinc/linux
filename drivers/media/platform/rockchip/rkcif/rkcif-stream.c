@@ -259,7 +259,8 @@ static int rkcif_stream_start_streaming(struct vb2_queue *queue,
 	stream->frame_idx = 0;
 	stream->frame_phase = 0;
 
-	ret = video_device_pipeline_start(&stream->vdev, &stream->pipeline);
+	ret = video_device_pipeline_start(&stream->vdev,
+					  &stream->interface->pipeline);
 	if (ret) {
 		dev_err(rkcif->dev, "failed to start pipeline %d\n", ret);
 		goto err_out;

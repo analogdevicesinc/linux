@@ -168,7 +168,6 @@ struct rkcif_stream {
 	u32 vc;
 
 	struct media_pad pad;
-	struct media_pipeline pipeline;
 	struct v4l2_pix_format_mplane pix;
 	struct vb2_queue buf_queue;
 	struct video_device vdev;
@@ -196,6 +195,9 @@ struct rkcif_interface {
 	struct media_pad pads[RKCIF_IF_PAD_MAX];
 	struct v4l2_fwnode_endpoint vep;
 	struct v4l2_subdev sd;
+
+	/* shared by all streams (IDs) of this interface */
+	struct media_pipeline pipeline;
 
 	union {
 		struct rkcif_dvp dvp;
