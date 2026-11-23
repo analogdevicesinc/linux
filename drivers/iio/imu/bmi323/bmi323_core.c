@@ -1473,6 +1473,9 @@ static int bmi323_get_average(struct bmi323_data *data,
 	}
 
 	raw = FIELD_GET(BMI323_ACC_GYRO_CONF_AVG_MSK, value);
+	if (raw >= ARRAY_SIZE(bmi323_accel_gyro_avrg))
+		return -ERANGE;
+
 	*avg = bmi323_accel_gyro_avrg[raw];
 
 	return IIO_VAL_INT;
@@ -1576,6 +1579,9 @@ static int bmi323_get_odr(struct bmi323_data *data,
 	}
 
 	odr_raw = FIELD_GET(BMI323_ACC_GYRO_CONF_ODR_MSK, value);
+	if (odr_raw < 1 || odr_raw > ARRAY_SIZE(bmi323_acc_gyro_odr))
+		return -ERANGE;
+
 	*odr = bmi323_acc_gyro_odr[odr_raw - 1][0];
 	*uodr = bmi323_acc_gyro_odr[odr_raw - 1][1];
 
@@ -1639,6 +1645,9 @@ static int bmi323_get_scale(struct bmi323_data *data,
 	}
 
 	scale_raw = FIELD_GET(BMI323_ACC_GYRO_CONF_SCL_MSK, value);
+	if (scale_raw >= bmi323_hw[sensor].scale_table_len)
+		return -ERANGE;
+
 	*val2 = bmi323_hw[sensor].scale_table[scale_raw][1];
 
 	return IIO_VAL_INT_PLUS_MICRO;
