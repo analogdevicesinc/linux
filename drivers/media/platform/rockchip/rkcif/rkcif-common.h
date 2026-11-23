@@ -164,6 +164,9 @@ struct rkcif_stream {
 	/* lock used by the V4L2 core */
 	struct mutex vlock;
 
+	/* CSI-2 virtual channel captured by this ID (MIPI interfaces only) */
+	u32 vc;
+
 	struct media_pad pad;
 	struct media_pipeline pipeline;
 	struct v4l2_pix_format_mplane pix;

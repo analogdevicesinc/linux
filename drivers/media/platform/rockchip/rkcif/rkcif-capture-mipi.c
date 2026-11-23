@@ -392,6 +392,7 @@ rkcif_rk3568_mipi_ctrl0(struct rkcif_stream *stream,
 			const struct rkcif_output_fmt *active_out_fmt)
 {
 	u32 ctrl0 = RKCIF_MIPI_CTRL0_DT_ID(active_out_fmt->mipi.dt) |
+		    RKCIF_MIPI_CTRL0_VC_ID(stream->vc) |
 		    RKCIF_MIPI_CTRL0_CAP_EN | RK3568_MIPI_CTRL0_CROP_EN;
 
 	if (active_out_fmt->mipi.compact)
@@ -638,6 +639,7 @@ rkcif_rk3588_mipi_ctrl0(struct rkcif_stream *stream,
 
 	ctrl0 |= RK3588_MIPI_CTRL0_DMA_EN;
 	ctrl0 |= RKCIF_MIPI_CTRL0_DT_ID(active_out_fmt->mipi.dt);
+	ctrl0 |= RKCIF_MIPI_CTRL0_VC_ID(stream->vc);
 	ctrl0 |= RK3588_MIPI_CTRL0_CROP_EN;
 	ctrl0 |= RKCIF_MIPI_CTRL0_CAP_EN;
 
@@ -864,6 +866,51 @@ static void rkcif_mipi_queue_buffer(struct rkcif_stream *stream,
 				buffer->buff_addr[RKCIF_PLANE_UV]);
 }
 
+static int rkcif_mipi_get_vc(struct rkcif_stream *stream,
+			     struct v4l2_subdev_state *state, u32 *vc)
+{
+	struct rkcif_interface *interface = stream->interface;
+	struct v4l2_mbus_frame_desc fd = {};
+	struct v4l2_subdev *remote_sd;
+	struct media_pad *remote_pad;
+	u32 sink_pad, sink_stream;
+	unsigned int i;
+	int ret;
+
+	*vc = 0;
+
+	ret = v4l2_subdev_routing_find_opposite_end(&state->routing,
+						    RKCIF_IF_PAD_SRC,
+						    stream->id, &sink_pad,
+						    &sink_stream);
+	if (ret)
+		return ret;
+
+	remote_pad = media_pad_remote_pad_first(&interface->sd.entity.pads[sink_pad]);
+	if (!remote_pad)
+		return -ENOLINK;
+
+	remote_sd = media_entity_to_v4l2_subdev(remote_pad->entity);
+	ret = v4l2_subdev_call(remote_sd, pad, get_frame_desc,
+			       remote_pad->index, &fd);
+	if (ret == -ENOIOCTLCMD)
+		return 0; /* no frame descriptor: capture VC 0 */
+	if (ret)
+		return ret;
+
+	if (fd.type != V4L2_MBUS_FRAME_DESC_TYPE_CSI2)
+		return 0;
+
+	for (i = 0; i < fd.num_entries; i++) {
+		if (fd.entry[i].stream == sink_stream) {
+			*vc = fd.entry[i].bus.csi2.vc;
+			return 0;
+		}
+	}
+
+	return -EPIPE;
+}
+
 static int rkcif_mipi_start_streaming(struct rkcif_stream *stream)
 {
 	struct rkcif_interface *interface = stream->interface;
@@ -884,6 +931,14 @@ static int rkcif_mipi_start_streaming(struct rkcif_stream *stream)
 	height = stream->pix.height;
 	width = stream->pix.width;
 	vlw = stream->pix.plane_fmt[0].bytesperline;
+
+	ret = rkcif_mipi_get_vc(stream, state, &stream->vc);
+	if (ret) {
+		dev_err(stream->rkcif->dev,
+			"failed to get virtual channel of ID%u: %d\n",
+			stream->id, ret);
+		goto out;
+	}
 
 	match_data = stream->rkcif->match_data->mipi;
 	if (match_data->mipi_ctrl0)
