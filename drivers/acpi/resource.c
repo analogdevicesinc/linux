@@ -560,6 +560,12 @@ static const struct dmi_system_id irq1_edge_low_force_override[] = {
 		},
 	},
 	{
+		/* MECHREVO Jiaolong16S Series GM6XG0X */
+		.matches = {
+			DMI_MATCH(DMI_BOARD_NAME, "GM6XG0X"),
+		},
+	},
+	{
 		/* XMG APEX 17 (M23) */
 		.matches = {
 			DMI_MATCH(DMI_BOARD_NAME, "GMxBGxx"),
