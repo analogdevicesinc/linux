@@ -1746,6 +1746,7 @@ unlock_inst:
 }
 
 static int tcm_usbg_drop_nexus(struct usbg_tpg *);
+static int usbg_enable_tpg(struct se_portal_group *se_tpg, bool enable);
 
 static void usbg_drop_tpg(struct se_portal_group *se_tpg)
 {
@@ -1753,6 +1754,9 @@ static void usbg_drop_tpg(struct se_portal_group *se_tpg)
 				struct usbg_tpg, se_tpg);
 	unsigned i;
 	struct f_tcm_opts *opts;
+
+	if (tpg->gadget_connect)
+		usbg_enable_tpg(se_tpg, false);
 
 	tcm_usbg_drop_nexus(tpg);
 	core_tpg_deregister(se_tpg);
