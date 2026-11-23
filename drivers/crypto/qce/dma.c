@@ -115,8 +115,12 @@ int qce_dma_prep_sgs(struct qce_dma_data *dma, struct scatterlist *rx_sg,
 	if (ret)
 		return ret;
 
-	return qce_dma_prep_sg(txchan, tx_sg, tx_nents, flags, DMA_DEV_TO_MEM,
-			       cb, cb_param);
+	ret = qce_dma_prep_sg(txchan, tx_sg, tx_nents, flags, DMA_DEV_TO_MEM,
+			      cb, cb_param);
+	if (ret)
+		dmaengine_terminate_async(rxchan);
+
+	return ret;
 }
 
 void qce_dma_issue_pending(struct qce_dma_data *dma)
