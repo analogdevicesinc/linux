@@ -31,6 +31,12 @@ int main(int argc, char const *argv[])
 		return 1;
 	}
 
+	if (strlen(argv[1]) >= LED_MAX_NAME_SIZE) {
+		fprintf(stderr, "Device name too long (max %d bytes)\n",
+			LED_MAX_NAME_SIZE - 1);
+		return 1;
+	}
+
 	strncpy(uleds_dev.name, argv[1], LED_MAX_NAME_SIZE);
 	uleds_dev.max_brightness = 100;
 
