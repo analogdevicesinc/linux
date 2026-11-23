@@ -784,6 +784,9 @@ static int ad74115_get_adc_rate(struct ad74115_state *st,
 	else
 		i = FIELD_GET(AD74115_ADC_CONFIG_CONV2_RATE_MASK, i);
 
+	if (i >= ARRAY_SIZE(ad74115_adc_conv_rate_tbl))
+		return -ERANGE;
+
 	*val = ad74115_adc_conv_rate_tbl[i];
 
 	return IIO_VAL_INT;
