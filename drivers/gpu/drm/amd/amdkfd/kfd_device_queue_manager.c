@@ -3951,6 +3951,7 @@ int suspend_queues(struct kfd_process *p,
 		struct device *dev = dqm->dev->adev->dev;
 		struct qcm_process_device *qpd = &pdd->qpd;
 		struct queue *q;
+		bool is_mes = dqm->dev->kfd->shared_resources.enable_mes;
 		int r, per_device_suspended = 0;
 
 		mutex_lock(&p->event_mutex);
@@ -3964,7 +3965,6 @@ int suspend_queues(struct kfd_process *p,
 
 			if (q_idx != QUEUE_NOT_FOUND) {
 				int err = suspend_single_queue(dqm, pdd, q);
-				bool is_mes = dqm->dev->kfd->shared_resources.enable_mes;
 
 				if (!err) {
 					queue_ids[q_idx] &= ~KFD_DBG_QUEUE_INVALID_MASK;
@@ -3972,10 +3972,7 @@ int suspend_queues(struct kfd_process *p,
 						q->properties.exception_status &=
 							~exception_clear_mask;
 
-					if (is_mes)
-						total_suspended++;
-					else
-						per_device_suspended++;
+					per_device_suspended++;
 				} else if (err != -EBUSY) {
 					queue_ids[q_idx] |= KFD_DBG_QUEUE_ERROR_MASK;
 					break;
@@ -3983,10 +3980,11 @@ int suspend_queues(struct kfd_process *p,
 			}
 		}
 
-		if (!per_device_suspended) {
+		if (!per_device_suspended || is_mes) {
 			dqm_unlock(dqm);
 			mutex_unlock(&p->event_mutex);
-			if (total_suspended) {
+			if (per_device_suspended) {
+				total_suspended += per_device_suspended;
 				amdgpu_amdkfd_debug_mem_fence(dqm->dev->adev);
 				/* Heavy-weight TLB flush after MES suspends queues */
 				kfd_flush_tlb(pdd);
