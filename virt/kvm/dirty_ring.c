@@ -235,6 +235,13 @@ void kvm_dirty_ring_push(struct kvm_vcpu *vcpu, u32 slot, u64 offset)
 	struct kvm_dirty_ring *ring = &vcpu->dirty_ring;
 	struct kvm_dirty_gfn *entry;
 
+	/*
+	 * Disable preemption while pushing to the ring, as KVM may write to
+	 * guest memory when scheduling out a vCPU, e.g. to mark the vCPU as
+	 * being preempted in steal time.
+	 */
+	guard(preempt)();
+
 	/* It should never get full */
 	WARN_ON_ONCE(kvm_dirty_ring_full(ring));
 
