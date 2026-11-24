@@ -14,6 +14,8 @@
  *		- VXE R1 SE+
  *	- VXE
  *		- Dragonfly R1 Pro
+ *	- Akko
+ *		- Gaming Mouse
  *
  * Copyright (c) 2026 Nikolas Koesling
  */
@@ -59,6 +61,7 @@ enum dev_type {
 	TYPE_KYSONA,
 	TYPE_ATK,
 	TYPE_VXE,
+	TYPE_AKKO,
 };
 
 /* ----- structs ----- */
@@ -759,6 +762,10 @@ static const struct hid_device_id pulsar_table[] = {
 	  .driver_data = TYPE_VXE },
 	{ HID_USB_DEVICE(USB_VENDOR_ID_VXE, USB_DEVICE_ID_VXE_DRAGONFLY_R1_PRO_WIRED),
 	  .driver_data = TYPE_VXE },
+	{ HID_USB_DEVICE(USB_VENDOR_ID_AKKO, USB_DEVICE_ID_AKKO_WIRED),
+	  .driver_data = TYPE_AKKO },
+	{ HID_USB_DEVICE(USB_VENDOR_ID_AKKO, USB_DEVICE_ID_AKKO_8K_DONGLE),
+	  .driver_data = TYPE_AKKO },
 	{ }
 };
 
