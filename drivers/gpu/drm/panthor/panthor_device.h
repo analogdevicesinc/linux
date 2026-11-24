@@ -45,6 +45,9 @@ struct panthor_soc_data {
 
 	/** @asn_hash: ASN_HASH values when asn_hash_enable is true. */
 	u32 asn_hash[3];
+
+	/** @devfreq_disabled: True if devfreq is handled external to Panthor */
+	bool devfreq_disabled;
 };
 
 /**

@@ -1715,7 +1715,10 @@ static void panthor_gpu_show_fdinfo(struct panthor_device *ptdev,
 	if (ptdev->profile_mask & PANTHOR_DEVICE_PROFILING_CYCLES)
 		drm_printf(p, "drm-cycles-panthor:\t%llu\n", pfile->stats.cycles);
 
-	drm_printf(p, "drm-maxfreq-panthor:\t%lu Hz\n", ptdev->fast_rate);
+	/* Omit the maximum frequency when it is unknown */
+	if (ptdev->fast_rate)
+		drm_printf(p, "drm-maxfreq-panthor:\t%lu Hz\n", ptdev->fast_rate);
+
 	drm_printf(p, "drm-curfreq-panthor:\t%lu Hz\n",
 		   panthor_devfreq_get_freq(ptdev));
 }
