@@ -7541,11 +7541,18 @@ static const u32 gcc_sc8280xp_critical_cbcrs[] = {
 	0xbb028, /* GCC_DISP1_XO_CLK */
 };
 
+static void clk_sc8280xp_regs_configure(struct device *dev, struct regmap *regmap)
+{
+	qcom_branch_set_force_mem_core(regmap, gcc_usb4_sys_clk, true);
+	qcom_branch_set_force_mem_core(regmap, gcc_usb4_1_sys_clk, true);
+}
+
 static const struct qcom_cc_driver_data gcc_sc8280xp_driver_data = {
 	.clk_cbcrs = gcc_sc8280xp_critical_cbcrs,
 	.num_clk_cbcrs = ARRAY_SIZE(gcc_sc8280xp_critical_cbcrs),
 	.dfs_rcgs = gcc_dfs_clocks,
 	.num_dfs_rcgs = ARRAY_SIZE(gcc_dfs_clocks),
+	.clk_regs_configure = clk_sc8280xp_regs_configure,
 };
 
 static const struct qcom_cc_desc gcc_sc8280xp_desc = {
