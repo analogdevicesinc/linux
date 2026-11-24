@@ -59,6 +59,9 @@
 #define ADMV1355_REG_LON_TAP		0x306
 #define ADMV1355_REG_ADC_OUT		0x30D
 #define ADMV1355_REG_IF_ENABLE		0x602
+#define ADMV1355_REG_MIXER_GATE		0x700
+#define ADMV1355_REG_BB_SW_NMOS		0x702
+#define ADMV1355_REG_BB_SW_PMOS		0x703
 #define ADMV1355_REG_LO_X4_FILTER	0x800
 #define ADMV1355_REG_LO_X3_FILTER	0x801
 #define ADMV1355_REG_LO_X1_FILTER	0x802
@@ -124,6 +127,14 @@
 #define ADMV1355_IF_COMPLEX_EN_MSK	(ADMV1355_IF_HIGH_FREQ_EN_MSK | \
 					 ADMV1355_IF_LOW_FREQ_EN_MSK)
 
+/* ADMV1355_REG_MIXER_GATE */
+#define ADMV1355_MIXER_GATE_SELECT_MSK	BIT(5)
+#define ADMV1355_MIXER_GATE_MSK		GENMASK(4, 0)
+
+/* ADMV1355_REG_BB_SW_NMOS / ADMV1355_REG_BB_SW_PMOS */
+#define ADMV1355_BB_SW_SELECT_MSK	BIT(5)
+#define ADMV1355_BB_SW_MSK		GENMASK(4, 0)
+
 /* ADMV1355_REG_RF_BAND_PHASE_Q */
 #define ADMV1355_RF_BAND_SELECT_MSK	BIT(7)
 #define ADMV1355_LO_PHASE_Q_MSK		GENMASK(6, 2)
@@ -158,6 +169,11 @@
 #define ADMV1355_TEMP_OFFSET_MDEG	173000
 #define ADMV1355_TEMP_SCALE_NUM		5000
 #define ADMV1355_TEMP_SCALE_DEN		6
+
+/* Baseband input common-mode voltage */
+#define ADMV1355_BB_VICM_MAX_UV		1550000
+#define ADMV1355_BB_VICM_MANUAL_MAX_UV	500000
+#define ADMV1355_BB_VICM_STEP_UV	50000
 
 #define ADMV1355_LO_FREQ_MIN_HZ		(8850ULL * HZ_PER_MHZ)
 #define ADMV1355_LO_FREQ_MAX_HZ		(27500ULL * HZ_PER_MHZ)
@@ -254,6 +270,31 @@ static const struct admv1355_lo_filter_table admv1355_lo_filter_table_narrow = {
 	.band_high_mhz = 18000,
 };
 
+struct admv1355_mixer_gate {
+	u8 gate;
+	u8 nmos;
+	u8 pmos;
+};
+
+/*
+ * Manual mixer gate bias for the baseband input, needed for a common-mode
+ * voltage of 0.5 V or less, indexed by VICM in 50 mV steps. See datasheet
+ * Rev. A Table 19.
+ */
+static const struct admv1355_mixer_gate admv1355_bb_mixer_gates[] = {
+	{ 0x02, 0x0A, 0x00 },	/* 0 V */
+	{ 0x03, 0x0B, 0x00 },	/* 0.05 V */
+	{ 0x04, 0x0B, 0x00 },	/* 0.1 V */
+	{ 0x05, 0x0C, 0x00 },	/* 0.15 V */
+	{ 0x06, 0x0C, 0x00 },	/* 0.2 V */
+	{ 0x07, 0x0D, 0x00 },	/* 0.25 V */
+	{ 0x08, 0x0D, 0x00 },	/* 0.3 V */
+	{ 0x09, 0x0E, 0x00 },	/* 0.35 V */
+	{ 0x0A, 0x0E, 0x00 },	/* 0.4 V */
+	{ 0x0B, 0x0F, 0x00 },	/* 0.45 V */
+	{ 0x0C, 0x0F, 0x00 },	/* 0.5 V */
+};
+
 struct admv1355_state {
 	struct spi_device *spi;
 	struct regmap *regmap;
@@ -267,6 +308,8 @@ struct admv1355_state {
 	u64 lo_rate;
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *enable_gpio;
+	/* Manual mixer gate bias for the baseband input, NULL if automatic */
+	const struct admv1355_mixer_gate *bb_mixer_gate;
 	struct notifier_block nb;
 	/* Serializes multi-register sequences and read-modify-write cycles */
 	struct mutex lock;
@@ -1205,6 +1248,20 @@ static const struct reg_sequence admv1355_init_seq[] = {
 	{ ADMV1355_REG_IF_DSA, 0x00 },
 };
 
+static int admv1355_set_mixer_gate(struct admv1355_state *st,
+				   const struct admv1355_mixer_gate *mg)
+{
+	const struct reg_sequence seq[] = {
+		{ ADMV1355_REG_MIXER_GATE, ADMV1355_MIXER_GATE_SELECT_MSK |
+		  FIELD_PREP(ADMV1355_MIXER_GATE_MSK, mg->gate) },
+		{ ADMV1355_REG_BB_SW_NMOS, ADMV1355_BB_SW_SELECT_MSK |
+		  FIELD_PREP(ADMV1355_BB_SW_MSK, mg->nmos) },
+		{ ADMV1355_REG_BB_SW_PMOS, FIELD_PREP(ADMV1355_BB_SW_MSK, mg->pmos) },
+	};
+
+	return regmap_multi_reg_write(st->regmap, seq, ARRAY_SIZE(seq));
+}
+
 static int admv1355_setup(struct admv1355_state *st)
 {
 	unsigned int id_l, id_h;
@@ -1252,8 +1309,15 @@ static int admv1355_setup(struct admv1355_state *st)
 	if (ret)
 		return ret;
 
-	return regmap_write(st->regmap, ADMV1355_REG_IF_ENABLE,
-			    admv1355_input_en[st->input_mode]);
+	ret = regmap_write(st->regmap, ADMV1355_REG_IF_ENABLE,
+			   admv1355_input_en[st->input_mode]);
+	if (ret)
+		return ret;
+
+	if (!st->bb_mixer_gate)
+		return 0;
+
+	return admv1355_set_mixer_gate(st, st->bb_mixer_gate);
 }
 
 static int admv1355_get_chip_addr(struct admv1355_state *st)
@@ -1295,6 +1359,37 @@ static int admv1355_get_input_mode(struct admv1355_state *st)
 	return 0;
 }
 
+static int admv1355_get_bb_vicm(struct admv1355_state *st)
+{
+	struct device *dev = &st->spi->dev;
+	u32 vicm;
+	int ret;
+
+	if (st->input_mode != ADMV1355_INPUT_BASEBAND)
+		return 0;
+
+	ret = device_property_read_u32(dev, "adi,baseband-vicm-microvolt", &vicm);
+	if (ret == -EINVAL)
+		return 0;
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to read adi,baseband-vicm-microvolt\n");
+
+	if (vicm > ADMV1355_BB_VICM_MAX_UV)
+		return dev_err_probe(dev, -EINVAL,
+				     "baseband VICM %u uV out of range\n", vicm);
+
+	/* The mixer gate bias is set automatically above 0.5 V */
+	if (vicm > ADMV1355_BB_VICM_MANUAL_MAX_UV)
+		return 0;
+
+	st->bb_mixer_gate =
+		&admv1355_bb_mixer_gates[DIV_ROUND_CLOSEST(vicm,
+							   ADMV1355_BB_VICM_STEP_UV)];
+
+	return 0;
+}
+
 static void admv1355_power_off(void *data)
 {
 	struct admv1355_state *st = data;
@@ -1328,6 +1423,10 @@ static int admv1355_probe(struct spi_device *spi)
 		return ret;
 
 	ret = admv1355_get_input_mode(st);
+	if (ret)
+		return ret;
+
+	ret = admv1355_get_bb_vicm(st);
 	if (ret)
 		return ret;
 
