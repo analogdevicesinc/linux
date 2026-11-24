@@ -226,6 +226,8 @@ enum tb_link_width {
  * @local_property_block_len: Length of the @local_property_block in dwords
  * @remote_properties: Properties exported by the remote domain
  * @remote_property_block_gen: Generation of @remote_properties
+ * @remote_properties_stale: Accept the next properties even if
+ *			     @remote_property_block_gen has not changed
  * @state: Next XDomain discovery state to run
  * @state_work: Work used to run the next state
  * @state_retries: Number of retries remain for the state
@@ -233,6 +235,7 @@ enum tb_link_width {
  *			     our properties have changed
  * @properties_changed_retries: Number of times left to send properties
  *				changed notification
+ * @services_work: Work used to add and remove the services
  * @bonding_possible: True if lane bonding is possible on local side
  * @target_link_width: Target link width from the remote host
  * @ntunnels: Keeps track of how many tunnels go through this XDomain
@@ -275,11 +278,13 @@ struct tb_xdomain {
 	u32 local_property_block_len;
 	struct tb_property_dir *remote_properties;
 	u32 remote_property_block_gen;
+	bool remote_properties_stale;
 	int state;
 	struct delayed_work state_work;
 	int state_retries;
 	struct delayed_work properties_changed_work;
 	int properties_changed_retries;
+	struct work_struct services_work;
 	bool bonding_possible;
 	u8 target_link_width;
 	atomic_t ntunnels;

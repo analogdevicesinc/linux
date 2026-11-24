@@ -1164,15 +1164,14 @@ static void __unregister_service(struct device *dev)
 
 static int remove_missing_service(struct device *dev, void *data)
 {
-	struct tb_xdomain *xd = data;
+	struct tb_property_dir *dir = data;
 	struct tb_service *svc;
 
 	svc = tb_to_service(dev);
 	if (!svc)
 		return 0;
 
-	if (!tb_property_find(xd->remote_properties, svc->key,
-			      TB_PROPERTY_TYPE_DIRECTORY))
+	if (!tb_property_find(dir, svc->key, TB_PROPERTY_TYPE_DIRECTORY))
 		__unregister_service(dev);
 
 	return 0;
@@ -1223,7 +1222,8 @@ static int populate_service(struct tb_service *svc,
 	return 0;
 }
 
-static void enumerate_services(struct tb_xdomain *xd)
+static void enumerate_services(struct tb_xdomain *xd,
+			       struct tb_property_dir *dir)
 {
 	struct tb_service *svc;
 	struct tb_property *p;
@@ -1234,10 +1234,10 @@ static void enumerate_services(struct tb_xdomain *xd)
 	 * First remove all services that are not available anymore in
 	 * the updated property block.
 	 */
-	device_for_each_child_reverse(&xd->dev, xd, remove_missing_service);
+	device_for_each_child_reverse(&xd->dev, dir, remove_missing_service);
 
 	/* Then re-enumerate properties creating new services as we go */
-	tb_property_for_each(xd->remote_properties, p) {
+	tb_property_for_each(dir, p) {
 		if (p->type != TB_PROPERTY_TYPE_DIRECTORY)
 			continue;
 
@@ -1544,7 +1544,6 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 {
 	struct tb_property_dir *dir;
 	struct tb *tb = xd->tb;
-	bool update = false;
 	u32 *block = NULL;
 	u32 gen = 0;
 	int ret;
@@ -1570,7 +1569,8 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 	mutex_lock(&xd->lock);
 
 	/* Only accept newer generation properties */
-	if (xd->remote_properties && gen <= xd->remote_property_block_gen) {
+	if (xd->remote_properties && gen <= xd->remote_property_block_gen &&
+	    !xd->remote_properties_stale) {
 		ret = 0;
 		goto err_free_block;
 	}
@@ -1589,13 +1589,12 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 	}
 
 	/* Release the existing one */
-	if (xd->remote_properties) {
+	if (xd->remote_properties)
 		tb_property_free_dir(xd->remote_properties);
-		update = true;
-	}
 
 	xd->remote_properties = dir;
 	xd->remote_property_block_gen = gen;
+	xd->remote_properties_stale = false;
 
 	tb_xdomain_update_link_attributes(xd);
 
@@ -1608,7 +1607,7 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 	 * bus and let userspace know about it. If the device is already
 	 * registered, we notify the userspace that it has changed.
 	 */
-	if (!update) {
+	if (!device_is_registered(&xd->dev)) {
 		/*
 		 * Now disable lane 1 if bonding was not enabled. Do
 		 * this only if bonding was possible at the beginning
@@ -1643,7 +1642,7 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 		kobject_uevent(&xd->dev.kobj, KOBJ_CHANGE);
 	}
 
-	enumerate_services(xd);
+	queue_work(system_long_wq, &xd->services_work);
 	return 0;
 
 err_free_dir:
@@ -1840,6 +1839,24 @@ static void tb_xdomain_state_work(struct work_struct *work)
 retry_state:
 	queue_delayed_work(xd->tb->wq, &xd->state_work,
 			   msecs_to_jiffies(XDOMAIN_DEFAULT_TIMEOUT));
+}
+
+static void tb_xdomain_services_work(struct work_struct *work)
+{
+	struct tb_xdomain *xd = container_of(work, typeof(*xd), services_work);
+	struct tb_property_dir *dir;
+
+	/* The state work may replace the remote properties meanwhile */
+	scoped_guard(mutex, &xd->lock) {
+		if (xd->removing)
+			return;
+		dir = tb_property_copy_dir(xd->remote_properties);
+		if (!dir)
+			return;
+	}
+
+	enumerate_services(xd, dir);
+	tb_property_free_dir(dir);
 }
 
 static void tb_xdomain_properties_changed(struct work_struct *work)
@@ -2040,7 +2057,13 @@ static void tb_xdomain_release(struct device *dev)
 
 static int __maybe_unused tb_xdomain_suspend(struct device *dev)
 {
-	stop_handshake(tb_to_xdomain(dev));
+	struct tb_xdomain *xd = tb_to_xdomain(dev);
+
+	stop_handshake(xd);
+	if (cancel_work_sync(&xd->services_work)) {
+		guard(mutex)(&xd->lock);
+		xd->remote_properties_stale = true;
+	}
 	return 0;
 }
 
@@ -2151,6 +2174,7 @@ struct tb_xdomain *tb_xdomain_alloc(struct tb *tb, struct device *parent,
 	INIT_DELAYED_WORK(&xd->state_work, tb_xdomain_state_work);
 	INIT_DELAYED_WORK(&xd->properties_changed_work,
 			  tb_xdomain_properties_changed);
+	INIT_WORK(&xd->services_work, tb_xdomain_services_work);
 	atomic_set(&xd->ntunnels, 0);
 
 	xd->local_uuid = kmemdup(local_uuid, sizeof(uuid_t), GFP_KERNEL);
@@ -2265,6 +2289,7 @@ void tb_xdomain_unregister(struct tb_xdomain *xd)
 {
 	lockdep_assert_not_held(&xd->tb->lock);
 
+	cancel_work_sync(&xd->services_work);
 	device_for_each_child_reverse(&xd->dev, xd, unregister_service);
 
 	dev_info(&xd->dev, "host disconnected\n");
