@@ -1661,6 +1661,16 @@ static __always_inline void __pmdp_idte(unsigned long addr, pmd_t *pmdp,
 	}
 }
 
+static __always_inline void pmdp_idte(unsigned long addr, pmd_t *pmdp,
+				      unsigned long opt, unsigned long asce,
+				      int local)
+{
+	if (machine_has_tlb_guest())
+		__pmdp_idte(addr, pmdp, opt, asce, local);
+	else
+		__pmdp_idte(addr, pmdp, 0, 0, local);
+}
+
 static __always_inline void __pudp_idte(unsigned long addr, pud_t *pudp,
 					unsigned long opt, unsigned long asce,
 					int local)
