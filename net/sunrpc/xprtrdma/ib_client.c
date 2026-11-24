@@ -9,6 +9,8 @@
 #include <linux/types.h>
 #include <linux/kref.h>
 #include <linux/completion.h>
+#include <linux/mutex.h>
+#include <linux/sched/mm.h>
 
 #include <linux/sunrpc/svc_rdma.h>
 #include <linux/sunrpc/rdma_rn.h>
@@ -28,6 +30,11 @@ struct rpcrdma_device {
 #define RPCRDMA_RD_F_REMOVING	(0)
 
 static struct ib_client rpcrdma_ib_client;
+/*
+ * Serialize registration with the removal transition and client-data teardown.
+ * Invoke rn_done callbacks and wait for completion outside this mutex.
+ */
+static DEFINE_MUTEX(rpcrdma_device_mutex);
 
 /*
  * Listeners have no associated device, so we never register them.
@@ -56,33 +63,44 @@ static struct rpcrdma_device *rpcrdma_get_client_data(struct ib_device *device)
  * cleared again if xa_alloc fails), so the @rn may safely be
  * passed to rpcrdma_rn_unregister() without a separate
  * registered/unregistered flag in the caller.
+ *
+ * Context: May sleep. Takes rpcrdma_device_mutex in a NOIO allocation scope.
  */
 int rpcrdma_rn_register(struct ib_device *device,
 			struct rpcrdma_notification *rn,
 			void (*done)(struct rpcrdma_notification *rn))
 {
-	struct rpcrdma_device *rd = rpcrdma_get_client_data(device);
+	struct rpcrdma_device *rd;
+	unsigned int noio_flags;
+	int ret = -ENETUNREACH;
 
+	/* Reclaim must not wait for RPC I/O on a transport whose reconnect
+	 * needs this mutex to register its notification.
+	 */
+	noio_flags = memalloc_noio_save();
+	mutex_lock(&rpcrdma_device_mutex);
+	rd = rpcrdma_get_client_data(device);
 	if (!rd || test_bit(RPCRDMA_RD_F_REMOVING, &rd->rd_flags))
-		return -ENETUNREACH;
+		goto out_unlock;
 
 	/*
-	 * Arm rn_done before xa_alloc() publishes @rn: once @rn is
-	 * visible in rd_xa, a concurrent rpcrdma_remove_one() can
-	 * call rn->rn_done(), so the pointer must already be set.
-	 *
-	 * Restore NULL if xa_alloc() fails. rn_done doubles as the
-	 * registration sentinel for rpcrdma_rn_unregister(); a stale
-	 * value would unregister an @rn that was never inserted.
+	 * The removal walk cannot see @rn until registration drops the
+	 * device mutex. Clear rn_done if xa_alloc() fails so unregister
+	 * does not treat @rn as registered.
 	 */
 	rn->rn_done = done;
 	if (xa_alloc(&rd->rd_xa, &rn->rn_index, rn, xa_limit_32b, GFP_KERNEL) < 0) {
 		rn->rn_done = NULL;
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto out_unlock;
 	}
 	kref_get(&rd->rd_kref);
 	trace_rpcrdma_client_register(device, rn);
-	return 0;
+	ret = 0;
+out_unlock:
+	mutex_unlock(&rpcrdma_device_mutex);
+	memalloc_noio_restore(noio_flags);
+	return ret;
 }
 
 static void rpcrdma_rn_release(struct kref *kref)
@@ -163,6 +181,8 @@ static int rpcrdma_add_one(struct ib_device *device)
  *
  * Upon return, all transports associated with @device have divested
  * themselves from IB hardware resources.
+ *
+ * Context: May sleep. Takes rpcrdma_device_mutex.
  */
 static void rpcrdma_remove_one(struct ib_device *device,
 			       void *client_data)
@@ -173,7 +193,9 @@ static void rpcrdma_remove_one(struct ib_device *device,
 
 	trace_rpcrdma_client_remove_one(device);
 
+	mutex_lock(&rpcrdma_device_mutex);
 	set_bit(RPCRDMA_RD_F_REMOVING, &rd->rd_flags);
+	mutex_unlock(&rpcrdma_device_mutex);
 	xa_for_each(&rd->rd_xa, index, rn)
 		rn->rn_done(rn);
 
@@ -187,8 +209,11 @@ static void rpcrdma_remove_one(struct ib_device *device,
 	}
 
 	trace_rpcrdma_client_remove_one_done(device);
+	mutex_lock(&rpcrdma_device_mutex);
+	ib_set_client_data(device, &rpcrdma_ib_client, NULL);
 	xa_destroy(&rd->rd_xa);
 	kfree(rd);
+	mutex_unlock(&rpcrdma_device_mutex);
 }
 
 static struct ib_client rpcrdma_ib_client = {
