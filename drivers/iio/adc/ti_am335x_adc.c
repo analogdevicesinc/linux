@@ -545,6 +545,11 @@ static int tiadc_request_dma(struct platform_device *pdev,
 		return ret;
 	}
 
+	if (!device_link_add(&pdev->dev,
+			     dmaengine_get_provider_device(dma->chan),
+			     DL_FLAG_AUTOREMOVE_CONSUMER))
+		goto err;
+
 	/* RX buffer */
 	dma->buf = dma_alloc_coherent(dmaengine_get_dma_device(dma->chan), DMA_BUFFER_SIZE,
 				      &dma->addr, GFP_KERNEL);
