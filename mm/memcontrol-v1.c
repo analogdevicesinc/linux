@@ -1100,7 +1100,8 @@ bool memcg1_oom_prepare(struct mem_cgroup *memcg, bool *locked)
 	 * victim and then we have to bail out from the charge path.
 	 */
 	if (READ_ONCE(memcg->oom_kill_disable)) {
-		if (current->in_user_fault) {
+		if (current->in_user_fault &&
+				!(current->flags & (PF_WQ_WORKER|PF_IO_WORKER))) {
 			css_get(&memcg->css);
 			current->memcg_in_oom = memcg;
 		}
