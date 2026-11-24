@@ -38,18 +38,12 @@ EXPORT_SYMBOL_GPL(pgprot_writecombine);
 
 static inline void ptep_ipte_local(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
-	if (machine_has_tlb_guest())
-		__ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_LOCAL);
-	else
-		__ptep_ipte(addr, ptep, 0, 0, IPTE_LOCAL);
+	ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_LOCAL);
 }
 
 static inline void ptep_ipte_global(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
-	if (machine_has_tlb_guest())
-		__ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_GLOBAL);
-	else
-		__ptep_ipte(addr, ptep, 0, 0, IPTE_GLOBAL);
+	ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_GLOBAL);
 }
 
 static inline pte_t ptep_flush_direct(struct mm_struct *mm, unsigned long addr, pte_t *ptep)

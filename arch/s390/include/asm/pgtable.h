@@ -21,6 +21,7 @@
 #include <linux/atomic.h>
 #include <linux/mmap_lock.h>
 #include <asm/ctlreg.h>
+#include <asm/machine.h>
 #include <asm/bug.h>
 #include <asm/page.h>
 #include <asm/uv.h>
@@ -1154,6 +1155,16 @@ static __always_inline void __ptep_ipte(unsigned long address, pte_t *ptep,
 		"	ipte	%[r1],%[r2],%[r3],%[m4]"
 		: [r2] "+a" (address), [r3] "+a" (opt)
 		: [r1] "a" (pto), [m4] "i" (local) : "memory");
+}
+
+static __always_inline void ptep_ipte(unsigned long address, pte_t *ptep,
+				      unsigned long opt, unsigned long asce,
+				      int local)
+{
+	if (machine_has_tlb_guest())
+		__ptep_ipte(address, ptep, opt, asce, local);
+	else
+		__ptep_ipte(address, ptep, 0, 0, local);
 }
 
 static __always_inline void __ptep_ipte_range(unsigned long address, int nr,
