@@ -36,8 +36,7 @@ pgprot_t pgprot_writecombine(pgprot_t prot)
 }
 EXPORT_SYMBOL_GPL(pgprot_writecombine);
 
-static inline void ptep_ipte_local(struct mm_struct *mm, unsigned long addr,
-				   pte_t *ptep, int nodat)
+static inline void ptep_ipte_local(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
 	if (machine_has_tlb_guest())
 		__ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_LOCAL);
@@ -45,8 +44,7 @@ static inline void ptep_ipte_local(struct mm_struct *mm, unsigned long addr,
 		__ptep_ipte(addr, ptep, 0, 0, IPTE_LOCAL);
 }
 
-static inline void ptep_ipte_global(struct mm_struct *mm, unsigned long addr,
-				    pte_t *ptep, int nodat)
+static inline void ptep_ipte_global(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
 	if (machine_has_tlb_guest())
 		__ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_GLOBAL);
@@ -54,9 +52,7 @@ static inline void ptep_ipte_global(struct mm_struct *mm, unsigned long addr,
 		__ptep_ipte(addr, ptep, 0, 0, IPTE_GLOBAL);
 }
 
-static inline pte_t ptep_flush_direct(struct mm_struct *mm,
-				      unsigned long addr, pte_t *ptep,
-				      int nodat)
+static inline pte_t ptep_flush_direct(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
 	pte_t old;
 
@@ -66,16 +62,14 @@ static inline pte_t ptep_flush_direct(struct mm_struct *mm,
 	atomic_inc(&mm->context.flush_count);
 	if (cpu_has_tlb_lc() &&
 	    cpumask_equal(mm_cpumask(mm), cpumask_of(smp_processor_id())))
-		ptep_ipte_local(mm, addr, ptep, nodat);
+		ptep_ipte_local(mm, addr, ptep);
 	else
-		ptep_ipte_global(mm, addr, ptep, nodat);
+		ptep_ipte_global(mm, addr, ptep);
 	atomic_dec(&mm->context.flush_count);
 	return old;
 }
 
-static inline pte_t ptep_flush_lazy(struct mm_struct *mm,
-				    unsigned long addr, pte_t *ptep,
-				    int nodat)
+static inline pte_t ptep_flush_lazy(struct mm_struct *mm, unsigned long addr, pte_t *ptep)
 {
 	pte_t old;
 
@@ -88,7 +82,7 @@ static inline pte_t ptep_flush_lazy(struct mm_struct *mm,
 		set_pte(ptep, set_pte_bit(old, __pgprot(_PAGE_INVALID)));
 		mm->context.flush_mm = 1;
 	} else
-		ptep_ipte_global(mm, addr, ptep, nodat);
+		ptep_ipte_global(mm, addr, ptep);
 	atomic_dec(&mm->context.flush_count);
 	return old;
 }
@@ -99,7 +93,7 @@ pte_t ptep_xchg_direct(struct mm_struct *mm, unsigned long addr,
 	pte_t old;
 
 	preempt_disable();
-	old = ptep_flush_direct(mm, addr, ptep, 1);
+	old = ptep_flush_direct(mm, addr, ptep);
 	set_pte(ptep, new);
 	preempt_enable();
 	return old;
@@ -137,7 +131,7 @@ pte_t ptep_xchg_lazy(struct mm_struct *mm, unsigned long addr,
 	pte_t old;
 
 	preempt_disable();
-	old = ptep_flush_lazy(mm, addr, ptep, 1);
+	old = ptep_flush_lazy(mm, addr, ptep);
 	set_pte(ptep, new);
 	preempt_enable();
 	return old;
@@ -147,7 +141,7 @@ EXPORT_SYMBOL(ptep_xchg_lazy);
 pte_t ptep_modify_prot_start(struct vm_area_struct *vma, unsigned long addr,
 			     pte_t *ptep)
 {
-	return ptep_flush_lazy(vma->vm_mm, addr, ptep, 1);
+	return ptep_flush_lazy(vma->vm_mm, addr, ptep);
 }
 
 void ptep_modify_prot_commit(struct vm_area_struct *vma, unsigned long addr,
