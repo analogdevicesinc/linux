@@ -1848,7 +1848,7 @@ static void tb_xdomain_services_work(struct work_struct *work)
 
 	/* The state work may replace the remote properties meanwhile */
 	scoped_guard(mutex, &xd->lock) {
-		if (xd->removing)
+		if (READ_ONCE(xd->tb->removing) || xd->removing)
 			return;
 		dir = tb_property_copy_dir(xd->remote_properties);
 		if (!dir)
