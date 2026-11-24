@@ -31,8 +31,8 @@ struct rpcrdma_device {
 
 static struct ib_client rpcrdma_ib_client;
 /*
- * Serialize registration with the removal transition and client-data teardown.
- * Invoke rn_done callbacks and wait for completion outside this mutex.
+ * Serialize registration, notification callbacks, unregister and client-data
+ * teardown. Reference release and completion waits run outside this mutex.
  */
 static DEFINE_MUTEX(rpcrdma_device_mutex);
 
@@ -54,6 +54,14 @@ static struct rpcrdma_device *rpcrdma_get_client_data(struct ib_device *device)
  * @rn: notification object that wishes to be notified
  * @done: callback to notify caller of device removal
  *
+ * @done runs under rpcrdma_device_mutex, serialized with unregister. It must
+ * not sleep or call the registration interfaces. The owner must unregister
+ * before freeing @rn or any resources accessed by @done.
+ *
+ * @done may return an independently owned reference in the zero-initialized
+ * &struct rpcrdma_notification_release. Its release callback runs outside
+ * the mutex and must not access @rn or unpinned owner resources.
+ *
  * Returns zero on success. The callback in rn_done is guaranteed
  * to be invoked when the device is removed, unless this notification
  * is unregistered first.
@@ -68,7 +76,8 @@ static struct rpcrdma_device *rpcrdma_get_client_data(struct ib_device *device)
  */
 int rpcrdma_rn_register(struct ib_device *device,
 			struct rpcrdma_notification *rn,
-			void (*done)(struct rpcrdma_notification *rn))
+			void (*done)(struct rpcrdma_notification *rn,
+				     struct rpcrdma_notification_release *release))
 {
 	struct rpcrdma_device *rd;
 	unsigned int noio_flags;
@@ -120,14 +129,22 @@ static void rpcrdma_rn_release(struct kref *kref)
  * It is safe to call this on an @rn whose registration never
  * completed or failed; rn_done == NULL is treated as
  * never-registered and the call is a no-op.
+ * Upon return, rn_done() is not running and cannot start for @rn.
+ * Resources used by rn_done() must remain valid until this returns.
+ * This does not wait for the independent release hook, which may still
+ * run or start after this returns.
+ *
+ * Context: May sleep. Takes rpcrdma_device_mutex.
  */
 void rpcrdma_rn_unregister(struct ib_device *device,
 			   struct rpcrdma_notification *rn)
 {
-	struct rpcrdma_device *rd = rpcrdma_get_client_data(device);
+	struct rpcrdma_device *rd;
 
+	mutex_lock(&rpcrdma_device_mutex);
+	rd = rpcrdma_get_client_data(device);
 	if (!rd)
-		return;
+		goto out_unlock;
 
 	/*
 	 * rn_done is the registration sentinel: rpcrdma_rn_register
@@ -141,12 +158,14 @@ void rpcrdma_rn_unregister(struct ib_device *device,
 	 * rd_kref.
 	 */
 	if (!rn->rn_done)
-		return;
+		goto out_unlock;
 	rn->rn_done = NULL;
 
 	trace_rpcrdma_client_unregister(device, rn);
 	xa_erase(&rd->rd_xa, rn->rn_index);
 	kref_put(&rd->rd_kref, rpcrdma_rn_release);
+out_unlock:
+	mutex_unlock(&rpcrdma_device_mutex);
 }
 
 /**
@@ -195,9 +214,17 @@ static void rpcrdma_remove_one(struct ib_device *device,
 
 	mutex_lock(&rpcrdma_device_mutex);
 	set_bit(RPCRDMA_RD_F_REMOVING, &rd->rd_flags);
+	xa_for_each(&rd->rd_xa, index, rn) {
+		struct rpcrdma_notification_release release = {};
+
+		rn->rn_done(rn, &release);
+		if (!release.release)
+			continue;
+		mutex_unlock(&rpcrdma_device_mutex);
+		release.release(release.data);
+		mutex_lock(&rpcrdma_device_mutex);
+	}
 	mutex_unlock(&rpcrdma_device_mutex);
-	xa_for_each(&rd->rd_xa, index, rn)
-		rn->rn_done(rn);
 
 	/*
 	 * Wait only if there are still outstanding notification
