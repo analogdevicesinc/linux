@@ -678,21 +678,13 @@ static bool __batadv_tt_local_event(struct batadv_priv *bat_priv,
 	__must_hold(&common->flags_lock)
 {
 	struct batadv_tt_change_node *tt_change_node;
+	__be16 vid = htons(common->key.vid);
 	struct batadv_tt_change_node *entry;
-	struct batadv_tt_change_node *safe;
 	bool del_op_requested;
+	bool queued = true;
 	size_t changes;
 
 	lockdep_assert_held(&common->flags_lock);
-
-	tt_change_node = kmem_cache_alloc(batadv_tt_change_cache, GFP_ATOMIC);
-	if (!tt_change_node)
-		return false;
-
-	memset(tt_change_node->change.reserved, 0,
-	       sizeof(tt_change_node->change.reserved));
-	ether_addr_copy(tt_change_node->change.addr, common->key.addr);
-	tt_change_node->change.vid = htons(common->key.vid);
 
 	del_op_requested = flags & BATADV_TT_CLIENT_DEL;
 
@@ -703,17 +695,14 @@ static bool __batadv_tt_local_event(struct batadv_priv *bat_priv,
 	if (!del_op_requested)
 		flags &= ~BATADV_TT_CLIENT_ROAM;
 
-	tt_change_node->change.flags = flags;
-
 	/* check for ADD+DEL, DEL+ADD, ADD+ADD or DEL+DEL events */
 	spin_lock_bh(&bat_priv->tt.changes_list_lock);
 	changes = READ_ONCE(bat_priv->tt.local_changes);
-	list_for_each_entry_safe(entry, safe, &bat_priv->tt.changes_list,
-				 list) {
+	list_for_each_entry(entry, &bat_priv->tt.changes_list, list) {
 		if (!batadv_compare_eth(entry->change.addr, common->key.addr))
 			continue;
 
-		if (entry->change.vid != tt_change_node->change.vid)
+		if (entry->change.vid != vid)
 			continue;
 
 		/* the other nodes may know the client with different
@@ -723,9 +712,20 @@ static bool __batadv_tt_local_event(struct batadv_priv *bat_priv,
 		 */
 		entry->change.flags = flags;
 
-		kmem_cache_free(batadv_tt_change_cache, tt_change_node);
 		goto update_changes;
 	}
+
+	tt_change_node = kmem_cache_alloc(batadv_tt_change_cache, GFP_ATOMIC);
+	if (!tt_change_node) {
+		queued = false;
+		goto unlock;
+	}
+
+	memset(tt_change_node->change.reserved, 0,
+	       sizeof(tt_change_node->change.reserved));
+	ether_addr_copy(tt_change_node->change.addr, common->key.addr);
+	tt_change_node->change.vid = vid;
+	tt_change_node->change.flags = flags;
 
 	/* track the change in the OGMinterval list */
 	list_add_tail(&tt_change_node->list, &bat_priv->tt.changes_list);
@@ -733,9 +733,10 @@ static bool __batadv_tt_local_event(struct batadv_priv *bat_priv,
 
 update_changes:
 	WRITE_ONCE(bat_priv->tt.local_changes, changes);
+unlock:
 	spin_unlock_bh(&bat_priv->tt.changes_list_lock);
 
-	return true;
+	return queued;
 }
 
 /**
