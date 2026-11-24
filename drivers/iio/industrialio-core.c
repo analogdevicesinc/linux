@@ -568,6 +568,10 @@ int iio_read_mount_matrix(struct device *dev, struct iio_mount_matrix *matrix)
 	size_t len = ARRAY_SIZE(iio_mount_idmatrix.rotation);
 	int err;
 
+	if (!device_property_present(dev, "mount-matrix"))
+		/* Matrix was not declared at all: fallback to identity. */
+		return iio_setup_mount_idmatrix(dev, matrix);
+
 	err = device_property_read_string_array(dev, "mount-matrix", matrix->rotation, len);
 	if (err == len)
 		return 0;
@@ -576,12 +580,8 @@ int iio_read_mount_matrix(struct device *dev, struct iio_mount_matrix *matrix)
 		/* Invalid number of matrix entries. */
 		return -EINVAL;
 
-	if (err != -EINVAL)
-		/* Invalid matrix declaration format. */
-		return err;
-
-	/* Matrix was not declared at all: fallback to identity. */
-	return iio_setup_mount_idmatrix(dev, matrix);
+	/* Invalid matrix declaration format. */
+	return err;
 }
 EXPORT_SYMBOL(iio_read_mount_matrix);
 
