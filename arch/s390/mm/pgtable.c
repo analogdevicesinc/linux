@@ -39,41 +39,19 @@ EXPORT_SYMBOL_GPL(pgprot_writecombine);
 static inline void ptep_ipte_local(struct mm_struct *mm, unsigned long addr,
 				   pte_t *ptep, int nodat)
 {
-	unsigned long opt, asce;
-
-	if (machine_has_tlb_guest()) {
-		opt = 0;
-		asce = READ_ONCE(mm->context.gmap_asce);
-		if (asce == 0UL || nodat)
-			opt |= IPTE_NODAT;
-		if (asce != -1UL) {
-			asce = asce ? : mm->context.asce;
-			opt |= IPTE_GUEST_ASCE;
-		}
-		__ptep_ipte(addr, ptep, opt, asce, IPTE_LOCAL);
-	} else {
+	if (machine_has_tlb_guest())
+		__ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_LOCAL);
+	else
 		__ptep_ipte(addr, ptep, 0, 0, IPTE_LOCAL);
-	}
 }
 
 static inline void ptep_ipte_global(struct mm_struct *mm, unsigned long addr,
 				    pte_t *ptep, int nodat)
 {
-	unsigned long opt, asce;
-
-	if (machine_has_tlb_guest()) {
-		opt = 0;
-		asce = READ_ONCE(mm->context.gmap_asce);
-		if (asce == 0UL || nodat)
-			opt |= IPTE_NODAT;
-		if (asce != -1UL) {
-			asce = asce ? : mm->context.asce;
-			opt |= IPTE_GUEST_ASCE;
-		}
-		__ptep_ipte(addr, ptep, opt, asce, IPTE_GLOBAL);
-	} else {
+	if (machine_has_tlb_guest())
+		__ptep_ipte(addr, ptep, IPTE_NODAT | IPTE_GUEST_ASCE, mm->context.asce, IPTE_GLOBAL);
+	else
 		__ptep_ipte(addr, ptep, 0, 0, IPTE_GLOBAL);
-	}
 }
 
 static inline pte_t ptep_flush_direct(struct mm_struct *mm,
