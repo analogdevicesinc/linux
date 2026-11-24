@@ -81,6 +81,7 @@ static struct lockdep_map memcg_oom_lock_dep_map = {
 #endif
 
 DEFINE_SPINLOCK(memcg_oom_lock);
+static DECLARE_WAIT_QUEUE_HEAD(memcg_oom_waitq);
 
 static u64 mem_cgroup_move_charge_read(struct cgroup_subsys_state *css,
 				struct cftype *cft)
@@ -958,6 +959,12 @@ static void mem_cgroup_oom_unlock(struct mem_cgroup *memcg)
 	for_each_mem_cgroup_tree(iter, memcg)
 		iter->oom_lock = false;
 	spin_unlock(&memcg_oom_lock);
+
+	/*
+	 * A task that lost the trylock sleeps without a notification of its
+	 * own, so nothing but the unlock is sure to wake it.
+	 */
+	__wake_up(&memcg_oom_waitq, TASK_NORMAL, 0, memcg);
 }
 
 static void mem_cgroup_mark_under_oom(struct mem_cgroup *memcg)
@@ -984,8 +991,6 @@ static void mem_cgroup_unmark_under_oom(struct mem_cgroup *memcg)
 			iter->under_oom--;
 	spin_unlock(&memcg_oom_lock);
 }
-
-static DECLARE_WAIT_QUEUE_HEAD(memcg_oom_waitq);
 
 struct oom_wait_info {
 	struct mem_cgroup *memcg;
