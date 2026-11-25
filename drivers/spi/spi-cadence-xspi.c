@@ -20,9 +20,11 @@
 #include <linux/reset.h>
 #include <linux/spi/spi.h>
 #include <linux/spi/spi-mem.h>
+#include <linux/time64.h>
 #include <linux/bitfield.h>
 #include <linux/limits.h>
 #include <linux/log2.h>
+#include <linux/math64.h>
 #include <linux/bitrev.h>
 
 #define CDNS_XSPI_MAGIC_NUM_VALUE	0x6522
@@ -39,6 +41,8 @@
 
 /* PHY DQS timing register */
 #define CDNS_XSPI_CCP_PHY_DQS_TIMING		0x0004
+#define CDNS_XSPI_CCP_PHY_DQS_PHONY_DQS		BIT(20)
+#define CDNS_XSPI_CCP_PHY_DQS_LPBK_DQS		BIT(21)
 
 /* PHY gate loopback control register */
 #define CDNS_XSPI_CCP_PHY_GATE_LPBCK_CTRL	0x0008
@@ -48,6 +52,7 @@
 
 /* PHY DLL slave control register */
 #define CDNS_XSPI_CCP_PHY_DLL_SLAVE_CTRL	0x0010
+#define CDNS_XSPI_CCP_PHY_RD_DQS_DLY		GENMASK(7, 0)
 
 /* PHY DQS input enable timing register */
 #define CDNS_XSPI_CCP_PHY_IE_TIMER		0x0014
@@ -288,6 +293,14 @@
 #define ADI_XSPI_PHY_DLL_SLAVE_CTL		0x00003FC4
 #define ADI_XSPI_PHY_IE_TR			0x00100000
 
+/*
+ * Worst case DQS to DQ skew (tDQSQ) of the attached memory, used to place the
+ * read sampling point when the PHY samples with DQS. There is no way to get
+ * it from the memory, so use a value covering typical xSPI devices (eg: 0.5 ns
+ * on the ISSI IS25WX01G).
+ */
+#define ADI_XSPI_DQS_DQ_SKEW_PS			600
+
 /* PHY config registers */
 #define CDNS_XSPI_RF_MINICTRL_REGS_DLL_PHY_CTRL			0x1034
 #define CDNS_XSPI_PHY_CTB_RFILE_PHY_CTRL			0x0080
@@ -395,6 +408,10 @@ struct cdns_xspi_dev {
 	struct completion sdma_complete;
 	bool xfer_error;
 
+	struct clk *clk;
+	/* Set once the PHY was (tried to be) switched to DQS sampling. */
+	bool dqs_checked;
+
 	void *in_buffer;
 	const void *out_buffer;
 	/* Slave DMA data width in bytes (4 or 8). */
@@ -416,6 +433,8 @@ struct cdns_xspi_driver_data {
 	void (*set_interrupts_handler)(struct cdns_xspi_dev *cdns_xspi, bool enabled);
 	int (*transfer_one_message)(struct spi_controller *ctlr, struct spi_message *mesg);
 	int (*init)(struct cdns_xspi_dev *cdns_xspi);
+	/* Switch the PHY to sample read data with the memory DQS strobe. */
+	int (*enable_dqs)(struct cdns_xspi_dev *cdns_xspi);
 };
 
 static void cdns_xspi_reset_dll(struct cdns_xspi_dev *cdns_xspi)
@@ -987,12 +1006,44 @@ static int cdns_xspi_mem_op(struct cdns_xspi_dev *cdns_xspi,
 					   (dir != SPI_MEM_NO_DATA));
 }
 
+static void cdns_xspi_setup_dqs(struct cdns_xspi_dev *cdns_xspi,
+				struct spi_mem *mem)
+{
+	int ret;
+
+	/*
+	 * Memories only report DQS once they are identified and configured,
+	 * so this can't be done at probe time. Until then, the PHY samples
+	 * with its internal loopback which works regardless of DQS. Note the
+	 * PHY configuration is shared by all chip selects, so mixing devices
+	 * with and without DQS on the same controller is not supported.
+	 */
+	if (cdns_xspi->dqs_checked || !spi_mem_has_dqs(mem))
+		return;
+
+	cdns_xspi->dqs_checked = true;
+	if (!cdns_xspi->driver_data->enable_dqs)
+		return;
+
+	ret = cdns_xspi->driver_data->enable_dqs(cdns_xspi);
+	if (ret) {
+		dev_warn(cdns_xspi->dev,
+			 "Failed to sample with DQS (%d), keep using loopback\n",
+			 ret);
+		return;
+	}
+
+	dev_info(cdns_xspi->dev, "Sampling read data with DQS\n");
+}
+
 static int cdns_xspi_mem_op_execute(struct spi_mem *mem,
 				    const struct spi_mem_op *op)
 {
 	struct cdns_xspi_dev *cdns_xspi =
 		spi_controller_get_devdata(mem->spi->controller);
 	int ret = 0;
+
+	cdns_xspi_setup_dqs(cdns_xspi, mem);
 
 	ret = cdns_xspi_mem_op(cdns_xspi, mem, op);
 
@@ -1444,8 +1495,56 @@ static int adi_xspi_phy_config(struct cdns_xspi_dev *cdns_xspi, u32 dqs_timing,
 
 static int cdns_sc846_xspi_custom_init(struct cdns_xspi_dev *cdns_xspi)
 {
+	/*
+	 * Start by sampling read data with the PHY internal loopback, as it
+	 * works whether or not the memory drives DQS.
+	 */
 	return adi_xspi_phy_config(cdns_xspi, ADI_XSPI_PHY_DQS_TR,
 				   ADI_XSPI_PHY_DLL_SLAVE_CTL);
+}
+
+/*
+ * Sample read data with the DQS strobe driven by the memory (HRM, "DQS Mode for
+ * PHY Read Sampling"): clear PHONY_DQS and LPBK_DQS. The DLL runs in normal
+ * (locked) mode, so the RX delay is given in 1/256th of the clock period and,
+ * as per the HRM "RX Target Delay Line Parameters" table, it must cover the
+ * DQS to DQ skew plus 1% of the clock period.
+ */
+static int cdns_sc846_xspi_enable_dqs(struct cdns_xspi_dev *cdns_xspi)
+{
+	unsigned long rate = clk_get_rate(cdns_xspi->clk);
+	u32 dqs_timing, dll_slave_ctrl;
+	u64 rd_dqs_dly;
+	int ret;
+
+	if (!rate)
+		return -EINVAL;
+
+	rd_dqs_dly = DIV64_U64_ROUND_UP((u64)ADI_XSPI_DQS_DQ_SKEW_PS * rate * 256,
+					PSEC_PER_SEC) + DIV_ROUND_UP(256, 100);
+	/* The HRM caps it at 255 (ie: skew larger than the clock period). */
+	rd_dqs_dly = min(rd_dqs_dly, 255);
+
+	dqs_timing = ADI_XSPI_PHY_DQS_TR & ~(CDNS_XSPI_CCP_PHY_DQS_PHONY_DQS |
+					     CDNS_XSPI_CCP_PHY_DQS_LPBK_DQS);
+	dll_slave_ctrl = ADI_XSPI_PHY_DLL_SLAVE_CTL & ~CDNS_XSPI_CCP_PHY_RD_DQS_DLY;
+	dll_slave_ctrl |= FIELD_PREP(CDNS_XSPI_CCP_PHY_RD_DQS_DLY, rd_dqs_dly);
+
+	ret = cdns_xspi_wait_for_controller_idle(cdns_xspi);
+	if (ret)
+		return ret;
+
+	ret = adi_xspi_phy_config(cdns_xspi, dqs_timing, dll_slave_ctrl);
+	if (!ret) {
+		cdns_xspi_print_phy_config(cdns_xspi);
+		return 0;
+	}
+
+	/* Go back to loopback sampling. */
+	adi_xspi_phy_config(cdns_xspi, ADI_XSPI_PHY_DQS_TR,
+			    ADI_XSPI_PHY_DLL_SLAVE_CTL);
+
+	return ret;
 }
 
 static int cdns_xspi_probe(struct platform_device *pdev)
@@ -1531,6 +1630,7 @@ static int cdns_xspi_probe(struct platform_device *pdev)
 	if (IS_ERR(xspi_clk))
 		return dev_err_probe(cdns_xspi->dev, PTR_ERR(xspi_clk),
 				     "Failed to get xspi_clk\n");
+	cdns_xspi->clk = xspi_clk;
 
 	rstc = devm_reset_control_get_optional_exclusive(dev, NULL);
 	if (IS_ERR(rstc))
@@ -1583,6 +1683,7 @@ static const struct cdns_xspi_driver_data sc846_driver_data = {
 	.mem_ops = &cadence_xspi_mem_ops,
 	.set_interrupts_handler = &cdns_xspi_set_interrupts,
 	.init = &cdns_sc846_xspi_custom_init,
+	.enable_dqs = &cdns_sc846_xspi_enable_dqs,
 };
 
 static const struct cdns_xspi_driver_data marvell_driver_data = {
