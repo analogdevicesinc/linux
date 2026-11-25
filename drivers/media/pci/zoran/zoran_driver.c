@@ -177,8 +177,6 @@ static int zoran_v4l_set_format(struct zoran *zr, int width, int height,
 
 	bpp = (format->depth + 7) / 8;
 
-	zr->buffer_size = height * width * bpp;
-
 	/* The video front end needs 4-byte alinged line sizes */
 
 	if ((bpp == 2 && (width & 1)) || (bpp == 3 && (width & 3))) {
@@ -186,6 +184,7 @@ static int zoran_v4l_set_format(struct zoran *zr, int width, int height,
 		return -EINVAL;
 	}
 
+	zr->buffer_size = height * width * bpp;
 	zr->v4l_settings.width = width;
 	zr->v4l_settings.height = height;
 	zr->v4l_settings.format = format;
@@ -530,12 +529,12 @@ static int zoran_s_fmt_vid_cap(struct file *file, void *fh,
 	if (fmt->fmt.pix.width < BUZ_MIN_WIDTH)
 		fmt->fmt.pix.width = BUZ_MIN_WIDTH;
 
-	zr->map_mode = ZORAN_MAP_MODE_RAW;
-
 	res = zoran_v4l_set_format(zr, fmt->fmt.pix.width, fmt->fmt.pix.height,
 				   &zoran_formats[i]);
 	if (res)
 		return res;
+
+	zr->map_mode = ZORAN_MAP_MODE_RAW;
 
 	/* tell the user the results/missing stuff */
 	fmt->fmt.pix.bytesperline = zr->v4l_settings.bytesperline;
