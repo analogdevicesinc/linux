@@ -1115,7 +1115,7 @@ static int iio_buffer_update_demux(struct iio_dev *indio_dev,
 
 		length = ret;
 		out_loc = roundup(out_loc, length);
-		in_loc = roundup(in_loc, length);
+		in_loc = ACCESS_PRIVATE(indio_dev, scan_timestamp_offset);
 		ret = iio_buffer_add_demux(buffer, &p, in_loc, out_loc, length);
 		if (ret)
 			goto error_clear_mux_table;
