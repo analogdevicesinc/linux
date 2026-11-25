@@ -1420,25 +1420,32 @@ static int cdns_mrvl_xspi_custom_init(struct cdns_xspi_dev *cdns_xspi)
 	return 0;
 }
 
-static int cdns_sc846_xspi_custom_init(struct cdns_xspi_dev *cdns_xspi)
+static int adi_xspi_phy_config(struct cdns_xspi_dev *cdns_xspi, u32 dqs_timing,
+			       u32 dll_slave_ctrl)
 {
 	writel(ADI_XSPI_PHY_DQ_TR,
 	       cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_DQ_TIMING);
-	writel(ADI_XSPI_PHY_DQS_TR,
-	       cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_DQS_TIMING);
+	writel(dqs_timing, cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_DQS_TIMING);
 	writel(ADI_XSPI_PHY_GATE_LPBK_CTL,
 	       cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_GATE_LPBCK_CTRL);
 	writel(ADI_XSPI_PHY_DLL_MSTR_CTL,
 	       cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_DLL_MASTER_CTRL);
-	writel(ADI_XSPI_PHY_DLL_SLAVE_CTL,
+	writel(dll_slave_ctrl,
 	       cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_DLL_SLAVE_CTRL);
 	writel(ADI_XSPI_PHY_IE_TR,
 	       cdns_xspi->auxbase + CDNS_XSPI_CCP_PHY_IE_TIMER);
+	/* The DLL must be reset and locked again after any PHY change. */
 	writel(0, cdns_xspi->iobase + CDNS_XSPI_RF_MINICTRL_REGS_DLL_PHY_CTRL);
 
 	cdns_xspi_reset_dll(cdns_xspi);
 
 	return adi_xspi_dll_locked(cdns_xspi);
+}
+
+static int cdns_sc846_xspi_custom_init(struct cdns_xspi_dev *cdns_xspi)
+{
+	return adi_xspi_phy_config(cdns_xspi, ADI_XSPI_PHY_DQS_TR,
+				   ADI_XSPI_PHY_DLL_SLAVE_CTL);
 }
 
 static int cdns_xspi_probe(struct platform_device *pdev)
