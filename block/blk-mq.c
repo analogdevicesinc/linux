@@ -768,26 +768,27 @@ struct request *blk_mq_alloc_request_hctx(struct request_queue *q,
 	unsigned int tag;
 	int ret;
 
-	/* alloc_time includes depth and tag waits */
-	if (blk_queue_rq_alloc_time(q))
-		alloc_time_ns = blk_time_get_ns();
-
-	/*
-	 * If the tag allocator sleeps we could get an allocation for a
-	 * different hardware context.  No need to complicate the low level
-	 * allocator for this for the rare use case of a command tied to
-	 * a specific queue.
-	 */
-	if (WARN_ON_ONCE(!(flags & BLK_MQ_REQ_NOWAIT)) ||
-	    WARN_ON_ONCE(!(flags & BLK_MQ_REQ_RESERVED)))
+	if (WARN_ON_ONCE(!(flags & BLK_MQ_REQ_RESERVED)))
 		return ERR_PTR(-EINVAL);
-
-	if (hctx_idx >= q->nr_hw_queues)
-		return ERR_PTR(-EIO);
 
 	ret = blk_queue_enter(q, flags);
 	if (ret)
 		return ERR_PTR(ret);
+
+	/* alloc_time includes depth and tag waits, but not the unfreeze wait */
+	if (blk_queue_rq_alloc_time(q))
+		alloc_time_ns = blk_time_get_ns();
+
+	/*
+	 * nr_hw_queues and queue_hw_ctx only change with the queue frozen, and
+	 * the reference just acquired prevents that freeze from completing.
+	 * Callers need not pass BLK_MQ_REQ_NOWAIT, so blk_queue_enter() may
+	 * have slept through such a change - read both only now that the
+	 * reference guarantees they are stable.
+	 */
+	ret = -EIO;
+	if (hctx_idx >= q->nr_hw_queues)
+		goto out_queue_exit;
 
 	/*
 	 * Check if the hardware context is actually mapped to anything.
@@ -823,6 +824,17 @@ struct request *blk_mq_alloc_request_hctx(struct request_queue *q,
 
 	if (flags & BLK_MQ_REQ_RESERVED)
 		data.rq_flags |= RQF_RESV;
+
+	/*
+	 * The tag allocation is the only part that must not sleep:
+	 * blk_mq_get_tag() re-picks data.hctx after io_schedule(), so a
+	 * sleeping allocation could hand back a request on a hardware context
+	 * other than the one asked for.  Force it here rather than require
+	 * BLK_MQ_REQ_NOWAIT from every caller, which would also make
+	 * blk_queue_enter() above fail with -EAGAIN for a freeze that has no
+	 * bearing on which hctx the request lands on.
+	 */
+	data.flags |= BLK_MQ_REQ_NOWAIT;
 
 	ret = -EWOULDBLOCK;
 	tag = blk_mq_get_tag(&data);
