@@ -1199,49 +1199,6 @@ TRACE_EVENT(nfs4_lookupp,
 		)
 );
 
-TRACE_EVENT(nfs4_rename,
-		TP_PROTO(
-			const struct inode *olddir,
-			const struct qstr *oldname,
-			const struct inode *newdir,
-			const struct qstr *newname,
-			int error
-		),
-
-		TP_ARGS(olddir, oldname, newdir, newname, error),
-
-		TP_STRUCT__entry(
-			__field(dev_t, dev)
-			__field(unsigned long, error)
-			__field(u64, olddir)
-			__string(oldname, oldname->name)
-			__field(u64, newdir)
-			__string(newname, newname->name)
-		),
-
-		TP_fast_assign(
-			__entry->dev = olddir->i_sb->s_dev;
-			__entry->olddir = olddir->i_ino;
-			__entry->newdir = newdir->i_ino;
-			__entry->error = error < 0 ? -error : 0;
-			__assign_str(oldname);
-			__assign_str(newname);
-		),
-
-		TP_printk(
-			"error=%ld (%s) oldname=%02x:%02x:%llu/%s "
-			"newname=%02x:%02x:%llu/%s",
-			-__entry->error,
-			show_nfs4_status(__entry->error),
-			MAJOR(__entry->dev), MINOR(__entry->dev),
-			(unsigned long long)__entry->olddir,
-			__get_str(oldname),
-			MAJOR(__entry->dev), MINOR(__entry->dev),
-			(unsigned long long)__entry->newdir,
-			__get_str(newname)
-		)
-);
-
 DECLARE_EVENT_CLASS(nfs4_inode_event,
 		TP_PROTO(
 			const struct inode *inode,
