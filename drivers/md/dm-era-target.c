@@ -1438,11 +1438,14 @@ static void stop_worker(struct era *era)
  */
 static void era_destroy(struct era *era)
 {
+	/* The worker uses the metadata, and may still be digesting. */
+	if (era->wq) {
+		stop_worker(era);
+		destroy_workqueue(era->wq);
+	}
+
 	if (era->md)
 		metadata_close(era->md);
-
-	if (era->wq)
-		destroy_workqueue(era->wq);
 
 	if (era->origin_dev)
 		dm_put_device(era->ti, era->origin_dev);
