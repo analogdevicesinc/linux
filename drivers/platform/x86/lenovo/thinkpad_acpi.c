@@ -2151,6 +2151,8 @@ static int hotkey_user_mask_set(const u32 mask)
 	/* Enable the available bits in hotkey_user_mask */
 	hotkey_user_mask = mask & (hotkey_acpi_mask | hotkey_source_mask);
 
+	hotkey_poll_setup(true);
+
 	return rc;
 }
 
@@ -2660,10 +2662,6 @@ static ssize_t hotkey_mask_store(struct device *dev,
 		return res;
 
 	res = hotkey_user_mask_set(t);
-
-#ifdef CONFIG_THINKPAD_ACPI_HOTKEY_POLL
-	hotkey_poll_setup(true);
-#endif
 
 	tpacpi_disclose_usertask("hotkey_mask", "set to 0x%08lx\n", t);
 
