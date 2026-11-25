@@ -96,6 +96,7 @@
 #define ADMV1355_REG_LON_OFFSET_I	0x808
 #define ADMV1355_REG_LON_OFFSET_Q	0x809
 #define ADMV1355_REG_IF_DSA		0x80A
+#define ADMV1355_REG_RF_FILTER		0x80B
 #define ADMV1355_REG_LO_DOUBLER_BAND	0x80C
 #define ADMV1355_REG_FILTER_LUT		0x900
 #define ADMV1355_REG_GAIN_LUT		0xE00
@@ -145,8 +146,18 @@
 
 /* ADMV1355_REG_RF_LPF_BYPASS / ADMV1355_REG_RF_HPF_BYPASS */
 #define ADMV1355_LPF_SELECT_MSK		BIT(4)
+#define ADMV1355_LPF_BYPASS_VALUE_MSK	GENMASK(3, 0)
 #define ADMV1355_HPF_SELECT_MSK		BIT(7)
 #define ADMV1355_HPF_BYPASS_VALUE_MSK	GENMASK(5, 0)
+
+/*
+ * ADMV1355_REG_RF_FILTER, only used through the filter LUT: the HPF value is
+ * applied multiplied by 4, and the low band LPF value, from 0 to 7, by 2.
+ */
+#define ADMV1355_RF_HPF_MSK		GENMASK(7, 4)
+#define ADMV1355_RF_LPF_MSK		GENMASK(3, 0)
+#define ADMV1355_RF_HPF_LUT_SCALE	4
+#define ADMV1355_RF_LPF_LB_LUT_SCALE	2
 
 /* ADMV1355_REG_ADC_MUX */
 #define ADMV1355_ADC_MUX_LON		0x00
@@ -1069,6 +1080,154 @@ static ssize_t admv1355_write_lon_calibration(struct iio_dev *indio_dev,
 	return len;
 }
 
+enum admv1355_rf_filter {
+	ADMV1355_RF_LPF,
+	ADMV1355_RF_HPF,
+};
+
+/* Read back the RF filter setting applied by the filter LUT */
+static int admv1355_read_rf_filter_lut(struct admv1355_state *st,
+				       enum admv1355_rf_filter filter,
+				       unsigned int *val)
+{
+	unsigned int band, data;
+	int ret;
+
+	ret = admv1355_filter_readback(st, ADMV1355_REG_RF_FILTER, &data);
+	if (ret)
+		return ret;
+
+	if (filter == ADMV1355_RF_HPF) {
+		*val = FIELD_GET(ADMV1355_RF_HPF_MSK, data) *
+		       ADMV1355_RF_HPF_LUT_SCALE;
+		return 0;
+	}
+
+	ret = admv1355_filter_readback(st, ADMV1355_REG_RF_BAND_PHASE_Q, &band);
+	if (ret)
+		return ret;
+
+	*val = FIELD_GET(ADMV1355_RF_LPF_MSK, data);
+	if (!FIELD_GET(ADMV1355_RF_BAND_SELECT_MSK, band))
+		*val *= ADMV1355_RF_LPF_LB_LUT_SCALE;
+
+	return 0;
+}
+
+/*
+ * The RF chain filters are set by an unscaled value: the higher the value,
+ * the lower the cutoff frequency. The LPF is in both RF bands, the HPF only
+ * in the high band.
+ */
+static ssize_t admv1355_read_rf_filter(struct iio_dev *indio_dev,
+				       uintptr_t private,
+				       const struct iio_chan_spec *chan,
+				       char *buf)
+{
+	struct admv1355_state *st = iio_priv(indio_dev);
+	unsigned int val;
+	bool bypass;
+	int ret;
+
+	guard(mutex)(&st->lock);
+
+	switch (private) {
+	case ADMV1355_RF_LPF:
+		ret = regmap_read(st->regmap, ADMV1355_REG_RF_LPF_BYPASS, &val);
+		if (ret)
+			return ret;
+
+		bypass = val & ADMV1355_LPF_SELECT_MSK;
+		val = FIELD_GET(ADMV1355_LPF_BYPASS_VALUE_MSK, val);
+		break;
+	case ADMV1355_RF_HPF:
+		ret = regmap_read(st->regmap, ADMV1355_REG_RF_HPF_BYPASS, &val);
+		if (ret)
+			return ret;
+
+		bypass = val & ADMV1355_HPF_SELECT_MSK;
+		val = FIELD_GET(ADMV1355_HPF_BYPASS_VALUE_MSK, val);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	/* Without the bypass, the setting comes from the filter LUT */
+	if (!bypass) {
+		ret = admv1355_read_rf_filter_lut(st, private, &val);
+		if (ret)
+			return ret;
+	}
+
+	return sysfs_emit(buf, "%u\n", val);
+}
+
+/*
+ * Set the bypass, which overrides the filter LUT setting until a filter preset
+ * gets written again.
+ */
+static ssize_t admv1355_write_rf_filter(struct iio_dev *indio_dev,
+					uintptr_t private,
+					const struct iio_chan_spec *chan,
+					const char *buf, size_t len)
+{
+	struct admv1355_state *st = iio_priv(indio_dev);
+	unsigned int val, data;
+	int ret;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&st->lock);
+
+	switch (private) {
+	case ADMV1355_RF_LPF:
+		if (val > FIELD_MAX(ADMV1355_LPF_BYPASS_VALUE_MSK))
+			return -EINVAL;
+
+		data = FIELD_PREP(ADMV1355_LPF_BYPASS_VALUE_MSK, val) |
+		       ADMV1355_LPF_SELECT_MSK;
+		ret = regmap_update_bits(st->regmap, ADMV1355_REG_RF_LPF_BYPASS,
+					 ADMV1355_LPF_BYPASS_VALUE_MSK |
+					 ADMV1355_LPF_SELECT_MSK, data);
+		break;
+	case ADMV1355_RF_HPF:
+		if (val > FIELD_MAX(ADMV1355_HPF_BYPASS_VALUE_MSK))
+			return -EINVAL;
+
+		data = FIELD_PREP(ADMV1355_HPF_BYPASS_VALUE_MSK, val) |
+		       ADMV1355_HPF_SELECT_MSK;
+		ret = regmap_update_bits(st->regmap, ADMV1355_REG_RF_HPF_BYPASS,
+					 ADMV1355_HPF_BYPASS_VALUE_MSK |
+					 ADMV1355_HPF_SELECT_MSK, data);
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (ret)
+		return ret;
+
+	return len;
+}
+
+static ssize_t admv1355_read_rf_filter_avail(struct iio_dev *indio_dev,
+					     uintptr_t private,
+					     const struct iio_chan_spec *chan,
+					     char *buf)
+{
+	switch (private) {
+	case ADMV1355_RF_LPF:
+		return sysfs_emit(buf, "[0 1 %lu]\n",
+				  FIELD_MAX(ADMV1355_LPF_BYPASS_VALUE_MSK));
+	case ADMV1355_RF_HPF:
+		return sysfs_emit(buf, "[0 1 %lu]\n",
+				  FIELD_MAX(ADMV1355_HPF_BYPASS_VALUE_MSK));
+	default:
+		return -EINVAL;
+	}
+}
+
 static const struct reg_sequence admv1355_gain_lut_off_seq[] = {
 	{ ADMV1355_REG_GAIN_LUT_BYPASS, ADMV1355_GAIN_LUT_BYPASS_EN_MSK },
 	{ ADMV1355_REG_GAIN_LOAD_EN, 0x00 },
@@ -1216,8 +1375,9 @@ static int admv1355_set_filter_preset(struct admv1355_state *st,
 	if (ret)
 		return ret;
 
+	/* Also take the RF filters back from their bypass */
 	if (st->filter_lut_en)
-		return 0;
+		return admv1355_rf_filters_direct(st, false);
 
 	return admv1355_filter_lut_on(st);
 }
@@ -1339,6 +1499,32 @@ static const struct iio_chan_spec_ext_info admv1355_rf_ext_info[] = {
 		.shared = IIO_SHARED_BY_ALL,
 		.read = admv1355_read_preset_avail,
 		.private = ADMV1355_FILTER_LUT_ENTRIES - 1,
+	},
+	{
+		.name = "filter_low_pass_raw",
+		.shared = IIO_SEPARATE,
+		.read = admv1355_read_rf_filter,
+		.write = admv1355_write_rf_filter,
+		.private = ADMV1355_RF_LPF,
+	},
+	{
+		.name = "filter_low_pass_raw_available",
+		.shared = IIO_SEPARATE,
+		.read = admv1355_read_rf_filter_avail,
+		.private = ADMV1355_RF_LPF,
+	},
+	{
+		.name = "filter_high_pass_raw",
+		.shared = IIO_SEPARATE,
+		.read = admv1355_read_rf_filter,
+		.write = admv1355_write_rf_filter,
+		.private = ADMV1355_RF_HPF,
+	},
+	{
+		.name = "filter_high_pass_raw_available",
+		.shared = IIO_SEPARATE,
+		.read = admv1355_read_rf_filter_avail,
+		.private = ADMV1355_RF_HPF,
 	},
 	{ }
 };
