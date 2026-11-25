@@ -3741,6 +3741,13 @@ static int spi_nor_probe(struct spi_mem *spimem)
 	if (ret)
 		return ret;
 
+	/*
+	 * The flash drives DQS along with read data, let the controller know
+	 * so it can use it to sample the data.
+	 */
+	if (nor->flags & SNOR_F_HAS_DQS)
+		spi_mem_set_dqs(spimem);
+
 	spi_nor_debugfs_register(nor);
 
 	/*
