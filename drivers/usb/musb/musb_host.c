@@ -821,8 +821,7 @@ static void musb_ep_program(struct musb *musb, u8 epnum,
 					sg_miter_stop(&qh->sg_miter);
 					goto finish;
 				}
-				buf = qh->sg_miter.addr + urb->sg->offset +
-					urb->actual_length;
+				buf = qh->sg_miter.addr;
 				load_count = min_t(u32, load_count,
 						qh->sg_miter.length);
 				musb_write_fifo(hw_ep, load_count, buf);
