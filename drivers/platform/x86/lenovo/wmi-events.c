@@ -21,6 +21,7 @@
 #include "wmi-helpers.h"
 
 #define THERMAL_MODE_EVENT_GUID "D320289E-8FEA-41E0-86F9-911D83151B5F"
+#define YOGA_MODE_CHANGE_EVENT_GUID "06129D99-6083-4164-81AD-F092F9D773A6"
 
 #define LWMI_EVENT_DEVICE(guid, type)                        \
 	.guid_string = (guid), .context = &(enum lwmi_events_type) \
@@ -123,6 +124,7 @@ static void lwmi_events_notify(struct wmi_device *wdev, const struct wmi_buffer 
 	struct lwmi_events_priv *priv = dev_get_drvdata(&wdev->dev);
 	void *notif_data = NULL;
 	int sel_prof;
+	u32 ymc_mode;
 	int ret;
 
 	switch (priv->type) {
@@ -142,6 +144,10 @@ static void lwmi_events_notify(struct wmi_device *wdev, const struct wmi_buffer 
 				sel_prof);
 			return;
 		}
+		break;
+	case LWMI_EVENT_YOGA_MODE_CHANGE:
+		ymc_mode = le32_to_cpup(buf->data);
+		notif_data = &ymc_mode;
 		break;
 	default:
 		return;
@@ -175,6 +181,7 @@ static int lwmi_events_probe(struct wmi_device *wdev, const void *context)
 
 static const struct wmi_device_id lwmi_events_id_table[] = {
 	{ LWMI_EVENT_DEVICE(THERMAL_MODE_EVENT_GUID, LWMI_EVENT_THERMAL_MODE) },
+	{ LWMI_EVENT_DEVICE(YOGA_MODE_CHANGE_EVENT_GUID, LWMI_EVENT_YOGA_MODE_CHANGE) },
 	{}
 };
 
