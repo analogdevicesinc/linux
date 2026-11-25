@@ -377,7 +377,6 @@ static struct {
 	u32 mixer_no_level_control:1;
 	u32 battery_force_primary:1;
 	u32 platform_drv_registered:1;
-	u32 hotkey_poll_active:1;
 	u32 has_adaptive_kbd:1;
 	u32 kbd_lang:1;
 	u32 trackpoint_doubletap_enable:1;
