@@ -1562,14 +1562,6 @@ static void __pci_bus_assign_resources(const struct pci_bus *bus,
 		pci_dev_res_free_list(add_list);
 }
 
-void pci_bus_assign_resources(const struct pci_bus *bus)
-{
-	guard(mutex)(pci_res_setup_lock(bus));
-	guard(rwsem_read)(&pci_bus_sem);
-	__pci_bus_assign_resources(bus, NULL, NULL);
-}
-EXPORT_SYMBOL(pci_bus_assign_resources);
-
 static void pci_claim_device_resources(struct pci_dev *dev)
 {
 	int i;
