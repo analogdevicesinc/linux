@@ -17,6 +17,7 @@
 #include <linux/input/sparse-keymap.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
+#include <linux/pm.h>
 #include <linux/wmi.h>
 #include "ideapad-laptop.h"
 #include "wmi-events.h"
@@ -118,6 +119,16 @@ static int lenovo_ymc_notify(struct notifier_block *nb, unsigned long action, vo
 	}
 }
 
+static int lenovo_ymc_resume(struct device *dev)
+{
+	struct lenovo_ymc_private *priv = dev_get_drvdata(dev);
+
+	lenovo_ymc_refresh(priv, YMC_POSTURE_UNKNOWN);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(lenovo_ymc_pm_ops, NULL, lenovo_ymc_resume);
+
 static int lenovo_ymc_probe(struct wmi_device *wdev, const void *ctx)
 {
 	struct lenovo_ymc_private *priv;
@@ -189,6 +200,7 @@ MODULE_DEVICE_TABLE(wmi, lenovo_ymc_wmi_id_table);
 static struct wmi_driver lenovo_ymc_driver = {
 	.driver = {
 		.name = "lenovo-ymc",
+		.pm = pm_sleep_ptr(&lenovo_ymc_pm_ops),
 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.id_table = lenovo_ymc_wmi_id_table,
