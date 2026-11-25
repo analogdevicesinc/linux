@@ -3586,7 +3586,7 @@ static int __init hotkey_init(struct ibm_init_struct *iibm)
 				       | hotkey_driver_mask)
 				      & ~hotkey_source_mask);
 	}
-	if (res < 0 && res != -ENXIO) {
+	if (res) {
 		hotkey_exit();
 		return res;
 	}
