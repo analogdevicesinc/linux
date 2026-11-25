@@ -634,6 +634,11 @@ static int r852_register_nand_device(struct r852_device *dev)
 	if (dev->readonly)
 		dev->chip->options |= NAND_ROM;
 
+	if (dev->dma_usable) {
+		dev->chip->options |= NAND_USES_DMA;
+		dev->chip->buf_align = R852_DMA_LEN;
+	}
+
 	r852_engine_enable(dev);
 
 	if (sm_register_device(mtd, dev->sm))
