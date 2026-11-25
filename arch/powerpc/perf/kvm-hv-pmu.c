@@ -402,8 +402,10 @@ static int __init kvmppc_register_pmu(void)
 
 		/* Register the pmu */
 		rc = perf_pmu_register(&kvmppc_pmu, kvmppc_pmu.name, -1);
-		if (rc)
+		if (rc) {
+			kvmppc_cleanup_hostwide();
 			goto out;
+		}
 
 		pr_info("Registered kvm-hv pmu");
 	}
