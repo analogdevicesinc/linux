@@ -245,6 +245,8 @@ struct rkcif_device {
 	unsigned int clks_num;
 	struct regmap *grf;
 	struct reset_control *reset;
+	/* empty domain used to reprogram the IOMMU after a reset */
+	struct iommu_domain *empty_domain;
 	void __iomem *base_addr;
 
 	struct rkcif_interface interfaces[RKCIF_IF_MAX];

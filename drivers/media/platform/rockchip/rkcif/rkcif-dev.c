@@ -12,6 +12,7 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
+#include <linux/iommu.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -182,6 +183,13 @@ static irqreturn_t rkcif_isr(int irq, void *ctx)
 	return ret;
 }
 
+static void rkcif_free_empty_domain(void *data)
+{
+	struct rkcif_device *rkcif = data;
+
+	iommu_domain_free(rkcif->empty_domain);
+}
+
 static int rkcif_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -230,6 +238,23 @@ static int rkcif_probe(struct platform_device *pdev)
 						     "rockchip,grf");
 	if (IS_ERR(rkcif->grf))
 		rkcif->grf = NULL;
+
+	/*
+	 * The reset in rkcif_runtime_resume() also resets the IOMMU. An empty
+	 * domain is used to reprogram it afterwards.
+	 */
+	if (iommu_get_domain_for_dev(dev)) {
+		rkcif->empty_domain = iommu_paging_domain_alloc(dev);
+		if (IS_ERR(rkcif->empty_domain)) {
+			rkcif->empty_domain = NULL;
+			dev_warn(dev, "cannot allocate an empty IOMMU domain\n");
+		} else {
+			ret = devm_add_action_or_reset(dev, rkcif_free_empty_domain,
+						       rkcif);
+			if (ret)
+				return ret;
+		}
+	}
 
 	pm_runtime_enable(&pdev->dev);
 
@@ -294,15 +319,6 @@ static int rkcif_runtime_suspend(struct device *dev)
 {
 	struct rkcif_device *rkcif = dev_get_drvdata(dev);
 
-	/*
-	 * Reset CIF (CRU, DMA, FIFOs) to allow a clean resume.
-	 * Since this resets the IOMMU too, we cannot issue this reset when
-	 * resuming.
-	 */
-	reset_control_assert(rkcif->reset);
-	udelay(5);
-	reset_control_deassert(rkcif->reset);
-
 	clk_bulk_disable_unprepare(rkcif->clks_num, rkcif->clks);
 
 	return 0;
@@ -317,6 +333,32 @@ static int rkcif_runtime_resume(struct device *dev)
 	if (ret) {
 		dev_err(dev, "failed to enable clocks\n");
 		return ret;
+	}
+
+	/*
+	 * Reset the CIF (CRU, DMA, FIFOs) for a clean start. This must not be
+	 * done at runtime suspend: the reset also resets the IOMMU, and at
+	 * that time the IOMMU may still be in use, for instance by the buffer
+	 * unmapping at stream stop, and a reset in the middle of an IOMMU
+	 * register access hangs the bus. At resume, before a stream starts,
+	 * the CIF does no DMA.
+	 */
+	reset_control_assert(rkcif->reset);
+	udelay(5);
+	reset_control_deassert(rkcif->reset);
+
+	/*
+	 * The reset has cleared the IOMMU configuration (page table address,
+	 * paging enabled). Attaching an empty domain and detaching it again
+	 * restores the default domain, which reprograms the IOMMU with the
+	 * current page table.
+	 */
+	if (rkcif->empty_domain) {
+		ret = iommu_attach_device(rkcif->empty_domain, dev);
+		if (!ret)
+			iommu_detach_device(rkcif->empty_domain, dev);
+		else
+			dev_warn(dev, "failed to restore the IOMMU: %d\n", ret);
 	}
 
 	return 0;
