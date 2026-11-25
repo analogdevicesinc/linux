@@ -10,9 +10,11 @@
 #include <linux/acpi.h>
 #include <linux/bitfield.h>
 #include <linux/bits.h>
+#include <linux/cleanup.h>
 #include <linux/dmi.h>
 #include <linux/input.h>
 #include <linux/input/sparse-keymap.h>
+#include <linux/mutex.h>
 #include <linux/wmi.h>
 #include "ideapad-laptop.h"
 
@@ -60,6 +62,7 @@ static const struct dmi_system_id allowed_chasis_types_dmi_table[] = {
 
 struct lenovo_ymc_private {
 	struct input_dev *input_dev;
+	struct mutex mutex; /* Protects event handling. */
 };
 
 static const struct key_entry lenovo_ymc_keymap[] = {
@@ -81,6 +84,8 @@ static void lenovo_ymc_notify(struct wmi_device *wdev, union acpi_object *data)
 	union acpi_object *obj;
 	acpi_status status;
 	int code;
+
+	guard(mutex)(&priv->mutex);
 
 	status = wmi_evaluate_method(LENOVO_YMC_QUERY_GUID,
 				LENOVO_YMC_QUERY_INSTANCE,
@@ -136,6 +141,10 @@ static int lenovo_ymc_probe(struct wmi_device *wdev, const void *ctx)
 	input_dev = devm_input_allocate_device(&wdev->dev);
 	if (!input_dev)
 		return -ENOMEM;
+
+	err = devm_mutex_init(&wdev->dev, &priv->mutex);
+	if (err)
+		return err;
 
 	input_dev->name = "Lenovo Yoga Tablet Mode Control switch";
 	input_dev->phys = LENOVO_YMC_EVENT_GUID "/input0";
