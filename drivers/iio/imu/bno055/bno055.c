@@ -171,7 +171,7 @@ static const int bno055_gyr_scale_vals[] = {
 	1000, 1877467, 2000, 1877467,
 };
 
-static const int bno055_gyr_scale_hw_xlate[] = {0, 1, 2, 3, 4};
+static const int bno055_gyr_scale_hw_xlate[] = {4, 3, 2, 1, 0};
 static const struct bno055_sysfs_attr bno055_gyr_scale = {
 	.vals = bno055_gyr_scale_vals,
 	.len = ARRAY_SIZE(bno055_gyr_scale_vals),
