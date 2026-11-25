@@ -140,6 +140,12 @@ enum {
 	VPCCMD_W_BL_POWER = 0x33,
 };
 
+enum ymc_cmd {
+	YMC_CMD_CLEAR	= 0x01,
+	YMC_CMD_FOLD	= 0x08,
+	YMC_CMD_UNFOLD	= 0x09,
+};
+
 /*
  * The enumeration has two purposes:
  *   - as an internal identifier for all known types of keyboard backlight
@@ -2196,10 +2202,11 @@ static const struct dmi_system_id ymc_ec_trigger_quirk_dmi_table[] = {
 	{ }
 };
 
-static void ideapad_laptop_trigger_ec(void)
+static void ideapad_laptop_trigger_ec(u32 code)
 {
 	struct ideapad_private *priv;
-	int ret;
+	enum ymc_cmd cmd;
+	int ret[2];
 
 	guard(mutex)(&ideapad_shared_mutex);
 
@@ -2210,18 +2217,57 @@ static void ideapad_laptop_trigger_ec(void)
 	if (!priv->features.ymc_ec_trigger)
 		return;
 
-	scoped_guard(mutex, &priv->vpc_mutex)
-		ret = write_ec_cmd(priv->adev->handle, VPCCMD_W_YMC, 1);
-	if (ret)
-		dev_warn(&priv->platform_device->dev, "Could not write YMC: %d\n", ret);
+	switch (code) {
+	case YMC_POSTURE_TABLET:
+	case YMC_POSTURE_DRAWING_BOARD:
+	case YMC_POSTURE_TENT:
+		/*
+		 * Sync keyboard backlight and disable the touchpad and keyboard
+		 * only when the device is folded...
+		 */
+		cmd = YMC_CMD_FOLD;
+		break;
+	default:
+		/*
+		 * ...IOW, whenever there is a chance that the device may be
+		 * unfolded, e.g., in laptop mode or any other unknown modes,
+		 * sync keyboard backlight and enable the touchpad and keyboard,
+		 * so that users don't lose input.
+		 */
+		cmd = YMC_CMD_UNFOLD;
+		break;
+	}
+
+	/*
+	 * Old and new models behave differently:
+	 *
+	 * - Old: YMC_CMD_CLEAR clears the pending event to allow further events
+	 *        to be emitted. Any other YMC commands are no-op.
+	 * - New: YMC_CMD_CLEAR is not required anymore and becomes a no-op.
+	 *        However, YMC_CMD_FOLD/YMC_CMD_UNFOLD must be sent on event
+	 *        (see above).
+	 *
+	 * Take the union of the two by writing both commands on both categories
+	 * of devices.
+	 */
+	scoped_guard(mutex, &priv->vpc_mutex) {
+		ret[0] = write_ec_cmd(priv->adev->handle, VPCCMD_W_YMC, cmd);
+		ret[1] = write_ec_cmd(priv->adev->handle, VPCCMD_W_YMC, YMC_CMD_CLEAR);
+	}
+	if (ret[0] || ret[1]) {
+		dev_warn(&priv->platform_device->dev,
+			 "Could not write YMC: %d/%d\n", ret[0], ret[1]);
+	}
 }
 
 static int ideapad_laptop_nb_notify(struct notifier_block *nb,
 				    unsigned long action, void *data)
 {
+	const u32 *p = data;
+
 	switch (action) {
 	case IDEAPAD_LAPTOP_YMC_EVENT:
-		ideapad_laptop_trigger_ec();
+		ideapad_laptop_trigger_ec(*p);
 		break;
 	}
 
