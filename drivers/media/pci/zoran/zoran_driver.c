@@ -506,6 +506,9 @@ static int zoran_s_fmt_vid_cap(struct file *file, void *fh,
 	int i;
 	int res = 0;
 
+	if (vb2_is_busy(&zr->vq))
+		return -EBUSY;
+
 	if (fmt->fmt.pix.pixelformat == V4L2_PIX_FMT_MJPEG)
 		return zoran_s_fmt_vid_out(file, fh, fmt);
 
