@@ -2560,12 +2560,6 @@ static void hotkey_poll_setup(const bool may_warn)
 	}
 }
 
-static void hotkey_poll_setup_safe(const bool may_warn)
-{
-	guard(mutex)(&hotkey_mutex);
-	hotkey_poll_setup(may_warn);
-}
-
 static void hotkey_poll_set_freq(unsigned int freq)
 {
 	lockdep_assert_held(&hotkey_mutex);
@@ -2582,10 +2576,6 @@ static void hotkey_poll_setup(const bool __unused)
 {
 }
 
-static void hotkey_poll_setup_safe(const bool __unused)
-{
-}
-
 static void hotkey_poll_stop_sync(void)
 {
 }
@@ -2593,21 +2583,12 @@ static void hotkey_poll_stop_sync(void)
 
 static int hotkey_inputdev_open(struct input_dev *dev)
 {
-	switch (tpacpi_lifecycle) {
-	case TPACPI_LIFE_INIT:
-	case TPACPI_LIFE_RUNNING:
-		scoped_guard(mutex, &hotkey_mutex) {
-			hotkey_input_enabled = true;
-			hotkey_poll_setup(false);
-		}
-		return 0;
-	case TPACPI_LIFE_EXITING:
-		return -EBUSY;
-	}
+	guard(mutex)(&hotkey_mutex);
 
-	/* Should only happen if tpacpi_lifecycle is corrupt */
-	BUG();
-	return -EBUSY;
+	hotkey_input_enabled = true;
+	hotkey_poll_setup(false);
+
+	return 0;
 }
 
 static void hotkey_inputdev_close(struct input_dev *dev)
@@ -2615,11 +2596,7 @@ static void hotkey_inputdev_close(struct input_dev *dev)
 	guard(mutex)(&hotkey_mutex);
 
 	hotkey_input_enabled = false;
-
-	/* disable hotkey polling when possible */
-	if (tpacpi_lifecycle != TPACPI_LIFE_EXITING &&
-	    !(hotkey_source_mask & hotkey_driver_mask))
-		hotkey_poll_setup(false);
+	hotkey_poll_setup(false);
 }
 
 /* sysfs hotkey enable ------------------------------------------------- */
@@ -3585,21 +3562,22 @@ static int __init hotkey_init(struct ibm_init_struct *iibm)
 		res = hotkey_mask_set(((hotkey_all_mask & ~hotkey_reserved_mask)
 				       | hotkey_driver_mask)
 				      & ~hotkey_source_mask);
+		if (!res) {
+			hotkey_user_mask = (hotkey_acpi_mask | hotkey_source_mask)
+						& ~hotkey_reserved_mask;
+			vdbg_printk(TPACPI_DBG_INIT | TPACPI_DBG_HKEY,
+				    "initial masks: user=0x%08x, fw=0x%08x, poll=0x%08x\n",
+				    hotkey_user_mask, hotkey_acpi_mask, hotkey_source_mask);
+			hotkey_poll_setup(true);
+		}
 	}
 	if (res) {
 		hotkey_exit();
 		return res;
 	}
-	hotkey_user_mask = (hotkey_acpi_mask | hotkey_source_mask)
-				& ~hotkey_reserved_mask;
-	vdbg_printk(TPACPI_DBG_INIT | TPACPI_DBG_HKEY,
-		"initial masks: user=0x%08x, fw=0x%08x, poll=0x%08x\n",
-		hotkey_user_mask, hotkey_acpi_mask, hotkey_source_mask);
 
 	tpacpi_inputdev->open = &hotkey_inputdev_open;
 	tpacpi_inputdev->close = &hotkey_inputdev_close;
-
-	hotkey_poll_setup_safe(true);
 
 	/* Enable TrackPoint doubletap event reporting by default. */
 	tp_features.trackpoint_doubletap_enable = 1;
@@ -4038,6 +4016,7 @@ static void hotkey_resume(void)
 		if (hotkey_status_set(true) < 0 ||
 		    hotkey_mask_set(hotkey_acpi_mask) < 0)
 			pr_err("error while attempting to reset the event firmware interface\n");
+		hotkey_poll_setup(false);
 	}
 
 	tpacpi_send_radiosw_update();
@@ -4047,7 +4026,6 @@ static void hotkey_resume(void)
 	keyboard_attached_on_screen_notify_change();
 	hotkey_wakeup_reason_notify_change();
 	hotkey_wakeup_hotunplug_complete_notify_change();
-	hotkey_poll_setup_safe(false);
 
 	/* restore previous mode of adaptive keyboard of X1 Carbon */
 	if (tp_features.has_adaptive_kbd) {
