@@ -139,6 +139,22 @@ static const struct bitland_mifs_quirks tm2135_quirks = {
 	.skip_ac_type_check = true,
 };
 
+/* Xiaomi Redmi Book Pro 16 2024 (TM2309) */
+static const struct bitland_profile_entry tm2309_profile_entries[] = {
+	{ PLATFORM_PROFILE_LOW_POWER, 2 },
+	{ PLATFORM_PROFILE_BALANCED, 0, .no_set = true },
+	{ PLATFORM_PROFILE_BALANCED, 1 },
+	{ PLATFORM_PROFILE_PERFORMANCE, 3 },
+	{ PLATFORM_PROFILE_PERFORMANCE, 3, .battery = true },
+	{ PLATFORM_PROFILE_MAX_POWER, 4 },
+};
+
+static const struct bitland_mifs_quirks tm2309_quirks = {
+	.profile_entries = tm2309_profile_entries,
+	.num_profile_entries = ARRAY_SIZE(tm2309_profile_entries),
+	.skip_ac_type_check = true,
+};
+
 static const struct bitland_profile_entry tm2424_profile_entries[] = {
 	{ PLATFORM_PROFILE_LOW_POWER,   0x02 },
 	{ PLATFORM_PROFILE_LOW_POWER,   0x0a, true },
@@ -168,6 +184,13 @@ static const struct dmi_system_id bitland_mifs_dmi_table[] = {
 			DMI_EXACT_MATCH(DMI_BOARD_NAME, "TM2135"),
 		},
 		.driver_data = (void *)&tm2135_quirks,
+	},
+	{
+		.matches = {
+			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "XIAOMI"),
+			DMI_EXACT_MATCH(DMI_BOARD_NAME, "TM2309"),
+		},
+		.driver_data = (void *)&tm2309_quirks,
 	},
 	{
 		.matches = {
