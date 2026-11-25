@@ -200,10 +200,11 @@ do_next_sb:
 			cb - cb_start);
 	/*
 	 * Have we reached the end of the compression block or the end of the
-	 * decompressed data?  The latter can happen for example if the current
-	 * position in the compression block is one byte before its end so the
-	 * first two checks do not detect it.
+	 * decompressed data?
 	 */
+	if (cb != cb_end && cb_end - cb < sizeof(__le16))
+		goto return_overflow;
+
 	if (cb == cb_end || !le16_to_cpup((__le16 *)cb) ||
 			(*dest_index == dest_max_index &&
 			*dest_ofs == dest_max_ofs)) {
@@ -383,6 +384,10 @@ do_next_tag:
 		lg = 0;
 		for (i = *dest_ofs - do_sb_start - 1; i >= 0x10; i >>= 1)
 			lg++;
+
+		/* Make sure the phrase token is fully within the sub-block. */
+		if (cb_sb_end - cb < sizeof(__le16))
+			goto return_overflow;
 
 		/* Get the phrase token into i. */
 		pt = le16_to_cpup((__le16 *)cb);
