@@ -809,7 +809,7 @@
 #define TPS65910_GPIO_SET				BIT(0)
 
 /* Max number of TPS65910/11 GPIOs */
-#define TPS65910_NUM_GPIO				6
+#define TPS65910_NUM_GPIO				1
 #define TPS65911_NUM_GPIO				9
 #define TPS6591X_MAX_NUM_GPIO				9
 
