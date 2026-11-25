@@ -7583,9 +7583,6 @@ bool btf_ctx_access(int off, int size, enum bpf_access_type type,
 			t = btf_type_by_id(btf, t->type);
 			break;
 		case BPF_MODIFY_RETURN:
-			/* For now the BPF_MODIFY_RETURN can only be attached to
-			 * functions that return an int.
-			 */
 			if (!t)
 				return false;
 
