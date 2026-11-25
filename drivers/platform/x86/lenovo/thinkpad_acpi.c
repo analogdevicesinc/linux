@@ -12259,7 +12259,6 @@ static int __init tpacpi_pdriver_probe(struct platform_device *pdev)
 	tpacpi_inputdev->id.vendor = thinkpad_id.vendor;
 	tpacpi_inputdev->id.product = TPACPI_HKEY_INPUT_PRODUCT;
 	tpacpi_inputdev->id.version = TPACPI_HKEY_INPUT_VERSION;
-	tpacpi_inputdev->dev.parent = &tpacpi_pdev->dev;
 
 	/* Init subdriver dependencies */
 	tpacpi_detect_brightness_capabilities();
