@@ -4609,6 +4609,12 @@ void amdgpu_device_complete(struct drm_device *dev)
 	}
 }
 
+static bool amdgpu_device_has_vkms_modeset(struct amdgpu_device *adev)
+{
+	return adev->enable_virtual_display &&
+	       adev->mode_info.mode_config_initialized;
+}
+
 /**
  * amdgpu_device_suspend - initiate device suspend
  *
@@ -4650,7 +4656,7 @@ int amdgpu_device_suspend(struct drm_device *dev, bool notify_clients)
 	amdgpu_ras_suspend(adev);
 
 	/* VKMS modeset state is saved here, never from the reset path */
-	if (adev->enable_virtual_display) {
+	if (amdgpu_device_has_vkms_modeset(adev)) {
 		r = drm_mode_config_helper_suspend(dev);
 		if (r)
 			goto unwind_smartshift;
@@ -4707,7 +4713,7 @@ unwind_ip_phase1:
 	}
 
 unwind_vkms:
-	if (adev->enable_virtual_display)
+	if (amdgpu_device_has_vkms_modeset(adev))
 		drm_mode_config_helper_resume(dev);
 
 unwind_smartshift:
@@ -4809,7 +4815,7 @@ int amdgpu_device_resume(struct drm_device *dev, bool notify_clients)
 		goto exit;
 	}
 
-	if (adev->enable_virtual_display) {
+	if (amdgpu_device_has_vkms_modeset(adev)) {
 		r = drm_mode_config_helper_resume(dev);
 		if (r)
 			goto exit;
