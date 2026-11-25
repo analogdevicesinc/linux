@@ -2206,6 +2206,13 @@ static const struct dmi_system_id ymc_ec_trigger_quirk_dmi_table[] = {
 			DMI_MATCH(DMI_PRODUCT_NAME, "82YL"),
 		},
 	},
+	{
+		/* Lenovo Yoga 7 14ARP8 */
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "82YM"),
+		},
+	},
 	{ }
 };
 
