@@ -22,6 +22,7 @@
 #define SPINOR_REG_MT_CFR1V_DEF	0x1f	/* Default dummy cycles */
 #define SPINOR_MT_OCT_DTR	0xe7	/* Enable Octal DTR. */
 #define SPINOR_MT_EXSPI		0xff	/* Enable Extended SPI (default) */
+#define SPINOR_MT_CFR0V_DQS_EN	BIT(5)	/* DQS output enabled */
 
 /* Flag Status Register bits */
 #define FSR_READY		BIT(7)	/* Device status, 0 = Busy, 1 = Ready */
@@ -35,6 +36,12 @@
 		   SPI_MEM_OP_ADDR(naddr, addr, 0),			\
 		   SPI_MEM_OP_NO_DUMMY,					\
 		   SPI_MEM_OP_DATA_OUT(ndata, buf, 0))
+
+#define MICRON_ST_NOR_RD_ANY_REG_OP(naddr, addr, ndummy, buf)		\
+	SPI_MEM_OP(SPI_MEM_OP_CMD(SPINOR_OP_MT_RD_ANY_REG, 0),		\
+		   SPI_MEM_OP_ADDR(naddr, addr, 0),			\
+		   SPI_MEM_OP_DUMMY(ndummy, 0),				\
+		   SPI_MEM_OP_DATA_IN(1, buf, 0))
 
 #define MICRON_ST_RDFSR_OP(buf)						\
 	SPI_MEM_OP(SPI_MEM_OP_CMD(SPINOR_OP_RDFSR, 0),			\
@@ -186,9 +193,40 @@ static int is25wx01g_post_sfdp_fixup(struct spi_nor *nor)
 	return 0;
 }
 
+static int is25wx01g_late_init(struct spi_nor *nor)
+{
+	u8 *buf = nor->bouncebuf;
+	struct spi_mem_op op;
+	int ret;
+
+	/*
+	 * The DQS output is enabled through bit 5 of the I/O mode volatile
+	 * configuration register. It is set in both Extended SPI (FFh, the
+	 * default) and Octal DDR (E7h) modes but it can be cleared through the
+	 * non-volatile register, so check what the flash was booted with.
+	 * This runs before any protocol switch, so the read is done in
+	 * Extended SPI, where it takes 8 dummy cycles.
+	 */
+	op = (struct spi_mem_op)
+		MICRON_ST_NOR_RD_ANY_REG_OP(nor->params->addr_mode_nbytes,
+					    SPINOR_REG_MT_CFR0V, 1, buf);
+	ret = spi_nor_read_any_reg(nor, &op, nor->reg_proto);
+	if (ret) {
+		dev_dbg(nor->dev, "error %d reading CFR0V, assuming no DQS\n",
+			ret);
+		return 0;
+	}
+
+	if (*buf & SPINOR_MT_CFR0V_DQS_EN)
+		nor->flags |= SNOR_F_HAS_DQS;
+
+	return 0;
+}
+
 static const struct spi_nor_fixups is25wx01g_fixups = {
 	.post_bfpt = is25wx01g_post_bfpt_fixup,
 	.post_sfdp = is25wx01g_post_sfdp_fixup,
+	.late_init = is25wx01g_late_init,
 };
 
 static const struct flash_info micron_nor_parts[] = {
