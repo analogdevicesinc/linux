@@ -465,3 +465,11 @@ int __init pamu_domain_init(void)
 
 	return ret;
 }
+
+void pamu_domain_exit(void)
+{
+	iommu_device_unregister(&pamu_iommu);
+	iommu_device_sysfs_remove(&pamu_iommu);
+	kmem_cache_destroy(iommu_devinfo_cache);
+	kmem_cache_destroy(fsl_pamu_domain_cache);
+}
