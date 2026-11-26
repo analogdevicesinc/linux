@@ -569,7 +569,10 @@ impl EncodedMsg<'_> {
             }
             let log_lead_coeff = usize::from(LOG_TABLE[lead_coeff]);
             for (u, &v) in tmp[i + 1..].iter_mut().zip(self.poly.iter()) {
-                *u ^= EXP_TABLE[(usize::from(v) + log_lead_coeff) % 255];
+                // Both exponents are below 255, so at most one subtraction is needed.
+                let sum = usize::from(v) + log_lead_coeff;
+                let index = if sum >= 255 { sum - 255 } else { sum };
+                *u ^= EXP_TABLE[index];
             }
         }
         self.data[ec_offset..ec_offset + self.ec_size]
