@@ -96,7 +96,7 @@ batadv_hardif_get_by_netdev(struct net_device *net_dev)
 }
 
 /**
- * batadv_getlink_net() - return link net namespace (of use fallback)
+ * batadv_getlink_net() - return link net namespace (or use fallback)
  * @netdev: net_device to check
  * @fallback_net: return in case get_link_net is not available for @netdev
  *

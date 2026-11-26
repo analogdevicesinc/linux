@@ -413,7 +413,7 @@ static bool batadv_tp_list_detach(struct batadv_tp_vars_common *tp_vars)
 }
 
 /**
- * batadv_tp_sender_cleanup() - cleanup sender data and drop and timer
+ * batadv_tp_sender_cleanup() - cleanup sender data and drop timer
  * @tp_vars: the private data of the current TP meter session to cleanup
  */
 static void batadv_tp_sender_cleanup(struct batadv_tp_sender *tp_vars)
@@ -1422,7 +1422,7 @@ out:
  * packets are kept in this list so that they can be ACKed at once as soon as
  * all the previous packets have been received
  *
- * Return: true if the packed has been successfully processed, false otherwise
+ * Return: true if the packet has been successfully processed, false otherwise
  */
 static bool batadv_tp_handle_out_of_order(struct batadv_tp_receiver *tp_vars,
 					  u32 seqno, u32 payload_len)

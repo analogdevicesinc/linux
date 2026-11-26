@@ -1363,7 +1363,7 @@ out:
  * @orig_node: originator for which the TT data has to be prepared
  * @tt_data: uninitialised pointer to the address of the TVLV buffer
  * @tt_change: uninitialised pointer to the address of the area where the TT
- *  changed can be stored
+ *  changes can be stored
  * @tt_len: pointer to the length to reserve to the tt_change. if -1 this
  *  function reserves the amount of space needed to send the entire global TT
  *  table. In case of success the value is updated with the real amount of

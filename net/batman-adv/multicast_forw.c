@@ -814,7 +814,7 @@ batadv_mcast_forw_shrink_align_offset(unsigned int num_dests_old,
  * @num_dests_reduce: the number of destinations that were removed
  *
  * This updates any fields of a batman-adv multicast packet that are affected
- * by the reduced number of destinations in the multicast tracket TVLV. In
+ * by the reduced number of destinations in the multicast tracker TVLV. In
  * particular this updates:
  *
  * The num_dest field of the multicast tracker TVLV.

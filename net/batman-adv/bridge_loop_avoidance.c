@@ -1099,7 +1099,7 @@ static int batadv_check_claim_group(struct batadv_priv *bat_priv,
  * invalid afterwards and has to be reacquired.
  *
  * Return: true if it was a claim frame, otherwise return false to
- * tell the callee that it can use the frame on its own.
+ * tell the caller that it can use the frame on its own.
  */
 static bool batadv_bla_process_claim(struct batadv_priv *bat_priv,
 				     struct batadv_hard_iface *primary_if,
