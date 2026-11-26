@@ -1517,9 +1517,9 @@ static int qcom_swrm_stream_alloc_ports(struct qcom_swrm_ctrl *ctrl,
 				if (m_port)
 					pn = m_port;
 				else
-					pn = find_first_zero_bit(port_mask, maxport);
+					pn = find_first_zero_bit(port_mask, maxport + 1);
 
-				if (pn >= maxport || nports >= maxport) {
+				if (pn > maxport || nports >= maxport) {
 					dev_err(ctrl->dev, "All ports busy\n");
 					*port_mask &= ~allocated;
 					return -EBUSY;
