@@ -229,7 +229,7 @@ static const struct clk_parent_data gcc_parent_data_0[] = {
 static const struct clk_parent_data gcc_parent_data_0_ao[] = {
 	{ .index = DT_BI_TCXO_AO },
 	{ .hw = &gpll0.clkr.hw },
-	{ .hw = &gpll0.clkr.hw },
+	{ .hw = &gpll0_out_aux2_div.hw },
 };
 
 static const struct parent_map gcc_parent_map_1[] = {
