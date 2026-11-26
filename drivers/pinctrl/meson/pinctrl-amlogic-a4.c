@@ -1215,7 +1215,8 @@ static int aml_pctl_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(info->pctl), "Failed pinctrl registration\n");
 
 	for (i = 0; i < info->nbanks; i++) {
-		ret  = gpiochip_add_data(&info->banks[i].gpio_chip, &info->banks[i]);
+		ret = devm_gpiochip_add_data(dev, &info->banks[i].gpio_chip,
+					     &info->banks[i]);
 		if (ret)
 			return dev_err_probe(dev, ret, "Failed to add gpiochip(%d)!\n", i);
 	}
