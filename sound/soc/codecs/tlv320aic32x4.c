@@ -264,6 +264,39 @@ static DECLARE_TLV_DB_SCALE(tlv_adc_vol, -1200, 50, 0);
 static DECLARE_TLV_DB_SCALE(tlv_tas_driver_gain, -5850, 50, 0);
 static DECLARE_TLV_DB_SCALE(tlv_amp_vol, 0, 600, 1);
 
+/*
+ * IN1L/IN1R to HPL/HPR bypass attenuation (Page 1, Reg 22-23, inverted).
+ * Kept within alsa-lib MAX_TLV_RANGE_SIZE (256 bytes, max 10 items).
+ */
+static const DECLARE_TLV_DB_RANGE(tlv_in1_hp_vol,
+	0, 0, TLV_DB_SCALE_ITEM(TLV_DB_GAIN_MUTE, 0, 1),
+	1, 2, TLV_DB_SCALE_ITEM(-7230, 360, 0),
+	3, 5, TLV_DB_SCALE_ITEM(-6612, 174, 0),
+	6, 7, TLV_DB_SCALE_ITEM(-6020, 190, 0),
+	8, 10, TLV_DB_SCALE_ITEM(-5667, 124, 0),
+	11, 12, TLV_DB_SCALE_ITEM(-5370, 100, 0),
+	13, 18, TLV_DB_SCALE_ITEM(-5240, 50, 0),
+	19, 23, TLV_DB_SCALE_ITEM(-4921, 46, 0),
+	24, 47, TLV_DB_SCALE_ITEM(-4670, 50, 0),
+	48, 117, TLV_DB_SCALE_ITEM(-3450, 50, 0)
+);
+
+/*
+ * MAL/MAR Mixer Amplifier attenuation (Page 1, Reg 24-25, inverted).
+ * Kept within alsa-lib MAX_TLV_RANGE_SIZE (256 bytes, max 10 items).
+ */
+static const DECLARE_TLV_DB_RANGE(tlv_ma_vol,
+	0, 0, TLV_DB_SCALE_ITEM(TLV_DB_GAIN_MUTE, 0, 1),
+	1, 2, TLV_DB_SCALE_ITEM(-3010, 350, 0),
+	3, 4, TLV_DB_SCALE_ITEM(-2410, 200, 0),
+	5, 8, TLV_DB_SCALE_ITEM(-2050, 120, 0),
+	9, 13, TLV_DB_SCALE_ITEM(-1602, 72, 0),
+	14, 21, TLV_DB_SCALE_ITEM(-1251, 47, 0),
+	22, 24, TLV_DB_SCALE_ITEM(-851, 34, 0),
+	25, 34, TLV_DB_SCALE_ITEM(-715, 47, 0),
+	35, 40, TLV_DB_SCALE_ITEM(-225, 45, 0)
+);
+
 static const char * const lo_cm_text[] = {
 	"Full Chip", "1.65V",
 };
@@ -291,6 +324,10 @@ static const struct snd_kcontrol_new aic32x4_snd_controls[] = {
 	SOC_DOUBLE_R("LO DAC Playback Switch", AIC32X4_LOLGAIN,
 		     AIC32X4_LORGAIN, 6, 0x01, 1),
 	SOC_ENUM("LO Playback Common Mode Switch", lo_cm_enum),
+	SOC_DOUBLE_R_TLV("IN1 Bypass Playback Volume", AIC32X4_IN1L2HPLVOL,
+			 AIC32X4_IN1R2HPRVOL, 0, 0x75, 1, tlv_in1_hp_vol),
+	SOC_DOUBLE_R_TLV("Mixer Amp Bypass Playback Volume", AIC32X4_MALVOL,
+			 AIC32X4_MARVOL, 0, 0x28, 1, tlv_ma_vol),
 	SOC_DOUBLE_R("Mic PGA Switch", AIC32X4_LMICPGAVOL,
 		     AIC32X4_RMICPGAVOL, 7, 0x01, 1),
 
