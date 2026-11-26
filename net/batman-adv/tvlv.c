@@ -468,7 +468,7 @@ static int batadv_tvlv_call_handler(struct batadv_priv *bat_priv,
  * (returned header + 1) and is ntohs(hdr->len) bytes long.
  *
  * Return: pointer to the next tvlv container header, or NULL if no further
- * complete container is present in the buffer.
+ * complete container is present in the buffer or its content length is odd.
  */
 static struct batadv_tvlv_hdr *batadv_tvlv_hdr_next(void **tvlv_value, u16 *tvlv_value_len)
 {

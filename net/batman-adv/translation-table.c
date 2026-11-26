@@ -1783,7 +1783,7 @@ batadv_tt_local_dump_bucket(struct sk_buff *msg, u32 portid,
  * @msg: Netlink message to dump into
  * @cb: Parameters from query
  *
- * Return: Error code, or 0 on success
+ * Return: Error code, or length of message on success
  */
 int batadv_tt_local_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {
@@ -2488,7 +2488,8 @@ batadv_tt_global_create(const unsigned char *tt_addr, unsigned short vid,
  *
  * The caller must hold the orig_node refcount.
  *
- * Return: true if the new entry has been added, false otherwise
+ * Return: true if the entry has been added, updated or ignored because it
+ * is announced by a backbone gateway, false otherwise
  */
 static bool batadv_tt_global_add(struct batadv_priv *bat_priv,
 				 struct batadv_orig_node *orig_node,
@@ -3681,7 +3682,8 @@ static bool batadv_tt_local_valid(void *entry_ptr,
  * flags pointer is updated either with the common (summed) TT flags if data_ptr
  * is NULL or the specific, per originator TT flags otherwise.
  *
- * Return: true if the entry is a valid, false otherwise.
+ * Return: true if the entry is valid and announced by @data_ptr, false
+ * otherwise.
  */
 static bool batadv_tt_global_valid(void *entry_ptr,
 				   const void *data_ptr,
@@ -4100,7 +4102,8 @@ out:
  * @tt_data: tt data containing the tt request information
  * @req_src: mac address of tt request sender
  *
- * Return: true if tt request reply was sent, false otherwise.
+ * Return: always true because the request was addressed to this node and must
+ * not be re-routed.
  */
 static bool batadv_send_my_tt_response(struct batadv_priv *bat_priv,
 				       struct batadv_tvlv_tt_data *tt_data,
@@ -4219,7 +4222,8 @@ out:
  * @req_src: mac address of tt request sender
  * @req_dst: mac address of tt request recipient
  *
- * Return: true if tt request reply was sent, false otherwise.
+ * Return: true if tt request reply was sent or the request was addressed to
+ * this node, false otherwise.
  */
 static bool batadv_send_tt_response(struct batadv_priv *bat_priv,
 				    struct batadv_tvlv_tt_data *tt_data,

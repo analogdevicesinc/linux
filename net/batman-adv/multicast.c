@@ -584,7 +584,7 @@ static void batadv_mcast_mla_br_addr_cpy(char *dst, const struct br_ip *src)
  * mcast_list.
  *
  * Return: -ENOMEM on memory allocation error or the number of
- * items added to the mcast_list otherwise.
+ * items reported by the bridge otherwise.
  */
 static int batadv_mcast_mla_bridge_get(struct net_device *dev,
 				       struct hlist_head *mcast_list,
@@ -2093,7 +2093,7 @@ skip:
  * @bucket: current bucket to dump
  * @idx: index in current bucket to the next entry to dump
  *
- * Return: 0 or error code.
+ * Return: message length.
  */
 static int
 __batadv_mcast_flags_dump(struct sk_buff *msg, u32 portid,
@@ -2164,7 +2164,7 @@ out:
  * @msg: buffer for the message
  * @cb: callback structure containing arguments
  *
- * Return: message length.
+ * Return: message length or error code.
  */
 int batadv_mcast_flags_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {

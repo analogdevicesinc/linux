@@ -137,7 +137,7 @@ out:
  *  as argument
  *
  * Return: returns pointer to hlist_node on success, so you can remove the used
- * structure yourself, or NULL on error
+ * structure yourself, or NULL if not found
  */
 static inline void *batadv_hash_remove(struct batadv_hashtable *hash,
 				       batadv_hashdata_compare_cb compare,

@@ -345,7 +345,7 @@ batadv_orig_router_get(struct batadv_orig_node *orig_node,
  *  the OGM should be sent to
  *
  * Return: A neighbor node which is the best router towards the given originator
- * address.
+ * address or NULL if there is none.
  * The returned object has an increased refcounter.
  */
 struct batadv_neigh_node *
@@ -759,7 +759,7 @@ batadv_neigh_node_get_or_create(struct batadv_orig_node *orig_node,
  * @msg: message to dump into
  * @cb: parameters for the dump
  *
- * Return: 0 or error value
+ * Return: Error code, or length of message
  */
 int batadv_hardif_neigh_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {
@@ -1172,7 +1172,8 @@ batadv_purge_orig_neighbors(struct batadv_priv *bat_priv,
  * @orig_node: orig node which is to be checked
  * @if_outgoing: the interface for which the metric should be compared
  *
- * Return: the current best neighbor, with refcount increased.
+ * Return: the current best neighbor, with refcount increased, or NULL if there
+ * is none.
  */
 static struct batadv_neigh_node * __must_check
 batadv_find_best_neighbor(struct batadv_priv *bat_priv,
@@ -1338,7 +1339,7 @@ static void batadv_purge_orig(struct work_struct *work)
  * @msg: message to dump into
  * @cb: parameters for the dump
  *
- * Return: 0 or error value
+ * Return: Error code, or length of message
  */
 int batadv_orig_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {
