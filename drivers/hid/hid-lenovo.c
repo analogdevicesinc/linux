@@ -834,9 +834,87 @@ static int lenovo_raw_event_TP_X12_tab(struct hid_device *hdev, u32 raw_data)
 	return 0;
 }
 
+enum {
+	X9_USB_RELEASE     = 0x00,
+	X9_USB_SHORT_PRESS = 0x01,
+	X9_USB_LONG_PRESS  = 0x02,
+};
+
+static const u8 lenovo_x9_side_button_reports[][32] = {
+	[X9_USB_RELEASE]     = { 0x06, 0x04, 0xe0, 0x00, [31] = 0x6b },
+	[X9_USB_SHORT_PRESS] = { 0x06, 0x04, 0xe0, 0x01, [31] = 0x6a },
+	[X9_USB_LONG_PRESS]  = { 0x06, 0x04, 0xe0, 0x02, [31] = 0x69 },
+};
+
+static void lenovo_x9_raw_event(struct hid_device *hdev,
+				struct hid_report *report, u8 *data, int size)
+{
+	struct hid_field *field = hid_get_drvdata(hdev);
+	struct input_dev *input;
+	u8 state;
+
+	if (!(hdev->claimed & HID_CLAIMED_INPUT) || !field || !field->hidinput ||
+	    report != field->report || size != sizeof(lenovo_x9_side_button_reports[0]))
+		return;
+
+	state = data[3];
+	if (state >= ARRAY_SIZE(lenovo_x9_side_button_reports) ||
+	    memcmp(data, lenovo_x9_side_button_reports[state], size))
+		return;
+
+	input = field->hidinput->input;
+	input_report_key(input, BTN_SIDE, state == X9_USB_SHORT_PRESS);
+	input_report_key(input, BTN_EXTRA, state == X9_USB_LONG_PRESS);
+	input_sync(input);
+}
+
+static void lenovo_x9_bt_raw_event(struct hid_device *hdev,
+				   struct hid_report *report, u8 *data, int size)
+{
+	struct hid_field *field = hid_get_drvdata(hdev);
+	struct input_dev *input;
+	unsigned short button;
+
+	if (report->type != HID_INPUT_REPORT || report->id != 0x39 ||
+	    report->application != (HID_UP_MSVENDOR | 0x01) ||
+	    !(hdev->claimed & HID_CLAIMED_INPUT) || !field || !field->hidinput)
+		return;
+
+	if (size != 8 || data[1] != 0x01 || memchr_inv(data + 3, 0, 5))
+		return;
+
+	switch (data[2]) {
+	case 0x00:
+		button = 0;
+		break;
+	case 0x1f:
+		button = BTN_SIDE;
+		break;
+	case 0x1e:
+		button = BTN_EXTRA;
+		break;
+	default:
+		return;
+	}
+
+	input = field->hidinput->input;
+	input_report_key(input, BTN_SIDE, button == BTN_SIDE);
+	input_report_key(input, BTN_EXTRA, button == BTN_EXTRA);
+	input_sync(input);
+}
+
 static int lenovo_raw_event(struct hid_device *hdev,
 			struct hid_report *report, u8 *data, int size)
 {
+	switch (hdev->product) {
+	case USB_DEVICE_ID_LENOVO_X9_MOUSE_RECEIVER:
+		lenovo_x9_raw_event(hdev, report, data, size);
+		return 0;
+	case USB_DEVICE_ID_LENOVO_X9_MOUSE_BT:
+		lenovo_x9_bt_raw_event(hdev, report, data, size);
+		return 0;
+	}
+
 	/*
 	 * Compact USB keyboard's Fn-F12 report holds down many other keys, and
 	 * its own key is outside the usage page range. Remove extra
@@ -1532,6 +1610,26 @@ static int lenovo_probe(struct hid_device *hdev,
 		goto err;
 	}
 
+	if (hdev->product == USB_DEVICE_ID_LENOVO_X9_MOUSE_BT) {
+		struct hid_field *field;
+
+		hdev->quirks |= HID_QUIRK_INPUT_PER_APP;
+		field = hid_find_field(hdev, HID_INPUT_REPORT, HID_GD_MOUSE, HID_UP_BUTTON | 1);
+		hid_set_drvdata(hdev, field);
+	} else if (hdev->product == USB_DEVICE_ID_LENOVO_X9_MOUSE_RECEIVER) {
+		struct hid_field *field;
+
+		/* Preserve hid-generic's per-application input devices */
+		hdev->quirks |= HID_QUIRK_INPUT_PER_APP;
+		field = hid_find_field(hdev, HID_INPUT_REPORT, 0xff0a0001,
+				       HID_UP_MSVENDOR | 0x03);
+		if (field && !field->report->id &&
+		    hid_report_len(field->report) == sizeof(lenovo_x9_side_button_reports[0])) {
+			hid_set_drvdata(hdev, field);
+			hdev->quirks |= HID_QUIRK_HIDINPUT_FORCE;
+		}
+	}
+
 	ret = hid_hw_start(hdev, HID_CONNECT_DEFAULT);
 	if (ret) {
 		hid_err(hdev, "hid_hw_start failed\n");
@@ -1574,6 +1672,10 @@ err:
 static int lenovo_reset_resume(struct hid_device *hdev)
 {
 	switch (hdev->product) {
+	case USB_DEVICE_ID_LENOVO_X9_MOUSE_RECEIVER:
+		if (hdev->claimed & HID_CLAIMED_INPUT)
+			hidinput_reset_resume(hdev);
+		break;
 	case USB_DEVICE_ID_LENOVO_CUSBKBD:
 	case USB_DEVICE_ID_LENOVO_TPIIUSBKBD:
 		if (hdev->type == HID_TYPE_USBMOUSE)
@@ -1657,6 +1759,8 @@ static void lenovo_remove(struct hid_device *hdev)
 static int lenovo_input_configured(struct hid_device *hdev,
 		struct hid_input *hi)
 {
+	struct hid_field *field;
+
 	switch (hdev->product) {
 		case USB_DEVICE_ID_LENOVO_TPKBD:
 		case USB_DEVICE_ID_LENOVO_CUSBKBD:
@@ -1674,6 +1778,14 @@ static int lenovo_input_configured(struct hid_device *hdev,
 		case USB_DEVICE_ID_LENOVO_X13_TAB:
 			input_set_capability(hi->input, EV_KEY, KEY_PERFORMANCE);
 			break;
+		case USB_DEVICE_ID_LENOVO_X9_MOUSE_RECEIVER:
+		case USB_DEVICE_ID_LENOVO_X9_MOUSE_BT:
+			field = hid_get_drvdata(hdev);
+			if (field && field->hidinput == hi) {
+				input_set_capability(hi->input, EV_KEY, BTN_SIDE);
+				input_set_capability(hi->input, EV_KEY, BTN_EXTRA);
+			}
+			break;
 	}
 
 	return 0;
@@ -1681,6 +1793,10 @@ static int lenovo_input_configured(struct hid_device *hdev,
 
 
 static const struct hid_device_id lenovo_devices[] = {
+	{ HID_DEVICE(BUS_USB, HID_GROUP_GENERIC,
+		     USB_VENDOR_ID_LENOVO, USB_DEVICE_ID_LENOVO_X9_MOUSE_RECEIVER) },
+	{ HID_DEVICE(BUS_BLUETOOTH, HID_GROUP_GENERIC,
+		     USB_VENDOR_ID_LENOVO, USB_DEVICE_ID_LENOVO_X9_MOUSE_BT) },
 	{ HID_USB_DEVICE(USB_VENDOR_ID_LENOVO, USB_DEVICE_ID_LENOVO_TPKBD) },
 	{ HID_USB_DEVICE(USB_VENDOR_ID_LENOVO, USB_DEVICE_ID_LENOVO_CUSBKBD) },
 	{ HID_USB_DEVICE(USB_VENDOR_ID_LENOVO, USB_DEVICE_ID_LENOVO_TPIIUSBKBD) },
