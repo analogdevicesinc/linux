@@ -102,7 +102,14 @@ static int follower_init(struct link_follower *follower)
 	follower->info.min_val = uinfo->value.integer.min;
 	follower->info.max_val = uinfo->value.integer.max;
 
-	return follower_update(follower);
+	err = follower_update(follower);
+	if (err < 0) {
+		/* allow initialization to be retried */
+		follower->info.count = 0;
+		return err;
+	}
+
+	return 0;
 }
 
 /* initialize master volume */
