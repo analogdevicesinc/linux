@@ -712,7 +712,7 @@ static int atmel_qspi_sama7g5_set_cfg(struct atmel_qspi *aq,
 					      op->dummy.buswidth);
 	}
 
-	if (op->addr.buswidth && op->addr.nbytes) {
+	if (op->addr.nbytes) {
 		ifr |= FIELD_PREP(QSPI_IFR_ADDRL_SAMA7G5, op->addr.nbytes - 1) |
 		       QSPI_IFR_ADDREN;
 		iar = FIELD_PREP(QSPI_IAR_ADDR, op->addr.val);
