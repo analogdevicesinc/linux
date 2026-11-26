@@ -181,13 +181,13 @@
 
 					board-rev-bit-0-hog {
 						gpio-hog;
-						gpios = <0 GPIO_ACTIVE_LOW>;
+						gpios = <0 GPIO_ACTIVE_HIGH>;
 						input;
 						line-name = "board-rev-0";
 					};
 					board-rev-bit-1-hog {
 						gpio-hog;
-						gpios = <1 GPIO_ACTIVE_LOW>;
+						gpios = <1 GPIO_ACTIVE_HIGH>;
 						input;
 						line-name = "board-rev-1";
 					};
