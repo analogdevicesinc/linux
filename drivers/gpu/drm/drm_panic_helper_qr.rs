@@ -691,12 +691,6 @@ impl QrImage<'_> {
         self.data[off] = v;
     }
 
-    /// Invert a module color.
-    fn xor(&mut self, x: u8, y: u8) {
-        let off = y as usize * self.stride as usize + x as usize / 8;
-        self.data[off] ^= 0x80 >> (x % 8);
-    }
-
     /// Draw a light square at (x, y) top left corner.
     fn draw_square(&mut self, x: u8, y: u8, size: u8) {
         for k in 0..size {
@@ -864,34 +858,28 @@ impl QrImage<'_> {
         (x, y)
     }
 
+    /// Draw an unreserved module with checkerboard mask 0.
+    fn draw_data_module(&mut self, x: u8, y: u8, bit: bool) {
+        let invert = (x ^ y) % 2 == 0;
+        if !(bit ^ invert) {
+            self.set(x, y);
+        }
+    }
+
     fn draw_data(&mut self, data: impl Iterator<Item = u8>) {
         let (mut x, mut y) = (self.width - 1, self.width - 1);
         for byte in data {
             for s in 0..8 {
-                if byte & (0x80 >> s) == 0 {
-                    self.set(x, y);
-                }
+                self.draw_data_module(x, y, byte & (0x80 >> s) != 0);
                 (x, y) = self.next_available(x, y);
             }
         }
-        // Set the remaining modules (0, 3 or 7 depending on version).
-        // because 0 correspond to a light module.
+        // The remaining modules encode zero before masking.
         while !self.is_last(x, y) {
             if !self.is_reserved(x, y) {
-                self.set(x, y);
+                self.draw_data_module(x, y, false);
             }
             (x, y) = self.next(x, y);
-        }
-    }
-
-    /// Apply checkerboard mask to all non-reserved modules.
-    fn apply_mask(&mut self) {
-        for x in 0..self.width {
-            for y in 0..self.width {
-                if (x ^ y) % 2 == 0 && !self.is_reserved(x, y) {
-                    self.xor(x, y);
-                }
-            }
         }
     }
 
@@ -905,7 +893,6 @@ impl QrImage<'_> {
         self.draw_version_info();
         self.draw_data(data);
         self.draw_maskinfo();
-        self.apply_mask();
     }
 }
 
