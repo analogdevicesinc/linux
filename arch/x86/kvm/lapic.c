@@ -2827,6 +2827,7 @@ static void __kvm_apic_set_base(struct kvm_vcpu *vcpu, u64 value)
 		} else {
 			static_branch_inc(&apic_hw_disabled.key);
 			atomic_set_release(&apic->vcpu->kvm->arch.apic_map_dirty, DIRTY);
+			kvm_make_request(KVM_REQ_EVENT, vcpu);
 		}
 	}
 
