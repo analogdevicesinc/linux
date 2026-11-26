@@ -1429,6 +1429,7 @@ static int atmel_qspi_probe(struct platform_device *pdev)
 	ctrl->mode_bits = SPI_RX_DUAL | SPI_RX_QUAD | SPI_TX_DUAL | SPI_TX_QUAD;
 	if (aq->caps->octal)
 		ctrl->mode_bits |= SPI_RX_OCTAL | SPI_TX_OCTAL;
+	ctrl->dtr_caps = aq->caps->octal;
 
 	if (aq->caps->has_gclk)
 		aq->ops = &atmel_qspi_sama7g5_ops;
