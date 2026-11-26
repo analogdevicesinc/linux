@@ -188,7 +188,7 @@ static u16 rz_mtu3_get_tstr_offset(struct rz_mtu3_channel *ch)
 		offset = RZ_MTU3_TSTRA;
 		break;
 	case RZ_MTU3_CHAN_5:
-		offset = RZ_MTU3_TSTR;
+		offset = rz_mtu3_8bit_ch_reg_offs[RZ_MTU3_CHAN_5][RZ_MTU3_TSTR];
 		break;
 	case RZ_MTU3_CHAN_6:
 	case RZ_MTU3_CHAN_7:
