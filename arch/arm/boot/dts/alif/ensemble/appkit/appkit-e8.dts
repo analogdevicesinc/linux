@@ -18,6 +18,11 @@
 		serial0 = &uart4;
 	};
 
+	sd_reset: sd-reset {
+		compatible = "alif,sd-reset";
+		reset-gpios = <&port14 2 GPIO_ACTIVE_HIGH>;
+	};
+
 	reg_3p3v: regulator-3v3 {
 		compatible = "regulator-fixed";
 		regulator-name = "fixed-3.3V";
@@ -594,7 +599,7 @@
 	};
 	pinctrl_sd_reset: sd_resetgrp {
 		pinmux = <
-			PIN_P14_7__GPIO		0x23 /* sd reset line */
+			PIN_P13_2__GPIO		0x23 /* sd reset line */
 		>;
 	};
 	pinctrl_sdhci: sdhci0grp {

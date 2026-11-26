@@ -408,11 +408,6 @@
 		clock-names = "timer", "pclk";
 	};
 
-	sd_reset: sd-reset {
-		compatible = "alif,sd-reset";
-		reset-gpios = <&port15 7 GPIO_ACTIVE_HIGH>;
-	};
-
 	vbat@42000000 {
 		compatible = "simple-bus";
 		#address-cells = <1>;
@@ -1067,7 +1062,7 @@
 			#size-cells = <0>;
 			compatible = "snps,dw-apb-gpio";
 			reg = <0x4900d000 0x1000>;
-			status = "disabled";
+			status = "okay";
 
 			port14: gpio-port@0 {
 				compatible = "snps,dw-apb-gpio-port";

@@ -26,6 +26,11 @@
 		serial0 = &uart4;
 	};
 
+	sd_reset: sd-reset {
+		compatible = "alif,sd-reset";
+		reset-gpios = <&port15 7 GPIO_ACTIVE_HIGH>;
+	};
+
 	cpus {
 		/delete-node/ cpu@1;
 	};

@@ -26,6 +26,11 @@
 		serial0 = &uart4;
 	};
 
+	sd_reset: sd-reset {
+		compatible = "alif,sd-reset";
+		reset-gpios = <&port15 7 GPIO_ACTIVE_HIGH>;
+	};
+
 	/*
 	 * Non-secure HE MHU pair 1 (0x1B060000 / 0x1B070000, SPI 48 / 49).
 	 * Pair 0 is the secure doorbell and its A32-side frames sit in PD-8.
