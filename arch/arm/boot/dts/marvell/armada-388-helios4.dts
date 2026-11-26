@@ -138,17 +138,6 @@
 		pinctrl-0 = <&helios_fan2_pins>;
 	};
 
-	usb2_phy: usb2-phy {
-		compatible = "usb-nop-xceiv";
-		vbus-supply = <&reg_5p0v_usb>;
-		#phy-cells = <0>;
-	};
-
-	usb3_phy: usb3-phy {
-		compatible = "usb-nop-xceiv";
-		#phy-cells = <0>;
-	};
-
 	soc {
 		internal-regs {
 			i2c@11000 {
@@ -156,8 +145,8 @@
 				 * PCA9655 GPIO expander, up to 1MHz clock.
 				 *  0-Board Revision bit 0 #
 				 *  1-Board Revision bit 1 #
-				 *  5-USB3 overcurrent
-				 *  6-USB3 power
+				 *  5-USB3 VBUS power good
+				 *  6-USB3 enable
 				 */
 				expander0: gpio-expander@20 {
 					/*
@@ -266,11 +255,6 @@
 				status = "okay";
 				vmmc-supply = <&reg_3p3v>;
 				wp-inverted;
-			};
-
-			usb@58000 {
-				usb-phy = <&usb2_phy>;
-				status = "okay";
 			};
 
 			usb3@f0000 {
