@@ -746,17 +746,14 @@ impl QrImage<'_> {
 
     fn is_alignment(&self, x: u8, y: u8) -> bool {
         let positions = self.version.alignment_pattern();
-        for &ax in positions.iter() {
-            for &ay in positions.iter() {
-                if self.is_finder(ax, ay) {
-                    continue;
-                }
-                if x >= ax - 2 && x <= ax + 2 && y >= ay - 2 && y <= ay + 2 {
-                    return true;
-                }
-            }
-        }
-        false
+        // Centers are at least 12 modules apart, so their five-module spans are disjoint.
+        let Some(&ax) = positions.iter().find(|&&center| x.abs_diff(center) <= 2) else {
+            return false;
+        };
+        let Some(&ay) = positions.iter().find(|&&center| y.abs_diff(center) <= 2) else {
+            return false;
+        };
+        !self.is_finder(ax, ay)
     }
 
     // Timing pattern: 2 dotted line between the finder patterns.
