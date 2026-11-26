@@ -256,7 +256,7 @@
 				pinctrl-names = "default";
 				status = "okay";
 				vmmc-supply = <&reg_3p3v>;
-				wp-inverted;
+				disable-wp;
 			};
 
 			usb3@f0000 {
