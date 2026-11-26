@@ -175,7 +175,7 @@
 					pinctrl-names = "default";
 					pinctrl-0 = <&pca0_pins>;
 					interrupt-parent = <&gpio0>;
-					interrupts = <23 IRQ_TYPE_EDGE_FALLING>;
+					interrupts = <23 IRQ_TYPE_LEVEL_LOW>;
 					interrupt-controller;
 					#interrupt-cells = <2>;
 
