@@ -82,6 +82,13 @@ void ntfs_stream_inode_refresh(struct inode *vi)
 	vi->i_generation = base_vi->i_generation;
 }
 
+/* Caller must hold the base inode's i_rwsem. */
+static void ntfs_stream_set_base_time(struct inode *base_vi)
+{
+	inode_set_mtime_to_ts(base_vi, inode_set_ctime_current(base_vi));
+	mark_inode_dirty(base_vi);
+}
+
 /*
  * ntfs_stream_update_base_time() - Update base timestamps after a stream change
  * @base_ni: base inode containing the stream attribute
@@ -94,9 +101,30 @@ void ntfs_stream_update_base_time(struct ntfs_inode *base_ni)
 	struct inode *base_vi = VFS_I(base_ni);
 
 	inode_lock_nested(base_vi, I_MUTEX_PARENT);
-	inode_set_mtime_to_ts(base_vi, inode_set_ctime_current(base_vi));
-	mark_inode_dirty(base_vi);
+	ntfs_stream_set_base_time(base_vi);
 	inode_unlock(base_vi);
+}
+
+/*
+ * ntfs_update_base_time_for_dir() - Update base timestamps from
+ * a directory operation
+ * @base_ni: base inode containing the stream attribute
+ * @locked_dir: parent directory locked by the VFS, or NULL
+ *
+ * The VFS already holds @locked_dir's i_rwsem for create and unlink. Avoid
+ * recursively acquiring it when the base inode is that directory itself.
+ */
+static void ntfs_update_base_time_for_dir(struct ntfs_inode *base_ni,
+					  struct inode *locked_dir)
+{
+	struct inode *base_vi = VFS_I(base_ni);
+
+	if (base_vi != locked_dir) {
+		ntfs_stream_update_base_time(base_ni);
+		return;
+	}
+
+	ntfs_stream_set_base_time(base_vi);
 }
 
 /*
@@ -653,7 +681,7 @@ struct inode *ntfs_create_named_stream(const struct mnt_idmap *idmap,
 		}
 		mutex_unlock(&base_ni->mrec_lock);
 		if (stream_created)
-			ntfs_stream_update_base_time(base_ni);
+			ntfs_update_base_time_for_dir(base_ni, dir);
 		if (!IS_ERR(stream_vi))
 			iput(stream_vi);
 		if (rollback_vi)
@@ -663,7 +691,7 @@ struct inode *ntfs_create_named_stream(const struct mnt_idmap *idmap,
 	}
 	mutex_unlock(&base_ni->mrec_lock);
 	if (stream_created)
-		ntfs_stream_update_base_time(base_ni);
+		ntfs_update_base_time_for_dir(base_ni, dir);
 	iput(base_vi);
 	return stream_vi;
 
@@ -720,7 +748,7 @@ int ntfs_unlink_named_stream(struct inode *dir, struct dentry *dentry)
 	 * file write access. The shared helper enforces NTFS delete restrictions.
 	 */
 	err = ntfs_remove_named_stream(NTFS_I(base_vi), stream_name,
-			stream_len, dentry->d_inode);
+			stream_len, dentry->d_inode, dir);
 
 out_iput:
 	iput(base_vi);
@@ -1076,6 +1104,7 @@ int ntfs_stream_put(struct inode *vi)
  * @uname: UTF-16LE stream name
  * @uname_len: length of @uname in UTF-16 code units
  * @expected_vi: expected cached stream inode, or NULL
+ * @locked_dir: parent directory locked by the VFS, or NULL
  *
  * Refuse removal while the stream is open. If @expected_vi is non-NULL, it
  * must be the inode currently associated with the named attribute.
@@ -1084,7 +1113,8 @@ int ntfs_stream_put(struct inode *vi)
  * errno.
  */
 int ntfs_remove_named_stream(struct ntfs_inode *ni, __le16 *uname,
-		u32 uname_len, struct inode *expected_vi)
+		u32 uname_len, struct inode *expected_vi,
+		struct inode *locked_dir)
 {
 	struct inode *attr_vi;
 	struct ntfs_inode *attr_ni;
@@ -1137,7 +1167,7 @@ int ntfs_remove_named_stream(struct ntfs_inode *ni, __le16 *uname,
 
 	err = ntfs_stream_finish_remove(attr_vi);
 	if (!err)
-		ntfs_stream_update_base_time(ni);
+		ntfs_update_base_time_for_dir(ni, locked_dir);
 	iput(attr_vi);
 	return err;
 
@@ -1444,7 +1474,8 @@ static long ntfs_ioctl_stream(struct file *filp, unsigned long arg,
 		err = mnt_want_write_file(filp);
 		if (err)
 			goto out_free;
-		err = ntfs_remove_named_stream(base_ni, sname, sname_len, NULL);
+		err = ntfs_remove_named_stream(base_ni, sname,
+					       sname_len, NULL, NULL);
 		mnt_drop_write_file(filp);
 		goto out_free;
 	}
