@@ -77,9 +77,10 @@ struct max77759_charger {
 	struct power_supply *psy;
 	struct regulator_dev *chgin_otg_rdev;
 	struct notifier_block nb;
-	struct power_supply *tcpm_psy;
 	struct delayed_work psy_work;
-	struct mutex retry_lock; /* Protects psy_work_retry_cnt */
+	struct mutex retry_lock; /* Protects psy_work state below */
+	int tcpm_current_limit;
+	int tcpm_online;
 	u32 psy_work_retry_cnt;
 	int irqs[NUM_IRQS];
 	struct mutex lock; /* protects the state below */
@@ -595,30 +596,15 @@ static void psy_work_item(struct work_struct *work)
 {
 	struct max77759_charger *chg =
 		container_of(work, struct max77759_charger, psy_work.work);
-	union power_supply_propval current_limit, online;
-	int ret;
+	int current_limit, online, ret;
 
-	ret = power_supply_get_property(chg->tcpm_psy,
-					POWER_SUPPLY_PROP_CURRENT_MAX,
-					&current_limit);
-	if (ret) {
-		dev_err(chg->dev,
-			"Failed to get CURRENT_MAX psy property, ret=%d\n",
-			ret);
-		goto err;
+	scoped_guard(mutex, &chg->retry_lock) {
+		current_limit = chg->tcpm_current_limit;
+		online = chg->tcpm_online;
 	}
 
-	ret = power_supply_get_property(chg->tcpm_psy, POWER_SUPPLY_PROP_ONLINE,
-					&online);
-	if (ret) {
-		dev_err(chg->dev,
-			"Failed to get ONLINE psy property, ret=%d\n",
-			ret);
-		goto err;
-	}
-
-	if (online.intval && current_limit.intval) {
-		ret = set_input_current_limit(chg, current_limit.intval);
+	if (online && current_limit) {
+		ret = set_input_current_limit(chg, current_limit);
 		if (ret) {
 			dev_err(chg->dev,
 				"Unable to set current limit, ret=%d\n", ret);
@@ -660,16 +646,35 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 {
 	struct max77759_charger *chg = container_of(nb, struct max77759_charger,
 						    nb);
+	union power_supply_propval current_limit, online;
 	static const char *psy_name = "tcpm-source";
 	struct power_supply *psy = data;
+	int ret;
 
 	if (!strnstr(psy->desc->name, psy_name, strlen(psy_name)) ||
 	    evt != PSY_EVENT_PROP_CHANGED)
 		return NOTIFY_OK;
 
-	chg->tcpm_psy = psy;
-	scoped_guard(mutex, &chg->retry_lock)
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE,
+					&online);
+	if (!ret && online.intval)
+		ret = power_supply_get_property(psy,
+						POWER_SUPPLY_PROP_CURRENT_MAX,
+						&current_limit);
+	if (ret) {
+		if (ret != -ENODEV)
+			dev_err(chg->dev,
+				"Failed to get supplier psy property: %d\n",
+				ret);
+		online.intval = 0;
+	}
+
+	scoped_guard(mutex, &chg->retry_lock) {
+		chg->tcpm_online = online.intval;
+		chg->tcpm_current_limit = online.intval ?
+					  current_limit.intval : 0;
 		chg->psy_work_retry_cnt = 0;
+	}
 
 	schedule_delayed_work(&chg->psy_work, 0);
 
