@@ -65,6 +65,8 @@ struct dwc3_qcom_port {
 	int			dp_hs_phy_irq;
 	int			dm_hs_phy_irq;
 	int			ss_phy_irq;
+	unsigned int		dp_hs_phy_irq_type;
+	unsigned int		dm_hs_phy_irq_type;
 	enum usb_device_speed	usb2_speed;
 };
 
@@ -501,6 +503,7 @@ static int dwc3_qcom_setup_port_irq(struct dwc3_qcom *qcom,
 		if (ret)
 			return ret;
 		qcom->ports[port_index].dp_hs_phy_irq = irq;
+		qcom->ports[port_index].dp_hs_phy_irq_type = irq_get_trigger_type(irq);
 	}
 
 	if (is_multiport)
@@ -516,6 +519,7 @@ static int dwc3_qcom_setup_port_irq(struct dwc3_qcom *qcom,
 		if (ret)
 			return ret;
 		qcom->ports[port_index].dm_hs_phy_irq = irq;
+		qcom->ports[port_index].dm_hs_phy_irq_type = irq_get_trigger_type(irq);
 	}
 
 	if (is_multiport)
@@ -568,6 +572,38 @@ static int dwc3_qcom_find_num_ports(struct platform_device *pdev)
 	return DWC3_QCOM_MAX_PORTS;
 }
 
+static void dwc3_qcom_restore_irq_type(struct device *dev, int irq, unsigned int type)
+{
+	int ret;
+
+	if (!irq || !type || irq_get_trigger_type(irq) == type)
+		return;
+
+	ret = irq_set_irq_type(irq, type);
+	if (ret)
+		dev_warn(dev, "failed to restore IRQ %d trigger type %#x: %d\n",
+			 irq, type, ret);
+}
+
+static void dwc3_qcom_restore_wake_irq_types(void *data)
+{
+	struct dwc3_qcom *qcom = data;
+	int i;
+
+	/*
+	 * The IRQ mappings survive unbind. Put their firmware triggers back
+	 * before devres frees the handlers or the next probe can lose them.
+	 */
+	for (i = 0; i < qcom->num_ports; i++) {
+		struct dwc3_qcom_port *port = &qcom->ports[i];
+
+		dwc3_qcom_restore_irq_type(qcom->dev, port->dp_hs_phy_irq,
+					   port->dp_hs_phy_irq_type);
+		dwc3_qcom_restore_irq_type(qcom->dev, port->dm_hs_phy_irq,
+					   port->dm_hs_phy_irq_type);
+	}
+}
+
 static int dwc3_qcom_setup_irq(struct dwc3_qcom *qcom, struct platform_device *pdev)
 {
 	bool is_multiport;
@@ -583,7 +619,7 @@ static int dwc3_qcom_setup_irq(struct dwc3_qcom *qcom, struct platform_device *p
 			return ret;
 	}
 
-	return 0;
+	return devm_add_action_or_reset(qcom->dev, dwc3_qcom_restore_wake_irq_types, qcom);
 }
 
 static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_role)
