@@ -62,7 +62,10 @@ int gsc_read(void *context, unsigned int reg, unsigned int *val)
 		if (ret != -EAGAIN && ret != -EIO)
 			break;
 	}
-	*val = ret & 0xff;
+	if (ret < 0)
+		return ret;
+
+	*val = ret;
 
 	return 0;
 }
@@ -215,13 +218,19 @@ static int gsc_probe(struct i2c_client *client)
 	if (IS_ERR(gsc->regmap))
 		return PTR_ERR(gsc->regmap);
 
-	if (regmap_read(gsc->regmap, GSC_FW_VER, &reg))
-		return -EIO;
+	ret = regmap_read(gsc->regmap, GSC_FW_VER, &reg);
+	if (ret)
+		return ret;
 	gsc->fwver = reg;
 
-	regmap_read(gsc->regmap, GSC_FW_CRC, &reg);
+	ret = regmap_read(gsc->regmap, GSC_FW_CRC, &reg);
+	if (ret)
+		return ret;
 	gsc->fwcrc = reg;
-	regmap_read(gsc->regmap, GSC_FW_CRC + 1, &reg);
+
+	ret = regmap_read(gsc->regmap, GSC_FW_CRC + 1, &reg);
+	if (ret)
+		return ret;
 	gsc->fwcrc |= reg << 8;
 
 	gsc->i2c_hwmon = devm_i2c_new_dummy_device(dev, client->adapter,
