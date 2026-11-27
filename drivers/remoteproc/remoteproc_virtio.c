@@ -549,8 +549,6 @@ static int rproc_virtio_probe(struct platform_device *pdev)
 			goto unwind_vring_allocations;
 	}
 
-	rproc_add_rvdev(rproc, rvdev);
-
 	rvdev->subdev.start = rproc_vdev_do_start;
 	rvdev->subdev.stop = rproc_vdev_do_stop;
 
@@ -588,7 +586,6 @@ static void rproc_virtio_remove(struct platform_device *pdev)
 	}
 
 	rproc_remove_subdev(rproc, &rvdev->subdev);
-	rproc_remove_rvdev(rvdev);
 
 	put_device(&rproc->dev);
 }
@@ -598,7 +595,7 @@ static struct platform_driver rproc_virtio_driver = {
 	.probe		= rproc_virtio_probe,
 	.remove		= rproc_virtio_remove,
 	.driver		= {
-		.name	= "rproc-virtio",
+		.name	= RPROC_VIRTIO_DRV_NAME,
 	},
 };
 builtin_platform_driver(rproc_virtio_driver);
