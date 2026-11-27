@@ -80,7 +80,6 @@ struct cs_dsp_alg_region {
  * struct cs_dsp_coeff_ctl - Describes a coefficient control
  * @list:		List node for internal use
  * @dsp:		DSP instance associated with this control
- * @cache:		Cached value of the control
  * @fw_name:		Name of the firmware
  * @subname:		Name of the control parsed from the WMFW
  * @subname_len:	Length of subname
@@ -92,11 +91,11 @@ struct cs_dsp_alg_region {
  * @enabled:		Flag indicating whether control is enabled
  * @alg_region:		Logical region associated with this control
  * @priv:		For use by the client
+ * @cache:		Cached value of the control
  */
 struct cs_dsp_coeff_ctl {
 	struct list_head list;
 	struct cs_dsp *dsp;
-	void *cache __counted_by_ptr(len);
 	const char *fw_name;
 	/* Subname is needed to match with firmware */
 	const char *subname;
@@ -110,6 +109,8 @@ struct cs_dsp_coeff_ctl {
 	struct cs_dsp_alg_region alg_region;
 
 	void *priv;
+
+	u8 cache[] __counted_by(len);
 };
 
 struct cs_dsp_ops;

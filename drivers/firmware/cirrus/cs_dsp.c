@@ -19,6 +19,7 @@
 #include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#include <linux/overflow.h>
 #include <linux/ratelimit.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
@@ -824,7 +825,7 @@ int cs_dsp_coeff_write_ctrl(struct cs_dsp_coeff_ctl *ctl,
 
 	if (ctl->flags & WMFW_CTL_FLAG_VOLATILE) {
 		ret = -EPERM;
-	} else if (buf != ctl->cache) {
+	} else if (buf != &ctl->cache[0]) {
 		if (memcmp(ctl->cache + off * sizeof(u32), buf, len))
 			memcpy(ctl->cache + off * sizeof(u32), buf, len);
 		else
@@ -933,7 +934,7 @@ int cs_dsp_coeff_read_ctrl(struct cs_dsp_coeff_ctl *ctl,
 		if (!ctl->flags && ctl->enabled && ctl->dsp->running && !ctl->dsp->hibernating)
 			ret = cs_dsp_coeff_read_ctrl_raw(ctl, 0, ctl->cache, ctl->len);
 
-		if (buf != ctl->cache)
+		if (buf != &ctl->cache[0])
 			memcpy(buf, ctl->cache + off * sizeof(u32), len);
 	}
 
@@ -1036,9 +1037,8 @@ static void cs_dsp_signal_event_controls(struct cs_dsp *dsp,
 
 static void cs_dsp_free_ctl_blk(struct cs_dsp_coeff_ctl *ctl)
 {
-	kvfree(ctl->cache);
 	kfree(ctl->subname);
-	kfree(ctl);
+	kvfree(ctl);
 }
 
 static int cs_dsp_create_control(struct cs_dsp *dsp,
@@ -1064,7 +1064,7 @@ static int cs_dsp_create_control(struct cs_dsp *dsp,
 		}
 	}
 
-	ctl = kzalloc_obj(*ctl);
+	ctl = kvzalloc_flex(*ctl, cache, len);
 	if (!ctl)
 		return -ENOMEM;
 
@@ -1086,11 +1086,6 @@ static int cs_dsp_create_control(struct cs_dsp *dsp,
 	ctl->type = type;
 	ctl->offset = offset;
 	ctl->len = len;
-	ctl->cache = kvzalloc(ctl->len, GFP_KERNEL);
-	if (!ctl->cache) {
-		ret = -ENOMEM;
-		goto err_ctl_subname;
-	}
 
 	list_add(&ctl->list, &dsp->ctl_list);
 
@@ -1104,11 +1099,9 @@ static int cs_dsp_create_control(struct cs_dsp *dsp,
 
 err_list_del:
 	list_del(&ctl->list);
-	kvfree(ctl->cache);
-err_ctl_subname:
 	kfree(ctl->subname);
 err_ctl:
-	kfree(ctl);
+	kvfree(ctl);
 
 	return ret;
 }
