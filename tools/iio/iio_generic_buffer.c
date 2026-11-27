@@ -807,7 +807,8 @@ int main(int argc, char **argv)
 				fprintf(stderr, "nothing available\n");
 				continue;
 			} else {
-				break;
+				ret = -errno;
+				goto error;
 			}
 		}
 		for (i = 0; i < read_size / scan_size; i++)
@@ -815,6 +816,7 @@ int main(int argc, char **argv)
 				     num_channels);
 	}
 
+	ret = 0;
 error:
 	cleanup();
 
