@@ -549,9 +549,8 @@ static void __init ti_fapll_setup(struct device_node *node)
 	if (!fd)
 		return;
 
-	fd->outputs.clks = kzalloc(sizeof(struct clk *) *
-				   MAX_FAPLL_OUTPUTS + 1,
-				   GFP_KERNEL);
+	fd->outputs.clks = kzalloc_objs(*fd->outputs.clks,
+					MAX_FAPLL_OUTPUTS + 1);
 	if (!fd->outputs.clks)
 		goto free;
 
@@ -614,7 +613,7 @@ static void __init ti_fapll_setup(struct device_node *node)
 		const char *output_name;
 		void __iomem *freq, *div;
 		struct clk *synth_clk;
-		int output_instance;
+		u32 output_instance;
 		u32 v;
 
 		if (of_property_read_string_index(node, "clock-output-names",
@@ -624,6 +623,12 @@ static void __init ti_fapll_setup(struct device_node *node)
 		if (of_property_read_u32_index(node, "clock-indices", i,
 					       &output_instance))
 			output_instance = i;
+
+		if (output_instance > MAX_FAPLL_OUTPUTS) {
+			pr_err("%pOFn invalid output_instance %u\n",
+			       node, output_instance);
+			continue;
+		}
 
 		freq = fd->base + (output_instance * 8);
 		div = freq + 4;
