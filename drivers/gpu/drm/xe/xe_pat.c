@@ -337,6 +337,11 @@ bool xe_pat_wa_14026539277_reserved(struct xe_device *xe, u16 pat_index)
 		}
 	}
 
+	/* Wa_14028564128 also sets NO_PROMOTE, so MOCS can't promote these */
+	for_each_gt(gt, xe, id)
+		if (XE_GT_WA(gt, 14028564128))
+			return false;
+
 	/*
 	 * Disallow 2-way coherency for any L3 cache policy because
 	 * XE_L3_POLICY_UC could still be promoted to a cached policy
@@ -353,6 +358,19 @@ static u32 wa_14026539277_fixup_pat_value(struct xe_gt *gt, u32 value)
 			value |= REG_FIELD_PREP(XE2_L3_POLICY, XE_L3_POLICY_UC) |
 				 REG_FIELD_PREP(XE2_COH_MODE, XE_COH_1WAY);
 		}
+	}
+
+	return value;
+}
+
+static u32 wa_14028564128_fixup_pat_value(struct xe_gt *gt, u32 value)
+{
+	if (XE_GT_WA(gt, 14028564128) &&
+	    REG_FIELD_GET(XE2_COH_MODE, value) == XE_COH_2WAY) {
+		value &= ~(XE2_L3_POLICY | XE2_COH_MODE);
+		value |= XE2_NO_PROMOTE |
+			 REG_FIELD_PREP(XE2_L3_POLICY, XE_L3_POLICY_UC) |
+			 REG_FIELD_PREP(XE2_COH_MODE, XE_COH_1WAY);
 	}
 
 	return value;
@@ -418,7 +436,15 @@ static void program_pat_mcr(struct xe_gt *gt, const struct xe_pat_table_entry ta
 
 	for (int i = 0; i < n_entries; i++) {
 		struct xe_reg_mcr reg_mcr = XE_REG_MCR(_PAT_INDEX(i));
-		u32 pat = wa_14026539277_fixup_pat_value(gt, table[i].value);
+		u32 pat = table[i].value;
+
+		/*
+		 * Both WAs only act on 2-way coherent entries and turn them
+		 * 1-way, so whichever runs first disables the other. Wa_14028564128
+		 * is a superset of Wa_14026539277 and must be applied first.
+		 */
+		pat = wa_14028564128_fixup_pat_value(gt, pat);
+		pat = wa_14026539277_fixup_pat_value(gt, pat);
 
 		xe_gt_mcr_multicast_write(gt, reg_mcr, pat);
 	}
@@ -809,6 +835,7 @@ int xe_pat_dump_sw_config(struct xe_gt *gt, struct drm_printer *p)
 	for (u32 i = 0; i < xe->pat.n_entries; i++) {
 		u32 pat = xe->pat.table[i].value;
 
+		pat = wa_14028564128_fixup_pat_value(gt, pat);
 		pat = wa_14026539277_fixup_pat_value(gt, pat);
 
 		if (GRAPHICS_VER(xe) >= 20) {
