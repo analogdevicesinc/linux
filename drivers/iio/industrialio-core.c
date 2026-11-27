@@ -446,10 +446,10 @@ static ssize_t iio_read_channel_ext_info(struct device *dev,
 				     char *buf)
 {
 	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
-	struct iio_dev_attr *this_attr = to_iio_dev_attr(attr);
+	struct iio_chan_attr *this_attr = to_iio_chan_attr(attr);
 	const struct iio_chan_spec_ext_info *ext_info;
 
-	ext_info = &this_attr->c->ext_info[this_attr->address];
+	ext_info = &this_attr->c->ext_info[this_attr->iio_attr.address];
 
 	return ext_info->read(indio_dev, ext_info->private, this_attr->c, buf);
 }
@@ -459,10 +459,10 @@ static ssize_t iio_write_channel_ext_info(struct device *dev,
 				     const char *buf, size_t len)
 {
 	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
-	struct iio_dev_attr *this_attr = to_iio_dev_attr(attr);
+	struct iio_chan_attr *this_attr = to_iio_chan_attr(attr);
 	const struct iio_chan_spec_ext_info *ext_info;
 
-	ext_info = &this_attr->c->ext_info[this_attr->address];
+	ext_info = &this_attr->c->ext_info[this_attr->iio_attr.address];
 
 	return ext_info->write(indio_dev, ext_info->private,
 			       this_attr->c, buf, len);
@@ -741,14 +741,14 @@ static ssize_t iio_read_channel_label(struct device *dev,
 				      char *buf)
 {
 	return do_iio_read_channel_label(dev_to_iio_dev(dev),
-					 to_iio_dev_attr(attr)->c, buf);
+					 to_iio_chan_attr(attr)->c, buf);
 }
 
 static ssize_t iio_read_channel_parent(struct device *dev,
 				       struct device_attribute *attr,
 				       char *buf)
 {
-	const struct iio_chan_spec *chan = to_iio_dev_attr(attr)->c->parent;
+	const struct iio_chan_spec *chan = to_iio_chan_attr(attr)->c->parent;
 	ssize_t len;
 
 	len = __iio_chan_prefix_emit(dev, chan, IIO_SEPARATE, buf, PAGE_SIZE - 1);
@@ -763,7 +763,7 @@ static ssize_t iio_read_channel_info(struct device *dev,
 				     char *buf)
 {
 	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
-	struct iio_dev_attr *this_attr = to_iio_dev_attr(attr);
+	struct iio_chan_attr *this_attr = to_iio_chan_attr(attr);
 	int vals[INDIO_MAX_RAW_ELEMENTS];
 	int ret;
 	int val_len = 2;
@@ -772,10 +772,10 @@ static ssize_t iio_read_channel_info(struct device *dev,
 		ret = indio_dev->info->read_raw_multi(indio_dev, this_attr->c,
 							INDIO_MAX_RAW_ELEMENTS,
 							vals, &val_len,
-							this_attr->address);
+							this_attr->iio_attr.address);
 	else if (indio_dev->info->read_raw)
 		ret = indio_dev->info->read_raw(indio_dev, this_attr->c,
-				    &vals[0], &vals[1], this_attr->address);
+				    &vals[0], &vals[1], this_attr->iio_attr.address);
 	else
 		return -EINVAL;
 
@@ -854,7 +854,7 @@ static ssize_t iio_read_channel_info_avail(struct device *dev,
 					   char *buf)
 {
 	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
-	struct iio_dev_attr *this_attr = to_iio_dev_attr(attr);
+	struct iio_chan_attr *this_attr = to_iio_chan_attr(attr);
 	const int *vals;
 	int ret;
 	int length;
@@ -865,7 +865,7 @@ static ssize_t iio_read_channel_info_avail(struct device *dev,
 
 	ret = indio_dev->info->read_avail(indio_dev, this_attr->c,
 					  &vals, &type, &length,
-					  this_attr->address);
+					  this_attr->iio_attr.address);
 
 	if (ret < 0)
 		return ret;
@@ -1001,7 +1001,7 @@ ssize_t iio_write_channel_info(struct device *dev,
 			       const char *buf, size_t len)
 {
 	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
-	struct iio_dev_attr *this_attr = to_iio_dev_attr(attr);
+	struct iio_chan_attr *this_attr = to_iio_chan_attr(attr);
 	int ret, fract_mult = 100000;
 	int type, dec_scale = 0;
 	int integer, fract = 0;
@@ -1017,7 +1017,7 @@ ssize_t iio_write_channel_info(struct device *dev,
 	if (indio_dev->info->write_raw_get_fmt) {
 		type = indio_dev->info->write_raw_get_fmt(indio_dev,
 							  this_attr->c,
-							  this_attr->address);
+							  this_attr->iio_attr.address);
 		switch (type) {
 		case IIO_VAL_INT:
 			fract_mult = 0;
@@ -1079,7 +1079,7 @@ ssize_t iio_write_channel_info(struct device *dev,
 	}
 
 	ret = indio_dev->info->write_raw(indio_dev, this_attr->c,
-					 integer, fract, this_attr->address);
+					 integer, fract, this_attr->iio_attr.address);
 	if (ret)
 		return ret;
 
@@ -1087,33 +1087,90 @@ ssize_t iio_write_channel_info(struct device *dev,
 }
 EXPORT_SYMBOL_IF_KUNIT(iio_write_channel_info);
 
-static
-int __iio_device_attr_init(struct device *dev,
-			   struct device_attribute *dev_attr,
-			   const char *postfix,
-			   struct iio_chan_spec const *chan,
-			   ssize_t (*readfunc)(struct device *dev,
-					       struct device_attribute *attr,
-					       char *buf),
-			   ssize_t (*writefunc)(struct device *dev,
-						struct device_attribute *attr,
-						const char *buf,
-						size_t len),
-			   enum iio_shared_by shared_by)
+static int iio_chan_attr_name_emit(struct device *dev,
+				   const struct iio_chan_spec *chan,
+				   enum iio_shared_by shared_by,
+				   const char *postfix,
+				   char *buf, size_t len)
 {
-	char prefix[NAME_MAX + 1];
+	struct seq_buf s;
 	ssize_t ret;
 
-	sysfs_attr_init(&dev_attr->attr);
-
-	ret = __iio_chan_prefix_emit(dev, chan, shared_by, prefix, sizeof(prefix));
+	seq_buf_init(&s, buf, len);
+	ret = iio_chan_prefix_seq_buf(dev, chan, shared_by, &s);
 	if (ret < 0)
 		return ret;
 
+	seq_buf_printf(&s, ret ? "_%s" : "%s", postfix);
+
+	return seq_buf_has_overflowed(&s) ? -EOVERFLOW : 0;
+}
+
+/**
+ * iio_chan_attr_prepare() - Prepare the creation of an IIO channel attribute
+ * @ctx: Context to be filled in
+ * @dev: Device used for error reporting
+ * @chan: Specification for the underlying channel
+ * @shared_by: Sharing scope of the attribute
+ * @postfix: Attribute name postfix, appended to the channel prefix
+ * @attr_list: List the attribute is going to be added to
+ *
+ * Builds the full attribute name and makes sure it is not on @attr_list yet,
+ * so that the caller only allocates the attribute if it is going to be used.
+ *
+ * Returns: 0 on success, -EBUSY if the attribute already exists, or another
+ * negative error code on failure.
+ */
+int iio_chan_attr_prepare(struct iio_chan_attr_ctx *ctx, struct device *dev,
+			  const struct iio_chan_spec *chan,
+			  enum iio_shared_by shared_by, const char *postfix,
+			  struct list_head *attr_list)
+{
+	struct iio_chan_attr *t;
+	int ret;
+
+	ret = iio_chan_attr_name_emit(dev, chan, shared_by, postfix,
+				      ctx->name, sizeof(ctx->name));
 	if (ret)
-		dev_attr->attr.name = kasprintf(GFP_KERNEL, "%s_%s", prefix, postfix);
-	else
-		dev_attr->attr.name = kstrdup(postfix, GFP_KERNEL);
+		return ret;
+
+	list_for_each_entry(t, attr_list, l)
+		if (strcmp(t->iio_attr.dev_attr.attr.name, ctx->name) == 0) {
+			if (shared_by == IIO_SEPARATE)
+				dev_err(dev, "tried to double register : %s\n",
+					ctx->name);
+			return -EBUSY;
+		}
+
+	ctx->chan = chan;
+	ctx->attr_list = attr_list;
+
+	return 0;
+}
+
+/**
+ * iio_chan_attr_add() - Initialize an IIO channel attribute and add it
+ * @ctx: Context filled in by iio_chan_attr_prepare()
+ * @attr: Zeroed attribute allocated by the caller
+ * @readfunc: Show callback, if any
+ * @writefunc: Store callback, if any
+ * @mask: Value for the attribute address
+ *
+ * On success, the attribute is owned by the list it was added to and gets
+ * freed by iio_free_chan_devattr_list(). On failure, the caller still owns it.
+ *
+ * Returns: 0 on success, negative error code on failure.
+ */
+int iio_chan_attr_add(const struct iio_chan_attr_ctx *ctx,
+		      struct iio_chan_attr *attr,
+		      iio_attr_show_t readfunc, iio_attr_store_t writefunc,
+		      u64 mask)
+{
+	struct device_attribute *dev_attr = &attr->iio_attr.dev_attr;
+
+	sysfs_attr_init(&dev_attr->attr);
+
+	dev_attr->attr.name = kstrdup(ctx->name, GFP_KERNEL);
 	if (!dev_attr->attr.name)
 		return -ENOMEM;
 
@@ -1127,81 +1184,53 @@ int __iio_device_attr_init(struct device *dev,
 		dev_attr->store = writefunc;
 	}
 
+	attr->c = ctx->chan;
+	attr->iio_attr.address = mask;
+	list_add(&attr->l, ctx->attr_list);
+
 	return 0;
 }
 
-static void __iio_device_attr_deinit(struct device_attribute *dev_attr)
+static int iio_device_add_chan_devattr(struct iio_dev *indio_dev,
+				       const char *postfix,
+				       struct iio_chan_spec const *chan,
+				       iio_attr_show_t readfunc,
+				       iio_attr_store_t writefunc,
+				       u64 mask,
+				       enum iio_shared_by shared_by)
 {
-	kfree(dev_attr->attr.name);
-}
-
-int __iio_add_chan_devattr(const char *postfix,
-			   struct iio_chan_spec const *chan,
-			   ssize_t (*readfunc)(struct device *dev,
-					       struct device_attribute *attr,
-					       char *buf),
-			   ssize_t (*writefunc)(struct device *dev,
-						struct device_attribute *attr,
-						const char *buf,
-						size_t len),
-			   u64 mask,
-			   enum iio_shared_by shared_by,
-			   struct device *dev,
-			   struct iio_buffer *buffer,
-			   struct list_head *attr_list)
-{
+	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
+	struct iio_chan_attr *iio_attr;
+	struct iio_chan_attr_ctx ctx;
 	int ret;
-	struct iio_dev_attr *iio_attr, *t;
+
+	ret = iio_chan_attr_prepare(&ctx, &indio_dev->dev, chan, shared_by,
+				    postfix, &iio_dev_opaque->channel_attr_list);
+	if (ret)
+		return ret;
 
 	iio_attr = kzalloc_obj(*iio_attr);
-	if (iio_attr == NULL)
+	if (!iio_attr)
 		return -ENOMEM;
-	ret = __iio_device_attr_init(dev, &iio_attr->dev_attr,
-				     postfix, chan,
-				     readfunc, writefunc, shared_by);
+
+	ret = iio_chan_attr_add(&ctx, iio_attr, readfunc, writefunc, mask);
 	if (ret)
-		goto error_iio_dev_attr_free;
-	iio_attr->c = chan;
-	iio_attr->address = mask;
-	iio_attr->buffer = buffer;
-	list_for_each_entry(t, attr_list, l)
-		if (strcmp(t->dev_attr.attr.name,
-			   iio_attr->dev_attr.attr.name) == 0) {
-			if (shared_by == IIO_SEPARATE)
-				dev_err(dev, "tried to double register : %s\n",
-					t->dev_attr.attr.name);
-			ret = -EBUSY;
-			goto error_device_attr_deinit;
-		}
-	list_add(&iio_attr->l, attr_list);
+		kfree(iio_attr);
 
-	return 0;
-
-error_device_attr_deinit:
-	__iio_device_attr_deinit(&iio_attr->dev_attr);
-error_iio_dev_attr_free:
-	kfree(iio_attr);
 	return ret;
 }
 
 static int iio_device_add_channel_label(struct iio_dev *indio_dev,
 					 struct iio_chan_spec const *chan)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
 	int ret;
 
 	if (!indio_dev->info->read_label && !chan->extend_name)
 		return 0;
 
-	ret = __iio_add_chan_devattr("label",
-				     chan,
-				     &iio_read_channel_label,
-				     NULL,
-				     0,
-				     IIO_SEPARATE,
-				     &indio_dev->dev,
-				     NULL,
-				     &iio_dev_opaque->channel_attr_list);
+	ret = iio_device_add_chan_devattr(indio_dev, "label", chan,
+					  &iio_read_channel_label, NULL,
+					  0, IIO_SEPARATE);
 	if (ret < 0)
 		return ret;
 
@@ -1211,16 +1240,14 @@ static int iio_device_add_channel_label(struct iio_dev *indio_dev,
 static int iio_device_add_channel_parent_attr(struct iio_dev *indio_dev,
 					      struct iio_chan_spec const *chan)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
 	int ret;
 
 	if (!chan->parent)
 		return 0;
 
-	ret = __iio_add_chan_devattr("parent", chan,
-				     &iio_read_channel_parent, NULL,
-				     0, IIO_SEPARATE, &indio_dev->dev, NULL,
-				     &iio_dev_opaque->channel_attr_list);
+	ret = iio_device_add_chan_devattr(indio_dev, "parent", chan,
+					  &iio_read_channel_parent, NULL,
+					  0, IIO_SEPARATE);
 	if (ret < 0)
 		return ret;
 
@@ -1232,21 +1259,17 @@ static int iio_device_add_info_mask_type(struct iio_dev *indio_dev,
 					 enum iio_shared_by shared_by,
 					 const unsigned long *infomask)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
 	int i, ret, attrcount = 0;
 
 	for_each_set_bit(i, infomask, sizeof(*infomask)*8) {
 		if (i >= ARRAY_SIZE(iio_chan_info_postfix))
 			return -EINVAL;
-		ret = __iio_add_chan_devattr(iio_chan_info_postfix[i],
-					     chan,
-					     &iio_read_channel_info,
-					     &iio_write_channel_info,
-					     i,
-					     shared_by,
-					     &indio_dev->dev,
-					     NULL,
-					     &iio_dev_opaque->channel_attr_list);
+		ret = iio_device_add_chan_devattr(indio_dev,
+						  iio_chan_info_postfix[i],
+						  chan,
+						  &iio_read_channel_info,
+						  &iio_write_channel_info,
+						  i, shared_by);
 		if ((ret == -EBUSY) && (shared_by != IIO_SEPARATE))
 			continue;
 		if (ret < 0)
@@ -1262,7 +1285,6 @@ static int iio_device_add_info_mask_type_avail(struct iio_dev *indio_dev,
 					       enum iio_shared_by shared_by,
 					       const unsigned long *infomask)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
 	int i, ret, attrcount = 0;
 	char *avail_postfix;
 
@@ -1275,15 +1297,10 @@ static int iio_device_add_info_mask_type_avail(struct iio_dev *indio_dev,
 		if (!avail_postfix)
 			return -ENOMEM;
 
-		ret = __iio_add_chan_devattr(avail_postfix,
-					     chan,
-					     &iio_read_channel_info_avail,
-					     NULL,
-					     i,
-					     shared_by,
-					     &indio_dev->dev,
-					     NULL,
-					     &iio_dev_opaque->channel_attr_list);
+		ret = iio_device_add_chan_devattr(indio_dev, avail_postfix,
+						  chan,
+						  &iio_read_channel_info_avail,
+						  NULL, i, shared_by);
 		kfree(avail_postfix);
 		if ((ret == -EBUSY) && (shared_by != IIO_SEPARATE))
 			continue;
@@ -1298,7 +1315,6 @@ static int iio_device_add_info_mask_type_avail(struct iio_dev *indio_dev,
 static int iio_device_add_channel_sysfs(struct iio_dev *indio_dev,
 					struct iio_chan_spec const *chan)
 {
-	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
 	int ret, attrcount = 0;
 	const struct iio_chan_spec_ext_info *ext_info;
 
@@ -1374,17 +1390,13 @@ static int iio_device_add_channel_sysfs(struct iio_dev *indio_dev,
 		unsigned int i = 0;
 
 		for (ext_info = chan->ext_info; ext_info->name; ext_info++) {
-			ret = __iio_add_chan_devattr(ext_info->name,
-					chan,
-					ext_info->read ?
-					    &iio_read_channel_ext_info : NULL,
-					ext_info->write ?
-					    &iio_write_channel_ext_info : NULL,
-					i,
-					ext_info->shared,
-					&indio_dev->dev,
-					NULL,
-					&iio_dev_opaque->channel_attr_list);
+			ret = iio_device_add_chan_devattr(indio_dev,
+							  ext_info->name, chan,
+							  ext_info->read ?
+							  &iio_read_channel_ext_info : NULL,
+							  ext_info->write ?
+							  &iio_write_channel_ext_info : NULL,
+							  i, ext_info->shared);
 			i++;
 			if (ret == -EBUSY && ext_info->shared)
 				continue;
@@ -1408,10 +1420,10 @@ static int iio_device_add_channel_sysfs(struct iio_dev *indio_dev,
  */
 void iio_free_chan_devattr_list(struct list_head *attr_list)
 {
-	struct iio_dev_attr *p, *n;
+	struct iio_chan_attr *p, *n;
 
 	list_for_each_entry_safe(p, n, attr_list, l) {
-		kfree_const(p->dev_attr.attr.name);
+		kfree_const(p->iio_attr.dev_attr.attr.name);
 		list_del(&p->l);
 		kfree(p);
 	}
@@ -1533,7 +1545,7 @@ static int iio_device_register_sysfs(struct iio_dev *indio_dev)
 {
 	struct iio_dev_opaque *iio_dev_opaque = to_iio_dev_opaque(indio_dev);
 	int i, ret = 0, attrcount, attrn, attrcount_orig = 0;
-	struct iio_dev_attr *p;
+	struct iio_chan_attr *p;
 	struct attribute **attr, *clk = NULL;
 
 	/* First count elements in any existing group */
@@ -1592,7 +1604,7 @@ static int iio_device_register_sysfs(struct iio_dev *indio_dev)
 	attrn = attrcount_orig;
 	/* Add all elements from the list. */
 	list_for_each_entry(p, &iio_dev_opaque->channel_attr_list, l)
-		iio_dev_opaque->chan_attr_group.attrs[attrn++] = &p->dev_attr.attr;
+		iio_dev_opaque->chan_attr_group.attrs[attrn++] = &p->iio_attr.dev_attr.attr;
 	if (indio_dev->name)
 		iio_dev_opaque->chan_attr_group.attrs[attrn++] = &dev_attr_name.attr;
 	if (indio_dev->label)

@@ -26,7 +26,7 @@ struct iio_test_write_priv {
 
 struct iio_test_write_ctx {
 	struct iio_dev *indio_dev;
-	struct iio_dev_attr attr;
+	struct iio_chan_attr attr;
 };
 
 static int iio_test_write_raw_get_fmt(struct iio_dev *indio_dev,
@@ -86,7 +86,7 @@ static int iio_test_write_init(struct kunit *test)
 	ctx->indio_dev->info = &iio_test_write_info;
 
 	ctx->attr.c = &iio_test_write_chan;
-	ctx->attr.address = IIO_CHAN_INFO_SCALE;
+	ctx->attr.iio_attr.address = IIO_CHAN_INFO_SCALE;
 
 	test->priv = ctx;
 
@@ -110,7 +110,7 @@ static ssize_t iio_test_write(struct kunit *test, int fmt, const char *str)
 	priv->val = 0xdead;
 	priv->val2 = 0xbeef;
 
-	return iio_write_channel_info(&ctx->indio_dev->dev, &ctx->attr.dev_attr,
+	return iio_write_channel_info(&ctx->indio_dev->dev, &ctx->attr.iio_attr.dev_attr,
 				      str, strlen(str));
 }
 

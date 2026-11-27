@@ -10,21 +10,16 @@
 #define _INDUSTRIAL_IO_SYSFS_H_
 
 struct iio_buffer;
-struct iio_chan_spec;
 
 /**
  * struct iio_dev_attr - iio specific device attribute
  * @dev_attr:	underlying device attribute
  * @address:	associated register address
- * @l:		list head for maintaining list of dynamically created attrs
- * @c:		specification for the underlying channel
  * @buffer:	the IIO buffer to which this attribute belongs to (if any)
  */
 struct iio_dev_attr {
 	struct device_attribute dev_attr;
 	u64 address;
-	struct list_head l;
-	struct iio_chan_spec const *c;
 	struct iio_buffer *buffer;
 };
 
