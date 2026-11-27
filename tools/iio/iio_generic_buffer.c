@@ -643,6 +643,7 @@ int main(int argc, char **argv)
 		if (!num_channels) {
 			fprintf(stderr, "Still no channels after "
 				"auto-enabling, giving up\n");
+			ret = -ENOENT;
 			goto error;
 		}
 	}
