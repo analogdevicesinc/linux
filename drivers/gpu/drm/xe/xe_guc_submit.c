@@ -778,6 +778,8 @@ struct guc_ctxt_registration_info {
  * The primary queue (Q0) represents the multi queue group context in GuC and
  * submission on any queue of the group must be through Q0 GuC interface only.
  *
+ * The CGP address is also stored in the PPHWSP of Q0, for use by debug tools.
+ *
  * As it is not required to register secondary queues with GuC, the secondary queue
  * context ids in the CGP are populated with Q0 context id.
  */
@@ -1051,6 +1053,7 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
 
 		info.cgp_lo = xe_bo_ggtt_addr(group->cgp_bo);
 		info.cgp_hi = 0;
+		xe_lrc_set_cgp_gfxaddress(lrc, info.cgp_lo);
 	}
 
 	if (xe_exec_queue_is_parallel(q)) {

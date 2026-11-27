@@ -705,6 +705,7 @@ u32 xe_lrc_pphwsp_offset(struct xe_lrc *lrc)
 
 #define LRC_CTX_JOB_TIMESTAMP_OFFSET 512
 #define LRC_ENGINE_ID_PPHWSP_OFFSET 1024
+#define LRC_CGP_GFXADDRESS_PPHWSP_OFFSET 1472
 #define LRC_PARALLEL_PPHWSP_OFFSET 2048
 #define LRC_ULLS_PPHWSP_OFFSET 2048	/* Mutually exclusive with parallel */
 
@@ -762,6 +763,11 @@ static inline u32 __xe_lrc_parallel_offset(struct xe_lrc *lrc)
 {
 	/* The parallel is stored in the driver-defined portion of PPHWSP */
 	return xe_lrc_pphwsp_offset(lrc) + LRC_PARALLEL_PPHWSP_OFFSET;
+}
+
+static inline u32 __xe_lrc_cgp_gfxaddress_offset(struct xe_lrc *lrc)
+{
+	return xe_lrc_pphwsp_offset(lrc) + LRC_CGP_GFXADDRESS_PPHWSP_OFFSET;
 }
 
 static inline u32 __xe_lrc_engine_id_offset(struct xe_lrc *lrc)
@@ -843,6 +849,7 @@ DECL_MAP_ADDR_HELPERS(ctx_timestamp, lrc->bo)
 DECL_MAP_ADDR_HELPERS(ctx_timestamp_udw, lrc->bo)
 DECL_MAP_ADDR_HELPERS(parallel, lrc->bo)
 DECL_MAP_ADDR_HELPERS(ulls, lrc->bo)
+DECL_MAP_ADDR_HELPERS(cgp_gfxaddress, lrc->bo)
 DECL_MAP_ADDR_HELPERS(indirect_ring, lrc->bo)
 DECL_MAP_ADDR_HELPERS(engine_id, lrc->bo)
 DECL_MAP_ADDR_HELPERS(queue_timestamp, lrc->bo)
@@ -947,6 +954,20 @@ u32 xe_lrc_ctx_job_timestamp(struct xe_lrc *lrc)
 u32 xe_lrc_ggtt_addr(struct xe_lrc *lrc)
 {
 	return __xe_lrc_pphwsp_ggtt_addr(lrc);
+}
+
+/**
+ * xe_lrc_set_cgp_gfxaddress() - Store the CGP GGTT address in PPHWSP
+ * @lrc: LRC of the multi queue group primary
+ * @cgp_ggtt_addr: GGTT address of the Context Group Page
+ */
+void xe_lrc_set_cgp_gfxaddress(struct xe_lrc *lrc, u32 cgp_ggtt_addr)
+{
+	struct xe_device *xe = lrc_to_xe(lrc);
+	struct iosys_map map = __xe_lrc_cgp_gfxaddress_map(lrc);
+
+	xe_assert(xe, IS_ALIGNED(cgp_ggtt_addr, SZ_4K));
+	xe_map_write32(xe, &map, cgp_ggtt_addr);
 }
 
 u32 xe_lrc_indirect_ring_ggtt_addr(struct xe_lrc *lrc)
