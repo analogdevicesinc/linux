@@ -7686,7 +7686,7 @@
 			phys = <&serdes1>;
 			phy-names = "serdes";
 
-			iommus = <&apps_smmu 0x140 0xf>;
+			iommus = <&apps_smmu 0x140 0x7>;
 			dma-coherent;
 
 			snps,tso;
@@ -7728,7 +7728,7 @@
 			phys = <&serdes0>;
 			phy-names = "serdes";
 
-			iommus = <&apps_smmu 0x120 0xf>;
+			iommus = <&apps_smmu 0x120 0x7>;
 			dma-coherent;
 
 			snps,tso;
