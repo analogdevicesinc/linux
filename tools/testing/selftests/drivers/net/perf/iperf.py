@@ -14,7 +14,7 @@ def tcp(cfg):
 
 def main():
     """Run the iperf performance test."""
-    with NetDrvEpEnv(__file__, nsim_test=False) as cfg:
+    with NetDrvEpEnv(__file__, sw_test=False) as cfg:
         ksft_run([tcp], args=(cfg,))
     ksft_exit()
 

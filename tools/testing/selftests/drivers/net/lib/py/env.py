@@ -93,18 +93,18 @@ class NetDrvEnv(NetDrvEnvBase):
     """
     Class for a single NIC / host env, with no remote end
     """
-    def __init__(self, src_path, nsim_test=None, **kwargs):
+    def __init__(self, src_path, sw_test=None, **kwargs):
         super().__init__(src_path)
 
         self._ns = None
 
         if 'NETIF' in self.env:
-            if nsim_test is True:
+            if sw_test is True:
                 raise KsftXfailEx("Test only works on netdevsim")
 
             self.dev = ip("-d link show dev " + self.env['NETIF'], json=True)[0]
         else:
-            if nsim_test is False:
+            if sw_test is False:
                 raise KsftXfailEx("Test does not work on netdevsim")
 
             self._ns = NetdevSimDev(**kwargs)
@@ -132,7 +132,7 @@ class NetDrvEpEnv(NetDrvEnvBase):
     nsim_v4_pfx = "192.0.2."
     nsim_v6_pfx = "2001:db8::"
 
-    def __init__(self, src_path, nsim_test=None, queue_count=None):
+    def __init__(self, src_path, sw_test=None, queue_count=None):
         super().__init__(src_path)
 
         self._stats_settle_time = None
@@ -149,7 +149,7 @@ class NetDrvEpEnv(NetDrvEnvBase):
         self.remote_addr_v = { "4": None, "6": None }
 
         if "NETIF" in self.env:
-            if nsim_test is True:
+            if sw_test is True:
                 raise KsftXfailEx("Test only works on netdevsim")
             self._check_env()
 
@@ -162,7 +162,7 @@ class NetDrvEpEnv(NetDrvEnvBase):
             kind = self.env["REMOTE_TYPE"]
             args = self.env["REMOTE_ARGS"]
         else:
-            if nsim_test is False:
+            if sw_test is False:
                 raise KsftXfailEx("Test does not work on netdevsim")
 
             self.create_local()
