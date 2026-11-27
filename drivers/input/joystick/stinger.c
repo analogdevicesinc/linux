@@ -124,7 +124,7 @@ static int stinger_connect(struct serio *serio, struct serio_driver *drv)
 		goto fail1;
 
 	stinger->dev = input_dev;
-	snprintf(stinger->phys, sizeof(stinger->phys), "%s/serio0", serio->phys);
+	scnprintf(stinger->phys, sizeof(stinger->phys), "%s/serio0", serio->phys);
 
 	input_dev->name = "Gravis Stinger";
 	input_dev->phys = stinger->phys;
