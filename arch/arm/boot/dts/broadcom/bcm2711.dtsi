@@ -1155,6 +1155,8 @@
 
 &sdhost {
 	interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_HIGH>;
+	dmas = <&dma 13>;
+	dma-names = "rx-tx";
 };
 
 &spi {
