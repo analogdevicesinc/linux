@@ -200,6 +200,18 @@
 			};
 		};
 
+		i2c@5 {
+			reg = <0x5>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			ti_retimer: phy@18 {
+				compatible = "ti,ds125df111";
+				reg = <0x18>;
+				#phy-cells = <1>;
+			};
+		};
+
 		sfp_i2c_bus: i2c@6 {
 			reg = <0x6>;
 			#address-cells = <1>;
@@ -283,6 +295,14 @@
 
 &serdes1 {
 	status = "okay";
+};
+
+/*
+ * The DS125DF111 retimer sits between SerDes 1 lane C and the SFP cage of
+ * DPMAC1. Channel 0 and 1 retime the two directions of the lane.
+ */
+&serdes1_lane_c {
+	phys = <&ti_retimer 0>, <&ti_retimer 1>;
 };
 
 &usb0 {
