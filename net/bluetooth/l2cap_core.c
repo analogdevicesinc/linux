@@ -5584,6 +5584,12 @@ static inline int l2cap_ecred_conn_req(struct l2cap_conn *conn,
 		goto unlock;
 	}
 
+	/* Check if Key Size is sufficient for the security level */
+	if (!l2cap_check_enc_key_size(conn->hcon, pchan)) {
+		result = L2CAP_CR_LE_BAD_KEY_SIZE;
+		goto unlock;
+	}
+
 	/* BLUETOOTH CORE SPECIFICATION Version 7.0 | Vol 3, Part A,
 	 * Section 10.2:
 	 *
