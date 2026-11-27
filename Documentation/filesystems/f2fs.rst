@@ -453,6 +453,24 @@ The files in each per-device directory are shown in table below.
 Files in /sys/fs/f2fs/<devname>
 (see also Documentation/ABI/testing/sysfs-fs-f2fs)
 
+Module Parameters
+=================
+
+Module parameters apply to all f2fs instances. They can be set via
+"f2fs.<parameter>=<value>" in the kernel command line, or via modprobe
+if f2fs is built as a module, and are read-only at runtime.
+
+======================== ============================================================
+max_write_bio_folio_cnt	 Maximum number of pagecache folios in a write bio whose
+			 completion is done in atomic context, a write bio w/ more
+			 folios will be completed in a workqueue instead, to bound
+			 the latency of f2fs_write_end_io() in atomic context.
+			 Default: UINT_MAX, i.e. disabled.
+max_write_bio_entry_cnt	 Same as max_write_bio_folio_cnt, but for write bios of
+			 cached metadata blocks.
+			 Default: UINT_MAX, i.e. disabled.
+======================== ============================================================
+
 Usage
 =====
 
