@@ -413,7 +413,8 @@ static void pkvm_init_features_from_host(struct pkvm_hyp_vm *hyp_vm, const struc
 	DECLARE_BITMAP(allowed_features, KVM_VCPU_MAX_FEATURES);
 
 	/* CTR_EL0 is always under host control, even for protected VMs. */
-	hyp_vm->kvm.arch.ctr_el0 = host_kvm->arch.ctr_el0;
+	__kvm_set_vm_id_reg(kvm, SYS_CTR_EL0,
+			    *kvm_get_vm_id_reg((struct kvm *)host_kvm, SYS_CTR_EL0));
 
 	/*
 	 * pKVM runs only GICv3. Anything else becomes 0, the model of a VM
@@ -433,7 +434,9 @@ static void pkvm_init_features_from_host(struct pkvm_hyp_vm *hyp_vm, const struc
 			    KVM_VCPU_MAX_FEATURES);
 
 		if (test_bit(KVM_ARCH_FLAG_WRITABLE_IMP_ID_REGS, &host_arch_flags))
-			hyp_vm->kvm.arch.midr_el1 = host_kvm->arch.midr_el1;
+			__kvm_set_vm_id_reg(kvm, SYS_MIDR_EL1,
+					    *kvm_get_vm_id_reg((struct kvm *)host_kvm,
+							       SYS_MIDR_EL1));
 
 		goto out;
 	}

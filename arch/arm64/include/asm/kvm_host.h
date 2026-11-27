@@ -1637,11 +1637,16 @@ void kvm_arm_vcpu_power_off(struct kvm_vcpu *vcpu);
 bool kvm_arm_vcpu_stopped(struct kvm_vcpu *vcpu);
 bool kvm_pkvm_vcpu_is_powered_off(struct kvm_vcpu *vcpu);
 
+static inline u64 *__vm_ftr_reg_by_idx(struct kvm_arch *ka, u32 idx)
+{
+		return &ka->id_regs[idx];
+}
+
 static inline u64 *__vm_id_reg(struct kvm_arch *ka, u32 reg)
 {
 	switch (reg) {
 	case sys_reg(3, 0, 0, 1, 0) ... sys_reg(3, 0, 0, 7, 7):
-		return &ka->id_regs[IDREG_IDX(reg)];
+		return __vm_ftr_reg_by_idx(ka, IDREG_IDX(reg));
 	case SYS_CTR_EL0:
 		return &ka->ctr_el0;
 	case SYS_MIDR_EL1:
@@ -1656,8 +1661,38 @@ static inline u64 *__vm_id_reg(struct kvm_arch *ka, u32 reg)
 	}
 }
 
-#define kvm_read_vm_id_reg(kvm, reg)					\
-	({ u64 __val = *__vm_id_reg(&(kvm)->arch, reg); __val; })
+#define kvm_get_vm_ftr_reg_by_idx(kvm, idx)					\
+	({									\
+		u64 *__valp = __vm_ftr_reg_by_idx(&(kvm)->arch, idx);		\
+		__valp;								\
+	})
+
+#define kvm_get_vm_id_reg(kvm, reg)					\
+	({								\
+		u64 *__valp = __vm_id_reg(&(kvm)->arch, reg);		\
+		__valp;							\
+	})
+
+#define kvm_read_vm_id_reg(kvm, reg)				\
+	({							\
+		u64 __val = *kvm_get_vm_id_reg(kvm, reg);	\
+		__val;						\
+	})
+
+#ifdef __KVM_NVHE_HYPERVISOR__
+#define __kvm_set_vm_id_reg(kvm, reg, val)			\
+	({							\
+		u64 *__p = kvm_get_vm_id_reg(kvm, reg);		\
+		*__p = val;					\
+	})
+#else
+#define __kvm_set_vm_id_reg(kvm, reg, val)			\
+	({							\
+		u64 *__p = kvm_get_vm_id_reg(kvm, reg);		\
+		if (!KVM_BUG_ON(!__p, kvm))			\
+			*__p = val;				\
+	})
+#endif /* __KVM_NVHE_HYPERVISOR__ */
 
 void kvm_set_vm_id_reg(struct kvm *kvm, u32 reg, u64 val);
 
