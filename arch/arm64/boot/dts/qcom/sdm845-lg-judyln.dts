@@ -119,6 +119,7 @@
 	regulator-over-current-protection;
 	regulator-pull-down;
 	regulator-soft-start;
+	regulator-always-on;
 	qcom,discharge-resistor-kohms = <300>;
 };
 
