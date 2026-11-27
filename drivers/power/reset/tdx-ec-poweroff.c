@@ -162,5 +162,5 @@ static struct i2c_driver tdx_ec_driver = {
 module_i2c_driver(tdx_ec_driver);
 
 MODULE_AUTHOR("Emanuele Ghidoli <emanuele.ghidoli@toradex.com>");
-MODULE_DESCRIPTION("Toradex SMARC Embedded Controller driver");
+MODULE_DESCRIPTION("Toradex Embedded Controller power-off and reset driver");
 MODULE_LICENSE("GPL");
