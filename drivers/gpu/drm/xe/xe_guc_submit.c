@@ -1046,7 +1046,7 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
 	info.flags = CONTEXT_REGISTRATION_FLAG_KMD |
 		FIELD_PREP(CONTEXT_REGISTRATION_FLAG_TYPE, ctx_type);
 
-	if (xe_exec_queue_is_multi_queue(q)) {
+	if (xe_exec_queue_is_multi_queue_primary(q)) {
 		struct xe_exec_queue_group *group = q->multi_queue.group;
 
 		info.cgp_lo = xe_bo_ggtt_addr(group->cgp_bo);
