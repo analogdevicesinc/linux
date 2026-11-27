@@ -1563,46 +1563,57 @@ static int validate_rx_dropped(struct ifobject *ifobject)
 	return TEST_FAILURE;
 }
 
-static int validate_rx_full(struct ifobject *ifobject)
+/* TX sends more packets than RX takes, and the stat counts those that find the
+ * RX ring full or the fill ring empty. RX can take its share well before TX
+ * sends the rest, so wait for the stat to count one.
+ */
+static int wait_rx_stat(struct ifobject *ifobject, bool fill_empty)
 {
+	struct timeval tv_end, tv_now, tv_timeout = {thread_tmout, 0};
 	struct xsk_socket *xsk = ifobject->xsk->xsk;
 	struct xdp_statistics stats;
+	u64 cnt;
 	int err;
 
-	usleep(1000);
-	err = kick_rx(ifobject->xsk);
+	err = gettimeofday(&tv_now, NULL);
 	if (err)
 		return TEST_FAILURE;
+	timeradd(&tv_now, &tv_timeout, &tv_end);
 
-	err = get_xsk_stats(xsk, &stats);
-	if (err)
-		return TEST_FAILURE;
+	do {
+		usleep(1000);
+		err = kick_rx(ifobject->xsk);
+		if (err)
+			return TEST_FAILURE;
 
-	if (stats.rx_ring_full)
-		return TEST_PASS;
+		err = get_xsk_stats(xsk, &stats);
+		if (err)
+			return TEST_FAILURE;
 
+		cnt = fill_empty ? stats.rx_fill_ring_empty_descs :
+				   stats.rx_ring_full;
+		if (cnt)
+			return TEST_PASS;
+
+		err = gettimeofday(&tv_now, NULL);
+		if (err)
+			return TEST_FAILURE;
+	} while (!timercmp(&tv_now, &tv_end, >));
+
+	ksft_print_msg("ERROR: [%s] %s is 0 after %u s\n", __func__,
+		       fill_empty ? "rx_fill_ring_empty_descs" : "rx_ring_full",
+		       thread_tmout);
 	return TEST_FAILURE;
+}
+
+static int validate_rx_full(struct ifobject *ifobject)
+{
+	return wait_rx_stat(ifobject, false);
 }
 
 static int validate_fill_empty(struct ifobject *ifobject)
 {
-	struct xsk_socket *xsk = ifobject->xsk->xsk;
-	struct xdp_statistics stats;
-	int err;
-
-	usleep(1000);
-	err = kick_rx(ifobject->xsk);
-	if (err)
-		return TEST_FAILURE;
-
-	err = get_xsk_stats(xsk, &stats);
-	if (err)
-		return TEST_FAILURE;
-
-	if (stats.rx_fill_ring_empty_descs)
-		return TEST_PASS;
-
-	return TEST_FAILURE;
+	return wait_rx_stat(ifobject, true);
 }
 
 static int validate_tx_invalid_descs(struct ifobject *ifobject)
@@ -1635,23 +1646,32 @@ static int validate_tx_invalid_descs(struct ifobject *ifobject)
 static int xsk_configure(struct test_spec *test, struct ifobject *ifobject,
 			  struct xsk_umem_info *umem)
 {
+	struct timeval tv_end, tv_now, tv_timeout = {thread_tmout, 0};
 	int i, ret;
+
+	if (gettimeofday(&tv_now, NULL))
+		return -errno;
+	timeradd(&tv_now, &tv_timeout, &tv_end);
 
 	for (i = 0; i < test->nb_sockets; i++) {
 		bool shared = !!i;
-		u32 ctr = 0;
 
-		while (ctr++ < SOCK_RECONF_CTR) {
+		/* The kernel releases the queue of a closed socket
+		 * asynchronously, so a bind to it can fail with EBUSY for a
+		 * while after the previous step or test case.
+		 */
+		do {
 			ret = xsk_configure_socket(&ifobject->xsk_arr[i], umem,
-						     ifobject, shared);
-			if (!ret)
+						   ifobject, shared);
+			if (ret != -EBUSY)
 				break;
-
-			/* Retry if it fails as xsk_socket__create() is asynchronous */
-			if (ctr >= SOCK_RECONF_CTR)
-				return ret;
 			usleep(USLEEP_MAX);
-		}
+			if (gettimeofday(&tv_now, NULL))
+				return -errno;
+		} while (!timercmp(&tv_now, &tv_end, >));
+		if (ret)
+			return ret;
+
 		if (ifobject->busy_poll) {
 			ret = enable_busy_poll(&ifobject->xsk_arr[i]);
 			if (ret)
@@ -1771,12 +1791,6 @@ static int testapp_validate_tx_endpoint(struct test_spec *test,
 {
 	int err;
 
-	if (test->current_step == 1) {
-		err = thread_common_ops(test, ifobject);
-		if (err)
-			return err;
-	}
-
 	err = send_pkts(test, ifobject);
 
 	if (!err && ifobject->validation_func)
@@ -1829,8 +1843,7 @@ static int testapp_validate_rx_endpoint(struct test_spec *test,
 /* An MTU or XDP program change can reset a NIC, which takes the link down on
  * both hosts. Each endpoint makes those changes before it is ready, so once
  * both are, wait while the local link is down. This is best effort: it misses
- * a reset that a driver has yet to start, and one on the bind of a TX socket,
- * which comes after the wait.
+ * a reset that a driver has yet to start.
  */
 static int wait_link_up(struct test_spec *test)
 {
@@ -1867,13 +1880,27 @@ static int sync_endpoints(struct test_spec *test)
 
 int worker_testapp_validate_tx(struct test_spec *test)
 {
+	struct ifobject *ifobject = test->ifobj_tx;
 	int err;
+
+	/* Bind before READY, as RX does, so that a bind retry does not take
+	 * from the receive timeout of RX, which starts after READY.
+	 */
+	if (test->current_step == 1) {
+		err = thread_common_ops(test, ifobject);
+		if (err) {
+			ksft_print_msg("TX endpoint setup failed at step %u: %d\n",
+				       test->current_step, err);
+			xsk_peer_abort(ctrl_peer);
+			return err;
+		}
+	}
 
 	err = sync_endpoints(test);
 	if (err)
 		return err;
 
-	err = testapp_validate_tx_endpoint(test, test->ifobj_tx);
+	err = testapp_validate_tx_endpoint(test, ifobject);
 	if (err && err != TEST_SKIP) {
 		ksft_print_msg("TX endpoint traffic failed at step %u: %d\n",
 			       test->current_step, err);

@@ -186,7 +186,7 @@ static void print_usage(char **argv)
 		"                       the caller steers the test flow to the bound queue\n"
 		"      --queue N        AF_XDP queue to bind (default 0)\n"
 		"      --max-frags N    Fragment limit for TOO_MANY_FRAGS (default by mode)\n"
-		"      --timeout SEC    Traffic and link timeout (default 3)\n"
+		"      --timeout SEC    Traffic, link and bind timeout (default 3)\n"
 		"  -h, --help           Display this help and exit\n";
 
 	ksft_print_msg(str, basename(argv[0]));
