@@ -47,7 +47,7 @@ static int read_ecc(struct mem_ctl_info *mci)
 	return cs;
 }
 
-static void loongson_check(struct mem_ctl_info *mci)
+static void check_for_errors(struct mem_ctl_info *mci)
 {
 	struct loongson_pvt *pvt = mci->pvt_info;
 	char other_detail[64] = {0};
@@ -121,7 +121,7 @@ static void pvt_init(struct mem_ctl_info *mci, void __iomem *vbase, u32 mcs_per_
 	pvt->mcs_per_node = mcs_per_node;
 }
 
-static int loongson_probe(struct platform_device *pdev)
+static int driver_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct edac_mc_layer layers[2];
@@ -140,21 +140,20 @@ static int loongson_probe(struct platform_device *pdev)
 	layers[1].type = EDAC_MC_LAYER_SLOT;
 	layers[1].size = 1;
 	layers[1].is_virt_csrow = true;
-	mci = edac_mc_alloc(0, ARRAY_SIZE(layers), layers,
-			    sizeof(struct loongson_pvt));
-	if (mci == NULL)
+	mci = edac_mc_alloc(0, ARRAY_SIZE(layers), layers, sizeof(struct loongson_pvt));
+	if (!mci)
 		return -ENOMEM;
 
 	mci->mtype_cap = MEM_FLAG_RDDR4;
 	mci->edac_ctl_cap = EDAC_FLAG_NONE;
 	mci->edac_cap = EDAC_FLAG_NONE;
-	mci->mod_name = "loongson_edac.c";
+	mci->mod_name = "loongson_edac";
 	mci->ctl_name = "loongson_edac_ctl";
 	mci->dev_name = "loongson_edac_dev";
 	mci->ctl_page_to_phys = NULL;
 	mci->pdev = &pdev->dev;
 	mci->error_desc.grain = 8;
-	mci->edac_check = loongson_check;
+	mci->edac_check = check_for_errors;
 
 	if (device_property_read_u32(dev, "mc-idx", &mci->mc_idx))
 		mci->mc_idx = edac_device_alloc_index() | MC_IDX_INVALID;
@@ -176,7 +175,7 @@ static int loongson_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static void loongson_remove(struct platform_device *pdev)
+static void driver_remove(struct platform_device *pdev)
 {
 	struct mem_ctl_info *mci = edac_mc_del_mc(&pdev->dev);
 
@@ -184,18 +183,18 @@ static void loongson_remove(struct platform_device *pdev)
 		edac_mc_free(mci);
 }
 
-static const struct acpi_device_id loongson_acpi_match[] = {
+static const struct acpi_device_id acpi_match_table[] = {
 	{ .id = "LOON0010" },
 	{ }
 };
-MODULE_DEVICE_TABLE(acpi, loongson_acpi_match);
+MODULE_DEVICE_TABLE(acpi, acpi_match_table);
 
 static struct platform_driver loongson_driver = {
-	.probe		= loongson_probe,
-	.remove		= loongson_remove,
+	.probe		= driver_probe,
+	.remove		= driver_remove,
 	.driver		= {
 		.name	= "loongson-mc-edac",
-		.acpi_match_table = loongson_acpi_match,
+		.acpi_match_table = acpi_match_table,
 	},
 };
 module_platform_driver(loongson_driver);
