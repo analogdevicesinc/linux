@@ -345,21 +345,30 @@ static int get_input_current_limit(struct max77759_charger *chg)
 	return ret ? ret : val;
 }
 
-static int set_input_current_limit(struct max77759_charger *chg, int ilim_ua)
+static int set_input_current_limit(struct max77759_charger *chg, int ilim_ua,
+				   bool *changed)
 {
+	bool ilim_changed;
 	u32 regval;
+	int ret;
 
 	if (ilim_ua < 0)
 		return -EINVAL;
 
 	linear_range_get_selector_within(chgin_ilim_ranges, ilim_ua, &regval);
 
-	return regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_09,
-				  MAX77759_CHGR_REG_CHG_CNFG_09_NO_AUTOIBUS |
-				  MAX77759_CHGR_REG_CHG_CNFG_09_CHGIN_ILIM,
-				  MAX77759_CHGR_REG_CHG_CNFG_09_NO_AUTOIBUS |
-				  FIELD_PREP(MAX77759_CHGR_REG_CHG_CNFG_09_CHGIN_ILIM,
-					     regval));
+	ret = regmap_update_bits_check(chg->regmap,
+				       MAX77759_CHGR_REG_CHG_CNFG_09,
+				       MAX77759_CHGR_REG_CHG_CNFG_09_NO_AUTOIBUS |
+				       MAX77759_CHGR_REG_CHG_CNFG_09_CHGIN_ILIM,
+				       MAX77759_CHGR_REG_CHG_CNFG_09_NO_AUTOIBUS |
+				       FIELD_PREP(MAX77759_CHGR_REG_CHG_CNFG_09_CHGIN_ILIM,
+						  regval),
+				       &ilim_changed);
+	if (!ret && changed && ilim_changed)
+		*changed = true;
+
+	return ret;
 }
 
 static const enum power_supply_property max77759_charger_props[] = {
@@ -422,7 +431,7 @@ static const struct power_supply_desc max77759_charger_desc = {
 };
 
 static int charger_set_mode(struct max77759_charger *chg,
-			    enum max77759_chgr_mode mode)
+			    enum max77759_chgr_mode mode, bool *changed)
 {
 	int ret;
 
@@ -445,6 +454,9 @@ static int charger_set_mode(struct max77759_charger *chg,
 		return ret;
 
 	chg->mode = mode;
+	if (changed)
+		*changed = true;
+
 	return 0;
 }
 
@@ -452,14 +464,14 @@ static int enable_chgin_otg(struct regulator_dev *rdev)
 {
 	struct max77759_charger *chg = rdev_get_drvdata(rdev);
 
-	return charger_set_mode(chg, MAX77759_CHGR_MODE_OTG_BOOST_ON);
+	return charger_set_mode(chg, MAX77759_CHGR_MODE_OTG_BOOST_ON, NULL);
 }
 
 static int disable_chgin_otg(struct regulator_dev *rdev)
 {
 	struct max77759_charger *chg = rdev_get_drvdata(rdev);
 
-	return charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+	return charger_set_mode(chg, MAX77759_CHGR_MODE_OFF, NULL);
 }
 
 static int chgin_otg_status(struct regulator_dev *rdev)
@@ -553,7 +565,7 @@ static int max77759_charger_init(struct max77759_charger *chg)
 		return ret;
 
 	chg->mode = FIELD_GET(MAX77759_CHGR_REG_CHG_CNFG_00_MODE, regval);
-	ret = charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+	ret = charger_set_mode(chg, MAX77759_CHGR_MODE_OFF, NULL);
 	if (ret)
 		return ret;
 
@@ -600,6 +612,7 @@ static void psy_work_item(struct work_struct *work)
 	struct max77759_charger *chg =
 		container_of(work, struct max77759_charger, psy_work.work);
 	int current_limit, online, ret;
+	bool changed = false;
 
 	scoped_guard(mutex, &chg->retry_lock) {
 		current_limit = chg->tcpm_current_limit;
@@ -607,17 +620,20 @@ static void psy_work_item(struct work_struct *work)
 	}
 
 	if (online && current_limit) {
-		ret = set_input_current_limit(chg, current_limit);
+		ret = set_input_current_limit(chg, current_limit, &changed);
 		if (ret) {
 			dev_err(chg->dev,
 				"Unable to set current limit, ret=%d\n", ret);
 			goto err;
 		}
 
-		charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
+		charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON, &changed);
 	} else {
-		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF, &changed);
 	}
+
+	if (changed)
+		power_supply_changed(chg->psy);
 
 	scoped_guard(mutex, &chg->retry_lock) {
 		if (chg->psy_work_retry_cnt)
@@ -630,7 +646,9 @@ static void psy_work_item(struct work_struct *work)
 	return;
 
 err:
-	charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+	charger_set_mode(chg, MAX77759_CHGR_MODE_OFF, &changed);
+	if (changed)
+		power_supply_changed(chg->psy);
 	scoped_guard(mutex, &chg->retry_lock) {
 		if (chg->psy_work_retry_cnt >= MAX_NUM_RETRIES) {
 			dev_err(chg->dev, "chg psy work failed, giving up\n");
