@@ -1613,8 +1613,13 @@ static int cqspi_of_get_pdata(struct cqspi_st *cqspi)
 		}
 	}
 
-	if (of_property_read_u32(np, "num-cs", &cqspi->num_chipselect))
+	if (of_property_read_u32(np, "num-cs", &cqspi->num_chipselect)) {
 		cqspi->num_chipselect = CQSPI_MAX_CHIPSELECT;
+	} else if (cqspi->num_chipselect > CQSPI_MAX_CHIPSELECT) {
+		dev_err(dev, "num-cs (%u) exceeds maximum (%u)\n",
+			cqspi->num_chipselect, CQSPI_MAX_CHIPSELECT);
+		return -EINVAL;
+	}
 
 	cqspi->rclk_en = of_property_read_bool(np, "cdns,rclk-en");
 
@@ -1753,7 +1758,8 @@ static int cqspi_setup_flash(struct cqspi_st *cqspi)
 	struct platform_device *pdev = cqspi->pdev;
 	struct device *dev = &pdev->dev;
 	struct cqspi_flash_pdata *f_pdata;
-	int ret, cs, max_cs = -1;
+	int ret, max_cs = -1;
+	u32 cs;
 
 	/* Get flash device data */
 	for_each_available_child_of_node_scoped(dev->of_node, np) {
@@ -1764,7 +1770,7 @@ static int cqspi_setup_flash(struct cqspi_st *cqspi)
 		}
 
 		if (cs >= cqspi->num_chipselect) {
-			dev_err(dev, "Chip select %d out of range.\n", cs);
+			dev_err(dev, "Chip select %u out of range.\n", cs);
 			return -EINVAL;
 		}
 
