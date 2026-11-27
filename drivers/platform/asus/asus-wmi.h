@@ -53,6 +53,7 @@ struct quirk_entry {
 	 */
 	int no_display_toggle;
 	u32 xusb2pr;
+	bool kbd_led_no_readback;
 };
 
 struct asus_wmi_driver {
