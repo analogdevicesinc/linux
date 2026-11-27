@@ -6,14 +6,18 @@
  * Linux kernel samples/bpf/xdpsock* and modified
  * for use.
  *
+ * See drivers/net/xsk.py for detailed information on test topology
+ * and prerequisite network setup.
+ *
  * Each instance of this test program runs one endpoint, Tx or Rx, with a
  * single socket and a unique UMEM. Two instances validate in-order packet
  * delivery and packet content by sending packets to each other.
  *
  * Tests Information:
  * ------------------
- * These selftests test AF_XDP SKB and Native/DRV modes using veth
- * Virtual Ethernet interfaces.
+ * These selftests test AF_XDP SKB and Native/DRV modes over a veth pair.
+ * On a physical device, they test the hardware cases in zero-copy mode,
+ * with an SKB-mode peer on a remote host.
  *
  * For each mode, the following tests are run:
  *    a. nopoll - soft-irq processing in run-to-completion mode
@@ -38,32 +42,27 @@
  *            Reduce the size of the RX ring to a fraction of the fill ring size.
  *       iv.  fill queue empty
  *            Do not populate the fill queue and then try to receive pkts.
- *    f. bpf_link resource persistence
- *       Configure sockets at indexes 0 and 1, run a traffic on queue ids 0,
- *       then remove xsk sockets from queue 0 on both veth interfaces and
- *       finally run a traffic on queues ids 1
- *    g. unaligned mode
- *    h. tests for invalid and corner case Tx descriptors so that the correct ones
+ *    f. unaligned mode
+ *    g. tests for invalid and corner case Tx descriptors so that the correct ones
  *       are discarded and let through, respectively.
- *    i. 2K frame size tests
- *    j. If multi-buffer is supported, send 9k packets divided into 3 frames
- *    k. If multi-buffer and huge pages are supported, send 9k packets in a single frame
+ *    h. 2K frame size tests
+ *    i. If multi-buffer is supported, send 9k packets divided into 3 frames
+ *    j. If multi-buffer and huge pages are supported, send 9k packets in a single frame
  *       using unaligned mode
- *    l. If multi-buffer is supported, try various nasty combinations of descriptors to
+ *    k. If multi-buffer is supported, try various nasty combinations of descriptors to
  *       check if they pass the validation or not
  *
  * Flow:
  * -----
- * - Two processes run the test: Tx and Rx
- * - Each of these two processes attach to a veth interface
- * - Each process creates one AF_XDP socket connected to a unique umem for each
- *   veth interface
+ * - drivers/net/xsk.py starts two processes: Tx and Rx
+ * - Each process attaches to one end of the link: a veth interface, or the
+ *   NIC under test or its peer on the remote host
+ * - Each process creates one AF_XDP socket connected to a unique umem
  * - One process listens on a TCP control port (--listen), the other one
  *   connects to it and the two synchronize each test step over that
  *   connection
- * - Tx process transmits a number of UDP packets over IPv4 or IPv6 from
- *   veth<xxxx> to veth<yyyy>, and the XDP program of Rx passes other traffic
- *   to the stack
+ * - Tx process transmits a number of UDP packets over IPv4 or IPv6 to Rx,
+ *   and the XDP program of Rx passes other traffic to the stack
  * - Rx process verifies if all packets were received and delivered in-order,
  *   and have the right content
  */
