@@ -25,13 +25,12 @@ fields:
 
   Symbol lines: symbol name, old size, new size, and size delta;
                 '-' means symbol added/removed;
-                '0' delta symbols not included.
+                '0' delta symbols (same size in both files) not included.
 
-  Before:       size of all symbols in old file.
-  After:        size of all symbols in new file.
+  Before:       size of symbols in old file.
+  After:        size of symbols in new file.
   chg:          percent change.
-
-  Symbols in both files with the same size are only counted in Before/After/chg.
+                '0' delta symbols (same size in both files) are included.
 """
 
 parser = argparse.ArgumentParser(description=description, formatter_class=RawTextHelpFormatter)
