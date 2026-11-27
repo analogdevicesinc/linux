@@ -1044,8 +1044,8 @@ static void cs_dsp_free_ctl_blk(struct cs_dsp_coeff_ctl *ctl)
 static int cs_dsp_create_control(struct cs_dsp *dsp,
 				 const struct cs_dsp_alg_region *alg_region,
 				 unsigned int offset, unsigned int len,
-				 const char *subname, unsigned int subname_len,
-				 unsigned int flags, unsigned int type)
+				 const char *subname, u16 subname_len,
+				 u16 flags, u16 type)
 {
 	struct cs_dsp_coeff_ctl *ctl;
 	int ret;
@@ -1162,9 +1162,9 @@ struct cs_dsp_coeff_parsed_coeff {
 	int offset;
 	int mem_type;
 	const u8 *name;
-	int name_len;
-	unsigned int ctl_type;
-	int flags;
+	u16 name_len;
+	u16 ctl_type;
+	u16 flags;
 	int len;
 };
 
@@ -1312,6 +1312,9 @@ static int cs_dsp_coeff_parse_coeff(struct cs_dsp *dsp,
 	blk->offset = le16_to_cpu(raw->hdr.offset);
 	blk->mem_type = le16_to_cpu(raw->hdr.type);
 
+	static_assert(sizeof(blk->ctl_type) >= sizeof(raw->ctl_type));
+	static_assert(sizeof(blk->flags) >= sizeof(raw->flags));
+
 	switch (dsp->wmfw_ver) {
 	case 0:
 	case 1:
@@ -1319,7 +1322,7 @@ static int cs_dsp_coeff_parse_coeff(struct cs_dsp *dsp,
 			return -EOVERFLOW;
 
 		blk->name = raw->name;
-		blk->name_len = strnlen(raw->name, ARRAY_SIZE(raw->name));
+		blk->name_len = (u16)strnlen(raw->name, ARRAY_SIZE(raw->name));
 		blk->ctl_type = le16_to_cpu(raw->ctl_type);
 		blk->flags = le16_to_cpu(raw->flags);
 		blk->len = le32_to_cpu(raw->len);

@@ -84,9 +84,9 @@ struct cs_dsp_alg_region {
  * @fw_name:		Name of the firmware
  * @subname:		Name of the control parsed from the WMFW
  * @subname_len:	Length of subname
+ * @type:		One of the WMFW_CTL_TYPE_ control types defined in wmfw.h
  * @offset:		Offset of control within alg_region in words
  * @len:		Length of the cached value in bytes
- * @type:		One of the WMFW_CTL_TYPE_ control types defined in wmfw.h
  * @flags:		Bitfield of WMFW_CTL_FLAG_ control flags defined in wmfw.h
  * @set:		Flag indicating the value has been written by the user
  * @enabled:		Flag indicating whether control is enabled
@@ -100,11 +100,11 @@ struct cs_dsp_coeff_ctl {
 	const char *fw_name;
 	/* Subname is needed to match with firmware */
 	const char *subname;
-	unsigned int subname_len;
+	u16 subname_len;
+	u16 type;
 	unsigned int offset;
 	unsigned int len;
-	unsigned int type;
-	unsigned int flags;
+	u16 flags;
 	unsigned int set:1;
 	unsigned int enabled:1;
 	struct cs_dsp_alg_region alg_region;
