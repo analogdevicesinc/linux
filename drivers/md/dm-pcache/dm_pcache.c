@@ -364,6 +364,7 @@ static void dm_pcache_dtr(struct dm_target *ti)
 
 	pcache_cache_stop(pcache);
 	backing_dev_stop(pcache);
+	cache_exit(&pcache->cache);
 	cache_dev_stop(pcache);
 
 	pcache_destroy_args(pcache);
