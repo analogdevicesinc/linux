@@ -426,5 +426,6 @@ static inline bool vgic_host_has_gicv5(void)
 }
 
 size_t kvm_parange_to_address_sanitized(u32 id_parange);
+void kvm_adjust_pc(struct kvm_vcpu *vcpu);
 
 #endif /* ASM_KVM_HOST_ARM64_H */
