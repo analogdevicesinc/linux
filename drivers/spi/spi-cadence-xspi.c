@@ -1333,7 +1333,9 @@ static int cdns_xspi_transfer_one_message_b0(struct spi_controller *controller,
 
 				for (j = 0; j < current_transfer_len / 8; j++)
 					marvell_xspi_read_single_qword(cdns_xspi, &rxd);
-				cdns_xspi_finish_read(cdns_xspi, &rxd, current_transfer_len);
+				if (current_transfer_len % MRVL_XFER_QWORD_BYTECOUNT)
+					cdns_xspi_finish_read(cdns_xspi, &rxd,
+							      current_transfer_len);
 			} else {
 				cdns_xspi->current_xfer_qword += current_transfer_len /
 								 MRVL_XFER_QWORD_BYTECOUNT;
