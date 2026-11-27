@@ -432,16 +432,16 @@ static void rsci_transmit_chars(struct uart_port *port)
 {
 	unsigned int stopped = uart_tx_stopped(port);
 	struct tty_port *tport = &port->state->port;
+	unsigned int sent, room;
 	u32 status;
-	int count;
 
 	status = rsci_serial_in(port, CSR);
 	if (!(status & CSR_TDRE))
 		return;
 
-	count = rsci_txroom(port);
+	room = rsci_txroom(port);
 
-	do {
+	for (sent = 0; sent < room; sent++) {
 		unsigned char c;
 
 		if (port->x_char) {
@@ -451,11 +451,13 @@ static void rsci_transmit_chars(struct uart_port *port)
 			break;
 		}
 
-		rsci_clear_CFC(port, CFCLR_TDREC);
 		rsci_serial_out(port, TDR, c);
+	}
 
-		port->icount.tx++;
-	} while (--count > 0);
+	if (sent) {
+		rsci_clear_CFC(port, CFCLR_TDREC);
+		port->icount.tx += sent;
+	}
 
 	if (kfifo_len(&tport->xmit_fifo) < WAKEUP_CHARS)
 		uart_write_wakeup(port);
