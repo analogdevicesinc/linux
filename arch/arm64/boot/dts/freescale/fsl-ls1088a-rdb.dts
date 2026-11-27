@@ -26,12 +26,14 @@
 	sfp = <&sfp_cage>;
 	managed = "in-band-status";
 	pcs-handle = <&pcs1>;
+	phys = <&serdes1_lane_c>;
 };
 
 &dpmac2 {
 	phy-handle = <&mdio2_aquantia_phy>;
 	phy-connection-type = "10gbase-r";
 	pcs-handle = <&pcs2>;
+	phys = <&serdes1_lane_d>;
 };
 
 &dpmac3 {
@@ -39,6 +41,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs3_0>;
+	phys = <&serdes1_lane_a>;
 };
 
 &dpmac4 {
@@ -46,6 +49,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs3_1>;
+	phys = <&serdes1_lane_a>;
 };
 
 &dpmac5 {
@@ -53,6 +57,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs3_2>;
+	phys = <&serdes1_lane_a>;
 };
 
 &dpmac6 {
@@ -60,6 +65,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs3_3>;
+	phys = <&serdes1_lane_a>;
 };
 
 &dpmac7 {
@@ -67,6 +73,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs7_0>;
+	phys = <&serdes1_lane_b>;
 };
 
 &dpmac8 {
@@ -74,6 +81,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs7_1>;
+	phys = <&serdes1_lane_b>;
 };
 
 &dpmac9 {
@@ -81,6 +89,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs7_2>;
+	phys = <&serdes1_lane_b>;
 };
 
 &dpmac10 {
@@ -88,6 +97,7 @@
 	phy-connection-type = "qsgmii";
 	managed = "in-band-status";
 	pcs-handle = <&pcs7_3>;
+	phys = <&serdes1_lane_b>;
 };
 
 &emdio1 {
@@ -268,6 +278,10 @@
 };
 
 &sata {
+	status = "okay";
+};
+
+&serdes1 {
 	status = "okay";
 };
 
