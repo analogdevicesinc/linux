@@ -348,7 +348,8 @@ static int sprd_adi_transfer_one(struct spi_controller *ctlr,
 		}
 		reg = *(u32 *)t->rx_buf;
 		ret = sprd_adi_read(sadi, reg, &val);
-		*(u32 *)t->rx_buf = val;
+		if (!ret)
+			*(u32 *)t->rx_buf = val;
 	} else if (t->tx_buf) {
 		/* ADI writes consume exactly two u32: reg and value. */
 		if (t->len != 2 * sizeof(u32)) {
