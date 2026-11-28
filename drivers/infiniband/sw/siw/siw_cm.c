@@ -392,7 +392,8 @@ static int siw_cm_upcall(struct siw_cep *cep, enum iw_cm_event_type reason,
 			event.private_data = cep->mpa.pdata;
 
 			/* Hide MPA V2 IRD/ORD control */
-			if (cep->enhanced_rdma_conn_est) {
+			if (cep->enhanced_rdma_conn_est &&
+			    pd_len >= sizeof(struct mpa_v2_data)) {
 				event.private_data_len -=
 					sizeof(struct mpa_v2_data);
 				event.private_data +=
@@ -845,6 +846,14 @@ static int siw_proc_mpareply(struct siw_cep *cep)
 					    1 :
 					    0);
 
+			siw_cm_upcall(cep, IW_CM_EVENT_CONNECT_REPLY,
+				      -ECONNRESET);
+			return -EINVAL;
+		}
+		if (be16_to_cpu(rep->params.pd_len) <
+		    sizeof(struct mpa_v2_data)) {
+			siw_dbg_cep(cep, "mpa reply error: pd_len %u\n",
+				    be16_to_cpu(rep->params.pd_len));
 			siw_cm_upcall(cep, IW_CM_EVENT_CONNECT_REPLY,
 				      -ECONNRESET);
 			return -EINVAL;
