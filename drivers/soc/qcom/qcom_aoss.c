@@ -47,7 +47,7 @@
 /* 64 bytes is enough to store the requests and provides padding to 4 bytes */
 #define QMP_MSG_LEN			64
 
-#define QMP_NUM_COOLING_RESOURCES	2
+#define QMP_NUM_COOLING_RESOURCES	3	/* cx, mx, ebi */
 
 #define QMP_DEBUGFS_FILES		4
 
@@ -411,6 +411,11 @@ static int qmp_cooling_devices_register(struct qmp *qmp)
 	for_each_available_child_of_node_scoped(np, child) {
 		if (!of_property_present(child, "#cooling-cells"))
 			continue;
+		if (count >= QMP_NUM_COOLING_RESOURCES) {
+			dev_warn(qmp->dev, "ignoring extra cooling device %pOFn\n",
+				 child);
+			break;
+		}
 		ret = qmp_cooling_device_add(qmp, &qmp->cooling_devs[count++],
 					     child);
 		if (ret)
