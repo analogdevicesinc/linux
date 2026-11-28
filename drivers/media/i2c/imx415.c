@@ -1029,8 +1029,8 @@ static int imx415_set_format(struct v4l2_subdev *sd,
 
 	format = v4l2_subdev_state_get_format(state, fmt->pad);
 
-	format->width = fmt->format.width;
-	format->height = fmt->format.height;
+	format->width = IMX415_PIXEL_ARRAY_WIDTH;
+	format->height = IMX415_PIXEL_ARRAY_HEIGHT;
 	format->code = MEDIA_BUS_FMT_SGBRG10_1X10;
 	format->field = V4L2_FIELD_NONE;
 	format->colorspace = V4L2_COLORSPACE_RAW;
