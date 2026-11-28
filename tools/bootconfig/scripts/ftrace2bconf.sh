@@ -45,14 +45,20 @@ emit_kv() { # key =|+= value
 }
 
 global_options() {
-	val=`cat $TRACEFS/max_graph_depth`
-	[ $val != 0 ] && emit_kv kernel.ftrace_graph_max_depth = $val
-	if grep -qv "^#" $TRACEFS/set_graph_function $TRACEFS/set_graph_notrace ; then
+	if [ -f "$TRACEFS/max_graph_depth" ]; then
+		val=$(cat "$TRACEFS/max_graph_depth")
+		[ "$val" != 0 ] && emit_kv kernel.ftrace_graph_max_depth = "$val"
+	fi
+	for filter in "$TRACEFS/set_graph_function" "$TRACEFS/set_graph_notrace"; do
+		if [ ! -f "$filter" ] || ! grep -qv "^#" "$filter"; then
+			continue
+		fi
 		cat 1>&2 << EOF
 # WARN: Cannot export kernel.ftrace_graph_filter and kernel.ftrace_graph_notrace.
 # Only the expanded function list is available.
 EOF
-	fi
+		break
+	done
 }
 
 kprobe_event_options() {
