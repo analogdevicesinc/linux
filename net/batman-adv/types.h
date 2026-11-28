@@ -1946,6 +1946,13 @@ struct batadv_tt_local_entry {
 	 */
 	bool del_unqueued;
 
+	/**
+	 * @committed_flags: BATADV_TT_SYNC_MASK flags of the last committed
+	 *  ADD. The other nodes know the client with these flags. Protected by
+	 *  common.flags_lock
+	 */
+	u8 committed_flags;
+
 	/** @vlan: mesh-interface vlan of the entry */
 	struct batadv_meshif_vlan *vlan;
 };
