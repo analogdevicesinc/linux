@@ -249,7 +249,7 @@ static const struct iio_chan_spec rm3100_channels[] = {
 };
 
 static IIO_CONST_ATTR_SAMP_FREQ_AVAIL(
-	"600 300 150 75 37 18 9 4.5 2.3 1.2 0.6 0.3 0.015 0.075"
+	"600 300 150 75 37 18 9 4.5 2.3 1.2 0.6 0.3 0.15 0.075"
 );
 
 static struct attribute *rm3100_attributes[] = {
@@ -272,7 +272,7 @@ static const int rm3100_samp_rates[RM3100_SAMP_NUM][3] = {
 	{600, 0, 2}, {300, 0, 3}, {150, 0, 7}, {75, 0, 13}, {37, 0, 27},
 	{18, 0, 55}, {9, 0, 110}, {4, 500000, 220}, {2, 300000, 440},
 	{1, 200000, 800}, {0, 600000, 1600}, {0, 300000, 3300},
-	{0, 15000, 6700},  {0, 75000, 13000}
+	{0, 150000, 6700},  {0, 75000, 13000}
 };
 
 static int rm3100_get_samp_freq(struct rm3100_data *data, int *val, int *val2)
