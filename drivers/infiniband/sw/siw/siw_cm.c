@@ -181,8 +181,15 @@ static void siw_rtr_data_ready(struct sock *sk)
 		siw_cm_upcall(cep, IW_CM_EVENT_ESTABLISHED, 0);
 out:
 	read_unlock(&sk->sk_callback_lock);
-	if (qp)
-		siw_qp_socket_assoc(cep, qp);
+	if (qp) {
+		write_lock_bh(&sk->sk_callback_lock);
+		if (sk_to_cep(sk) == cep && cep->qp == qp) {
+			qp->attrs.sk = cep->sock;
+			sk->sk_data_ready = siw_qp_llp_data_ready;
+			sk->sk_write_space = siw_qp_llp_write_space;
+		}
+		write_unlock_bh(&sk->sk_callback_lock);
+	}
 }
 
 static void siw_sk_assign_rtr_upcalls(struct siw_cep *cep)
@@ -1223,6 +1230,9 @@ static void siw_cm_work_handler(struct work_struct *w)
 
 		cep->state = SIW_EPSTATE_CLOSED;
 
+		if (s)
+			siw_socket_disassoc(s);
+
 		if (cep->qp) {
 			struct siw_qp *qp = cep->qp;
 			/*
@@ -1239,10 +1249,8 @@ static void siw_cm_work_handler(struct work_struct *w)
 			cep->qp = NULL;
 			siw_qp_put(qp);
 		}
-		if (s) {
-			siw_socket_disassoc(s);
+		if (s)
 			sock_release(s);
-		}
 		if (cep->cm_id) {
 			siw_free_cm_id(cep);
 			siw_cep_put(cep);
