@@ -333,12 +333,14 @@ static int rxe_mr_copy_xarray(struct rxe_mr *mr, u64 iova, void *addr,
 		unsigned long index = rxe_mr_iova_to_index(mr, iova);
 		struct rxe_mr_page *info = &mr->page_info[index];
 		unsigned int page_offset = rxe_mr_iova_to_page_offset(mr, iova);
+		unsigned int chunk = min_t(unsigned int, PAGE_SIZE,
+					   mr_page_size(mr)) - page_offset;
 
 		if (!info->page)
 			return -EFAULT;
 
 		page_offset += info->offset;
-		bytes = min_t(unsigned int, length, PAGE_SIZE - page_offset);
+		bytes = min_t(unsigned int, length, chunk);
 		va = kmap_local_page(info->page);
 
 		if (dir == RXE_FROM_MR_OBJ)
@@ -519,12 +521,14 @@ static int rxe_mr_flush_pmem_iova(struct rxe_mr *mr, u64 iova, unsigned int leng
 		unsigned long index = rxe_mr_iova_to_index(mr, iova);
 		struct rxe_mr_page *info = &mr->page_info[index];
 		unsigned int page_offset = rxe_mr_iova_to_page_offset(mr, iova);
+		unsigned int chunk = min_t(unsigned int, PAGE_SIZE,
+					   mr_page_size(mr)) - page_offset;
 
 		if (!info->page)
 			return -EFAULT;
 
 		page_offset += info->offset;
-		bytes = min_t(unsigned int, length, PAGE_SIZE - page_offset);
+		bytes = min_t(unsigned int, length, chunk);
 
 		va = kmap_local_page(info->page);
 		arch_wb_cache_pmem(va + page_offset, bytes);
