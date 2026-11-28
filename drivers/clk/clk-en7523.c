@@ -1506,8 +1506,7 @@ static int en7581_serdes_phy_set_mode(struct phy *phy, enum phy_mode mode,
 		reg = REG_NP_SCU_SSR3;
 		mask = REG_SSUSB_HSGMII_SEL_MASK;
 
-		if (mode != PHY_MODE_ETHERNET && mode != PHY_MODE_USB_DEVICE &&
-		    mode != PHY_MODE_USB_DEVICE_SS)
+		if (mode != PHY_MODE_ETHERNET && mode != PHY_MODE_USB_DEVICE)
 			return -EINVAL;
 
 		if (mode == PHY_MODE_ETHERNET)
@@ -1520,8 +1519,7 @@ static int en7581_serdes_phy_set_mode(struct phy *phy, enum phy_mode mode,
 		reg = REG_NP_SCU_SSTR;
 		mask = REG_USB_PCIE_SEL_MASK;
 
-		if (mode != PHY_MODE_PCIE && mode != PHY_MODE_USB_DEVICE &&
-		    mode != PHY_MODE_USB_DEVICE_SS)
+		if (mode != PHY_MODE_PCIE && mode != PHY_MODE_USB_DEVICE)
 			return -EINVAL;
 
 		if (mode == PHY_MODE_PCIE)
