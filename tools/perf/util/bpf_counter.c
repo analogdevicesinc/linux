@@ -391,7 +391,7 @@ static void bperf_pin_hint(struct target *target, const char *path)
 
 	scnprintf(buf, sizeof(buf), "%s", path);
 	dir = dirname(buf);
-	if (statfs(dir, &st) || st.f_type == BPF_FS_MAGIC)
+	if (statfs(dir, &st) || (unsigned long)st.f_type == BPF_FS_MAGIC)
 		return;
 	if (target->attr_map)
 		pr_err("--bpf-attr-map: %s is not on bpffs\n", dir);
