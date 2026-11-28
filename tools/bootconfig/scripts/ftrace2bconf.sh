@@ -173,6 +173,11 @@ retry_unresolved() {
 	for evdir in $unresolved; do
 		event=${evdir##*/}
 		group=${evdir%/*}; group=${group##*/}
+		GROUP_ENABLED=$ALL_ENABLED
+		if [ "$ALL_ENABLED" -eq 0 ] &&
+		   event_is_enabled "$INSTANCE/events/$group/enable"; then
+			GROUP_ENABLED=1
+		fi
 		per_event_options $evdir
 	done
 }
