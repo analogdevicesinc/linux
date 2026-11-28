@@ -962,7 +962,7 @@ static int qcom_labibb_regulator_probe(struct platform_device *pdev)
 				irq = -EINVAL;
 
 			of_node_put(reg_node);
-			return dev_err_probe(vreg->dev, irq,
+			return dev_err_probe(dev, irq,
 					     "Short-circuit irq not found.\n");
 		}
 		vreg->sc_irq = irq;
