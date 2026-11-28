@@ -375,6 +375,7 @@
 				reg = <0x801C 0x4>;
 				status = "disabled";
 				clocks = <&clk NPCM7XX_CLK_TIMER>;
+				nuvoton,sysgcr = <&gcr>;
 			};
 
 			watchdog1: watchdog@901C {
@@ -383,6 +384,7 @@
 				reg = <0x901C 0x4>;
 				status = "disabled";
 				clocks = <&clk NPCM7XX_CLK_TIMER>;
+				nuvoton,sysgcr = <&gcr>;
 			};
 
 			watchdog2: watchdog@a01C {
@@ -391,6 +393,7 @@
 				reg = <0xa01C 0x4>;
 				status = "disabled";
 				clocks = <&clk NPCM7XX_CLK_TIMER>;
+				nuvoton,sysgcr = <&gcr>;
 			};
 
 			serial0: serial@1000 {
