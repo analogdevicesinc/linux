@@ -1745,7 +1745,8 @@ int rxe_receiver(struct rxe_qp *qp)
 
 		case RESPST_ERR_CQ_OVERFLOW:
 			/* All - Class G */
-			state = RESPST_ERROR;
+			qp->resp.goto_error = 1;
+			state = RESPST_CLEANUP;
 			break;
 
 		case RESPST_DONE:
