@@ -729,6 +729,9 @@ void batadv_tvlv_handler_unregister(struct batadv_priv *bat_priv,
  * @version: tvlv version
  * @tvlv_value: tvlv content
  * @tvlv_value_len: tvlv content length
+ *
+ * The packet is not sent when the tvlv header and the tvlv content don't fit
+ * in the 16 bit tvlv_len of the unicast tvlv packet.
  */
 void batadv_tvlv_unicast_send(struct batadv_priv *bat_priv, const u8 *src,
 			      const u8 *dst, u8 type, u8 version,
@@ -742,11 +745,13 @@ void batadv_tvlv_unicast_send(struct batadv_priv *bat_priv, const u8 *src,
 	unsigned int tvlv_len;
 	struct sk_buff *skb;
 
+	tvlv_len = sizeof(*tvlv_hdr) + tvlv_value_len;
+	if (tvlv_len > U16_MAX)
+		return;
+
 	orig_node = batadv_orig_hash_find(bat_priv, dst);
 	if (!orig_node)
 		return;
-
-	tvlv_len = sizeof(*tvlv_hdr) + tvlv_value_len;
 
 	skb = netdev_alloc_skb_ip_align(NULL, ETH_HLEN + hdr_len + tvlv_len);
 	if (!skb)
