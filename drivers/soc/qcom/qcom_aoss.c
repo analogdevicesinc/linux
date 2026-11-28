@@ -414,29 +414,10 @@ static int qmp_cooling_devices_register(struct qmp *qmp)
 		ret = qmp_cooling_device_add(qmp, &qmp->cooling_devs[count++],
 					     child);
 		if (ret)
-			goto unroll;
+			return ret;
 	}
 
-	if (!count)
-		devm_kfree(qmp->dev, qmp->cooling_devs);
-
 	return 0;
-
-unroll:
-	while (--count >= 0)
-		thermal_cooling_device_unregister
-			(qmp->cooling_devs[count].cdev);
-	devm_kfree(qmp->dev, qmp->cooling_devs);
-
-	return ret;
-}
-
-static void qmp_cooling_devices_remove(struct qmp *qmp)
-{
-	int i;
-
-	for (i = 0; i < QMP_NUM_COOLING_RESOURCES; i++)
-		thermal_cooling_device_unregister(qmp->cooling_devs[i].cdev);
 }
 
 /**
@@ -573,6 +554,14 @@ static void qmp_debugfs_create(struct qmp *qmp)
 	}
 }
 
+static void qmp_teardown_channel(void *data)
+{
+	struct qmp *qmp = data;
+
+	qmp_close(qmp);
+	mbox_free_channel(qmp->mbox_chan);
+}
+
 static int qmp_probe(struct platform_device *pdev)
 {
 	struct qmp *qmp;
@@ -609,9 +598,17 @@ static int qmp_probe(struct platform_device *pdev)
 	if (ret < 0)
 		goto err_free_mbox;
 
+	/*
+	 * Registered before the cooling devices, so devres closes the channel
+	 * after they are released, and also on any later probe failure.
+	 */
+	ret = devm_add_action_or_reset(&pdev->dev, qmp_teardown_channel, qmp);
+	if (ret)
+		return ret;
+
 	ret = qmp_qdss_clk_add(qmp);
 	if (ret)
-		goto err_close_qmp;
+		return ret;
 
 	ret = qmp_cooling_devices_register(qmp);
 	if (ret)
@@ -623,8 +620,6 @@ static int qmp_probe(struct platform_device *pdev)
 
 	return 0;
 
-err_close_qmp:
-	qmp_close(qmp);
 err_free_mbox:
 	mbox_free_channel(qmp->mbox_chan);
 
@@ -638,10 +633,6 @@ static void qmp_remove(struct platform_device *pdev)
 	debugfs_remove_recursive(qmp->debugfs_root);
 
 	qmp_qdss_clk_remove(qmp);
-	qmp_cooling_devices_remove(qmp);
-
-	qmp_close(qmp);
-	mbox_free_channel(qmp->mbox_chan);
 }
 
 static const struct of_device_id qmp_dt_match[] = {
