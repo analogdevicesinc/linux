@@ -212,6 +212,23 @@ struct reg_sequence {
 	__ret ?: __tmp; \
 })
 
+/**
+ * struct reg_field - Description of an register field
+ *
+ * @reg: Offset of the register within the regmap bank
+ * @lsb: lsb of the register field.
+ * @msb: msb of the register field.
+ * @id_size: port size if it has some ports
+ * @id_offset: address offset for each ports
+ */
+struct reg_field {
+	unsigned int reg;
+	unsigned int lsb;
+	unsigned int msb;
+	unsigned int id_size;
+	unsigned int id_offset;
+};
+
 #ifdef CONFIG_REGMAP
 
 enum regmap_endian {
@@ -1453,23 +1470,6 @@ static inline int regmap_assign_bits(struct regmap *map, unsigned int reg,
 }
 
 int regmap_test_bits(struct regmap *map, unsigned int reg, unsigned int bits);
-
-/**
- * struct reg_field - Description of an register field
- *
- * @reg: Offset of the register within the regmap bank
- * @lsb: lsb of the register field.
- * @msb: msb of the register field.
- * @id_size: port size if it has some ports
- * @id_offset: address offset for each ports
- */
-struct reg_field {
-	unsigned int reg;
-	unsigned int lsb;
-	unsigned int msb;
-	unsigned int id_size;
-	unsigned int id_offset;
-};
 
 #define REG_FIELD(_reg, _lsb, _msb) ((struct reg_field){ \
 				.reg = _reg,		 \
