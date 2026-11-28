@@ -5342,7 +5342,7 @@ int batadv_tt_init(struct batadv_priv *bat_priv)
 	queue_delayed_work(batadv_event_workqueue, &bat_priv->tt.work,
 			   msecs_to_jiffies(BATADV_TT_WORK_PERIOD));
 
-	return 1;
+	return 0;
 }
 
 /**
