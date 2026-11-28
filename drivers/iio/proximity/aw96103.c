@@ -261,14 +261,14 @@ static const struct regmap_config aw96103_regmap_confg = {
 static int aw96103_get_diff_raw(struct aw96103 *aw96103, unsigned int chan,
 				int *buf)
 {
-	u32 data;
+	unsigned int data;
 	int ret;
 
 	ret = regmap_read(aw96103->regmap,
 			  AW96103_REG_DIFF_CH0 + chan * 4, &data);
 	if (ret)
 		return ret;
-	*buf = (int)(data / AW_DATA_PROCESS_FACTOR);
+	*buf = (int)data / AW_DATA_PROCESS_FACTOR;
 
 	return 0;
 }
