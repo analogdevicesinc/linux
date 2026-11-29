@@ -19,6 +19,7 @@ static_assert(sizeof(struct gf128hash_key_x86) == 208);
 
 static __ro_after_init DEFINE_STATIC_KEY_FALSE(have_pclmul);
 static __ro_after_init DEFINE_STATIC_KEY_FALSE(have_pclmul_avx);
+static __ro_after_init DEFINE_STATIC_KEY_FALSE(have_vpclmul_avx2);
 
 void gf128hash_mul_pclmul(struct polyval_elem *acc,
 			  const struct gf128hash_key_x86 *key);
@@ -29,10 +30,14 @@ void ghash_preparekey_pclmul(struct gf128hash_key_x86 *key,
 			     const u8 raw_key[GHASH_BLOCK_SIZE]);
 void ghash_preparekey_pclmul_avx(struct gf128hash_key_x86 *key,
 				 const u8 raw_key[GHASH_BLOCK_SIZE]);
+void ghash_preparekey_vpclmul_avx2(struct gf128hash_key_x86 *key,
+				   const u8 raw_key[GHASH_BLOCK_SIZE]);
 void polyval_preparekey_pclmul(struct gf128hash_key_x86 *key,
 			       const u8 raw_key[POLYVAL_BLOCK_SIZE]);
 void polyval_preparekey_pclmul_avx(struct gf128hash_key_x86 *key,
 				   const u8 raw_key[POLYVAL_BLOCK_SIZE]);
+void polyval_preparekey_vpclmul_avx2(struct gf128hash_key_x86 *key,
+				     const u8 raw_key[POLYVAL_BLOCK_SIZE]);
 
 void ghash_blocks_pclmul(struct polyval_elem *acc,
 			 const struct gf128hash_key_x86 *key, const u8 *data,
@@ -40,12 +45,18 @@ void ghash_blocks_pclmul(struct polyval_elem *acc,
 void ghash_blocks_pclmul_avx(struct polyval_elem *acc,
 			     const struct gf128hash_key_x86 *key,
 			     const u8 *data, size_t nblocks);
+void ghash_blocks_vpclmul_avx2(struct polyval_elem *acc,
+			       const struct gf128hash_key_x86 *key,
+			       const u8 *data, size_t nblocks);
 void polyval_blocks_pclmul(struct polyval_elem *acc,
 			   const struct gf128hash_key_x86 *key, const u8 *data,
 			   size_t nblocks);
 void polyval_blocks_pclmul_avx(struct polyval_elem *acc,
 			       const struct gf128hash_key_x86 *key,
 			       const u8 *data, size_t nblocks);
+void polyval_blocks_vpclmul_avx2(struct polyval_elem *acc,
+				 const struct gf128hash_key_x86 *key,
+				 const u8 *data, size_t nblocks);
 
 static __always_inline void
 __gf128hash_mul_x86_fpu(struct polyval_elem *acc,
@@ -62,7 +73,9 @@ __ghash_blocks_x86_fpu(struct polyval_elem *acc,
 		       const struct gf128hash_key_x86 *key, const u8 *data,
 		       size_t nblocks)
 {
-	if (static_branch_likely(&have_pclmul_avx))
+	if (static_branch_likely(&have_vpclmul_avx2))
+		ghash_blocks_vpclmul_avx2(acc, key, data, nblocks);
+	else if (static_branch_likely(&have_pclmul_avx))
 		ghash_blocks_pclmul_avx(acc, key, data, nblocks);
 	else
 		ghash_blocks_pclmul(acc, key, data, nblocks);
@@ -88,7 +101,12 @@ gf128hash_preparekey_x86(struct gf128hash_key_x86 *key, const u8 raw_key[16],
 {
 	if (static_branch_likely(&have_pclmul) && likely(irq_fpu_usable())) {
 		kernel_fpu_begin_mask(0);
-		if (static_branch_likely(&have_pclmul_avx)) {
+		if (static_branch_likely(&have_vpclmul_avx2)) {
+			if (is_ghash)
+				ghash_preparekey_vpclmul_avx2(key, raw_key);
+			else
+				polyval_preparekey_vpclmul_avx2(key, raw_key);
+		} else if (static_branch_likely(&have_pclmul_avx)) {
 			if (is_ghash)
 				ghash_preparekey_pclmul_avx(key, raw_key);
 			else
@@ -112,9 +130,24 @@ gf128hash_preparekey_x86(struct gf128hash_key_x86 *key, const u8 raw_key[16],
 		polyval_mul_generic(&key->h_powers[i],
 				    &key->h_powers[NUM_H_POWERS - 1]);
 	}
-	for (int i = 0; i < NUM_H_POWERS; i++)
-		key->h_powers_xored[i] = key->h_powers[i].lo ^
-					 key->h_powers[i].hi;
+	/*
+	 * Decide which key layout to use.  This fallback code is reached when
+	 * the static keys aren't set, which might be because
+	 * gf128hash_mod_init() hasn't run yet.  Check the CPU features directly
+	 * here so that keys prepared before gf128hash_mod_init() have the same
+	 * layout as keys prepared afterwards.
+	 */
+	if (gf128hash_use_vpclmul_avx2()) {
+		static const u8 indices[8] = { 0, 2, 1, 3, 4, 6, 5, 7 };
+
+		for (int i = 0; i < NUM_H_POWERS; i++)
+			key->h_powers_xored[i] = key->h_powers[indices[i]].lo ^
+						 key->h_powers[indices[i]].hi;
+	} else {
+		for (int i = 0; i < NUM_H_POWERS; i++)
+			key->h_powers_xored[i] = key->h_powers[i].lo ^
+						 key->h_powers[i].hi;
+	}
 	polyval_mul_xm64_generic(&key->h_times_xm64,
 				 &key->h_powers[NUM_H_POWERS - 1]);
 }
@@ -174,6 +207,8 @@ gf128hash_blocks_x86(struct polyval_elem *acc,
 			kernel_fpu_begin_mask(0);
 			if (is_ghash)
 				__ghash_blocks_x86_fpu(acc, key, data, n);
+			else if (static_branch_likely(&have_vpclmul_avx2))
+				polyval_blocks_vpclmul_avx2(acc, key, data, n);
 			else if (static_branch_likely(&have_pclmul_avx))
 				polyval_blocks_pclmul_avx(acc, key, data, n);
 			else
@@ -216,7 +251,10 @@ static void gf128hash_mod_init_arch(void)
 	if (!gf128hash_use_pclmul())
 		return;
 
-	if (gf128hash_use_pclmul_avx())
+	if (gf128hash_use_pclmul_avx()) {
 		static_branch_enable(&have_pclmul_avx);
+		if (gf128hash_use_vpclmul_avx2())
+			static_branch_enable(&have_vpclmul_avx2);
+	}
 	static_branch_enable(&have_pclmul);
 }
