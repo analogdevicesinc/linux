@@ -113,16 +113,18 @@ static ssize_t module_gzip_decompress(struct load_info *info,
 
 	do {
 		struct page *page = module_get_next_page(info);
+		void *dst;
 
 		if (IS_ERR(page)) {
 			retval = PTR_ERR(page);
 			goto out_inflate_end;
 		}
 
-		s.next_out = kmap_local_page(page);
+		dst = kmap_local_page(page);
+		s.next_out = dst;
 		s.avail_out = PAGE_SIZE;
 		rc = zlib_inflate(&s, 0);
-		kunmap_local(s.next_out);
+		kunmap_local(dst);
 
 		new_size += PAGE_SIZE - s.avail_out;
 	} while (rc == Z_OK);
