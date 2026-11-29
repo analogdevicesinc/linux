@@ -249,6 +249,8 @@ static void cavium_rng_remove_vf(struct pci_dev *pdev)
 	struct cavium_rng *rng;
 
 	rng = pci_get_drvdata(pdev);
+	/* Stop hwrng reads before the PF registers go away. */
+	devm_hwrng_unregister(&pdev->dev, &rng->ops);
 	iounmap(rng->pf_regbase);
 }
 
