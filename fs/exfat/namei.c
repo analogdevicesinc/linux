@@ -345,8 +345,11 @@ int exfat_find_empty_entry(struct inode *inode,
 		if (ret)
 			return ret;
 
-		if (exfat_zeroed_cluster(inode, clu.dir))
+		if (exfat_zeroed_cluster(inode, clu.dir)) {
+			clu.flags = ALLOC_NO_FAT_CHAIN;
+			exfat_free_cluster(inode, &clu);
 			return -EIO;
+		}
 
 		if (ei->start_clu == EXFAT_EOF_CLUSTER) {
 			ei->start_clu = clu.dir;
