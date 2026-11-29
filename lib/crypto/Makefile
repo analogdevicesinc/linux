@@ -43,7 +43,8 @@ endif
 
 libgf128hash-$(CONFIG_RISCV) += riscv/ghash-riscv64-zvkg.o
 libgf128hash-$(CONFIG_X86_64) += x86/gf128hash-pclmul.o \
-				 x86/gf128hash-vpclmul-avx2.o
+				 x86/gf128hash-vpclmul-avx2.o \
+				 x86/gf128hash-vpclmul-avx512.o
 endif # CONFIG_CRYPTO_LIB_GF128HASH_ARCH
 
 # clean-files must be defined unconditionally

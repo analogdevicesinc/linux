@@ -36,14 +36,34 @@ struct polyval_elem {
 
 /* Format of struct ghash_key and struct polyval_key on x86_64 */
 struct gf128hash_key_x86 {
-	/* Powers of the hash key H^8 through H^1, in POLYVAL format */
-	struct polyval_elem h_powers[8];
 	/*
-	 * Halves of each entry of @h_powers XOR'd together.  If
-	 * gf128hash_use_vpclmul_avx2(), they're in the order H^8, H^6, H^7,
-	 * H^5, H^4, H^2, H^3, H^1.  Otherwise they're in the order H^8..H^1.
+	 * If gf128hash_use_vpclmul_avx512(), then h_powers16 is used.
+	 * Otherwise the other member of the union is used.  In either case, H^1
+	 * is in the same place (h_powers16[15] or equivalently h_powers[7]).
 	 */
-	__le64 h_powers_xored[8];
+	union {
+		/* Powers of the hash key H^16 through H^1, in POLYVAL format */
+		struct polyval_elem h_powers16[16];
+
+		struct {
+			/*
+			 * Halves of each entry of @h_powers XOR'd together.  If
+			 * gf128hash_use_vpclmul_avx2(), they're in the order
+			 * H^8, H^6, H^7, H^5, H^4, H^2, H^3, H^1.  Otherwise
+			 * they're in the order H^8..H^1.
+			 */
+			__le64 h_powers_xored[8];
+			/* Unused space (set to zero) */
+			u8 unused[64];
+			/*
+			 * Powers of the hash key H^8 through H^1, in POLYVAL
+			 * format
+			 */
+			struct polyval_elem h_powers[8];
+		};
+	};
+	/* Padding for AVX512 loads (set to zero) */
+	struct polyval_elem padding[3];
 	/*
 	 * H^1 * x^-64 mod G(x) in POLYVAL format.  This is used to optimize
 	 * single-block multiplications using 1-step reduction.
