@@ -285,6 +285,30 @@ destroy_items:
 }
 
 /**
+ * mtd_virt_concat_order - Put the parts of a concatenation in DT order
+ * @item:        concat item whose parts have all been added
+ *
+ * mtd_virt_concat_add() appends each part when its partition is added,
+ * which follows the order of the partitions in the partition table. Sort
+ * the parts into the order of @item->nodes[], which is the partition that
+ * carries "part-concat-next" followed by the partitions it lists.
+ */
+static void mtd_virt_concat_order(struct mtd_virt_concat_node *item)
+{
+	struct mtd_concat *concat = item->concat;
+	int i, j;
+
+	for (i = 0; i < concat->num_subdev; i++) {
+		for (j = i; j < concat->num_subdev; j++) {
+			if (concat->subdev[j]->dev.of_node == item->nodes[i]) {
+				swap(concat->subdev[i], concat->subdev[j]);
+				break;
+			}
+		}
+	}
+}
+
+/**
  * mtd_virt_concat_create_join - Create and register the concatenated
  *                                 MTD device.
  *
@@ -310,6 +334,8 @@ int mtd_virt_concat_create_join(void)
 		if (item->count != concat->num_subdev) {
 			continue;
 		} else {
+			mtd_virt_concat_order(item);
+
 			/* Calculate the legth of the name of the virtual device */
 			for (idx = 0, name_sz = 0; idx < concat->num_subdev; idx++)
 				name_sz += (strlen(concat->subdev[idx]->name) + 1);
