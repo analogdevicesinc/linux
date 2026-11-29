@@ -740,8 +740,7 @@ static void siw_qp_nextstate_from_term(struct siw_qp *qp,
 		siw_rq_flush(qp);
 		qp->attrs.state = SIW_QP_STATE_ERROR;
 
-		if (tx_wqe(qp)->wr_status != SIW_WR_IDLE)
-			siw_sq_flush(qp);
+		siw_sq_flush(qp);
 		break;
 
 	default:
@@ -774,8 +773,7 @@ static int siw_qp_nextstate_from_close(struct siw_qp *qp,
 		 */
 		qp->attrs.state = SIW_QP_STATE_ERROR;
 
-		if (tx_wqe(qp)->wr_status != SIW_WR_IDLE)
-			siw_sq_flush(qp);
+		siw_sq_flush(qp);
 
 		siw_rq_flush(qp);
 		break;
