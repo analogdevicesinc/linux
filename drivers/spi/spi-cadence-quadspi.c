@@ -1897,7 +1897,11 @@ static int cqspi_probe(struct platform_device *pdev)
 			goto disable_clks;
 		}
 		reset_control_assert(rstc_ref);
-		reset_control_deassert(rstc_ref);
+		ret = reset_control_deassert(rstc_ref);
+		if (ret) {
+			dev_err_probe(dev, ret, "Failed to deassert QSPI REF reset\n");
+			goto disable_clks;
+		}
 	}
 
 	reset_control_assert(rstc);
