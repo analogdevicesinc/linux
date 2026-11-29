@@ -545,20 +545,24 @@ sock_err:
 	goto out;
 }
 
-static void
-xs_read_header(struct sock_xprt *transport, struct xdr_buf *buf)
+/* Every RPC message starts with its XID and call direction */
+#define XS_RPC_HDRLEN sizeof_field(struct sock_xprt, recv.rpchdr)
+
+/*
+ * xs_read_stream() has already consumed the XID and call direction into
+ * transport->recv. Copy them to the front of @buf until data that follows
+ * them has been received. Repeating the copy is harmless, and it fills in
+ * a buffer that was reset after only these bytes had been delivered.
+ */
+static void xs_read_header(struct sock_xprt *transport, struct xdr_buf *buf)
 {
-	if (!transport->recv.copied) {
-		if (buf->head[0].iov_len >= transport->recv.offset)
-			memcpy(buf->head[0].iov_base,
-					&transport->recv.xid,
-					transport->recv.offset);
-		transport->recv.copied = transport->recv.offset;
-	}
+	if (transport->recv.copied == XS_RPC_HDRLEN &&
+	    buf->head[0].iov_len >= XS_RPC_HDRLEN)
+		memcpy(buf->head[0].iov_base, &transport->recv.rpchdr,
+		       XS_RPC_HDRLEN);
 }
 
-static bool
-xs_read_stream_request_done(struct sock_xprt *transport)
+static bool xs_read_stream_request_done(struct sock_xprt *transport)
 {
 	return transport->recv.fraghdr & cpu_to_be32(RPC_LAST_STREAM_FRAGMENT);
 }
@@ -610,17 +614,9 @@ xs_read_stream_request(struct sock_xprt *transport, struct msghdr *msg,
 	return ret < 0 ? ret : read;
 }
 
-static size_t
-xs_read_stream_headersize(bool isfrag)
-{
-	if (isfrag)
-		return sizeof(__be32);
-	return 3 * sizeof(__be32);
-}
-
-static ssize_t
-xs_read_stream_header(struct sock_xprt *transport, struct msghdr *msg,
-		int flags, size_t want, size_t seek)
+static ssize_t xs_read_stream_header(struct sock_xprt *transport,
+				     struct msghdr *msg, int flags, size_t want,
+				     size_t seek)
 {
 	struct kvec kvec = {
 		.iov_base = &transport->recv.fraghdr,
@@ -629,9 +625,86 @@ xs_read_stream_header(struct sock_xprt *transport, struct msghdr *msg,
 	return xs_read_kvec(transport->sock, msg, flags, &kvec, want, seek);
 }
 
+/*
+ * Parse @n bytes that were read while the XID and call direction of the
+ * current record were still incomplete. RFC 5531, Section 11 allows a
+ * record fragment to carry anywhere from zero to 2^31 - 1 bytes, so these
+ * bytes may also contain further record markers, and even the end of a
+ * record too short to be an RPC message. Such a record is dropped.
+ *
+ * xs_read_stream_rpchdr() never reads more than the rest of one record
+ * marker plus the rest of the XID and call direction, so they can only
+ * be completed by the last of the @n bytes.
+ */
+static void xs_parse_stream_rpchdr(struct sock_xprt *transport, const u8 *p,
+				   size_t n)
+{
+	const size_t fraglen = sizeof(transport->recv.fraghdr);
+	u8 *fraghdr = (u8 *)&transport->recv.fraghdr;
+	u8 *rpchdr = (u8 *)&transport->recv.rpchdr;
+	size_t k;
+
+	while (n) {
+		if (transport->recv.len == 0) {
+			k = min_t(size_t, n, fraglen - transport->recv.offset);
+			memcpy(fraghdr + transport->recv.offset, p, k);
+			transport->recv.offset += k;
+			p += k;
+			n -= k;
+			if (transport->recv.offset < fraglen)
+				return;
+			transport->recv.len =
+				be32_to_cpu(transport->recv.fraghdr) &
+				RPC_FRAGMENT_SIZE_MASK;
+			transport->recv.offset = 0;
+		}
+
+		k = min_t(size_t, n,
+			  transport->recv.len - transport->recv.offset);
+		memcpy(rpchdr + transport->recv.copied, p, k);
+		transport->recv.offset += k;
+		transport->recv.copied += k;
+		p += k;
+		n -= k;
+		if (transport->recv.offset < transport->recv.len ||
+		    transport->recv.copied == XS_RPC_HDRLEN)
+			return;
+
+		/* This fragment ended before the XID and call direction did */
+		if (xs_read_stream_request_done(transport))
+			transport->recv.copied = 0;
+		transport->recv.offset = 0;
+		transport->recv.len = 0;
+	}
+}
+
+/*
+ * Read the rest of the current record's XID and call direction, along with
+ * the rest of the record marker if that is incomplete. Normally the
+ * fragment is long enough, so a new record needs just one 12-byte read.
+ */
+static ssize_t xs_read_stream_rpchdr(struct sock_xprt *transport,
+				     struct msghdr *msg, int flags)
+{
+	u8 buf[sizeof(transport->recv.fraghdr) + XS_RPC_HDRLEN];
+	struct kvec kvec = {
+		.iov_base = buf,
+		.iov_len = XS_RPC_HDRLEN - transport->recv.copied,
+	};
+	ssize_t ret;
+
+	if (transport->recv.len == 0)
+		kvec.iov_len += sizeof(transport->recv.fraghdr) -
+				transport->recv.offset;
+	ret = xs_read_kvec(transport->sock, msg, flags, &kvec, kvec.iov_len, 0);
+	if (ret > 0)
+		xs_parse_stream_rpchdr(transport, buf, ret);
+	return ret;
+}
+
 #if defined(CONFIG_SUNRPC_BACKCHANNEL)
-static ssize_t
-xs_read_stream_call(struct sock_xprt *transport, struct msghdr *msg, int flags)
+static ssize_t xs_read_stream_call(struct sock_xprt *transport,
+				   struct msghdr *msg, int flags)
 {
 	struct rpc_xprt *xprt = &transport->xprt;
 	struct rpc_rqst *req;
@@ -647,7 +720,7 @@ xs_read_stream_call(struct sock_xprt *transport, struct msghdr *msg, int flags)
 		printk(KERN_WARNING "Callback slot table overflowed\n");
 		return -ESHUTDOWN;
 	}
-	if (transport->recv.copied && !req->rq_private_buf.len)
+	if (transport->recv.copied > XS_RPC_HDRLEN && !req->rq_private_buf.len)
 		return -ESHUTDOWN;
 
 	ret = xs_read_stream_request(transport, msg, flags, req);
@@ -676,7 +749,8 @@ xs_read_stream_reply(struct sock_xprt *transport, struct msghdr *msg, int flags)
 	/* Look up and lock the request corresponding to the given XID */
 	spin_lock(&xprt->queue_lock);
 	req = xprt_lookup_rqst(xprt, transport->recv.xid);
-	if (!req || (transport->recv.copied && !req->rq_private_buf.len)) {
+	if (!req || (transport->recv.copied > XS_RPC_HDRLEN &&
+		     !req->rq_private_buf.len)) {
 		msg->msg_flags |= MSG_TRUNC;
 		goto out;
 	}
@@ -703,10 +777,17 @@ xs_read_stream(struct sock_xprt *transport, int flags)
 	size_t want, read = 0;
 	ssize_t ret = 0;
 
-	if (transport->recv.len == 0) {
-		want = xs_read_stream_headersize(transport->recv.copied != 0);
+	if (transport->recv.copied < XS_RPC_HDRLEN) {
+		ret = xs_read_stream_rpchdr(transport, &msg, flags);
+		if (ret <= 0)
+			goto out_err;
+		if (transport->recv.copied < XS_RPC_HDRLEN)
+			return ret;
+		read = ret;
+	} else if (transport->recv.len == 0) {
+		want = sizeof(transport->recv.fraghdr);
 		ret = xs_read_stream_header(transport, &msg, flags, want,
-				transport->recv.offset);
+					    transport->recv.offset);
 		if (ret <= 0)
 			goto out_err;
 		transport->recv.offset = ret;
