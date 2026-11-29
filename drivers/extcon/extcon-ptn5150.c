@@ -45,6 +45,7 @@
 #define PTN5150_REG_CC_PORT_ATTACHMENT		GENMASK(4, 2)
 #define PTN5150_REG_CC_POLARITY			GENMASK(1, 0)
 #define PTN5150_REG_CC_VBUS_DETECTION		BIT(7)
+#define PTN5150_REG_CON_DET_DIS			BIT(0)
 #define PTN5150_REG_INT_CABLE_ATTACH_MASK	BIT(0)
 #define PTN5150_REG_INT_CABLE_DETACH_MASK	BIT(1)
 
@@ -337,6 +338,13 @@ static int ptn5150_i2c_probe(struct i2c_client *i2c)
 	ret = devm_add_action_or_reset(dev, ptn5150_work_sync_and_put, info);
 	if (ret)
 		return ret;
+
+	if (device_property_present(&i2c->dev, "nxp,con-det-enable")) {
+		ret = regmap_clear_bits(info->regmap, PTN5150_REG_CON_DET,
+					PTN5150_REG_CON_DET_DIS);
+		if (ret)
+			return dev_err_probe(info->dev, ret, "failed to enable CON_DET\n");
+	}
 
 	/*
 	 * Update current extcon state if for example OTG connection was there
