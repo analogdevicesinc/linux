@@ -695,6 +695,11 @@ static int dequeue_synchronous_signal(kernel_siginfo_t *info)
 next:
 	/*
 	 * Check if there is another siginfo for the same signal.
+	 *
+	 * sync->info.si_signo < SIGRTMIN, but posixtimer_queue_sigqueue()
+	 * bypasses legacy_queue() and adds non-SI_FROMKERNEL SI_TIMER to
+	 * the tail. It can't appear before SI_FROMKERNEL "sync" which had
+	 * to pass legacy_queue() in __send_signal_locked().
 	 */
 	list_for_each_entry_continue(q, &pending->list, list) {
 		if (q->info.si_signo == sync->info.si_signo)
