@@ -676,7 +676,10 @@ static int cdns_spi_probe(struct platform_device *pdev)
 	}
 
 	reset_control_assert(xspi->rstc);
-	reset_control_deassert(xspi->rstc);
+	ret = reset_control_deassert(xspi->rstc);
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret,
+				     "Cannot deassert SPI reset.\n");
 
 	xspi->ref_clk = devm_clk_get_enabled(&pdev->dev, "ref_clk");
 	if (IS_ERR(xspi->ref_clk)) {
