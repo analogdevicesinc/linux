@@ -950,6 +950,7 @@ static bool process_midi1_byte(struct f_midi2 *midi2, u8 cable, u8 b,
 		}
 
 		if (midi2->info.req_buf_size - req->length <= 4) {
+			port->state = next_state;
 			queue_request_ep_raw(req);
 			*req_p = NULL;
 			return true;
@@ -977,9 +978,9 @@ static bool process_midi1_pending_buf(struct f_midi2 *midi2,
 		for (c = 0; c < port->pending; c++) {
 			if (process_midi1_byte(midi2, cable, port->buf[c],
 					       req_p)) {
-				port->pending -= c;
+				port->pending -= c + 1;
 				if (port->pending)
-					memmove(port->buf, port->buf + c,
+					memmove(port->buf, port->buf + c + 1,
 						port->pending);
 				return true;
 			}
