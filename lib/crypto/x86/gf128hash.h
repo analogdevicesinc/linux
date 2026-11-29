@@ -100,6 +100,29 @@ __ghash_blocks_x86_fpu(struct polyval_elem *acc,
 }
 
 /*
+ * The following two functions are exported to libaes for the x86 one-shot
+ * AES-GCM code to efficiently process the associated data.  They assume that
+ * the caller is already in a kernel-mode FPU section and has already checked
+ * gf128hash_use_pclmul() (e.g., via a static_key).  They also assume that
+ * gf128hash_mod_init_arch() has run already, via the initcall ordering.
+ */
+
+void gf128hash_mul_x86_fpu(struct polyval_elem *acc,
+			   const struct gf128hash_key_x86 *key)
+{
+	__gf128hash_mul_x86_fpu(acc, key);
+}
+EXPORT_SYMBOL_FOR_MODULES(gf128hash_mul_x86_fpu, "libaes");
+
+void ghash_blocks_x86_fpu(struct polyval_elem *acc,
+			  const struct gf128hash_key_x86 *key, const u8 *data,
+			  size_t nblocks)
+{
+	__ghash_blocks_x86_fpu(acc, key, data, nblocks);
+}
+EXPORT_SYMBOL_FOR_MODULES(ghash_blocks_x86_fpu, "libaes");
+
+/*
  * Compute *out = *in * x^-64 mod G(x), where
  * x^-64 = x^64 + x^63 + x^62 + x^57 (mod G(x)).
  */

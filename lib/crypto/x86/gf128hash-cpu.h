@@ -45,4 +45,10 @@ static inline bool gf128hash_use_vpclmul_avx512(void)
 	       !cpu_feature_enabled(X86_FEATURE_PREFER_YMM);
 }
 
+void ghash_blocks_x86_fpu(struct polyval_elem *acc,
+			  const struct gf128hash_key_x86 *key, const u8 *data,
+			  size_t nblocks);
+void gf128hash_mul_x86_fpu(struct polyval_elem *acc,
+			   const struct gf128hash_key_x86 *key);
+
 #endif /* _LIB_CRYPTO_X86_GF128HASH_CPU_H */
