@@ -1366,6 +1366,13 @@ properties:
 
       - items:
           - enum:
+              - lenovo,ideapad-slim5x-lcd
+              - lenovo,ideapad-slim5x-oled
+          - const: lenovo,ideapad-5
+          - const: qcom,x1p42100
+
+      - items:
+          - enum:
               - asus,vivobook-16-x1607qa
               - asus,vivobook-s15-x1p4
               - asus,vivobook-s16-s3607qa
