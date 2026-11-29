@@ -1038,6 +1038,7 @@ static int stm32_ospi_resume(struct device *dev)
 	ret = reset_control_acquire(ospi->rstc);
 	if (ret) {
 		dev_err(dev, "Can not acquire reset\n");
+		pm_runtime_put_autosuspend(ospi->dev);
 		return ret;
 	}
 
