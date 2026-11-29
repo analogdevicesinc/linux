@@ -612,7 +612,7 @@ static int hmm_vma_walk_test(unsigned long start, unsigned long end,
 	 *
 	 * Devices must not gain ordinary write access to shadow stacks.
 	 *
-	 * secretmem folios have no directmap and drivers are not aware of
+	 * secretmem folios have no direct map and drivers are not aware of
 	 * that; refuse such mappings, just like GUP does.
 	 *
 	 * If a fault is requested for an unsupported range then it is a hard
