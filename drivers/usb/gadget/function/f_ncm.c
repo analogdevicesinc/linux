@@ -1043,15 +1043,18 @@ static struct sk_buff *ncm_wrap_ntb(struct gether *port,
 		 * ready for new data.
 		 * NOTE: Assume maximum align for speed of calculation.
 		 */
-		if (ncm->skb_tx_data
-		    && (ncm->ndp_dgram_count >= TX_MAX_NUM_DPE
-		    || (ncm->skb_tx_data->len +
-		    div + rem + skb->len +
-		    ncm->skb_tx_ndp->len + ndp_align + (2 * dgram_idx_len))
-		    > max_size)) {
-			skb2 = package_for_tx(ncm);
-			if (!skb2)
-				goto err;
+		if (ncm->skb_tx_data) {
+			int needed = div + rem + skb->len +
+				     ncm->skb_tx_ndp->len + ndp_align +
+				     (2 * dgram_idx_len);
+
+			if (ncm->ndp_dgram_count >= TX_MAX_NUM_DPE ||
+			    ncm->skb_tx_data->len + needed > max_size ||
+			    skb_tailroom(ncm->skb_tx_data) < needed) {
+				skb2 = package_for_tx(ncm);
+				if (!skb2)
+					goto err;
+			}
 		}
 
 		if (!ncm->skb_tx_data) {
