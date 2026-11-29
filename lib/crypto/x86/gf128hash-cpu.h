@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * This header contains the x86_64 gf128hash CPU feature predicates and some
+ * internal functions, so that the x86_64 AES-GCM code can reuse them.
+ *
+ * Copyright 2026 Google LLC
+ */
+#ifndef _LIB_CRYPTO_X86_GF128HASH_CPU_H
+#define _LIB_CRYPTO_X86_GF128HASH_CPU_H
+
+#include <crypto/gf128hash.h>
+#include <linux/cpufeature.h>
+
+static inline bool gf128hash_use_pclmul(void)
+{
+	return IS_ENABLED(CONFIG_X86_64) &&
+	       cpu_feature_enabled(X86_FEATURE_PCLMULQDQ) &&
+	       cpu_feature_enabled(X86_FEATURE_SSSE3);
+}
+
+static inline bool gf128hash_use_pclmul_avx(void)
+{
+	return gf128hash_use_pclmul() && cpu_feature_enabled(X86_FEATURE_AVX);
+}
+
+#endif /* _LIB_CRYPTO_X86_GF128HASH_CPU_H */
