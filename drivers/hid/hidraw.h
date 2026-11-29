@@ -5,9 +5,7 @@
 #ifndef _HIDRAW_H
 #define _HIDRAW_H
 
-#include <linux/errno.h>
-
-struct hid_device;
+#include <uapi/linux/hidraw.h>
 
 #ifdef CONFIG_HIDRAW
 int hidraw_init(void);
