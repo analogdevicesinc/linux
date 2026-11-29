@@ -303,6 +303,7 @@ static int rpc_client_register(struct rpc_clnt *clnt,
 	};
 	struct rpc_auth *auth;
 	struct net *net = rpc_net_ns(clnt);
+	struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
 	struct super_block *pipefs_sb;
 	int err;
 
@@ -328,12 +329,20 @@ static int rpc_client_register(struct rpc_clnt *clnt,
 	}
 	return 0;
 err_auth:
-	pipefs_sb = rpc_get_sb_net(net);
+	/*
+	 * Hold pipefs_sb_lock across both steps, whether or not pipefs is
+	 * mounted, so that no mount or umount notification can run between
+	 * taking the client off the list and removing its directory.
+	 */
+	mutex_lock(&sn->pipefs_sb_lock);
 	rpc_unregister_client(clnt);
 	__rpc_clnt_remove_pipedir(clnt);
+	mutex_unlock(&sn->pipefs_sb_lock);
+	goto out_destroy;
 out:
 	if (pipefs_sb)
 		rpc_put_sb_net(net);
+out_destroy:
 	rpc_sysfs_client_destroy(clnt);
 	rpc_clnt_debugfs_unregister(clnt);
 	return err;
