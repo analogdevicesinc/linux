@@ -221,6 +221,9 @@ static void cleanup(struct __test_metadata *_metadata, FIXTURE_DATA(memory_failu
 
 FIXTURE_TEARDOWN(memory_failure)
 {
+	truncate("./dirty-page-cache-test-file", 0);
+	unlink("./clean-page-cache-test-file");
+	unlink("./dirty-page-cache-test-file");
 	/*
 	 * Injection may poison the page before failing or delivering SIGBUS, so
 	 * clean up after every injection attempt.
