@@ -174,6 +174,8 @@ static int ndfc_chip_init(struct ndfc_controller *ndfc,
 		goto err;
 
 	ret = mtd_device_register(mtd, NULL, 0);
+	if (ret)
+		nand_cleanup(chip);
 
 err:
 	of_node_put(flash_np);
