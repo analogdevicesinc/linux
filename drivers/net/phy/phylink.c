@@ -4648,7 +4648,7 @@ EXPORT_SYMBOL_GPL(phylink_replay_link_begin);
  * the phylib PHY.
  *
  * One must call this method only within the same rtnl_lock() critical section
- * as a previous phylink_replay_link_start().
+ * as a previous phylink_replay_link_begin().
  */
 void phylink_replay_link_end(struct phylink *pl)
 {
