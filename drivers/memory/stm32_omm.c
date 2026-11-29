@@ -337,7 +337,9 @@ static int stm32_omm_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, omm);
 
-	devm_pm_runtime_enable(dev);
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to enable runtime PM\n");
 
 	/* check if OMM's resource access is granted */
 	ret = stm32_omm_check_access(dev->of_node);
