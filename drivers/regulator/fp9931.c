@@ -464,7 +464,10 @@ static int fp9931_probe(struct i2c_client *client)
 		if (ret < 0)
 			return ret;
 
-		devm_add_action_or_reset(&client->dev, disable_nopm, data);
+		ret = devm_add_action_or_reset(&client->dev, disable_nopm,
+					       data);
+		if (ret)
+			return ret;
 	}
 
 	ret = setup_timings(data);
