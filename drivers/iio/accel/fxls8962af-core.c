@@ -403,6 +403,8 @@ static int fxls8962af_read_samp_freq(struct fxls8962af_data *data,
 		return ret;
 
 	range_idx = FXLS8962AF_SC3_WAKE_ODR_GET(reg);
+	if (range_idx >= ARRAY_SIZE(fxls8962af_samp_freq_table))
+		return -ERANGE;
 
 	*val = fxls8962af_samp_freq_table[range_idx][0];
 	*val2 = fxls8962af_samp_freq_table[range_idx][1];
