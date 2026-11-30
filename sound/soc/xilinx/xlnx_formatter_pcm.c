@@ -596,11 +596,16 @@ static int xlnx_formatter_pcm_probe(struct platform_device *pdev)
 	u32 val;
 	struct xlnx_pcm_drv_data *aud_drv_data;
 	struct device *dev = &pdev->dev;
-	struct clk *axi_clk;
+	struct clk *axi_clk, *aud_mclk, *axis_clk;
 
 	axi_clk = devm_clk_get_enabled(dev, "s_axi_lite_aclk");
 	if (IS_ERR(axi_clk))
 		return dev_err_probe(dev, PTR_ERR(axi_clk), "failed to get s_axi_lite_aclk");
+
+	aud_mclk = devm_clk_get_optional_enabled(dev, "aud_mclk");
+	if (IS_ERR(aud_mclk))
+		return dev_err_probe(dev, PTR_ERR(aud_mclk),
+				     "failed to get aud_mclk\n");
 
 	aud_drv_data = devm_kzalloc_obj(dev, *aud_drv_data);
 	if (!aud_drv_data)
@@ -612,6 +617,12 @@ static int xlnx_formatter_pcm_probe(struct platform_device *pdev)
 
 	val = readl(aud_drv_data->mmio + XLNX_AUD_CORE_CONFIG);
 	if (val & AUD_CFG_MM2S_MASK) {
+		axis_clk = devm_clk_get_optional_enabled(dev,
+							 "m_axis_mm2s_aclk");
+		if (IS_ERR(axis_clk))
+			return dev_err_probe(dev, PTR_ERR(axis_clk),
+					     "failed to get m_axis_mm2s_aclk\n");
+
 		aud_drv_data->mm2s_presence = true;
 		ret = xlnx_formatter_pcm_reset(aud_drv_data->mmio +
 					       XLNX_MM2S_OFFSET);
@@ -633,6 +644,12 @@ static int xlnx_formatter_pcm_probe(struct platform_device *pdev)
 			return ret;
 	}
 	if (val & AUD_CFG_S2MM_MASK) {
+		axis_clk = devm_clk_get_optional_enabled(dev,
+							 "s_axis_s2mm_aclk");
+		if (IS_ERR(axis_clk))
+			return dev_err_probe(dev, PTR_ERR(axis_clk),
+					     "failed to get s_axis_s2mm_aclk\n");
+
 		aud_drv_data->s2mm_presence = true;
 		ret = xlnx_formatter_pcm_reset(aud_drv_data->mmio +
 					       XLNX_S2MM_OFFSET);
