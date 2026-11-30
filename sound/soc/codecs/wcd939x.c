@@ -3523,6 +3523,7 @@ static int wcd939x_add_slave_components(struct wcd939x_priv *wcd939x,
 					struct component_match **matchptr)
 {
 	struct device_node *np = dev->of_node;
+	int ret;
 
 	wcd939x->rxnode = of_parse_phandle(np, "qcom,rx-device", 0);
 	if (!wcd939x->rxnode) {
@@ -3532,6 +3533,12 @@ static int wcd939x_add_slave_components(struct wcd939x_priv *wcd939x,
 
 	component_match_add_release(dev, matchptr, component_release_of,
 				    component_compare_of, wcd939x->rxnode);
+	if (IS_ERR(*matchptr)) {
+		ret = PTR_ERR(*matchptr);
+		of_node_put(wcd939x->rxnode);
+		wcd939x->rxnode = NULL;
+		return ret;
+	}
 
 	wcd939x->txnode = of_parse_phandle(np, "qcom,tx-device", 0);
 	if (!wcd939x->txnode) {
@@ -3541,6 +3548,12 @@ static int wcd939x_add_slave_components(struct wcd939x_priv *wcd939x,
 
 	component_match_add_release(dev, matchptr, component_release_of,
 				    component_compare_of, wcd939x->txnode);
+	if (IS_ERR(*matchptr)) {
+		ret = PTR_ERR(*matchptr);
+		of_node_put(wcd939x->txnode);
+		wcd939x->txnode = NULL;
+		return ret;
+	}
 	return 0;
 }
 
