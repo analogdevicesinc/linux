@@ -122,6 +122,15 @@ static bool excluded_by_name(const char *name)
 		"aarch64_insn_write",
 		"aarch64_insn_patch_text_nosync",
 		"tracepoint_probe_unregister",
+		/* The error is right, but a skip breaks the caller */
+		"vfs_mkdir",
+		"lock_two_directories",
+		"btrfs_lookup_csum",
+		"ipc_obtain_object_idr",
+		"idle_thread_get",
+		"pidfd_pid",
+		"ksm_get_folio",
+		"__d_obtain_alias",
 	};
 	unsigned int i;
 
