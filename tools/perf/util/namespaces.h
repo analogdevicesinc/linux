@@ -14,6 +14,7 @@
 #include <linux/refcount.h>
 #include <linux/types.h>
 #include <internal/rc_check.h>
+#include "mutex.h"
 
 #ifndef HAVE_SETNS_SUPPORT
 int setns(int fd, int nstype);
@@ -31,13 +32,14 @@ struct namespaces *namespaces__new(struct perf_record_namespaces *event);
 void namespaces__free(struct namespaces *namespaces);
 
 DECLARE_RC_STRUCT(nsinfo) {
+	struct mutex		lock;
 	pid_t			pid;
 	pid_t			tid;
-	pid_t			tgid;
-	pid_t			nstgid;
-	bool			need_setns;
-	bool			in_pidns;
-	char			*mntns_path;
+	pid_t			tgid __guarded_by(&lock);
+	pid_t			nstgid __guarded_by(&lock);
+	bool			need_setns __guarded_by(&lock);
+	bool			in_pidns __guarded_by(&lock);
+	char			*mntns_path __guarded_by(&lock);
 	refcount_t		refcnt;
 };
 
