@@ -355,7 +355,6 @@ static int dpaa2_eth_xdp_flush(struct dpaa2_eth_priv *priv,
 		}
 		total_enqueued += enqueued;
 	}
-	xdp_fds->num = 0;
 
 	return total_enqueued;
 }
@@ -2895,6 +2894,7 @@ static int dpaa2_eth_xdp_xmit(struct net_device *net_dev, int n,
 	percpu_stats->tx_packets += enqueued;
 	for (i = 0; i < enqueued; i++)
 		percpu_stats->tx_bytes += dpaa2_fd_get_len(&fds[i]);
+	xdp_redirect_fds->num = 0;
 
 	return enqueued;
 }
