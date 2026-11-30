@@ -569,6 +569,9 @@ static int rpr0521_get_gain(struct rpr0521_data *data, int chan,
 		return ret;
 
 	idx = (rpr0521_gain[chan].mask & reg) >> rpr0521_gain[chan].shift;
+	if (idx >= rpr0521_gain[chan].size)
+		return -ERANGE;
+
 	*val = rpr0521_gain[chan].gain[idx].scale;
 	*val2 = rpr0521_gain[chan].gain[idx].uscale;
 
