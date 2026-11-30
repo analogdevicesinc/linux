@@ -73,6 +73,11 @@ static int loongson_i2s_hw_params(struct snd_pcm_substream *substream,
 	u32 mask;
 	u32 val = 0;
 
+	if (!sysclk) {
+		dev_err(i2s->dev, "invalid sysclk\n");
+		return -EINVAL;
+	}
+
 	switch (i2s->rev_id) {
 	case 0:
 		bclk_ratio = DIV_ROUND_CLOSEST(clk_rate,
