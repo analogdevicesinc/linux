@@ -13,9 +13,6 @@ description:
 maintainers:
   - Vincenzo Frascino <vincenzo.frascino@arm.com>
 
-allOf:
-  - $ref: dai-common.yaml#
-
 properties:
   compatible:
     enum:
@@ -55,6 +52,9 @@ required:
   - interrupts
   - clock-names
   - clocks
+
+allOf:
+  - $ref: dai-common.yaml#
 
 additionalProperties: false
 
