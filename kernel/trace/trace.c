@@ -2280,6 +2280,10 @@ ftrace_trace_userstack(struct trace_array *tr,
 	if (!(tr->trace_flags & TRACE_ITER(USERSTACKTRACE)))
 		return;
 
+	/* No point doing user space stacktraces on kernel threads */
+	if (!is_user_task(current))
+		return;
+
 	/*
 	 * NMIs can not handle page faults, even with fix ups.
 	 * The save user stack can (and often does) fault.
