@@ -1625,18 +1625,31 @@ static int pm4125_add_slave_components(struct pm4125_priv *pm4125, struct device
 				       struct component_match **matchptr)
 {
 	struct device_node *np = dev->of_node;
+	int ret;
 
 	pm4125->rxnode = of_parse_phandle(np, "qcom,rx-device", 0);
 	if (!pm4125->rxnode)
 		return dev_err_probe(dev, -ENODEV, "Couldn't parse phandle to qcom,rx-device\n");
 	component_match_add_release(dev, matchptr, component_release_of, component_compare_of,
 				    pm4125->rxnode);
+	if (IS_ERR(*matchptr)) {
+		ret = PTR_ERR(*matchptr);
+		of_node_put(pm4125->rxnode);
+		pm4125->rxnode = NULL;
+		return ret;
+	}
 
 	pm4125->txnode = of_parse_phandle(np, "qcom,tx-device", 0);
 	if (!pm4125->txnode)
 		return dev_err_probe(dev, -ENODEV, "Couldn't parse phandle to qcom,tx-device\n");
 	component_match_add_release(dev, matchptr, component_release_of, component_compare_of,
 				    pm4125->txnode);
+	if (IS_ERR(*matchptr)) {
+		ret = PTR_ERR(*matchptr);
+		of_node_put(pm4125->txnode);
+		pm4125->txnode = NULL;
+		return ret;
+	}
 
 	return 0;
 }
