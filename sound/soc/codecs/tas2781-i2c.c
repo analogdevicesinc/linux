@@ -1549,7 +1549,8 @@ static int create_tas2781_cali_start_ktrl(struct tasdevice_priv
  * pack the results into a report.
  */
 static int tas2573_status_get_common(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol, const struct tasdev_reg_map *map)
+	struct snd_ctl_elem_value *ucontrol,
+	const struct tasdev_reg_table *map)
 {
 	struct snd_soc_component *comp = snd_kcontrol_chip(kcontrol);
 	struct tasdevice_priv *priv = snd_soc_component_get_drvdata(comp);
@@ -1565,40 +1566,45 @@ static int tas2573_status_get_common(struct snd_kcontrol *kcontrol,
 	dst[i++] = 'r';
 
 	/* Emit book/page/reg triplets for every register in the map */
-	for (j = 0; j < map->nregs; j++) {
-		dst[i++] = TASDEVICE_BOOK_ID(map->regs[j]);
-		dst[i++] = TASDEVICE_PAGE_ID(map->regs[j]);
-		dst[i++] = TASDEVICE_PAGE_REG(map->regs[j]);
+	for (j = 0; j < map->nentries; j++) {
+		dst[i++] = TASDEVICE_BOOK_ID(map->entries[j].reg);
+		dst[i++] = TASDEVICE_PAGE_ID(map->entries[j].reg);
+		dst[i++] = TASDEVICE_PAGE_REG(map->entries[j].reg);
 	}
 	dst[i++] = 'D';
 
 	guard(mutex)(&priv->codec_lock);
 
 	/*
-	 * Read each channel: first register via single read, the rest
-	 * via bulk read (4 bytes each).
+	 * Dump per-channel status to dst: channel index followed by one
+	 * 4-byte slot per entry, bulk read when val_len is 4, single-byte
+	 * read otherwise.
 	 */
 	for (j = 0; j < priv->ndev; j++) {
 		dst[i++] = j;
-		dst[i++] = 0;
-		dst[i++] = 0;
-		dst[i++] = 0;
+		for (k = 0; k < map->nentries; k++, i += 4) {
+			dst[i] = 0;
+			dst[i + 1] = 0;
+			dst[i + 2] = 0;
+			dst[i + 3] = 0;
 
-		rc = tasdevice_dev_read(priv, j, map->regs[0], &val);
-		if (rc < 0)
-			dev_err(priv->dev,
-				"chn %d %s[0] rd err = %d\n",
-				j, map->tag, rc);
-		else
-			dst[i++] = val;
-
-		for (k = 1; k < map->nregs; k++, i += 4) {
-			rc = tasdevice_dev_bulk_read(priv, j, map->regs[k],
-						     &dst[i], 4);
-			if (rc < 0)
-				dev_err(priv->dev,
-					"chn %d %s[%u] bulk_rd err = %d\n",
-					j, map->tag, k, rc);
+			if (map->entries[k].val_len == 4) {
+				rc = tasdevice_dev_bulk_read(priv, j,
+					map->entries[k].reg,  &dst[i], 4);
+				if (rc < 0)
+					dev_err(priv->dev,
+						"chn %d %s[%u] bulk_read err = %d\n",
+						j, map->tag, k, rc);
+			} else {
+				rc = tasdevice_dev_read(priv, j,
+					map->entries[k].reg, &val);
+				if (!rc)
+					dst[i] = val;
+				else
+					dev_err(priv->dev,
+						"chn %d %s rd err = %d\n", j,
+						map->tag, rc);
+			}
 		}
 	}
 
@@ -1638,8 +1644,8 @@ static int create_tas2573_cali_status_ktrl(struct tasdevice_priv
 	 *		Sine gain for Device #i (48 bytes)
 	 *	}
 	 */
-	ext_cali_start->max = calib_status_map.nregs * 3 + 3 +
-		priv->ndev * (calib_status_map.nregs * 4 + 1);
+	ext_cali_start->max = calib_status_map.nentries * 3 + 3 +
+		priv->ndev * (calib_status_map.nentries * 4 + 1);
 	cali_ctrl->name = cali_start_name;
 	cali_ctrl->iface = SNDRV_CTL_ELEM_IFACE_MIXER;
 	cali_ctrl->info = snd_soc_bytes_info_ext;
@@ -1685,8 +1691,8 @@ static int create_tas2573_rt_spk_data_ktrl(struct tasdevice_priv
 	 *		real-time spk data for Device #i (28 bytes)
 	 *	}
 	 */
-	ext_cali_start->max = tas2573_rt_data_map.nregs * 3 + 3 +
-		priv->ndev * (tas2573_rt_data_map.nregs * 4 + 1);
+	ext_cali_start->max = tas2573_rt_data_map.nentries * 3 + 3 +
+		priv->ndev * (tas2573_rt_data_map.nentries * 4 + 1);
 	cali_ctrl->name = cali_start_name;
 	cali_ctrl->iface = SNDRV_CTL_ELEM_IFACE_MIXER;
 	cali_ctrl->info = snd_soc_bytes_info_ext;
