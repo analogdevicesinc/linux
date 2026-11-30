@@ -756,7 +756,8 @@ int cpuset1_generate_sched_domains(cpumask_var_t **domains,
 	/* Merge overlapping cpusets */
 	for (i = 0; i < csn; i++) {
 		for (j = i + 1; j < csn; j++) {
-			if (cpusets_overlap(csa[i], csa[j]))
+			if (cpumask_intersects(csa[i]->effective_cpus,
+					       csa[j]->effective_cpus))
 				uf_union(&csa[i]->node, &csa[j]->node);
 		}
 	}
