@@ -127,22 +127,16 @@ class BigCString:
   strings: Set[bytes]
   big_string: Sequence[str]
   offsets: Dict[bytes, int]
-  insert_number: int
-  insert_point: Dict[bytes, int]
   metrics: Set[bytes]
 
   def __init__(self):
     self.strings = set()
-    self.insert_number = 0
-    self.insert_point = {}
     self.metrics = set()
 
   def add(self, b: bytes, is_metric: bool) -> None:
     """Called to add NUL-terminated UTF-8 bytes to the big string."""
     if b not in self.strings:
       self.strings.add(b)
-      self.insert_point[b] = self.insert_number
-      self.insert_number += 1
       if is_metric:
         self.metrics.add(b)
 
@@ -183,8 +177,8 @@ class BigCString:
     self.big_string = []
     self.offsets = {}
 
-    def string_cmp_key(b: bytes) -> Tuple[bool, int, bytes]:
-      return (b in self.metrics, self.insert_point[b], b)
+    def string_cmp_key(b: bytes) -> Tuple[bool, bytes]:
+      return (b in self.metrics, b)
 
     # Emit all strings that aren't folded in a sorted manner.
     for b in sorted(self.strings, key=string_cmp_key):
