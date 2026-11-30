@@ -737,6 +737,7 @@ static void msm_iommu_detach(struct msm_mmu *mmu)
 	iommu_detach_device(iommu->domain, mmu->dev);
 }
 
+#ifdef CONFIG_IOMMU_API
 static size_t
 __unmap_iommu(void *arg, u64 iova, size_t pgsize, size_t pgcount)
 {
@@ -752,6 +753,21 @@ __map_iommu(void *arg, phys_addr_t paddr, u64 iova, size_t pgsize,
 	return domain->ops->map_pages(domain, iova, paddr, pgsize, pgcount,
 				      prot, GFP_KERNEL, mapped);
 }
+#else
+/* No struct iommu_domain_ops, and msm_iommu_new() can't allocate a domain */
+static size_t
+__unmap_iommu(void *arg, u64 iova, size_t pgsize, size_t pgcount)
+{
+	return 0;
+}
+
+static int
+__map_iommu(void *arg, phys_addr_t paddr, u64 iova, size_t pgsize,
+	    size_t pgcount, int prot, size_t *mapped)
+{
+	return -ENODEV;
+}
+#endif
 
 static void
 __flush_iommu(void *arg)
