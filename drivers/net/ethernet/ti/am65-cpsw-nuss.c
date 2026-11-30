@@ -45,6 +45,7 @@
 #define AM65_CPSW_SS_BASE	0x0
 #define AM65_CPSW_SGMII_BASE	0x100
 #define AM65_CPSW_XGMII_BASE	0x2100
+#define AM65_CPSW_XGMII_PORT_OFFSET	0x100
 #define AM65_CPSW_CPSW_NU_BASE	0x20000
 #define AM65_CPSW_NU_PORTS_BASE	0x1000
 #define AM65_CPSW_NU_FRAM_BASE	0x12000
@@ -84,6 +85,10 @@
 #define AM65_CPSW_SGMII_CONTROL_REG		0x010
 #define AM65_CPSW_SGMII_MR_ADV_ABILITY_REG	0x018
 #define AM65_CPSW_SGMII_CONTROL_MR_AN_ENABLE	BIT(0)
+
+#define AM65_CPSW_XGMII_PCSR_RX_STATUS_REG	0x00c
+#define AM65_CPSW_XGMII_PCSR_RX_HI_BER		BIT(31)
+#define AM65_CPSW_XGMII_PCSR_RX_BLOCK_LOCK	BIT(30)
 
 #define AM65_CPSW_CTL_VLAN_AWARE		BIT(1)
 #define AM65_CPSW_CTL_P0_ENABLE			BIT(2)
@@ -2160,7 +2165,57 @@ static void am65_cpsw_nuss_mac_link_up(struct phylink_config *config, struct phy
 	netif_tx_wake_all_queues(ndev);
 }
 
+static unsigned int am65_cpsw_pcsr_inband_caps(struct phylink_pcs *pcs,
+					       phy_interface_t interface)
+{
+	return LINK_INBAND_DISABLE;
+}
+
+static void am65_cpsw_pcsr_get_state(struct phylink_pcs *pcs, unsigned int neg_mode,
+				     struct phylink_link_state *state)
+{
+	struct am65_cpsw_port *port = container_of(pcs, struct am65_cpsw_port, slave.pcsr);
+	u32 val;
+
+	val = readl(port->xgmii_base + AM65_CPSW_XGMII_PCSR_RX_STATUS_REG);
+
+	state->link = (val & AM65_CPSW_XGMII_PCSR_RX_BLOCK_LOCK) &&
+		      !(val & AM65_CPSW_XGMII_PCSR_RX_HI_BER);
+	if (!state->link)
+		return;
+
+	state->speed = SPEED_10000;
+	state->duplex = DUPLEX_FULL;
+}
+
+static int am65_cpsw_pcsr_config(struct phylink_pcs *pcs, unsigned int neg_mode,
+				 phy_interface_t interface,
+				 const unsigned long *advertising,
+				 bool permit_pause_to_mac)
+{
+	return 0;
+}
+
+static const struct phylink_pcs_ops am65_cpsw_pcsr_ops = {
+	.pcs_inband_caps = am65_cpsw_pcsr_inband_caps,
+	.pcs_get_state = am65_cpsw_pcsr_get_state,
+	.pcs_config = am65_cpsw_pcsr_config,
+};
+
+static struct phylink_pcs *am65_cpsw_nuss_mac_select_pcs(struct phylink_config *config,
+							 phy_interface_t interface)
+{
+	struct am65_cpsw_slave_data *slave = container_of(config, struct am65_cpsw_slave_data,
+							  phylink_config);
+
+	if (interface == PHY_INTERFACE_MODE_10GBASER)
+		return &slave->pcsr;
+
+	return NULL;
+}
+
 static const struct phylink_mac_ops am65_cpsw_phylink_mac_ops = {
+	.mac_select_pcs = am65_cpsw_nuss_mac_select_pcs,
 	.mac_config = am65_cpsw_nuss_mac_config,
 	.mac_link_down = am65_cpsw_nuss_mac_link_down,
 	.mac_link_up = am65_cpsw_nuss_mac_link_up,
@@ -2633,6 +2688,9 @@ static int am65_cpsw_nuss_init_slave_ports(struct am65_cpsw_common *common)
 				  AM65_CPSW_NU_PORTS_OFFSET * (port_id);
 		if (common->pdata.extra_modes)
 			port->sgmii_base = common->ss_base + AM65_CPSW_SGMII_BASE * (port_id);
+		if (common->pdata.extra_modes & BIT(PHY_INTERFACE_MODE_10GBASER))
+			port->xgmii_base = common->ss_base + AM65_CPSW_XGMII_BASE +
+					   AM65_CPSW_XGMII_PORT_OFFSET * (port_id - 1);
 		port->stat_base = common->cpsw_base + AM65_CPSW_NU_STATS_BASE +
 				  (AM65_CPSW_NU_STATS_PORT_OFFSET * port_id);
 		port->name = of_get_property(port_np, "label", NULL);
@@ -2846,6 +2904,12 @@ am65_cpsw_nuss_init_port_ndev(struct am65_cpsw_common *common, u32 port_idx)
 	default:
 		dev_err(dev, "selected phy-mode is not supported\n");
 		return -EOPNOTSUPP;
+	}
+
+	if (port->xgmii_base) {
+		port->slave.pcsr.ops = &am65_cpsw_pcsr_ops;
+		port->slave.pcsr.poll = true;
+		__set_bit(PHY_INTERFACE_MODE_10GBASER, port->slave.pcsr.supported_interfaces);
 	}
 
 	phylink = phylink_create(&port->slave.phylink_config,
