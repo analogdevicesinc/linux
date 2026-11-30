@@ -1103,6 +1103,7 @@ config CHARGER_BD99954
 	tristate "ROHM bd99954 charger driver"
 	depends on I2C
 	select LINEAR_RANGES
+	select REGMAP_I2C
 	help
 	  Say Y here to enable support for getting battery and charger
 	  information and altering charger configurations from the ROHM
