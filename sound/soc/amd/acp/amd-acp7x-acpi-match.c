@@ -131,6 +131,42 @@ static const struct snd_soc_acpi_link_adr acp7x_rt722_only[] = {
 	{}
 };
 
+static const struct snd_soc_acpi_adr_device rt766_VA0_l0[] = {
+	{
+		.adr = 0x000030025d076601ull,
+		.num_endpoints = ARRAY_SIZE(jack_amp_dmic_endpoints),
+		.endpoints = jack_amp_dmic_endpoints,
+		.name_prefix = "rt766"
+	}
+};
+
+static const struct snd_soc_acpi_link_adr acp7x_rt766_VA0_l0[] = {
+	{
+		.mask = BIT(0),
+		.num_adr = ARRAY_SIZE(rt766_VA0_l0),
+		.adr_d = rt766_VA0_l0,
+	},
+	{}
+};
+
+static const struct snd_soc_acpi_adr_device rt766_VA1_l0[] = {
+	{
+		.adr = 0x000040025d076601ull,
+		.num_endpoints = ARRAY_SIZE(jack_amp_dmic_endpoints),
+		.endpoints = jack_amp_dmic_endpoints,
+		.name_prefix = "rt766"
+	}
+};
+
+static const struct snd_soc_acpi_link_adr acp7x_rt766_VA1_l0[] = {
+	{
+		.mask = BIT(0),
+		.num_adr = ARRAY_SIZE(rt766_VA1_l0),
+		.adr_d = rt766_VA1_l0,
+	},
+	{}
+};
+
 static const struct snd_soc_acpi_adr_device rt1320_l1_single_adr[] = {
 	{
 		.adr = 0x000130025d132001ull,
@@ -550,6 +586,22 @@ struct snd_soc_acpi_mach snd_soc_acpi_amd_acp7f_sof_sdw_machines[] = {
 		.links = acp7x_rt722_only,
 		.drv_name = "amd_sof_sdw",
 		.sof_tplg_filename = "sof-acp7f-rt722-l0.tplg",
+		.fw_filename = "sof-acp7f.ri",
+		.get_function_tplg_files = amd_sof_sdw_get_tplg_files,
+	},
+	{
+		.link_mask = BIT(0),
+		.links = acp7x_rt766_VA0_l0,
+		.drv_name = "amd_sof_sdw",
+		.sof_tplg_filename = "sof-acp7f-rt766-l0.tplg",
+		.fw_filename = "sof-acp7f.ri",
+		.get_function_tplg_files = amd_sof_sdw_get_tplg_files,
+	},
+	{
+		.link_mask = BIT(0),
+		.links = acp7x_rt766_VA1_l0,
+		.drv_name = "amd_sof_sdw",
+		.sof_tplg_filename = "sof-acp7f-rt766-l0.tplg",
 		.fw_filename = "sof-acp7f.ri",
 		.get_function_tplg_files = amd_sof_sdw_get_tplg_files,
 	},
