@@ -1141,6 +1141,7 @@ config SPI_STM32
 	tristate "STMicroelectronics STM32 SPI controller"
 	depends on ARCH_STM32 || COMPILE_TEST
 	select SPI_SLAVE
+	select GENERIC_ALLOCATOR
 	help
 	  SPI driver for STMicroelectronics STM32 SoCs.
 
