@@ -154,19 +154,19 @@ impl TryFrom<u32> for VmMapFlags {
 }
 
 /// Arguments for a virtual memory map operation.
-struct VmMapArgs<'drm> {
+struct VmMapArgs<'res> {
     /// Access permissions and caching behavior for the mapping.
     flags: VmMapFlags,
     /// GEM buffer object registered with the GPUVM framework.
-    vm_bo: ARef<GpuVmBo<GpuVmData<'drm>>>,
+    vm_bo: ARef<GpuVmBo<GpuVmData<'res>>>,
     /// Offset in bytes from the start of the buffer object.
     bo_offset: u64,
 }
 
 /// Type of virtual memory operation.
-enum VmOpType<'drm> {
+enum VmOpType<'res> {
     /// Map a GEM buffer object into the virtual address space.
-    Map(VmMapArgs<'drm>),
+    Map(VmMapArgs<'res>),
     /// Unmap a region from the virtual address space.
     Unmap,
 }
@@ -176,20 +176,20 @@ enum VmOpType<'drm> {
 /// VM operations may require allocating new GPUVA objects to track mappings.
 /// To avoid allocation failures during the operation, preallocate the
 /// maximum number of GPUVAs that might be needed.
-struct VmOpResources<'drm> {
+struct VmOpResources<'res> {
     /// Preallocated GPUVA objects for remap operations.
     ///
     /// Partial unmap requests or map requests overlapping existing mappings
     /// will trigger a remap call, which needs to register up to three VA
     /// objects (one for the new mapping, and two for the previous and next
     /// mappings).
-    preallocated_gpuvas: [Option<GpuVaAlloc<GpuVmData<'drm>>>; 3],
+    preallocated_gpuvas: [Option<GpuVaAlloc<GpuVmData<'res>>>; 3],
 }
 
 /// Request to execute a virtual memory operation.
-struct VmOpRequest<'drm> {
+struct VmOpRequest<'res> {
     /// Request type.
-    op_type: VmOpType<'drm>,
+    op_type: VmOpType<'res>,
 
     /// Region of the virtual address space covered by this request.
     region: Range<u64>,
@@ -217,18 +217,18 @@ enum PtOpType {
 /// automatically flushes changes when dropped. It ensures that the
 /// Memory Management Unit (MMU) state is properly managed and Translation
 /// Lookaside Buffer (TLB) entries are flushed.
-pub(crate) struct PtUpdateContext<'ctx, 'drm> {
+pub(crate) struct PtUpdateContext<'a, 'res> {
     /// Device used for DMA-mapping GEM shmem SG tables.
-    dev: &'ctx Device<Bound>,
+    dev: &'a Device<Bound>,
 
     /// Page table.
-    pt: &'ctx IoPageTable<'drm, ARM64LPAES1>,
+    pt: &'a IoPageTable<'res, ARM64LPAES1>,
 
     /// MMU manager.
-    mmu: &'ctx Mmu<'drm>,
+    mmu: &'a Mmu<'res>,
 
     /// Reference to the address space data to pass to the MMU functions.
-    as_data: &'ctx VmAsData<'drm>,
+    as_data: &'a VmAsData<'res>,
 
     /// Region of the virtual address space covered by this request.
     region: Range<u64>,
@@ -237,24 +237,24 @@ pub(crate) struct PtUpdateContext<'ctx, 'drm> {
     op_type: PtOpType,
 
     /// Preallocated resources that can be used when executing the request.
-    resources: &'ctx mut VmOpResources<'drm>,
+    resources: &'a mut VmOpResources<'res>,
 }
 
-impl<'ctx, 'drm> PtUpdateContext<'ctx, 'drm> {
+impl<'a, 'res> PtUpdateContext<'a, 'res> {
     /// Creates a new page table update context.
     ///
     /// This prepares the MMU for a page table update.
     /// The context will automatically flush the TLB and
     /// complete the update when dropped.
     fn new(
-        dev: &'ctx Device<Bound>,
-        pt: &'ctx IoPageTable<'drm, ARM64LPAES1>,
-        mmu: &'ctx Mmu<'drm>,
-        as_data: &'ctx VmAsData<'drm>,
+        dev: &'a Device<Bound>,
+        pt: &'a IoPageTable<'res, ARM64LPAES1>,
+        mmu: &'a Mmu<'res>,
+        as_data: &'a VmAsData<'res>,
         region: Range<u64>,
         op_type: PtOpType,
-        resources: &'ctx mut VmOpResources<'drm>,
-    ) -> Result<PtUpdateContext<'ctx, 'drm>> {
+        resources: &'a mut VmOpResources<'res>,
+    ) -> Result<PtUpdateContext<'a, 'res>> {
         mmu.start_vm_update(as_data, &region)?;
 
         Ok(Self {
@@ -269,7 +269,7 @@ impl<'ctx, 'drm> PtUpdateContext<'ctx, 'drm> {
     }
 
     /// Finds one of our pre-allocated VAs.
-    fn preallocated_gpuva(&mut self) -> Result<GpuVaAlloc<GpuVmData<'drm>>> {
+    fn preallocated_gpuva(&mut self) -> Result<GpuVaAlloc<GpuVmData<'res>>> {
         self.resources
             .preallocated_gpuvas
             .iter_mut()
@@ -279,7 +279,7 @@ impl<'ctx, 'drm> PtUpdateContext<'ctx, 'drm> {
 
     /// Returns an unused GPUVA object to the preallocated pool.
     /// If the pool is already full, the unused allocation is simply dropped.
-    fn return_preallocated_gpuva(&mut self, gpuva: GpuVaAlloc<GpuVmData<'drm>>) {
+    fn return_preallocated_gpuva(&mut self, gpuva: GpuVaAlloc<GpuVmData<'res>>) {
         if let Some(slot) = self
             .resources
             .preallocated_gpuvas
@@ -307,42 +307,42 @@ impl Drop for PtUpdateContext<'_, '_> {
 ///
 /// Implements [`DriverGpuVm`] to provide VM operation callbacks (map, unmap, remap)
 /// and associated types for buffer objects, virtual addresses, and contexts.
-pub(crate) struct GpuVmData<'drm> {
-    _phantom: PhantomData<&'drm ()>,
+pub(crate) struct GpuVmData<'a> {
+    _phantom: PhantomData<&'a ()>,
 }
 
 /// GPU virtual address space.
 ///
 /// Each VM can be mapped into a hardware address space slot.
 #[pin_data]
-pub(crate) struct Vm<'drm> {
+pub(crate) struct Vm<'res> {
     /// Data referenced by an AS when the VM is active
-    as_data: Arc<VmAsData<'drm>>,
+    as_data: Arc<VmAsData<'res>>,
     /// MMU manager.
-    mmu: Arc<Mmu<'drm>>,
+    mmu: Arc<Mmu<'res>>,
     /// Parent device used for DMA mapping and page-table operations.
-    dev: &'drm Device<Bound>,
+    dev: &'res Device<Bound>,
     /// DRM GPUVM core for managing virtual address space.
     #[pin]
-    gpuvm_unique: Mutex<UniqueRefGpuVm<GpuVmData<'drm>>>,
+    gpuvm_unique: Mutex<UniqueRefGpuVm<GpuVmData<'res>>>,
     /// Non-core part of the GPUVM. Can be used for stuff that doesn't modify the
     /// internal mapping tree, like GpuVm::obtain()
-    gpuvm: ARef<GpuVm<GpuVmData<'drm>>>,
+    gpuvm: ARef<GpuVm<GpuVmData<'res>>>,
     /// VA range for this VM.
     va_range: Range<u64>,
 }
 
-impl<'drm> Vm<'drm> {
+impl<'res> Vm<'res> {
     /// Creates a new GPU virtual address space.
     ///
     /// The VM is initialized with a page table configured according to the GPU's
     /// address translation capabilities and registered with the GPUVM framework.
     pub(crate) fn new(
-        dev: &'drm Device<Bound>,
+        dev: &'res Device<Bound>,
         ddev: &TyrDrmDevice,
-        mmu: ArcBorrow<'_, Mmu<'drm>>,
+        mmu: ArcBorrow<'_, Mmu<'res>>,
         gpu_info: &GpuInfo,
-    ) -> Result<Arc<Vm<'drm>>> {
+    ) -> Result<Arc<Vm<'res>>> {
         let mmu_features = MMU_FEATURES::from_raw(gpu_info.mmu_features);
         let va_bits = mmu_features.va_bits().get();
         let pa_bits = mmu_features.pa_bits().get();
@@ -361,7 +361,7 @@ impl<'drm> Vm<'drm> {
             &*dummy_obj,
             range.clone(),
             reserve_range,
-            GpuVmData::<'drm> {
+            GpuVmData::<'res> {
                 _phantom: PhantomData::<&()>,
             },
         )
@@ -388,7 +388,7 @@ impl<'drm> Vm<'drm> {
     }
 
     /// Returns the parent device used by this VM for DMA mapping and page-table operations.
-    pub(crate) fn dev(&self) -> &'drm Device<Bound> {
+    pub(crate) fn dev(&self) -> &'res Device<Bound> {
         self.dev
     }
 
@@ -425,9 +425,9 @@ impl<'drm> Vm<'drm> {
     /// GPUVM framework and the hardware page table.
     fn exec_op<'a>(
         &self,
-        gpuvm_unique: &mut UniqueRefGpuVm<GpuVmData<'drm>>,
-        req: VmOpRequest<'drm>,
-        resources: &'a mut VmOpResources<'drm>,
+        gpuvm_unique: &mut UniqueRefGpuVm<GpuVmData<'res>>,
+        req: VmOpRequest<'res>,
+        resources: &'a mut VmOpResources<'res>,
     ) -> Result {
         let pt = &self.as_data.page_table;
 
@@ -523,9 +523,9 @@ impl<'drm> Vm<'drm> {
         };
         let mut resources = VmOpResources {
             preallocated_gpuvas: [
-                Some(GpuVaAlloc::<GpuVmData<'drm>>::new(GFP_KERNEL)?),
-                Some(GpuVaAlloc::<GpuVmData<'drm>>::new(GFP_KERNEL)?),
-                Some(GpuVaAlloc::<GpuVmData<'drm>>::new(GFP_KERNEL)?),
+                Some(GpuVaAlloc::<GpuVmData<'res>>::new(GFP_KERNEL)?),
+                Some(GpuVaAlloc::<GpuVmData<'res>>::new(GFP_KERNEL)?),
+                Some(GpuVaAlloc::<GpuVmData<'res>>::new(GFP_KERNEL)?),
             ],
         };
         let result = {
@@ -576,9 +576,9 @@ impl<'drm> Vm<'drm> {
                 [None, None, None]
             } else {
                 [
-                    Some(GpuVaAlloc::<GpuVmData<'drm>>::new(GFP_KERNEL)?),
-                    Some(GpuVaAlloc::<GpuVmData<'drm>>::new(GFP_KERNEL)?),
-                    Some(GpuVaAlloc::<GpuVmData<'drm>>::new(GFP_KERNEL)?),
+                    Some(GpuVaAlloc::<GpuVmData<'res>>::new(GFP_KERNEL)?),
+                    Some(GpuVaAlloc::<GpuVmData<'res>>::new(GFP_KERNEL)?),
+                    Some(GpuVaAlloc::<GpuVmData<'res>>::new(GFP_KERNEL)?),
                 ]
             },
         };
@@ -594,13 +594,13 @@ impl<'drm> Vm<'drm> {
     }
 }
 
-impl<'drm> DriverGpuVm for GpuVmData<'drm> {
+impl<'a> DriverGpuVm for GpuVmData<'a> {
     type Driver = TyrDrmDriver;
     type Object = Bo;
     type VmBoData = ();
     type VaData = ();
     type SmContext<'ctx>
-        = PtUpdateContext<'ctx, 'drm>
+        = PtUpdateContext<'ctx, 'a>
     where
         Self: 'ctx;
 

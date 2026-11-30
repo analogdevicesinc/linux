@@ -73,27 +73,27 @@ struct AddressSpaceConfig {
 
 /// Virtual memory (VM) address space data for use in MMU operations.
 #[pin_data]
-pub(crate) struct VmAsData<'drm> {
+pub(crate) struct VmAsData<'res> {
     /// This address-space seat tracks this VM's binding to a hardware address space slot.
     /// It can only be accessed when holding the `Mmu::as_manager` lock.
-    as_seat: LockedSeat<AddressSpaceManager<'drm>, MAX_AS>,
+    as_seat: LockedSeat<AddressSpaceManager<'res>, MAX_AS>,
 
     /// Virtual address bits for this address space.
     va_bits: u32,
 
     /// The page table which maps GPU virtual addresses to physical addresses for this VM.
     #[pin]
-    pub(crate) page_table: IoPageTable<'drm, ARM64LPAES1>,
+    pub(crate) page_table: IoPageTable<'res, ARM64LPAES1>,
 }
 
-impl<'drm> VmAsData<'drm> {
+impl<'res> VmAsData<'res> {
     /// Creates VM address space data by initializing all of its fields.
     pub(crate) fn new<'a>(
-        mmu: &'a Mmu<'drm>,
-        dev: &'drm Device<Bound>,
+        mmu: &'a Mmu<'res>,
+        dev: &'res Device<Bound>,
         va_bits: u32,
         pa_bits: u32,
-    ) -> impl pin_init::PinInit<VmAsData<'drm>, Error> + 'a {
+    ) -> impl pin_init::PinInit<VmAsData<'res>, Error> + 'a {
         let pt_config = Config {
             quirks: 0,
             pgsize_bitmap: SZ_4K | SZ_2M,
@@ -148,27 +148,27 @@ impl<'drm> VmAsData<'drm> {
 
 /// Coordinates all hardware-level address space operations through MMIO register
 /// operations including enabling, disabling, flushing, and updating address spaces.
-pub(crate) struct AddressSpaceManager<'drm> {
+pub(crate) struct AddressSpaceManager<'a> {
     /// Parent device used for logging.
-    dev: &'drm Device<Bound>,
+    dev: &'a Device<Bound>,
 
     /// Memory-mapped I/O region for GPU register access.
-    iomem: Arc<IoMem<'drm>>,
+    iomem: Arc<IoMem<'a>>,
 
     /// Bitmask of present address space slots from GPU_AS_PRESENT register.
     as_present: u32,
 }
 
-impl<'drm> AddressSpaceManager<'drm> {
+impl<'a> AddressSpaceManager<'a> {
     /// Creates a new address space manager.
     ///
     /// Initializes the manager with references to the platform device and
     /// I/O memory region, along with the bitmask of available AS slots.
     pub(super) fn new(
-        dev: &'drm Device<Bound>,
-        iomem: Arc<IoMem<'drm>>,
+        dev: &'a Device<Bound>,
+        iomem: Arc<IoMem<'a>>,
         as_present: u32,
-    ) -> Result<AddressSpaceManager<'drm>> {
+    ) -> Result<AddressSpaceManager<'a>> {
         if as_present.trailing_ones() != as_present.count_ones() {
             dev_err!(
                 dev,
@@ -439,9 +439,9 @@ impl<'drm> AddressSpaceManager<'drm> {
     }
 }
 
-impl<'drm> SlotOperations<MAX_AS> for AddressSpaceManager<'drm> {
+impl<'a> SlotOperations<MAX_AS> for AddressSpaceManager<'a> {
     /// VM address space data associated with a hardware slot.
-    type SlotData = Arc<VmAsData<'drm>>;
+    type SlotData = Arc<VmAsData<'a>>;
 
     fn seat(slot_data: &Self::SlotData) -> &LockedSeat<Self, MAX_AS> {
         &slot_data.as_seat
@@ -461,11 +461,11 @@ impl<'drm> SlotOperations<MAX_AS> for AddressSpaceManager<'drm> {
     }
 }
 
-impl<'drm> AsSlotManager<'drm> {
+impl<'res> AsSlotManager<'res> {
     /// Locks a region for translation table updates if the VM has an active slot.
     pub(super) fn start_vm_update(
         &mut self,
-        vm_as_data: &VmAsData<'drm>,
+        vm_as_data: &VmAsData<'res>,
         region: &Range<u64>,
     ) -> Result {
         let seat = vm_as_data.as_seat.access(self);
@@ -476,7 +476,7 @@ impl<'drm> AsSlotManager<'drm> {
     }
 
     /// Completes translation table updates and unlocks the region.
-    pub(super) fn end_vm_update(&mut self, vm_as_data: &VmAsData<'drm>) -> Result {
+    pub(super) fn end_vm_update(&mut self, vm_as_data: &VmAsData<'res>) -> Result {
         let seat = vm_as_data.as_seat.access(self);
         match seat.slot() {
             Some(slot) => self.as_end_update(slot),
@@ -485,7 +485,7 @@ impl<'drm> AsSlotManager<'drm> {
     }
 
     /// Flushes the translation table cache if the VM has an active slot.
-    pub(super) fn flush_vm(&mut self, vm_as_data: &VmAsData<'drm>) -> Result {
+    pub(super) fn flush_vm(&mut self, vm_as_data: &VmAsData<'res>) -> Result {
         let seat = vm_as_data.as_seat.access(self);
         match seat.slot() {
             Some(slot) => self.as_flush(slot),
@@ -494,12 +494,12 @@ impl<'drm> AsSlotManager<'drm> {
     }
 
     /// Activates a VM by assigning it to a hardware slot.
-    pub(super) fn activate_vm(&mut self, vm_as_data: ArcBorrow<'_, VmAsData<'drm>>) -> Result {
+    pub(super) fn activate_vm(&mut self, vm_as_data: ArcBorrow<'_, VmAsData<'res>>) -> Result {
         self.activate(vm_as_data.into())
     }
 
     /// Deactivates a VM by evicting it from its hardware slot.
-    pub(super) fn deactivate_vm(&mut self, vm_as_data: &VmAsData<'drm>) -> Result {
+    pub(super) fn deactivate_vm(&mut self, vm_as_data: &VmAsData<'res>) -> Result {
         self.evict(&vm_as_data.as_seat)
     }
 }

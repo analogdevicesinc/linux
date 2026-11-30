@@ -136,7 +136,7 @@ impl SectionFlags {
 }
 
 /// A parsed section of the firmware binary.
-struct Section<'drm> {
+struct Section<'res> {
     // Raw firmware section data for reset purposes
     #[expect(dead_code)]
     data: KVec<u8>,
@@ -144,23 +144,23 @@ struct Section<'drm> {
     // Keep the BO backing this firmware section so that both the
     // GPU mapping and CPU mapping remain valid until the Section is dropped.
     #[expect(dead_code)]
-    mem: gem::KernelBo<'drm>,
+    mem: gem::KernelBo<'res>,
 }
 
 /// Loaded firmware with sections mapped into MCU VM.
-pub(crate) struct Firmware<'drm> {
+pub(crate) struct Firmware<'res> {
     /// Iomem need to access registers.
-    iomem: Arc<IoMem<'drm>>,
+    iomem: Arc<IoMem<'res>>,
 
     /// MCU VM.
-    vm: Arc<Vm<'drm>>,
+    vm: Arc<Vm<'res>>,
 
     /// List of firmware sections.
     #[expect(dead_code)]
-    sections: KVec<Section<'drm>>,
+    sections: KVec<Section<'res>>,
 }
 
-impl<'drm> Drop for Firmware<'drm> {
+impl<'res> Drop for Firmware<'res> {
     fn drop(&mut self) {
         // Stop the MCU before releasing its firmware mappings and memory.
         let _ = self.stop();
@@ -170,8 +170,8 @@ impl<'drm> Drop for Firmware<'drm> {
     }
 }
 
-impl<'drm> Firmware<'drm> {
-    fn init_section_mem(dev: &Device, mem: &mut KernelBo<'drm>, data: &KVec<u8>) -> Result {
+impl<'res> Firmware<'res> {
+    fn init_section_mem(dev: &Device, mem: &mut KernelBo<'res>, data: &KVec<u8>) -> Result {
         if data.is_empty() {
             return Ok(());
         }
@@ -218,12 +218,12 @@ impl<'drm> Firmware<'drm> {
 
     /// Load firmware and map sections into MCU VM.
     pub(crate) fn new(
-        dev: &'drm Device<Bound>,
-        iomem: Arc<IoMem<'drm>>,
+        dev: &'res Device<Bound>,
+        iomem: Arc<IoMem<'res>>,
         ddev: &TyrDrmDevice,
-        mmu: ArcBorrow<'_, Mmu<'drm>>,
+        mmu: ArcBorrow<'_, Mmu<'res>>,
         gpu_info: &GpuInfo,
-    ) -> Result<Firmware<'drm>> {
+    ) -> Result<Firmware<'res>> {
         let vm = Vm::new(dev, ddev, mmu, gpu_info)?;
         vm.activate()?;
 
