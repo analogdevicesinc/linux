@@ -27,7 +27,7 @@
 
 #define CTX_INVALID_ID			(~0U)
 #define CTX_INVALID_DOORBELL		AMDXDNA_INVALID_DOORBELL_OFFSET
-#define AIE4_JOB_TIMEOUT_MS		2000
+#define AIE4_JOB_TIMEOUT_MS		10000
 
 static void job_worker(struct work_struct *work);
 
@@ -960,6 +960,7 @@ static void job_done(struct amdxdna_sched_job *job)
 
 static void job_complete(struct amdxdna_sched_job *job)
 {
+	AIE4_UPDATE_LAST_ACTIVE_TS(job->hwctx->client->xdna->dev_handle);
 	job_done(job);
 }
 
@@ -1090,8 +1091,16 @@ static bool aie4_hwctx_take_fault(struct amdxdna_hwctx *hwctx,
 	return fault;
 }
 
+bool aie4_hwctx_job_hung(struct amdxdna_hwctx *hwctx, u64 seq)
+{
+	unsigned long last = READ_ONCE(hwctx->client->xdna->dev_handle->last_signal_ts);
+
+	return AIE4_HWCTX_CONNECTED(hwctx) && get_read_index(hwctx) <= seq &&
+	       time_after_eq(jiffies, last + msecs_to_jiffies(AIE4_JOB_TIMEOUT_MS));
+}
+
 /*
- * Stop a context whose running job timed out, so the NPU no longer
+ * Reset a context whose running job timed out, so the NPU no longer
  * accesses the job BOs before the worker aborts the jobs and signals
  * their fences. Paths holding dev_lock flush this worker, so do not
  * block on dev_lock; if it is busy, wait for another timeout period.
@@ -1104,9 +1113,9 @@ static void job_timeout(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *j
 		return;
 
 	/* The job may have completed or the context disconnected meanwhile. */
-	if (AIE4_HWCTX_CONNECTED(hwctx) && get_read_index(hwctx) <= job->seq) {
+	if (aie4_hwctx_job_hung(hwctx, job->seq)) {
 		XDNA_ERR(xdna, "hwctx %s job %llu timed out", hwctx->name, job->seq);
-		aie4_hwctx_stop(hwctx);
+		aie4_ctx_hung_queue(hwctx, job->seq);
 	}
 	mutex_unlock(&xdna->dev_lock);
 }
@@ -1213,6 +1222,9 @@ void aie4_hwctx_reset(struct amdxdna_hwctx *hwctx,
 	if (ret)
 		XDNA_ERR(xdna, "Failed to create hwctx %s after reset, ret %d",
 			 hwctx->name, ret);
+
+	/* Give every context a full timeout after the reset. */
+	AIE4_UPDATE_LAST_ACTIVE_TS(xdna->dev_handle);
 
 	mutex_lock(&priv->io_lock);
 	priv->reset_fault = false;

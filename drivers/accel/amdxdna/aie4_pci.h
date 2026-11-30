@@ -87,6 +87,8 @@ struct amdxdna_hwctx_priv {
 #define AIE4_HWCTX_CONNECTED(hwctx)	(!!READ_ONCE((hwctx)->priv->cert_comp))
 /* Set while a reset runs, and kept if the reset left the context dead. */
 #define AIE4_HWCTX_HAS_RESET(hwctx)	READ_ONCE((hwctx)->priv->has_reset)
+/* Update the time stamp of the last device activity. */
+#define AIE4_UPDATE_LAST_ACTIVE_TS(ndev)	WRITE_ONCE((ndev)->last_signal_ts, jiffies)
 
 struct amdxdna_dev_priv {
 	const char              *npufw_path;
@@ -143,6 +145,8 @@ struct amdxdna_dev_hdl {
 	/* Context switch hysteresis timeout in microseconds. */
 	u32				ctx_switch_hysteresis_us;
 
+	/* jiffies of the last device activity: job completion, start or reset */
+	unsigned long			last_signal_ts;
 	/* Bumped on each firmware context creation, under dev_lock. */
 	u64				ctx_gen;
 	/* Last context error reported by firmware, under dev_lock. */
@@ -161,6 +165,7 @@ int aie4_async_events_alloc(struct amdxdna_dev_hdl *ndev, u32 num_events);
 void aie4_async_events_free(struct amdxdna_dev_hdl *ndev);
 int aie4_async_events_register(struct amdxdna_dev_hdl *ndev, u32 num_events);
 void aie4_async_events_stop(struct amdxdna_dev_hdl *ndev);
+void aie4_ctx_hung_queue(struct amdxdna_hwctx *hwctx, u64 seq);
 int aie4_async_note_cb(void *handle, u32 opcode, void __iomem *data, size_t size);
 
 /* aie4_message.c */
@@ -214,6 +219,7 @@ int aie4_hwctx_config(struct amdxdna_hwctx *hwctx, u32 type, u64 value,
 int aie4_hwctx_sync_debug_bo(struct amdxdna_hwctx *hwctx, u32 debug_bo_hdl);
 void aie4_hwctx_reset(struct amdxdna_hwctx *hwctx,
 		      const struct aie4_async_ctx_error *ctx_err);
+bool aie4_hwctx_job_hung(struct amdxdna_hwctx *hwctx, u64 seq);
 
 /* aie4_pci.c */
 void aie4_hwctx_suspend_all(struct amdxdna_dev_hdl *ndev, int clean_jobs);

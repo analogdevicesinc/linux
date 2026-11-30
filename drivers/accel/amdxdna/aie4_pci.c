@@ -499,6 +499,7 @@ static int aie4_vf_hw_start(struct amdxdna_dev_hdl *ndev)
 	if (ret)
 		goto partition_fini;
 
+	AIE4_UPDATE_LAST_ACTIVE_TS(ndev);
 	return 0;
 
 partition_fini:
@@ -551,6 +552,7 @@ static int aie4_classic_hw_start(struct amdxdna_dev_hdl *ndev)
 	if (ret)
 		goto partition_fini;
 
+	AIE4_UPDATE_LAST_ACTIVE_TS(ndev);
 	return 0;
 
 partition_fini:

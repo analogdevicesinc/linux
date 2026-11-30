@@ -148,7 +148,8 @@ static void aie4_record_async_error(struct amdxdna_dev_hdl *ndev,
 
 /* Reset the context with firmware ID ctx_id that existed at generation gen. */
 static void aie4_reset_hwctx_by_id(struct amdxdna_dev_hdl *ndev, u32 ctx_id,
-				   u64 gen, const struct aie4_async_ctx_error *ctx_err)
+				   u64 gen, bool timeout, u64 seq,
+				   const struct aie4_async_ctx_error *ctx_err)
 {
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
 	bool found = false;
@@ -166,6 +167,11 @@ static void aie4_reset_hwctx_by_id(struct amdxdna_dev_hdl *ndev, u32 ctx_id,
 			    hwctx->priv->gen > gen)
 				continue;
 			found = true;
+			if (timeout && !aie4_hwctx_job_hung(hwctx, seq))
+				break;
+			if (timeout)
+				aie4_record_async_error(ndev, AMDXDNA_ERROR_NUM_KDS_EXEC,
+							0, ctx_id);
 			aie4_hwctx_reset(hwctx, ctx_err);
 			break;
 		}
@@ -230,7 +236,7 @@ static void aie4_async_ctx_error(struct aie4_async_event *e)
 	aie4_record_async_error(ndev, aie4_ctx_error_num(ctx_err->error_type),
 				ctx_status, ctx_id);
 
-	aie4_reset_hwctx_by_id(ndev, ctx_id, e->resp_ctx_gen, ctx_err);
+	aie4_reset_hwctx_by_id(ndev, ctx_id, e->resp_ctx_gen, false, 0, ctx_err);
 }
 
 static void aie4_async_event_report(struct aie4_async_event *e)
@@ -439,7 +445,7 @@ static void aie4_async_note_worker(struct work_struct *work)
 
 	/* There is no report, so record it like a job timeout. */
 	aie4_record_async_error(ndev, AMDXDNA_ERROR_NUM_KDS_EXEC, 0, note->ctx_id);
-	aie4_reset_hwctx_by_id(ndev, note->ctx_id, note->ctx_gen, NULL);
+	aie4_reset_hwctx_by_id(ndev, note->ctx_id, note->ctx_gen, false, 0, NULL);
 
 unlock:
 	mutex_unlock(&xdna->dev_lock);
@@ -510,4 +516,45 @@ int aie4_async_note_cb(void *handle, u32 opcode, void __iomem *data, size_t size
 	INIT_WORK(&note->work, aie4_async_note_worker);
 	queue_work(events->wq, &note->work);
 	return 0;
+}
+
+struct aie4_ctx_hung_work {
+	struct work_struct	work;
+	struct amdxdna_dev_hdl	*ndev;
+	u32			ctx_id;
+	u64			ctx_gen;
+	u64			seq;
+};
+
+static void aie4_ctx_hung_worker(struct work_struct *work)
+{
+	struct aie4_ctx_hung_work *tw = container_of(work, struct aie4_ctx_hung_work, work);
+	struct amdxdna_dev *xdna = tw->ndev->aie.xdna;
+
+	mutex_lock(&xdna->dev_lock);
+	aie4_reset_hwctx_by_id(tw->ndev, tw->ctx_id, tw->ctx_gen, true, tw->seq, NULL);
+	mutex_unlock(&xdna->dev_lock);
+
+	kfree(tw);
+}
+
+void aie4_ctx_hung_queue(struct amdxdna_hwctx *hwctx, u64 seq)
+{
+	struct amdxdna_dev_hdl *ndev = hwctx->client->xdna->dev_handle;
+	struct aie4_ctx_hung_work *tw;
+
+	if (!ndev->async_events)
+		return;
+
+	/* Runs on the fence-signalling path under dev_lock; do not reclaim. */
+	tw = kzalloc_obj(*tw, GFP_NOWAIT);
+	if (!tw)
+		return;
+
+	tw->ndev = ndev;
+	tw->ctx_id = READ_ONCE(hwctx->priv->hw_ctx_id);
+	tw->ctx_gen = READ_ONCE(hwctx->priv->gen);
+	tw->seq = seq;
+	INIT_WORK(&tw->work, aie4_ctx_hung_worker);
+	queue_work(ndev->async_events->wq, &tw->work);
 }
