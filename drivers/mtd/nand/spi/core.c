@@ -1484,6 +1484,8 @@ int spinand_match_and_init(struct spinand_device *spinand,
 
 		op = spinand_select_op_variant(spinand,
 					       info->op_variants.update_cache);
+		if (!op)
+			return -EOPNOTSUPP;
 		dev_info(&spinand->spimem->spi->dev,
 				"Selected update_cache: opcode=0x%02x, cmd_bw=%u, "
 				"addr_bw=%u, data_bw=%u, dtr=%u, max_freq=%u\n",
@@ -1495,13 +1497,14 @@ int spinand_match_and_init(struct spinand_device *spinand,
 				op->max_freq);
 
 		spinand->op_templates.update_cache = op;
-		if (!op)
-			return -EOPNOTSUPP;
 
 		if (info->op_variants.cont_read_cache) {
 			op = spinand_select_op_variant(spinand,
 					info->op_variants.cont_read_cache);
-			dev_info(&spinand->spimem->spi->dev,
+			if (op) {
+				const struct spi_mem_op *read_op;
+
+				dev_info(&spinand->spimem->spi->dev,
 					"Selected cont_read_cache: opcode=0x%02x, cmd_bw=%u, "
 					"addr_bw=%u, data_bw=%u, dtr=%u, max_freq=%u\n",
 					op->cmd.opcode,
@@ -1510,8 +1513,6 @@ int spinand_match_and_init(struct spinand_device *spinand,
 					op->data.buswidth,
 					op->data.dtr,
 					op->max_freq);
-			if (op) {
-				const struct spi_mem_op *read_op;
 
 				read_op = spinand->op_templates.read_cache;
 
