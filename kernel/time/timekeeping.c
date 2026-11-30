@@ -3323,6 +3323,12 @@ static void aux_clock_enable(clockid_t id)
 	/* Mark it valid and set it live */
 	aux_tks->clock_valid = true;
 	timekeeping_update_from_shadow(aux_tkd, TK_UPDATE_ALL);
+
+	/*
+	 * Mark it active before tk_core.lock is dropped, so that any later
+	 * clocksource change rebinds it in tk_aux_update_clocksource().
+	 */
+	set_bit(id - CLOCK_AUX, &aux_timekeepers);
 }
 
 static void aux_clock_disable(clockid_t id)
@@ -3355,7 +3361,6 @@ static ssize_t aux_clock_enable_store(struct kobject *kobj, struct kobj_attribut
 
 	if (enable) {
 		aux_clock_enable(CLOCK_AUX + id);
-		set_bit(id, &aux_timekeepers);
 	} else {
 		aux_clock_disable(CLOCK_AUX + id);
 		clear_bit(id, &aux_timekeepers);
