@@ -2069,8 +2069,10 @@ int ocrdma_reg_mr(struct ocrdma_dev *dev,
 		if (status)
 			break;
 	}
-	if (status)
+	if (status) {
 		pr_err("%s() err. status=%d\n", __func__, status);
+		ocrdma_mbx_dealloc_lkey(dev, hwmr->fr_mr, hwmr->lkey);
+	}
 
 	return status;
 }
