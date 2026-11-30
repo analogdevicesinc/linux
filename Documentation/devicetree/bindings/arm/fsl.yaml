@@ -1610,6 +1610,12 @@ properties:
               - fsl,imx952-frdm           # i.MX952 FRDM Board
           - const: fsl,imx952
 
+      - description: ADLINK LEC-iMX95 SMARC module on I-Pi SMARC Plus carrier board
+        items:
+          - const: adlink,lec-imx95-ipi-smarc # LEC-iMX95 module on I-Pi SMARC Plus
+          - const: adlink,lec-imx95           # LEC-iMX95 SMARC module
+          - const: fsl,imx95
+
       - description: PHYTEC i.MX 95 FPSC based Boards
         items:
           - enum:
