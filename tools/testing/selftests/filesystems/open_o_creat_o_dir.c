@@ -146,6 +146,59 @@ TEST_F(open_o_creat_o_dir, rejects_writable_acc_mode)
 }
 
 /*
+ * O_DIRECTORY with write access fails with EINVAL before the path is
+ * looked at, with or without O_CREAT, and creates nothing.
+ */
+TEST_F(open_o_creat_o_dir, write_access_einval)
+{
+	static const int flags[] = {
+		O_WRONLY,
+		O_RDWR,
+		O_RDONLY | O_TRUNC,
+		O_CREAT | O_EXCL | O_WRONLY,
+		O_CREAT | O_EXCL | O_RDWR,
+		O_CREAT | O_EXCL | O_RDONLY | O_TRUNC,
+	};
+	static const char *const names[] = { "wdir", "wfile", "wmissing" };
+	struct stat st;
+	int fd;
+
+	ASSERT_EQ(mkdirat(self->dfd, "wdir", 0700), 0);
+	fd = openat(self->dfd, "wfile", O_CREAT | O_EXCL | O_RDWR, 0600);
+	ASSERT_GE(fd, 0);
+	EXPECT_EQ(close(fd), 0);
+
+	for (size_t i = 0; i < ARRAY_SIZE(flags); i++) {
+		for (size_t k = 0; k < ARRAY_SIZE(names); k++) {
+			fd = openat(self->dfd, names[k], O_DIRECTORY | flags[i],
+				    S_IRWXU);
+			EXPECT_EQ(fd < 0 ? errno : 0, EINVAL) {
+				TH_LOG("%s: flags 0%o", names[k], flags[i]);
+			}
+			if (fd >= 0)
+				close(fd);
+		}
+	}
+
+	EXPECT_EQ(fstatat(self->dfd, "wmissing", &st, 0), -1);
+	EXPECT_EQ(errno, ENOENT);
+
+	EXPECT_EQ(unlinkat(self->dfd, "wfile", 0), 0);
+	EXPECT_EQ(unlinkat(self->dfd, "wdir", AT_REMOVEDIR), 0);
+}
+
+/* O_TMPFILE needs O_DIRECTORY and write access and must keep working. */
+TEST_F(open_o_creat_o_dir, tmpfile_write_access)
+{
+	int fd = openat(self->dfd, ".", O_TMPFILE | O_RDWR, S_IRWXU);
+
+	if (fd < 0 && errno == EOPNOTSUPP)
+		SKIP(return, "O_TMPFILE not supported");
+	ASSERT_GE(fd, 0);
+	EXPECT_EQ(close(fd), 0);
+}
+
+/*
  * openat(O_CREAT|O_DIRECTORY) with a trailing slash should work.
  */
 TEST_F(open_o_creat_o_dir, trailing_slash)
