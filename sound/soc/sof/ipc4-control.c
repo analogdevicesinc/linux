@@ -75,10 +75,10 @@ static int sof_ipc4_set_get_kcontrol_data(struct snd_sof_control *scontrol,
 				 cdata->data->size;
 		kfree(scontrol->old_ipc_control_data);
 		scontrol->old_ipc_control_data = NULL;
-		/* Send the last known good configuration to firmware */
-		ret = iops->set_get_data(sdev, msg, msg->data_size, set);
-		if (ret < 0)
-			goto unlock;
+		/*
+		 * The caller is responsible for rebuilding the message from
+		 * the restored control data and replaying it.
+		 */
 	}
 
 unlock:
@@ -289,10 +289,9 @@ static void sof_ipc4_refresh_generic_control(struct snd_sof_control *scontrol)
 }
 
 static int
-sof_ipc4_set_bytes_control_data(struct snd_sof_control *scontrol, bool lock)
+sof_ipc4_send_bytes_control_data(struct snd_sof_control *scontrol, bool lock)
 {
 	struct sof_ipc4_control_data *cdata = scontrol->ipc_control_data;
-	struct snd_soc_component *scomp = scontrol->scomp;
 	struct sof_ipc4_control_msg_payload *msg_data;
 	struct sof_abi_hdr *data = cdata->data;
 	struct sof_ipc4_msg msg;
@@ -315,9 +314,6 @@ sof_ipc4_set_bytes_control_data(struct snd_sof_control *scontrol, bool lock)
 	msg.data_size = data_size;
 
 	ret = sof_ipc4_set_get_kcontrol_data(scontrol, &msg, true, lock);
-	if (ret < 0)
-		dev_err(scomp->dev, "%s: Failed to set control update for %s\n",
-			__func__, scontrol->name);
 
 	kfree(msg_data);
 
@@ -510,7 +506,9 @@ static int sof_ipc4_set_get_bytes_data(struct snd_sof_dev *sdev,
 	struct sof_ipc4_control_data *cdata = scontrol->ipc_control_data;
 	struct sof_abi_hdr *data = cdata->data;
 	struct sof_ipc4_msg msg;
-	int ret = 0;
+	void *old_ipc_control_data;
+	bool restored = false;
+	int ret;
 
 	/* Send the new data to the firmware only if it is powered up */
 	if (set) {
@@ -524,23 +522,43 @@ static int sof_ipc4_set_get_bytes_data(struct snd_sof_dev *sdev,
 		}
 	}
 
+	old_ipc_control_data = scontrol->old_ipc_control_data;
+
+replay:
 	if (data->type == SOF_IPC4_BYTES_CONTROL_PARAM_ID) {
-		if (set)
-			return sof_ipc4_set_bytes_control_data(scontrol, lock);
-		else
+		if (!set)
 			return sof_ipc4_refresh_bytes_control(scontrol, lock);
+		ret = sof_ipc4_send_bytes_control_data(scontrol, lock);
+	} else {
+		memcpy(&msg, &cdata->msg, sizeof(msg));
+		msg.extension = SOF_IPC4_MOD_EXT_MSG_PARAM_ID(data->type);
+
+		msg.data_ptr = data->data;
+		if (set)
+			msg.data_size = data->size;
+		else
+			msg.data_size = scontrol->max_size - sizeof(*data);
+
+		ret = sof_ipc4_set_get_kcontrol_data(scontrol, &msg, set, lock);
 	}
 
-	memcpy(&msg, &cdata->msg, sizeof(msg));
-	msg.extension = SOF_IPC4_MOD_EXT_MSG_PARAM_ID(data->type);
+	/*
+	 * The new data was rejected and sof_ipc4_set_get_kcontrol_data()
+	 * restored the last known good configuration. Revalidate the restored
+	 * data and replay the message rebuilt from it, so an empty payload is
+	 * not sent and the format matches the restored type.
+	 */
+	if (ret < 0 && set && !restored && old_ipc_control_data &&
+	    !scontrol->old_ipc_control_data) {
+		if (!data->size) {
+			dev_dbg(sdev->dev, "%s: No data to be sent.\n",
+				scontrol->name);
+			return 0;
+		}
+		restored = true;
+		goto replay;
+	}
 
-	msg.data_ptr = data->data;
-	if (set)
-		msg.data_size = data->size;
-	else
-		msg.data_size = scontrol->max_size - sizeof(*data);
-
-	ret = sof_ipc4_set_get_kcontrol_data(scontrol, &msg, set, lock);
 	if (ret < 0) {
 		dev_err(sdev->dev, "Failed to %s for %s\n",
 			set ? "set bytes update" : "get bytes",
