@@ -16,6 +16,8 @@ enum aie4_msg_opcode {
 	AIE4_MSG_OP_ASYNC_EVENT_REPORT               = 0x10004,
 	AIE4_MSG_OP_SET_RUNTIME_CONFIG               = 0x10007,
 	AIE4_MSG_OP_QUERY_CERT_FIRMWARE_VERSION      = 0x1000F,
+	/* Sent by firmware with message ID 0; no response is expected. */
+	AIE4_MSG_OP_ASYNC_EVENT_NOTE                 = 0x10012,
 
 	AIE4_MSG_OP_CREATE_VFS                       = 0x20001,
 	AIE4_MSG_OP_DESTROY_VFS                      = 0x20002,
@@ -401,5 +403,34 @@ struct aie4_async_ctx_error {
 	__u32 error_type;
 	struct aie4_msg_app_health_report app_health_report;
 };
+
+/* Events reported with AIE4_MSG_OP_ASYNC_EVENT_NOTE. */
+enum aie4_msg_async_note_id {
+	AIE4_ASYNC_NOTE_FW_LOG_WATERMARK,
+	AIE4_ASYNC_NOTE_FW_TRACE_WATERMARK,
+	AIE4_ASYNC_NOTE_DEBUG_MODE_ACTIVATED,
+	AIE4_ASYNC_NOTE_CONTEXT_ERROR,
+	AIE4_ASYNC_NOTE_REPORT_DROPPED,
+	AIE4_ASYNC_NOTE_POWER_ERROR,
+};
+
+/*
+ * AIE4_MSG_OP_ASYNC_EVENT_NOTE: an event small enough to fit in the message.
+ * @event_id selects the union member.
+ */
+struct aie4_msg_async_note {
+	__u32 event_id;
+	union {
+		__u32 reserved[4];
+		struct {
+			__u32 ctx_id;
+		} context_error;
+		/* A report that firmware had no async event buffer for. */
+		struct {
+			__u32 async_event_type;
+			__u32 ctx_id;
+		} report_dropped;
+	};
+} __packed;
 
 #endif /* _AIE4_MSG_PRIV_H_ */

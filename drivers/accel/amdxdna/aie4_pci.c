@@ -250,6 +250,7 @@ static int aie4_mailbox_start(struct amdxdna_dev *xdna,
 		XDNA_ERR(xdna, "failed to alloc mailbox channel");
 		return -ENODEV;
 	}
+	xdna_mailbox_set_async_cb(ndev->aie.mgmt_chann, ndev, aie4_async_note_cb);
 
 	mgmt_mb_irq = pci_irq_vector(pdev, ndev->aie.mgmt_chan_idx);
 	if (mgmt_mb_irq < 0) {
@@ -491,6 +492,7 @@ static int aie4_vf_hw_start(struct amdxdna_dev_hdl *ndev)
 	/*
 	 * A VF registers no async event buffers, so firmware keeps none of
 	 * its memory across a VF reset or driver reload.
+	 * Firmware reports VF context errors with notifications instead.
 	 */
 
 	ret = aie4_restore_power_mode(ndev);

@@ -407,3 +407,107 @@ void aie4_async_events_stop(struct amdxdna_dev_hdl *ndev)
 	if (events)
 		WRITE_ONCE(events->gen, events->gen + 1);
 }
+
+/*
+ * struct aie4_async_note - context error notification from firmware
+ * @work: worker that resets the context
+ * @ndev: device handle
+ * @events: pool owning the workqueue
+ * @gen: @events gen when the notification arrived
+ * @ctx_gen: device context generation when the notification arrived
+ * @ctx_id: firmware context ID
+ */
+struct aie4_async_note {
+	struct work_struct		work;
+	struct amdxdna_dev_hdl		*ndev;
+	struct aie4_async_events	*events;
+	u32				gen;
+	u64				ctx_gen;
+	u32				ctx_id;
+};
+
+static void aie4_async_note_worker(struct work_struct *work)
+{
+	struct aie4_async_note *note = container_of(work, struct aie4_async_note, work);
+	struct amdxdna_dev_hdl *ndev = note->ndev;
+	struct amdxdna_dev *xdna = ndev->aie.xdna;
+
+	mutex_lock(&xdna->dev_lock);
+	/* Skip a notification left over from a previous channel. */
+	if (note->gen != note->events->gen)
+		goto unlock;
+
+	/* There is no report, so record it like a job timeout. */
+	aie4_record_async_error(ndev, AMDXDNA_ERROR_NUM_KDS_EXEC, 0, note->ctx_id);
+	aie4_reset_hwctx_by_id(ndev, note->ctx_id, note->ctx_gen, NULL);
+
+unlock:
+	mutex_unlock(&xdna->dev_lock);
+	kfree(note);
+}
+
+/*
+ * Called from the mailbox receive worker for each message firmware sends on
+ * its own, so defer the context reset to the async event workqueue.
+ */
+int aie4_async_note_cb(void *handle, u32 opcode, void __iomem *data, size_t size)
+{
+	struct amdxdna_dev_hdl *ndev = handle;
+	struct aie4_async_events *events = ndev->async_events;
+	struct amdxdna_dev *xdna = ndev->aie.xdna;
+	struct aie4_async_note *note;
+	u32 event_id, type, ctx_id;
+
+	if (opcode != AIE4_MSG_OP_ASYNC_EVENT_NOTE ||
+	    size < sizeof(struct aie4_msg_async_note))
+		return -EINVAL;
+
+	event_id = readl(data + offsetof(struct aie4_msg_async_note, event_id));
+	switch (event_id) {
+	case AIE4_ASYNC_NOTE_CONTEXT_ERROR:
+		ctx_id = readl(data + offsetof(struct aie4_msg_async_note,
+					       context_error.ctx_id));
+		XDNA_ERR(xdna, "Firmware reported context %u error", ctx_id);
+		break;
+	case AIE4_ASYNC_NOTE_REPORT_DROPPED:
+		type = readl(data + offsetof(struct aie4_msg_async_note,
+					     report_dropped.async_event_type));
+		ctx_id = readl(data + offsetof(struct aie4_msg_async_note,
+					       report_dropped.ctx_id));
+		/* An AIE error also sends CONTEXT_ERROR; reset only for this one. */
+		if (type != AIE4_ASYNC_EVENT_TYPE_CTX_ERROR) {
+			XDNA_ERR(xdna, "Firmware had no async event buffer, type %u context %u",
+				 type, ctx_id);
+			return 0;
+		}
+		XDNA_ERR(xdna,
+			 "TDR or uC error on context %u without a report",
+			 ctx_id);
+		break;
+	case AIE4_ASYNC_NOTE_POWER_ERROR:
+		XDNA_ERR(xdna, "Firmware reported a power sequencing error");
+		return 0;
+	default:
+		XDNA_DBG(xdna, "Firmware notification %u ignored", event_id);
+		return 0;
+	}
+
+	/* The PF runs no contexts. */
+	if (!events)
+		return 0;
+
+	/* Called from the mailbox receive worker, which must not block. */
+	note = kzalloc_obj(*note, GFP_NOWAIT);
+	if (!note)
+		return -ENOMEM;
+
+	note->ndev = ndev;
+	note->events = events;
+	note->gen = READ_ONCE(events->gen);
+	/* Contexts created after this notification are not the one it reports. */
+	note->ctx_gen = READ_ONCE(ndev->ctx_gen);
+	note->ctx_id = ctx_id;
+	INIT_WORK(&note->work, aie4_async_note_worker);
+	queue_work(events->wq, &note->work);
+	return 0;
+}
