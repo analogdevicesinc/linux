@@ -306,6 +306,10 @@
  */
 #define YTPHY_WCR_TYPE_PULSE			BIT(0)
 
+#define YTPHY_LED_GENERAL_CFG_REG		0xA00B
+#define YTPHY_LED_FORCE_EN(x)			BIT((x) * 3 + 2)
+#define YTPHY_LED_FORCE_MODE(x)			GENMASK((x) * 3 + 1, (x) * 3)
+
 #define YTPHY_PAD_DRIVE_STRENGTH_REG		0xA010
 #define YT8531_RGMII_RXC_DS_MASK		GENMASK(15, 13)
 #define YT8531_RGMII_RXD_DS_HI_MASK		BIT(12)		/* Bit 2 of rxd_ds */
@@ -1856,6 +1860,44 @@ err_restore_page:
 	return phy_restore_page(phydev, old_page, ret);
 }
 
+static int yt8521_hw_led_on_set(struct phy_device *phydev, u8 index,
+				bool value)
+{
+	int reg, val;
+	u16 mask;
+
+	val = ytphy_read_ext(phydev, YTPHY_LED_GENERAL_CFG_REG);
+	if (val < 0)
+		return val;
+
+	mask = YTPHY_LED_FORCE_EN(index) | YTPHY_LED_FORCE_MODE(index);
+	/* 0: force OFF, 1: force ON, same as the value */
+	reg = (val & ~mask) | (value << (index * 3));
+	if (value)
+		reg |= YTPHY_LED_FORCE_EN(index);
+
+	if (reg == val)
+		return 0;
+
+	return ytphy_write_ext(phydev, YTPHY_LED_GENERAL_CFG_REG, reg);
+}
+
+static int yt8521_led_brightness_set(struct phy_device *phydev, u8 index,
+				     enum led_brightness value)
+{
+	int ret;
+
+	if (index >= YT8521_MAX_LEDS)
+		return -EINVAL;
+
+	/* clear HW LED setup */
+	ret = ytphy_write_ext(phydev, YT8521_LED0_CFG_REG + index, 0);
+	if (ret < 0)
+		return ret;
+
+	return yt8521_hw_led_on_set(phydev, index, (value != LED_OFF));
+}
+
 static const unsigned long supported_trgs = (BIT(TRIGGER_NETDEV_FULL_DUPLEX) |
 					     BIT(TRIGGER_NETDEV_HALF_DUPLEX) |
 					     BIT(TRIGGER_NETDEV_LINK)        |
@@ -1882,9 +1924,14 @@ static int yt8521_led_hw_control_set(struct phy_device *phydev, u8 index,
 				     unsigned long rules)
 {
 	u16 val = 0;
+	int ret;
 
 	if (index >= YT8521_MAX_LEDS)
 		return -EINVAL;
+
+	ret = yt8521_hw_led_on_set(phydev, index, false);
+	if (ret < 0)
+		return ret;
 
 	if (test_bit(TRIGGER_NETDEV_LINK, &rules)) {
 		val |= YT8521_LED_10_ON_EN;
@@ -3632,6 +3679,7 @@ static struct phy_driver motorcomm_phy_drvs[] = {
 		.soft_reset	= yt8521_soft_reset,
 		.suspend	= yt8521_suspend,
 		.resume		= yt8521_resume,
+		.led_brightness_set = yt8521_led_brightness_set,
 		.led_hw_is_supported = yt8521_led_hw_is_supported,
 		.led_hw_control_set = yt8521_led_hw_control_set,
 		.led_hw_control_get = yt8521_led_hw_control_get,
@@ -3654,6 +3702,7 @@ static struct phy_driver motorcomm_phy_drvs[] = {
 		.get_wol	= ytphy_get_wol,
 		.set_wol	= yt8531_set_wol,
 		.link_change_notify = yt8531_link_change_notify,
+		.led_brightness_set = yt8521_led_brightness_set,
 		.led_hw_is_supported = yt8521_led_hw_is_supported,
 		.led_hw_control_set = yt8521_led_hw_control_set,
 		.led_hw_control_get = yt8521_led_hw_control_get,
