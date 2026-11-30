@@ -356,8 +356,7 @@ static int fxls8962af_set_full_scale(struct fxls8962af_data *data, u32 scale)
 					FXLS8962AF_SC1_FSR_PREP(i));
 }
 
-static unsigned int fxls8962af_read_full_scale(struct fxls8962af_data *data,
-					       int *val)
+static int fxls8962af_read_full_scale(struct fxls8962af_data *data, int *val)
 {
 	int ret;
 	unsigned int reg;
@@ -392,8 +391,8 @@ static int fxls8962af_set_samp_freq(struct fxls8962af_data *data, u32 val,
 					FXLS8962AF_SC3_WAKE_ODR_PREP(i));
 }
 
-static unsigned int fxls8962af_read_samp_freq(struct fxls8962af_data *data,
-					      int *val, int *val2)
+static int fxls8962af_read_samp_freq(struct fxls8962af_data *data,
+				     int *val, int *val2)
 {
 	int ret;
 	unsigned int reg;
