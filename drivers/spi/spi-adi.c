@@ -709,6 +709,8 @@ static int adi_spi_setup(struct spi_device *spi)
 
 		if (of_property_read_bool(np, "adi,psse"))
 			chip->control |= SPI_CTL_PSSE;
+	} else {
+		chip->control |= SPI_CTL_EMISO;
 	}
 
 	return 0;
