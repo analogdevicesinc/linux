@@ -178,7 +178,8 @@ impl cpufreq::Driver for CPUFreqDTDriver {
     }
 
     fn target_index(policy: &mut cpufreq::Policy, index: cpufreq::TableIndex) -> Result {
-        let Some(data) = policy.data::<Self::PData>() else {
+        // SAFETY: `policy`'s private data was initialized with `Self::PData` in `Self::init()`.
+        let Some(data) = (unsafe { policy.data::<Self::PData>() }) else {
             return Err(ENOENT);
         };
 
