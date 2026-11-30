@@ -20,6 +20,8 @@
 /* Default context switch hysteresis timeout in microseconds. */
 #define AIE4_CTX_HYSTERESIS_US	1000
 
+struct aie4_async_events;
+
 struct cert_comp {
 	struct amdxdna_dev_hdl          *ndev;
 	u32                             msix_idx;
@@ -87,6 +89,18 @@ struct amdxdna_dev_priv {
 	const struct aie_hw_ops		*hw_ops;
 };
 
+/*
+ * struct aie4_msg_buf - DMA buffer shared with firmware
+ * @vaddr: CPU address, NULL when not allocated
+ * @dma_addr: device address
+ * @size: allocated size, rounded up by aie4_alloc_msg_buffer()
+ */
+struct aie4_msg_buf {
+	void		*vaddr;
+	dma_addr_t	dma_addr;
+	u32		size;
+};
+
 struct amdxdna_dev_hdl {
 	struct aie_device		aie;
 	const struct amdxdna_dev_priv	*priv;
@@ -106,13 +120,9 @@ struct amdxdna_dev_hdl {
 	struct xarray                   cert_comp_xa; /* device level indexed by msix id */
 	struct mutex                    cert_comp_lock; /* protects cert_comp operations*/
 
-	void				*work_buf;
-	dma_addr_t			work_buf_addr;
-	u32				work_buf_size;
-
-	void				*fw_log_buf;
-	dma_addr_t			fw_log_buf_addr;
-	u32				fw_log_buf_size;
+	struct aie4_msg_buf		work_buf;
+	struct aie4_msg_buf		fw_log_buf;
+	struct aie4_async_events	*async_events;
 
 	u8				pw_mode;
 
@@ -126,6 +136,12 @@ enum aie4_fw_feature {
 	AIE4_HSA_COMMAND = 5,
 	AIE4_FEATURE_MAX
 };
+
+/* aie4_error.c */
+int aie4_async_events_alloc(struct amdxdna_dev_hdl *ndev, u32 num_events);
+void aie4_async_events_free(struct amdxdna_dev_hdl *ndev);
+int aie4_async_events_register(struct amdxdna_dev_hdl *ndev, u32 num_events);
+void aie4_async_events_stop(struct amdxdna_dev_hdl *ndev);
 
 /* aie4_message.c */
 int aie4_query_aie_metadata(struct amdxdna_dev_hdl *ndev,
@@ -149,7 +165,12 @@ int aie4_set_ctx_hysteresis(struct amdxdna_dev_hdl *ndev, u32 timeout_us);
 int aie4_configure_hw_context_cert_log(struct amdxdna_dev_hdl *ndev,
 				       u32 hw_context_id, u32 property,
 				       const struct aie4_msg_context_config_cert_logging *cl);
+int aie4_register_async_event_msg(struct amdxdna_dev_hdl *ndev, dma_addr_t addr,
+				  u32 size, void *handle,
+				  int (*cb)(void *, void __iomem *, size_t));
 u32 aie4_msg_pasid(struct amdxdna_client *client);
+int aie4_alloc_msg_buffer(struct amdxdna_dev *xdna, struct aie4_msg_buf *buf, u32 size);
+void aie4_free_msg_buffer(struct amdxdna_dev *xdna, struct aie4_msg_buf *buf);
 
 /* aie4_ctx.c */
 enum aie4_hwctx_flags {
