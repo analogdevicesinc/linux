@@ -575,18 +575,37 @@ char *dso__filename_with_chroot(const struct dso *dso, const char *filename)
 	return filename_with_chroot(nsinfo__pid(nsi), filename);
 }
 
-char *dso__get_filename(struct dso *dso, const char *root_dir, bool *decomp,
-			enum dso_binary_type type)
+static char *__dso__get_filename(struct dso *dso, const char *root_dir,
+				 bool *decomp, enum dso_binary_type type,
+				 struct nscookie *nsc, bool *nsentered)
 {
 	char *name = malloc(PATH_MAX);
+	bool nsenter = nsc && nsentered && dso_binary_type__needs_ns(type);
 
+	if (nsentered)
+		*nsentered = false;
 	*decomp = false;
 
 	if (name == NULL)
 		return NULL;
 
+	/*
+	 * Only DEBUGLINK accesses files when building the filename; defer
+	 * mount namespace entry until after reading the filename for other
+	 * types to skip empty namespace entries.
+	 */
+	if (nsenter && type == DSO_BINARY_TYPE__DEBUGLINK) {
+		nsinfo__mountns_enter(dso__nsinfo(dso), nsc);
+		*nsentered = true;
+	}
+
 	if (dso__read_binary_type_filename(dso, type, root_dir, name, PATH_MAX))
 		goto out;
+
+	if (nsenter && !*nsentered) {
+		nsinfo__mountns_enter(dso__nsinfo(dso), nsc);
+		*nsentered = true;
+	}
 
 	if (!is_regular_file(name)) {
 		struct stat st;
@@ -642,8 +661,21 @@ char *dso__get_filename(struct dso *dso, const char *root_dir, bool *decomp,
 	return name;
 
 out:
+	if (nsentered && *nsentered) {
+		int saved_errno = errno;
+
+		nsinfo__mountns_exit(nsc);
+		*nsentered = false;
+		errno = saved_errno;
+	}
 	free(name);
 	return NULL;
+}
+
+char *dso__get_filename(struct dso *dso, const char *root_dir, bool *decomp,
+			enum dso_binary_type type)
+{
+	return __dso__get_filename(dso, root_dir, decomp, type, NULL, NULL);
 }
 
 void dso__put_filename(struct dso *dso __maybe_unused, char *filename, bool decomp)
@@ -692,9 +724,7 @@ static int open_dso(struct dso *dso, struct machine *machine)
 {
 	int fd;
 	struct nscookie nsc;
-	enum dso_binary_type bt = dso__binary_type(dso);
-	bool nsenter = bt != DSO_BINARY_TYPE__BUILD_ID_CACHE &&
-		       bt != DSO_BINARY_TYPE__BUILD_ID_CACHE_DEBUGINFO;
+	bool nsenter = dso_binary_type__needs_ns(dso__binary_type(dso));
 
 	if (nsenter) {
 		mutex_lock(dso__lock(dso));
@@ -875,10 +905,14 @@ static int dso__find_binary_type_locked(struct dso *dso)
 	}
 
 	do {
-		dso__set_binary_type(dso, binary_type_data[i++]);
+		struct nscookie nsc;
+		enum dso_binary_type type = binary_type_data[i++];
+		bool nsenter = false;
+
+		dso__set_binary_type(dso, type);
 
 		errno = 0;
-		path = dso__get_filename(dso, "", &decomp, dso__binary_type(dso));
+		path = __dso__get_filename(dso, "", &decomp, type, &nsc, &nsenter);
 		if (path == NULL) {
 			if (errno == EMFILE)
 				goto open_err;
@@ -890,9 +924,11 @@ static int dso__find_binary_type_locked(struct dso *dso)
 		if (!found)
 			saved_errno = errno;
 		dso__put_filename(dso, path, decomp);
+		if (nsenter)
+			nsinfo__mountns_exit(&nsc);
 
 		if (found)
-			return dso__binary_type(dso);
+			return type;
 		else if (saved_errno == EMFILE)
 			goto open_err;
 
@@ -2117,11 +2153,14 @@ static const u8 *__dso__read_symbol(struct dso *dso, const char *symfs_filename,
 	};
 	u8 *code_buf = NULL;
 	int saved_errno;
+	bool nsenter = dso_binary_type__needs_ns(dso__binary_type(dso));
 
-	nsinfo__mountns_enter(dso__nsinfo(dso), &nsc);
+	if (nsenter)
+		nsinfo__mountns_enter(dso__nsinfo(dso), &nsc);
 	fd = open(symfs_filename, O_RDONLY | O_CLOEXEC);
 	saved_errno = errno;
-	nsinfo__mountns_exit(&nsc);
+	if (nsenter)
+		nsinfo__mountns_exit(&nsc);
 	if (fd < 0) {
 		errno = saved_errno;
 		return NULL;
@@ -2242,8 +2281,9 @@ void dso__find_dbginfo_type(struct dso *dso)
 		DSO_BINARY_TYPE__NOT_FOUND,
 	};
 	const enum dso_binary_type *type;
+	struct nscookie nsc;
 	char *path;
-	bool found, decomp = false;
+	bool found, decomp = false, nsenter = false;
 
 	if (dso__dbginfo_type(dso) != DSO_BINARY_TYPE__NOT_FOUND)
 		return;
@@ -2253,12 +2293,15 @@ void dso__find_dbginfo_type(struct dso *dso)
 	dso__set_debuginfo_searched(dso);
 
 	/* Maybe debug info is in the same file with the symbol table */
-	path = dso__get_filename(dso, "", &decomp, dso__symtab_type(dso));
+	path = __dso__get_filename(dso, "", &decomp, dso__symtab_type(dso),
+				   &nsc, &nsenter);
 	if (path) {
 		found = filename__has_section(path, ".debug_info") ||
 			filename__has_section(path, ".zdebug_info");
 
 		dso__put_filename(dso, path, decomp);
+		if (nsenter)
+			nsinfo__mountns_exit(&nsc);
 		if (found) {
 			dso__set_dbginfo_type(dso, dso__symtab_type(dso));
 			return;
@@ -2267,7 +2310,7 @@ void dso__find_dbginfo_type(struct dso *dso)
 
 	/* Otherwise check distro debug locations */
 	for (type = dbginfo_types; *type != DSO_BINARY_TYPE__NOT_FOUND; type++) {
-		path = dso__get_filename(dso, "", &decomp, *type);
+		path = __dso__get_filename(dso, "", &decomp, *type, &nsc, &nsenter);
 		if (path == NULL)
 			continue;
 
@@ -2275,6 +2318,8 @@ void dso__find_dbginfo_type(struct dso *dso)
 			filename__has_section(path, ".zdebug_info");
 
 		dso__put_filename(dso, path, decomp);
+		if (nsenter)
+			nsinfo__mountns_exit(&nsc);
 		if (found)
 			break;
 	}
