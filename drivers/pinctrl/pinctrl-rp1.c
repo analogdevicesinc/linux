@@ -1546,6 +1546,13 @@ static int rp1_pinconf_get(struct pinctrl_dev *pctldev, unsigned int offset,
 		return -ENOTSUPP;
 	}
 
+	/*
+	 * A boolean setting that is supported but not enabled must return
+	 * -EINVAL. The slew rate is a value, and 0 (slow) is valid.
+	 */
+	if (!arg && param != PIN_CONFIG_SLEW_RATE)
+		return -EINVAL;
+
 	*config = pinconf_to_config_packed(param, arg);
 
 	return 0;
