@@ -5,6 +5,7 @@
  * Copyright © 2025 Google LLC
  */
 
+#include <kunit/test.h>
 #include <linux/atomic.h>
 #include <linux/cleanup.h>
 #include <linux/completion.h>
@@ -479,6 +480,52 @@ static void cancel_tsync_works(const struct tsync_works *works,
 	}
 }
 
+static spinlock_t *current_siglock(void)
+{
+	/* Only the current task can replace its own sighand. */
+	return &rcu_dereference_protected(current->sighand, true)->siglock;
+}
+
+/*
+ * try_set_current_tsync_marker - mark the current thread group as under TSYNC
+ *
+ * Returns false if another TSYNC operation, group exit, or exec is in progress.
+ */
+static bool try_set_current_tsync_marker(void)
+{
+	struct signal_struct *const signal = current->signal;
+
+	guard(spinlock_irq)(current_siglock());
+
+	/*
+	 * Group-exit paths may replace all signal flags, including an active
+	 * marker.  Treat SIGNAL_GROUP_EXIT as a held marker to prevent another
+	 * TSYNC operation from starting during group teardown.
+	 *
+	 * Like de_thread(), also treat an ongoing exec as a group action in
+	 * progress.  de_thread() sets group_exec_task in the same siglock
+	 * critical section that sends SIGKILL to all other threads, including
+	 * current.  Instead of queuing task_work for exiting threads,
+	 * restart_syscall() lets current handle its pending SIGKILL.
+	 */
+	if ((signal->flags & (SIGNAL_GROUP_EXIT | SIGNAL_LANDLOCK_TSYNC)) ||
+	    signal->group_exec_task)
+		return false;
+
+	signal->flags |= SIGNAL_LANDLOCK_TSYNC;
+	return true;
+}
+
+static void clear_current_tsync_marker(void)
+{
+	guard(spinlock_irq)(current_siglock());
+
+	current->signal->flags &= ~SIGNAL_LANDLOCK_TSYNC;
+}
+
+DEFINE_CLASS(current_tsync_marker, bool, if (_T) clear_current_tsync_marker(),
+	     try_set_current_tsync_marker(), void)
+
 /*
  * restrict_sibling_threads - enables a Landlock policy for all sibling threads
  */
@@ -492,6 +539,19 @@ int landlock_restrict_sibling_threads(const struct cred *old_cred,
 	size_t newly_discovered_threads;
 	bool found_more_threads;
 
+	/*
+	 * Serialize concurrent TSYNC operations to prevent deadlocks when
+	 * multiple threads call landlock_restrict_self() simultaneously.  If
+	 * another operation got there first, gracefully yield by restarting the
+	 * syscall.  This allows the current thread to process pending
+	 * task_works before retrying.
+	 *
+	 * sighand->siglock protects only the marker, not the wait below.
+	 */
+	CLASS(current_tsync_marker, marker)();
+	if (!marker)
+		return restart_syscall();
+
 	atomic_set(&shared_ctx.preparation_error, 0);
 	init_completion(&shared_ctx.all_prepared);
 	init_completion(&shared_ctx.ready_to_commit);
@@ -502,16 +562,6 @@ int landlock_restrict_sibling_threads(const struct cred *old_cred,
 	shared_ctx.set_no_new_privs =
 		(restrict_flags & LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS) ||
 		task_no_new_privs(current);
-
-	/*
-	 * Serialize concurrent TSYNC operations to prevent deadlocks when
-	 * multiple threads call landlock_restrict_self() simultaneously.
-	 * If the lock is already held, we gracefully yield by restarting the
-	 * syscall. This allows the current thread to process pending
-	 * task_works before retrying.
-	 */
-	if (!down_write_trylock(&current->signal->exec_update_lock))
-		return restart_syscall();
 
 	/*
 	 * We schedule a pseudo-signal task_work for each of the calling task's
@@ -536,8 +586,9 @@ int landlock_restrict_sibling_threads(const struct cred *old_cred,
 	 * 5) signals that it's done altogether (barrier synchronization
 	 *    "all_finished")
 	 *
-	 * Unlike seccomp, which modifies sibling tasks directly, we do not
-	 * need to acquire the cred_guard_mutex and sighand->siglock:
+	 * Unlike seccomp, which modifies sibling tasks directly, we do not need
+	 * to hold the cred_guard_mutex or sighand->siglock around the thread
+	 * walk:
 	 *
 	 * - As in our case, all threads are themselves exchanging their own
 	 *   struct cred through the credentials API, no locks are needed for
@@ -634,6 +685,69 @@ int landlock_restrict_sibling_threads(const struct cred *old_cred,
 		wait_for_completion(&shared_ctx.all_finished);
 
 	tsync_works_release(&works);
-	up_write(&current->signal->exec_update_lock);
 	return atomic_read(&shared_ctx.preparation_error);
 }
+
+#ifdef CONFIG_SECURITY_LANDLOCK_KUNIT_TEST
+
+static bool is_current_tsync_marker_set(void)
+{
+	return current->signal->flags & SIGNAL_LANDLOCK_TSYNC;
+}
+
+static void test_tsync_marker_free(struct kunit *const test)
+{
+	const struct cred *const cred = current_cred();
+
+	KUNIT_ASSERT_TRUE(test, thread_group_empty(current));
+	KUNIT_ASSERT_FALSE(test, is_current_tsync_marker_set());
+
+	KUNIT_EXPECT_TRUE(test, try_set_current_tsync_marker());
+	KUNIT_EXPECT_TRUE(test, is_current_tsync_marker_set());
+	clear_current_tsync_marker();
+	KUNIT_EXPECT_FALSE(test, is_current_tsync_marker_set());
+
+	/* Takes and releases the marker. */
+	KUNIT_EXPECT_EQ(test, 0,
+			landlock_restrict_sibling_threads(cred, cred, 0));
+	KUNIT_EXPECT_FALSE(test, is_current_tsync_marker_set());
+}
+
+static void test_tsync_marker_held(struct kunit *const test)
+{
+	const struct cred *const cred = current_cred();
+
+	KUNIT_ASSERT_TRUE(test, thread_group_empty(current));
+	KUNIT_ASSERT_TRUE(test, try_set_current_tsync_marker());
+
+	KUNIT_EXPECT_FALSE(test, try_set_current_tsync_marker());
+	KUNIT_EXPECT_TRUE(test, is_current_tsync_marker_set());
+
+	/* Restarts without releasing the marker held by another caller. */
+	KUNIT_EXPECT_EQ(test, -ERESTARTNOINTR,
+			landlock_restrict_sibling_threads(cred, cred, 0));
+	KUNIT_EXPECT_TRUE(test, is_current_tsync_marker_set());
+
+	/* Clears TIF_SIGPENDING set by restart_syscall(). */
+	scoped_guard(spinlock_irq, current_siglock())
+		recalc_sigpending();
+
+	clear_current_tsync_marker();
+}
+
+static struct kunit_case test_cases[] = {
+	/* clang-format off */
+	KUNIT_CASE(test_tsync_marker_free),
+	KUNIT_CASE(test_tsync_marker_held),
+	{}
+	/* clang-format on */
+};
+
+static struct kunit_suite test_suite = {
+	.name = "landlock_tsync",
+	.test_cases = test_cases,
+};
+
+kunit_test_suite(test_suite);
+
+#endif /* CONFIG_SECURITY_LANDLOCK_KUNIT_TEST */
