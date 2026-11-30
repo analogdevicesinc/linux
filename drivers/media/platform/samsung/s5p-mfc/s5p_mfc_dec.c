@@ -885,7 +885,7 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 			return -EINVAL;
 
 		if (!vb2_is_streaming(&ctx->vq_src))
-			return -EINVAL;
+			return 0;
 
 		spin_lock_irqsave(&dev->irqlock, flags);
 		if (list_empty(&ctx->src_queue)) {
