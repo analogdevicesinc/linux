@@ -4,11 +4,15 @@
 #include <pmu-events/pmu-events.h>
 #include "util/header.h"
 #include "util/pmu.h"
-#include <string.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 
 struct compact_pmu_event {
-	int offset;
+	uint32_t offset;
 };
 
 struct pmu_table_entry {
@@ -18,7 +22,7 @@ struct pmu_table_entry {
 };
 
 /* clang-format off */
-static const char *const big_c_string =
+static const char big_c_string[] =
 /* offset=0 */
 "alignment-faults\000software\000Number of kernel handled memory alignment faults\000config=7\000\00000\000\000\000\000\000"
 /* offset=92 */
@@ -2634,6 +2638,11 @@ static const char *const big_c_string =
 /* offset=131358 */
 "stalled_cycles_per_instruction\000Default\000(max(stalled\\-cycles\\-frontend, stalled\\-cycles\\-backend) / instructions if has_event(stalled\\-cycles\\-frontend) & has_event(stalled\\-cycles\\-backend) else (stalled\\-cycles\\-frontend / instructions if has_event(stalled\\-cycles\\-frontend) else (stalled\\-cycles\\-backend / instructions if has_event(stalled\\-cycles\\-backend) else 0)))\000\000Max front or backend stalls per instruction\000\000\000\000\000\000001"
 ;
+
+static inline const char *pmu_events__get_string(uint32_t offset)
+{
+	return &big_c_string[offset];
+}
 
 static const struct compact_pmu_event pmu_events__common_default_core[] = {
 	/* bpc\000legacy cache\000Branch prediction unit read accesses\000legacy-cache-conf... */
@@ -5460,9 +5469,17 @@ static const struct pmu_sys_events pmu_sys_event_tables[] = {
 	},
 };
 
-static void decompress_event(int offset, struct pmu_event *pe)
+static void decompress_event(uint32_t offset, struct pmu_event *pe)
 {
-	const char *p = &big_c_string[offset];
+	const char *p = pmu_events__get_string(offset);
+
+	if (!p) {
+		const char *pmu = pe->pmu;
+
+		memset(pe, 0, sizeof(*pe));
+		pe->pmu = pmu;
+		return;
+	}
 
 	pe->name = (*p == '\0' ? NULL : p);
 	while (*p++);
@@ -5489,9 +5506,17 @@ static void decompress_event(int offset, struct pmu_event *pe)
 	pe->long_desc = (*p == '\0' ? NULL : p);
 }
 
-static void decompress_metric(int offset, struct pmu_metric *pm)
+static void decompress_metric(uint32_t offset, struct pmu_metric *pm)
 {
-	const char *p = &big_c_string[offset];
+	const char *p = pmu_events__get_string(offset);
+
+	if (!p) {
+		const char *pmu = pm->pmu;
+
+		memset(pm, 0, sizeof(*pm));
+		pm->pmu = pmu;
+		return;
+	}
 
 	pm->metric_name = (*p == '\0' ? NULL : p);
 	while (*p++);
@@ -6003,7 +6028,7 @@ int pmu_metrics_table__iterate_tables(pmu_metrics_table_iter_t fn, void *data)
 	return 0;
 }
 
-static const int metricgroups[][2] = {
+static const uint32_t metricgroups[][2] = {
 
 };
 
@@ -6013,11 +6038,16 @@ const char *describe_metricgroup(const char *group)
 
 	while (low <= high) {
 		int mid = (low + high) / 2;
-		const char *mgroup = &big_c_string[metricgroups[mid][0]];
-		int cmp = strcmp(mgroup, group);
+		const char *mgroup = pmu_events__get_string(metricgroups[mid][0]);
+		int cmp;
+
+		if (!mgroup)
+			return NULL;
+
+		cmp = strcmp(mgroup, group);
 
 		if (cmp == 0)
-			return &big_c_string[metricgroups[mid][1]];
+			return pmu_events__get_string(metricgroups[mid][1]);
 		else if (cmp < 0)
 			low = mid + 1;
 		else
