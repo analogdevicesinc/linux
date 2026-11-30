@@ -46,3 +46,4 @@ Industrial I/O Kernel Drivers
    ep93xx_adc
    open-sensor-fusion
    opt4060
+   max34417
