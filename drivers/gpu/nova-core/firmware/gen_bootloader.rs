@@ -22,12 +22,13 @@ use crate::{
         gsp::Gsp,
         Falcon,
         FalconBromParams,
+        FalconDmemSegment,
         FalconFbifMemType,
         FalconFbifTarget,
         FalconFirmware,
-        FalconPioDmemLoadTarget,
-        FalconPioImemLoadTarget,
-        FalconPioLoadable, //
+        FalconImage,
+        FalconImemSegment,
+        FalconSegmentSource, //
     },
     firmware::{
         tlv::{
@@ -176,17 +177,6 @@ impl GenericBootloader {
         u32::from(self.start_tag) << 8
     }
 
-    /// Returns the PIO parameters that place this bootloader in non-secure IMEM, at byte offset
-    /// `dst_start`.
-    fn imem_load_params(&self, dst_start: Bounded<u32, 24>) -> FalconPioImemLoadTarget<'_> {
-        FalconPioImemLoadTarget {
-            data: self.ucode.as_ref(),
-            dst_start,
-            secure: false,
-            start_tag: self.start_tag,
-        }
-    }
-
     /// Runs the bootloader on `falcon` to load and start the image that `dmem_desc` names.
     ///
     /// The bootloader and the descriptor are loaded by PIO, the bootloader in the last blocks of
@@ -231,15 +221,15 @@ impl GenericBootloader {
                     dmem_desc,
                 };
 
-                falcon.pio_load(&fw)?;
+                falcon.load(&fw)?;
                 falcon.boot(&fw, Some(mbox0), None)
             },
         )
     }
 }
 
-/// The generic bootloader together with the descriptor that it reads from DMEM offset 0, as one
-/// firmware that [`Falcon::pio_load`] accepts.
+/// The generic bootloader together with the descriptor that it reads from DMEM
+/// offset 0, as one [`FalconFirmware`].
 struct GenericBootloaderLoad<'a> {
     bootloader: &'a GenericBootloader,
     /// Byte offset in IMEM at which the bootloader's code is loaded.
@@ -249,6 +239,22 @@ struct GenericBootloaderLoad<'a> {
 
 impl FalconFirmware for GenericBootloaderLoad<'_> {
     type Target = Gsp;
+
+    fn image(&self) -> Result<FalconImage<'_>> {
+        Ok(FalconImage {
+            imem_ns: Some(FalconImemSegment {
+                source: FalconSegmentSource::Sysmem(self.bootloader.ucode.as_ref()),
+                dst_start: self.imem_dst_start.get(),
+                va: self.bootloader.boot_addr(),
+            }),
+            imem_sec: None,
+            dmem: FalconDmemSegment {
+                source: FalconSegmentSource::Sysmem(self.dmem_desc.as_bytes()),
+                dst_start: 0,
+                va: None,
+            },
+        })
+    }
 
     fn brom_params(&self) -> FalconBromParams {
         // The bootloader is unsigned, and the falcon HALs of the chipsets that load it this way
@@ -262,22 +268,5 @@ impl FalconFirmware for GenericBootloaderLoad<'_> {
 
     fn boot_addr(&self) -> u32 {
         self.bootloader.boot_addr()
-    }
-}
-
-impl FalconPioLoadable for GenericBootloaderLoad<'_> {
-    fn imem_sec_load_params(&self) -> Option<FalconPioImemLoadTarget<'_>> {
-        None
-    }
-
-    fn imem_ns_load_params(&self) -> Option<FalconPioImemLoadTarget<'_>> {
-        Some(self.bootloader.imem_load_params(self.imem_dst_start))
-    }
-
-    fn dmem_load_params(&self) -> FalconPioDmemLoadTarget<'_> {
-        FalconPioDmemLoadTarget {
-            data: self.dmem_desc.as_bytes(),
-            dst_start: 0,
-        }
     }
 }

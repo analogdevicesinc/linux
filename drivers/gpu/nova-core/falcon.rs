@@ -17,10 +17,6 @@ use kernel::{
         Io,
         Mmio, //
     },
-    num::{
-        Bounded,
-        TryIntoBounded, //
-    },
     prelude::*,
     sizes::SZ_4K,
     time::Delta,
@@ -132,7 +128,6 @@ pub(crate) enum FalconMem {
     /// Secure Instruction Memory.
     ImemSecure,
     /// Non-Secure Instruction Memory.
-    #[expect(unused)]
     ImemNonSecure,
     /// Data Memory. If `tag` is set, a transfer into DMEM also tags each block with its source
     /// offset, which is then the DMEM virtual address of the image.
@@ -186,28 +181,6 @@ pub(crate) trait FalconEngine: Send + Sync + Sized {
     fn pfalcon2(io: Bar0<'_>) -> Mmio<'_, PFalcon2Registers>;
 }
 
-/// Represents a portion of the firmware to be loaded into a particular memory (e.g. IMEM or DMEM)
-/// using DMA.
-#[derive(Debug, Clone)]
-pub(crate) struct FalconDmaLoadTarget {
-    /// Offset from the start of the source object to copy from.
-    pub(crate) src_start: u32,
-    /// Offset from the start of the destination memory to copy into.
-    pub(crate) dst_start: u32,
-    /// Number of bytes to copy.
-    pub(crate) len: u32,
-}
-
-impl FalconDmaLoadTarget {
-    /// Returns the data that should be copied to the falcon from `blob`.
-    fn data<'a>(&self, blob: &'a [u8]) -> Result<&'a [u8]> {
-        let start = usize::from_safe_cast(self.src_start);
-        let end = start + usize::from_safe_cast(self.len);
-
-        blob.get(start..end).ok_or(EINVAL)
-    }
-}
-
 /// Parameters for the falcon boot ROM.
 #[derive(Debug, Clone)]
 pub(crate) struct FalconBromParams {
@@ -236,141 +209,36 @@ pub(crate) enum FalconSegmentSource<'a> {
     },
 }
 
-/// Trait implemented by falcon firmwares that can be loaded using DMA.
-pub(crate) trait FalconDmaLoadable {
-    /// Returns the firmware data as a slice of bytes.
-    fn as_slice(&self) -> &[u8];
-
-    /// Returns the load parameters for Secure `IMEM`.
-    fn imem_sec_load_params(&self) -> FalconDmaLoadTarget;
-
-    /// Returns the load parameters for Non-Secure `IMEM`,
-    /// used only on Turing and GA100.
-    fn imem_ns_load_params(&self) -> Option<FalconDmaLoadTarget>;
-
-    /// Returns the load parameters for `DMEM`.
-    fn dmem_load_params(&self) -> FalconDmaLoadTarget;
-
-    /// Returns an adapter that provides the required parameter to load this firmware using PIO.
-    ///
-    /// This can only fail if some `u32` fields cannot be converted to `u16`, or if the indices in
-    /// the headers are invalid.
-    fn try_as_pio_loadable(&self) -> Result<FalconDmaFirmwarePioAdapter<'_, Self>> {
-        let new_pio_imem = |params: FalconDmaLoadTarget, secure| {
-            let start = usize::from_safe_cast(params.src_start);
-            let end = start + usize::from_safe_cast(params.len);
-            let data = self.as_slice().get(start..end).ok_or(EINVAL)?;
-
-            let dst_start = params.dst_start.try_into_bounded().ok_or(EINVAL)?;
-
-            Ok::<_, Error>(FalconPioImemLoadTarget {
-                data,
-                dst_start,
-                secure,
-                start_tag: dst_start.shr::<8, 16>().into(),
-            })
-        };
-
-        let imem_sec = new_pio_imem(self.imem_sec_load_params(), true)?;
-
-        let imem_ns = if let Some(params) = self.imem_ns_load_params() {
-            Some(new_pio_imem(params, false)?)
-        } else {
-            None
-        };
-
-        let dmem = {
-            let params = self.dmem_load_params();
-            let start = usize::from_safe_cast(params.src_start);
-            let end = start + usize::from_safe_cast(params.len);
-            let data = self.as_slice().get(start..end).ok_or(EINVAL)?;
-
-            let dst_start = u16::try_from(params.dst_start).map_err(|_| EINVAL)?;
-
-            FalconPioDmemLoadTarget { data, dst_start }
-        };
-
-        Ok(FalconDmaFirmwarePioAdapter {
-            fw: self,
-            imem_sec,
-            imem_ns,
-            dmem,
-        })
-    }
-}
-
-/// Represents a portion of the firmware to be loaded into IMEM using PIO.
+/// Code to load into `IMEM`.
 #[derive(Clone)]
-pub(crate) struct FalconPioImemLoadTarget<'a> {
-    pub(crate) data: &'a [u8],
-    pub(crate) dst_start: Bounded<u32, 24>,
-    pub(crate) secure: bool,
-    pub(crate) start_tag: u16,
+pub(crate) struct FalconImemSegment<'a> {
+    /// Where the code is.
+    pub(crate) source: FalconSegmentSource<'a>,
+    /// Offset in `IMEM` at which to load the code.
+    pub(crate) dst_start: u32,
+    /// Virtual address of the code, used for tagging.
+    pub(crate) va: u32,
 }
 
-/// Represents a portion of the firmware to be loaded into DMEM using PIO.
+/// Data to load into falcon's `DMEM`.
 #[derive(Clone)]
-pub(crate) struct FalconPioDmemLoadTarget<'a> {
-    pub(crate) data: &'a [u8],
-    pub(crate) dst_start: u16,
+pub(crate) struct FalconDmemSegment<'a> {
+    /// Where the data is.
+    pub(crate) source: FalconSegmentSource<'a>,
+    /// Offset in falcon's `DMEM` at which to load the data.
+    pub(crate) dst_start: u32,
+    /// Virtual address of the data, used for tagging, or `None` to leave untagged.
+    pub(crate) va: Option<u32>,
 }
 
-/// Trait for providing PIO load parameters of falcon firmwares.
-pub(crate) trait FalconPioLoadable {
-    /// Returns the load parameters for Secure `IMEM`, if any.
-    fn imem_sec_load_params(&self) -> Option<FalconPioImemLoadTarget<'_>>;
-
-    /// Returns the load parameters for Non-Secure `IMEM`, if any.
-    fn imem_ns_load_params(&self) -> Option<FalconPioImemLoadTarget<'_>>;
-
-    /// Returns the load parameters for `DMEM`.
-    fn dmem_load_params(&self) -> FalconPioDmemLoadTarget<'_>;
-}
-
-/// Adapter type that makes any DMA-loadable firmware also loadable via PIO.
-///
-/// Created using [`FalconDmaLoadable::try_as_pio_loadable`].
-pub(crate) struct FalconDmaFirmwarePioAdapter<'a, T: FalconDmaLoadable + ?Sized> {
-    /// Reference to the DMA firmware.
-    fw: &'a T,
-    /// Validated secure IMEM parameters.
-    imem_sec: FalconPioImemLoadTarget<'a>,
-    /// Validated non-secure IMEM parameters.
-    imem_ns: Option<FalconPioImemLoadTarget<'a>>,
-    /// Validated DMEM parameters.
-    dmem: FalconPioDmemLoadTarget<'a>,
-}
-
-impl<'a, T> FalconPioLoadable for FalconDmaFirmwarePioAdapter<'a, T>
-where
-    T: FalconDmaLoadable + ?Sized,
-{
-    fn imem_sec_load_params(&self) -> Option<FalconPioImemLoadTarget<'_>> {
-        Some(self.imem_sec.clone())
-    }
-
-    fn imem_ns_load_params(&self) -> Option<FalconPioImemLoadTarget<'_>> {
-        self.imem_ns.clone()
-    }
-
-    fn dmem_load_params(&self) -> FalconPioDmemLoadTarget<'_> {
-        self.dmem.clone()
-    }
-}
-
-impl<'a, T> FalconFirmware for FalconDmaFirmwarePioAdapter<'a, T>
-where
-    T: FalconDmaLoadable + FalconFirmware + ?Sized,
-{
-    type Target = <T as FalconFirmware>::Target;
-
-    fn brom_params(&self) -> FalconBromParams {
-        self.fw.brom_params()
-    }
-
-    fn boot_addr(&self) -> u32 {
-        self.fw.boot_addr()
-    }
+/// Firmware image to load into a falcon.
+pub(crate) struct FalconImage<'a> {
+    /// Non-secure code.
+    pub(crate) imem_ns: Option<FalconImemSegment<'a>>,
+    /// Secure code.
+    pub(crate) imem_sec: Option<FalconImemSegment<'a>>,
+    /// Data of the image.
+    pub(crate) dmem: FalconDmemSegment<'a>,
 }
 
 /// Trait for a falcon firmware.
@@ -379,6 +247,9 @@ where
 pub(crate) trait FalconFirmware {
     /// Engine on which this firmware is to be loaded.
     type Target: FalconEngine;
+
+    /// Returns the image to load into the falcon.
+    fn image(&self) -> Result<FalconImage<'_>>;
 
     /// Returns the parameters to write into the BROM registers.
     fn brom_params(&self) -> FalconBromParams;
@@ -448,25 +319,32 @@ impl<'a, E: FalconEngine + 'static> Falcon<'a, E> {
 
     /// Write a slice to Falcon IMEM memory using programmed I/O (PIO).
     ///
-    /// Returns `EINVAL` if `img.len()` is not a multiple of 4.
-    fn pio_wr_imem_slice(&self, load_offsets: FalconPioImemLoadTarget<'_>) -> Result {
+    /// Returns `EINVAL` if `data.len()` is not a multiple of 4, and `EOVERFLOW` if
+    /// `dst_start` does not fit in the `offs` field of `IMEMC`.
+    fn pio_wr_imem_slice(
+        &self,
+        data: &[u8],
+        dst_start: u32,
+        secure: bool,
+        start_tag: u16,
+    ) -> Result {
         // Rejecting misaligned images here allows us to avoid checking
         // inside the loops.
-        if load_offsets.data.len() % 4 != 0 {
+        if data.len() % 4 != 0 {
             return Err(EINVAL);
         }
 
         self.pfalcon.write(
             Array::at(Self::PIO_PORT),
             regs::NV_PFALCON_FALCON_IMEMC::zeroed()
-                .with_secure(load_offsets.secure)
+                .with_secure(secure)
                 .with_aincw(true)
-                .with_offs(load_offsets.dst_start),
+                .try_with_offs(dst_start)?,
         );
 
-        for (n, block) in load_offsets.data.chunks(MEM_BLOCK_ALIGNMENT).enumerate() {
+        for (n, block) in data.chunks(MEM_BLOCK_ALIGNMENT).enumerate() {
             let n = u16::try_from(n)?;
-            let tag: u16 = load_offsets.start_tag.checked_add(n).ok_or(ERANGE)?;
+            let tag: u16 = start_tag.checked_add(n).ok_or(ERANGE)?;
             self.pfalcon.write(
                 Array::at(Self::PIO_PORT),
                 regs::NV_PFALCON_FALCON_IMEMT::zeroed().with_tag(tag),
@@ -485,11 +363,12 @@ impl<'a, E: FalconEngine + 'static> Falcon<'a, E> {
 
     /// Write a slice to Falcon DMEM memory using programmed I/O (PIO).
     ///
-    /// Returns `EINVAL` if `img.len()` is not a multiple of 4.
-    fn pio_wr_dmem_slice(&self, load_offsets: FalconPioDmemLoadTarget<'_>) -> Result {
+    /// Returns `EINVAL` if `data.len()` is not a multiple of 4, and `EOVERFLOW` if
+    /// `dst_start` does not fit in the `offs` field of `DMEMC`.
+    fn pio_wr_dmem_slice(&self, data: &[u8], dst_start: u32) -> Result {
         // Rejecting misaligned images here allows us to avoid checking
         // inside the loops.
-        if load_offsets.data.len() % 4 != 0 {
+        if data.len() % 4 != 0 {
             return Err(EINVAL);
         }
 
@@ -497,10 +376,10 @@ impl<'a, E: FalconEngine + 'static> Falcon<'a, E> {
             Array::at(Self::PIO_PORT),
             regs::NV_PFALCON_FALCON_DMEMC::zeroed()
                 .with_aincw(true)
-                .with_offs(load_offsets.dst_start),
+                .try_with_offs(dst_start)?,
         );
 
-        for word in load_offsets.data.chunks_exact(4) {
+        for word in data.chunks_exact(4) {
             let w = [word[0], word[1], word[2], word[3]];
             self.pfalcon.write(
                 Array::at(Self::PIO_PORT),
@@ -509,27 +388,6 @@ impl<'a, E: FalconEngine + 'static> Falcon<'a, E> {
         }
 
         Ok(())
-    }
-
-    /// Perform a PIO copy into `IMEM` and `DMEM` of `fw`.
-    pub(crate) fn pio_load<F: FalconFirmware<Target = E> + FalconPioLoadable>(
-        &self,
-        fw: &F,
-    ) -> Result {
-        self.pfalcon.update(regs::NV_PFALCON_FBIF_CTL, |v| {
-            v.with_allow_phys_no_ctx(true)
-        });
-
-        self.pfalcon
-            .write_reg(regs::NV_PFALCON_FALCON_DMACTL::zeroed());
-
-        if let Some(imem_ns) = fw.imem_ns_load_params() {
-            self.pio_wr_imem_slice(imem_ns)?;
-        }
-        if let Some(imem_sec) = fw.imem_sec_load_params() {
-            self.pio_wr_imem_slice(imem_sec)?;
-        }
-        self.pio_wr_dmem_slice(fw.dmem_load_params())
     }
 
     /// Programs FBIF context DMA slot `ctx_dma` with the value that `configure` returns, runs `f`,
@@ -673,26 +531,64 @@ impl<'a, E: FalconEngine + 'static> Falcon<'a, E> {
         Ok(dma_obj.into())
     }
 
-    /// Perform a DMA load into `IMEM` and `DMEM` of `fw`.
-    fn dma_load<F: FalconFirmware<Target = E> + FalconDmaLoadable>(&self, fw: &F) -> Result {
-        let blob = fw.as_slice();
-        let imem_sec = fw.imem_sec_load_params();
-        let dmem = fw.dmem_load_params();
+    /// Load `segment` into `IMEM`, as secure code if `secure` is set.
+    fn load_imem(&self, segment: &FalconImemSegment<'_>, secure: bool) -> Result {
+        match (segment.source, self.hal.load_method()) {
+            (FalconSegmentSource::Sysmem(data), LoadMethod::Pio) => self.pio_wr_imem_slice(
+                data,
+                segment.dst_start,
+                secure,
+                u16::try_from(segment.va >> 8)?,
+            ),
+            (source, _) => self.dma_wr(
+                source,
+                if secure {
+                    FalconMem::ImemSecure
+                } else {
+                    FalconMem::ImemNonSecure
+                },
+                segment.va,
+                segment.dst_start,
+            ),
+        }
+    }
+
+    /// Load `segment` into falcon's `DMEM`.
+    fn load_dmem(&self, segment: &FalconDmemSegment<'_>) -> Result {
+        match (segment.source, self.hal.load_method()) {
+            (FalconSegmentSource::Sysmem(data), LoadMethod::Pio) => {
+                // Tagging not possible if using PIO.
+                if segment.va.is_some() {
+                    return Err(EINVAL);
+                }
+
+                self.pio_wr_dmem_slice(data, segment.dst_start)
+            }
+            (source, _) => self.dma_wr(
+                source,
+                FalconMem::Dmem {
+                    tag: segment.va.is_some(),
+                },
+                segment.va.unwrap_or(0),
+                segment.dst_start,
+            ),
+        }
+    }
+
+    /// Load a firmware image into Falcon memory, using the preferred method for the current
+    /// chipset.
+    pub(crate) fn load<F: FalconFirmware<Target = E>>(&self, fw: &F) -> Result {
+        let image = fw.image()?;
 
         self.dma_reset();
 
-        self.dma_wr(
-            FalconSegmentSource::Sysmem(imem_sec.data(blob)?),
-            FalconMem::ImemSecure,
-            imem_sec.src_start,
-            imem_sec.dst_start,
-        )?;
-        self.dma_wr(
-            FalconSegmentSource::Sysmem(dmem.data(blob)?),
-            FalconMem::Dmem { tag: false },
-            0,
-            dmem.dst_start,
-        )
+        if let Some(segment) = &image.imem_ns {
+            self.load_imem(segment, false)?;
+        }
+        if let Some(segment) = &image.imem_sec {
+            self.load_imem(segment, true)?;
+        }
+        self.load_dmem(&image.dmem)
     }
 
     /// Wait until the falcon CPU is halted.
@@ -802,15 +698,6 @@ impl<'a, E: FalconEngine + 'static> Falcon<'a, E> {
     /// Returns [`ENOTSUPP`] if the status is not available.
     pub(crate) fn is_riscv_halted(&self) -> Result<bool> {
         self.hal.is_riscv_halted(self)
-    }
-
-    /// Load a firmware image into Falcon memory, using the preferred method for the current
-    /// chipset.
-    pub(crate) fn load<F: FalconFirmware<Target = E> + FalconDmaLoadable>(&self, fw: &F) -> Result {
-        match self.hal.load_method() {
-            LoadMethod::Dma => self.dma_load(fw),
-            LoadMethod::Pio => self.pio_load(&fw.try_as_pio_loadable()?),
-        }
     }
 
     /// Write the application version to the OS register.
