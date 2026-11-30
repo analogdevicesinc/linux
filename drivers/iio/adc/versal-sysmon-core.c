@@ -712,6 +712,9 @@ static void sysmon_unmask_temp(struct sysmon *sysmon, unsigned int isr)
 	unsigned int status;
 	u32 ier;
 
+	if (!sysmon->masked_temp)
+		return;
+
 	status = isr & SYSMON_TEMP_INTR_MASK;
 
 	ier = ~status & sysmon->masked_temp;
@@ -781,10 +784,10 @@ static void sysmon_disable_interrupts(void *data)
 {
 	struct sysmon *sysmon = data;
 
-	regmap_write(sysmon->regmap, SYSMON_IDR, SYSMON_INTR_ALL_MASK);
-
-	scoped_guard(spinlock_irq, &sysmon->irq_lock)
+	scoped_guard(spinlock_irq, &sysmon->irq_lock) {
+		regmap_write(sysmon->regmap, SYSMON_IDR, SYSMON_INTR_ALL_MASK);
 		sysmon->masked_temp = 0;
+	}
 
 	cancel_delayed_work_sync(&sysmon->sysmon_unmask_work);
 }
