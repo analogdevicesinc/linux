@@ -129,6 +129,8 @@ int pmu_metrics_table__find_metric(const struct pmu_metrics_table *table,
 				   const char *metric,
 				   pmu_metric_iter_fn fn,
 				   void *data);
+const char *pmu_metrics_table__describe_metricgroup(const struct pmu_metrics_table *table,
+						    const char *group);
 
 const struct pmu_events_table *perf_pmu__find_events_table(struct perf_pmu *pmu);
 const struct pmu_events_table *perf_pmu__default_core_events_table(void);

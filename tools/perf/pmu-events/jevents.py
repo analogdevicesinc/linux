@@ -38,8 +38,12 @@ _pending_metrics: list["JsonEvent"] = []
 _pending_metrics_tblname: Optional[str] = None
 # Global BigCString shared by all structures.
 _bcs: "BigCString"
-# Map from the name of a metric group to a description of the group.
-_metricgroups: Dict[bytes, bytes] = {}
+# Map from metric table name (e.g. 'pmu_metrics__skylake') to its
+# metric group name -> description map.
+_metricgroups: Dict[str, Dict[bytes, bytes]] = collections.defaultdict(dict)
+# Map from metric table name to the emitted C symbol name of its
+# deduplicated metricgroup array.
+_metricgroup_tables: Dict[str, str] = {}
 # Order specific JsonEvent attributes will be visited.
 _json_event_attributes = [
     # cmp_sevent related attributes.
@@ -1291,6 +1295,7 @@ def preprocess_one_file(parents: Sequence[str], item: os.DirEntry) -> None:
 
   assert _bcs is not None
   if item.name.endswith('metricgroups.json'):
+    metric_tblname = file_name_to_table_name('pmu_metrics_', parents[:-1], parents[-1])
     with open(item.path, encoding='utf-8') as f:
       metricgroup_descriptions = json.load(f)
     for mgroup in metricgroup_descriptions:
@@ -1299,7 +1304,7 @@ def preprocess_one_file(parents: Sequence[str], item: os.DirEntry) -> None:
       mgroup_bytes = (mgroup + '\0').encode('utf-8')
       _bcs.add(mgroup_bytes, is_metric=True)
       _bcs.add(description, is_metric=True)
-      _metricgroups[mgroup_bytes] = description
+      _metricgroups[metric_tblname][mgroup_bytes] = description
     return
 
   topic = get_topic(item.name)
@@ -1347,6 +1352,47 @@ def process_one_file(parents: Sequence[str], item: os.DirEntry) -> None:
   add_events_table_entries(item, get_topic(item.name))
 
 
+def _metricgroup_table_fields(metric_tblname: str) -> Tuple[str, str]:
+  """Return (symbol, size_expr) for a metric table's metricgroup descriptions."""
+  sym = _metricgroup_tables.get(metric_tblname)
+  if sym:
+    return sym, f'ARRAY_SIZE({sym})'
+  return 'NULL', '0'
+
+
+def print_metricgroup_tables() -> None:
+  """Emit deduplicated per-table metricgroup description arrays."""
+  assert _args is not None
+  _args.output_file.write("""
+struct pmu_metricgroup_entry {
+\tuint32_t name_offset;
+\tuint32_t desc_offset;
+};
+""")
+  seen_tables: Dict[Tuple[Tuple[bytes, bytes], ...], str] = {}
+  for metric_tblname in sorted(_metricgroups):
+    mgroups = _metricgroups[metric_tblname]
+    if not mgroups:
+      continue
+    entries = tuple(sorted(mgroups.items()))
+    if entries in seen_tables:
+      _metricgroup_tables[metric_tblname] = seen_tables[entries]
+      continue
+    sym_name = metric_tblname.replace('pmu_metrics__', 'pmu_metricgroups__', 1)
+    seen_tables[entries] = sym_name
+    _metricgroup_tables[metric_tblname] = sym_name
+    _args.output_file.write(f"""
+static const struct pmu_metricgroup_entry {sym_name}[] = {{
+""")
+    for mgroup, description in entries:
+      mgroup_comment = bytes_to_c_literal(mgroup).replace('*/', r'\*\/')
+      desc_comment = bytes_to_c_literal(description).replace('*/', r'\*\/')
+      _args.output_file.write(
+          f'\t{{ {_bcs.offsets[mgroup]}, {_bcs.offsets[description]} }}, /* {mgroup_comment} => {desc_comment} */\n'
+      )
+    _args.output_file.write('};\n')
+
+
 def print_mapping_table(archs: Sequence[str]) -> None:
   """Read the mapfile and generate the struct from cpuid string to event table."""
   assert _args is not None
@@ -1362,6 +1408,8 @@ struct pmu_metrics_table {
 \tconst char *name;
 \tconst struct pmu_table_entry *pmus;
 \tuint32_t num_pmus;
+\tconst struct pmu_metricgroup_entry *metricgroups;
+\tuint32_t num_metricgroups;
 };
 
 /*
@@ -1387,34 +1435,40 @@ static const struct pmu_events_map pmu_events_map[] = {
 """)
   for arch in archs:
     if arch == 'test':
-      _args.output_file.write("""{
+      mg_tblname, mg_size = _metricgroup_table_fields('pmu_metrics__test_soc_cpu')
+      _args.output_file.write(f"""{{
 \t.arch = "testarch",
 \t.cpuid = "testcpu",
-\t.event_table = {
+\t.event_table = {{
 \t\t.pmus = pmu_events__test_soc_cpu,
 \t\t.num_pmus = ARRAY_SIZE(pmu_events__test_soc_cpu),
-\t},
-\t.metric_table = {
+\t}},
+\t.metric_table = {{
 \t\t.name = "test_soc_cpu",
 \t\t.pmus = pmu_metrics__test_soc_cpu,
 \t\t.num_pmus = ARRAY_SIZE(pmu_metrics__test_soc_cpu),
-\t}
-},
+\t\t.metricgroups = {mg_tblname},
+\t\t.num_metricgroups = {mg_size},
+\t}}
+}},
 """)
     elif arch == 'common':
-      _args.output_file.write("""{
+      mg_tblname, mg_size = _metricgroup_table_fields('pmu_metrics__common')
+      _args.output_file.write(f"""{{
 \t.arch = "common",
 \t.cpuid = "common",
-\t.event_table = {
+\t.event_table = {{
 \t\t.pmus = pmu_events__common,
 \t\t.num_pmus = ARRAY_SIZE(pmu_events__common),
-\t},
-\t.metric_table = {
+\t}},
+\t.metric_table = {{
 \t\t.name = "common",
 \t\t.pmus = pmu_metrics__common,
 \t\t.num_pmus = ARRAY_SIZE(pmu_metrics__common),
-\t},
-},
+\t\t.metricgroups = {mg_tblname},
+\t\t.num_metricgroups = {mg_size},
+\t}},
+}},
 """)
     else:
       with open(f'{_args.starting_dir}/{arch}/mapfile.csv', encoding='utf-8') as csvfile:
@@ -1429,15 +1483,17 @@ static const struct pmu_events_map pmu_events_map[] = {
             else:
               event_tblname = 'NULL'
               event_size = '0'
-            metric_tblname = file_name_to_table_name('pmu_metrics_', [], row[2].replace('/', '_'))
-            if metric_tblname in _metric_tables:
-              metric_name = f'"{metric_tblname.replace("pmu_metrics__", "")}"'
-              metric_size = f'ARRAY_SIZE({metric_tblname})'
+            metric_tblname_raw = file_name_to_table_name('pmu_metrics_', [], row[2].replace('/', '_'))
+            mg_tblname, mg_size = _metricgroup_table_fields(metric_tblname_raw)
+            if metric_tblname_raw in _metric_tables:
+              metric_name = f'"{metric_tblname_raw.replace("pmu_metrics__", "")}"'
+              metric_tblname = metric_tblname_raw
+              metric_size = f'ARRAY_SIZE({metric_tblname_raw})'
             else:
               metric_name = 'NULL'
               metric_tblname = 'NULL'
               metric_size = '0'
-            if event_size == '0' and metric_size == '0':
+            if event_size == '0' and metric_size == '0' and mg_size == '0':
               continue
             cpuid = row[0].replace('\\', '\\\\')
             _args.output_file.write(f"""{{
@@ -1450,7 +1506,9 @@ static const struct pmu_events_map pmu_events_map[] = {
 \t.metric_table = {{
 \t\t.name = {metric_name},
 \t\t.pmus = {metric_tblname},
-\t\t.num_pmus = {metric_size}
+\t\t.num_pmus = {metric_size},
+\t\t.metricgroups = {mg_tblname},
+\t\t.num_metricgroups = {mg_size},
 \t}}
 }},
 """)
@@ -1531,11 +1589,14 @@ static const struct pmu_sys_events pmu_sys_event_tables[] = {
 \t\t}},""")
     metric_tblname = _sys_event_table_to_metric_table_mapping[tblname]
     if metric_tblname in _sys_metric_tables:
+      mg_tblname, mg_size = _metricgroup_table_fields(metric_tblname)
       _args.output_file.write(f"""
 \t\t.metric_table = {{
 \t\t\t.name = "{metric_tblname.replace('pmu_metrics__', '')}",
 \t\t\t.pmus = {metric_tblname},
-\t\t\t.num_pmus = ARRAY_SIZE({metric_tblname})
+\t\t\t.num_pmus = ARRAY_SIZE({metric_tblname}),
+\t\t\t.metricgroups = {mg_tblname},
+\t\t\t.num_metricgroups = {mg_size},
 \t\t}},""")
       printed_metric_tables.append(metric_tblname)
     _args.output_file.write(f"""
@@ -1545,11 +1606,14 @@ static const struct pmu_sys_events pmu_sys_event_tables[] = {
   for tblname in _sys_metric_tables:
     if tblname in printed_metric_tables:
       continue
+    mg_tblname, mg_size = _metricgroup_table_fields(tblname)
     _args.output_file.write(f"""\t{{
 \t\t.metric_table = {{
 \t\t\t.name = "{tblname.replace('pmu_metrics__', '')}",
 \t\t\t.pmus = {tblname},
-\t\t\t.num_pmus = ARRAY_SIZE({tblname})
+\t\t\t.num_pmus = ARRAY_SIZE({tblname}),
+\t\t\t.metricgroups = {mg_tblname},
+\t\t\t.num_metricgroups = {mg_size},
 \t\t}},
 \t\t.name = \"{tblname}\",
 \t}},
@@ -2059,25 +2123,18 @@ int pmu_for_each_sys_metric(pmu_metric_iter_fn fn, void *data)
 def print_metricgroups() -> None:
   assert _args is not None
   _args.output_file.write("""
-static const uint32_t metricgroups[][2] = {
-""")
-  for mgroup in sorted(_metricgroups):
-    description = _metricgroups[mgroup]
-    mgroup_comment = bytes_to_c_literal(mgroup).replace('*/', r'\*\/')
-    desc_comment = bytes_to_c_literal(description).replace('*/', r'\*\/')
-    _args.output_file.write(
-        f'\t{{ {_bcs.offsets[mgroup]}, {_bcs.offsets[description]} }}, /* {mgroup_comment} => {desc_comment} */\n'
-    )
-  _args.output_file.write("""
-};
-
-const char *describe_metricgroup(const char *group)
+const char *pmu_metrics_table__describe_metricgroup(const struct pmu_metrics_table *table,
+\t\t\t\t\t\t    const char *group)
 {
-\tint low = 0, high = (int)ARRAY_SIZE(metricgroups) - 1;
+\tsize_t low = 0, high;
 
-\twhile (low <= high) {
-\t\tint mid = (low + high) / 2;
-\t\tconst char *mgroup = pmu_events__get_string(metricgroups[mid][0]);
+\tif (!table || !table->metricgroups || !group)
+\t\treturn NULL;
+
+\thigh = table->num_metricgroups;
+\twhile (low < high) {
+\t\tsize_t mid = low + (high - low) / 2;
+\t\tconst char *mgroup = pmu_events__get_string(table->metricgroups[mid].name_offset);
 \t\tint cmp;
 
 \t\tif (!mgroup)
@@ -2086,13 +2143,24 @@ const char *describe_metricgroup(const char *group)
 \t\tcmp = strcmp(mgroup, group);
 
 \t\tif (cmp == 0)
-\t\t\treturn pmu_events__get_string(metricgroups[mid][1]);
+\t\t\treturn pmu_events__get_string(table->metricgroups[mid].desc_offset);
 \t\telse if (cmp < 0)
 \t\t\tlow = mid + 1;
 \t\telse
-\t\t\thigh = mid - 1;
+\t\t\thigh = mid;
 \t}
 \treturn NULL;
+}
+
+const char *describe_metricgroup(const char *group)
+{
+\tconst char *desc = pmu_metrics_table__describe_metricgroup(pmu_metrics_table__find(),
+\t\t\t\t\t\t\t\t   group);
+
+\tif (desc)
+\t\treturn desc;
+
+\treturn pmu_metrics_table__describe_metricgroup(pmu_metrics_table__default(), group);
 }
 """)
 
@@ -2289,6 +2357,7 @@ struct pmu_table_entry {
     print_pending_events()
     print_pending_metrics()
 
+  print_metricgroup_tables()
   print_mapping_table(archs)
   print_system_mapping_table()
   _args.output_file.write('/* clang-format on */\n')

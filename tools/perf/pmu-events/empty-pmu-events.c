@@ -5387,6 +5387,11 @@ static const struct pmu_table_entry pmu_events__test_soc_sys[] = {
 };
 
 
+struct pmu_metricgroup_entry {
+	uint32_t name_offset;
+	uint32_t desc_offset;
+};
+
 /* Struct used to make the PMU event table implementation opaque to callers. */
 struct pmu_events_table {
 	const struct pmu_table_entry *pmus;
@@ -5398,6 +5403,8 @@ struct pmu_metrics_table {
 	const char *name;
 	const struct pmu_table_entry *pmus;
 	uint32_t num_pmus;
+	const struct pmu_metricgroup_entry *metricgroups;
+	uint32_t num_metricgroups;
 };
 
 /*
@@ -5431,6 +5438,8 @@ static const struct pmu_events_map pmu_events_map[] = {
 		.name = "common",
 		.pmus = pmu_metrics__common,
 		.num_pmus = ARRAY_SIZE(pmu_metrics__common),
+		.metricgroups = NULL,
+		.num_metricgroups = 0,
 	},
 },
 {
@@ -5444,6 +5453,8 @@ static const struct pmu_events_map pmu_events_map[] = {
 		.name = "test_soc_cpu",
 		.pmus = pmu_metrics__test_soc_cpu,
 		.num_pmus = ARRAY_SIZE(pmu_metrics__test_soc_cpu),
+		.metricgroups = NULL,
+		.num_metricgroups = 0,
 	}
 },
 {
@@ -6033,17 +6044,18 @@ int pmu_metrics_table__iterate_tables(pmu_metrics_table_iter_t fn, void *data)
 	return 0;
 }
 
-static const uint32_t metricgroups[][2] = {
-
-};
-
-const char *describe_metricgroup(const char *group)
+const char *pmu_metrics_table__describe_metricgroup(const struct pmu_metrics_table *table,
+						    const char *group)
 {
-	int low = 0, high = (int)ARRAY_SIZE(metricgroups) - 1;
+	size_t low = 0, high;
 
-	while (low <= high) {
-		int mid = (low + high) / 2;
-		const char *mgroup = pmu_events__get_string(metricgroups[mid][0]);
+	if (!table || !table->metricgroups || !group)
+		return NULL;
+
+	high = table->num_metricgroups;
+	while (low < high) {
+		size_t mid = low + (high - low) / 2;
+		const char *mgroup = pmu_events__get_string(table->metricgroups[mid].name_offset);
 		int cmp;
 
 		if (!mgroup)
@@ -6052,11 +6064,22 @@ const char *describe_metricgroup(const char *group)
 		cmp = strcmp(mgroup, group);
 
 		if (cmp == 0)
-			return pmu_events__get_string(metricgroups[mid][1]);
+			return pmu_events__get_string(table->metricgroups[mid].desc_offset);
 		else if (cmp < 0)
 			low = mid + 1;
 		else
-			high = mid - 1;
+			high = mid;
 	}
 	return NULL;
+}
+
+const char *describe_metricgroup(const char *group)
+{
+	const char *desc = pmu_metrics_table__describe_metricgroup(pmu_metrics_table__find(),
+								   group);
+
+	if (desc)
+		return desc;
+
+	return pmu_metrics_table__describe_metricgroup(pmu_metrics_table__default(), group);
 }
