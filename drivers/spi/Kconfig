@@ -937,7 +937,7 @@ config SPI_PXA2XX_PCI
 config SPI_REALTEK_SNAND
 	tristate "Realtek SPI-NAND Flash Controller"
 	depends on MACH_REALTEK_RTL || COMPILE_TEST
-	select REGMAP
+	select REGMAP_MMIO
 	help
 	  This enables support for the SPI-NAND Flash controller on
 	  Realtek SoCs.
