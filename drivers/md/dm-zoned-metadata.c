@@ -1125,10 +1125,11 @@ static int dmz_read_sb(struct dmz_metadata *zmd, struct dmz_sb *sb, int set)
  */
 static int dmz_lookup_secondary_sb(struct dmz_metadata *zmd)
 {
-	unsigned int zone_nr_blocks = zmd->zone_nr_blocks;
+	unsigned int nr_zones = zmd->nr_devs > 1 ? zmd->nr_cache_zones :
+						   zmd->nr_rnd_zones;
 	struct dmz_mblock *mblk;
 	unsigned int zone_id = zmd->sb[0].zone->id;
-	int i;
+	unsigned int i;
 
 	/* Allocate a block */
 	mblk = dmz_alloc_mblock(zmd, 0);
@@ -1139,16 +1140,14 @@ static int dmz_lookup_secondary_sb(struct dmz_metadata *zmd)
 	zmd->sb[1].sb = mblk->data;
 
 	/* Bad first super block: search for the second one */
-	zmd->sb[1].block = zmd->sb[0].block + zone_nr_blocks;
-	zmd->sb[1].zone = dmz_get(zmd, zone_id + 1);
 	zmd->sb[1].dev = zmd->sb[0].dev;
-	for (i = 1; i < zmd->nr_rnd_zones; i++) {
+	for (i = 1; i < nr_zones; i++) {
+		zmd->sb[1].block = zmd->sb[0].block + i * zmd->zone_nr_blocks;
+		zmd->sb[1].zone = dmz_get(zmd, zone_id + i);
 		if (dmz_read_sb(zmd, &zmd->sb[1], 1) != 0)
 			break;
 		if (le32_to_cpu(zmd->sb[1].sb->magic) == DMZ_MAGIC)
 			return 0;
-		zmd->sb[1].block += zone_nr_blocks;
-		zmd->sb[1].zone = dmz_get(zmd, zone_id + i);
 	}
 
 	dmz_free_mblock(zmd, mblk);
