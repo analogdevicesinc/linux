@@ -13,8 +13,8 @@ struct compact_pmu_event {
 
 struct pmu_table_entry {
 	const struct compact_pmu_event *entries;
+	const char *pmu_name;
 	uint32_t num_entries;
-	struct compact_pmu_event pmu_name;
 };
 
 /* clang-format off */
@@ -640,2020 +640,1998 @@ static const char *const big_c_string =
 /* offset=29578 */
 "data-tlb-write-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
 /* offset=29669 */
-"default_core\000"
-/* offset=29682 */
 "dispatch_blocked.any\000other\000Memory cluster signals to block micro-op dispatch for any reason\000event=9,period=200000,umask=0x20\000\00000\000\000\000\000\000"
-/* offset=29815 */
+/* offset=29802 */
 "dtlb\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=29886 */
+/* offset=29873 */
 "dtlb-access\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=29964 */
+/* offset=29951 */
 "dtlb-load\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30040 */
+/* offset=30027 */
 "dtlb-load-access\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30123 */
+/* offset=30110 */
 "dtlb-load-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=30208 */
+/* offset=30195 */
 "dtlb-load-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00000\000\000\000\000\000"
-/* offset=30295 */
+/* offset=30282 */
 "dtlb-load-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30375 */
+/* offset=30362 */
 "dtlb-load-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30461 */
+/* offset=30448 */
 "dtlb-load-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30542 */
+/* offset=30529 */
 "dtlb-loads\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00000\000\000\000\000\000"
-/* offset=30619 */
+/* offset=30606 */
 "dtlb-loads-access\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30703 */
+/* offset=30690 */
 "dtlb-loads-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=30789 */
+/* offset=30776 */
 "dtlb-loads-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=30877 */
+/* offset=30864 */
 "dtlb-loads-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=30958 */
+/* offset=30945 */
 "dtlb-loads-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=31045 */
+/* offset=31032 */
 "dtlb-loads-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=31127 */
+/* offset=31114 */
 "dtlb-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=31207 */
+/* offset=31194 */
 "dtlb-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=31289 */
+/* offset=31276 */
 "dtlb-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=31364 */
+/* offset=31351 */
 "dtlb-prefetch\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=31452 */
+/* offset=31439 */
 "dtlb-prefetch-access\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=31547 */
+/* offset=31534 */
 "dtlb-prefetch-miss\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=31640 */
+/* offset=31627 */
 "dtlb-prefetch-misses\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00000\000\000\000\000\000"
-/* offset=31735 */
+/* offset=31722 */
 "dtlb-prefetch-ops\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=31827 */
+/* offset=31814 */
 "dtlb-prefetch-reference\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=31925 */
+/* offset=31912 */
 "dtlb-prefetch-refs\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=32018 */
+/* offset=32005 */
 "dtlb-prefetches\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00000\000\000\000\000\000"
-/* offset=32108 */
+/* offset=32095 */
 "dtlb-prefetches-access\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=32205 */
+/* offset=32192 */
 "dtlb-prefetches-miss\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=32300 */
+/* offset=32287 */
 "dtlb-prefetches-misses\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=32397 */
+/* offset=32384 */
 "dtlb-prefetches-ops\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=32491 */
+/* offset=32478 */
 "dtlb-prefetches-reference\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=32591 */
+/* offset=32578 */
 "dtlb-prefetches-refs\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=32686 */
+/* offset=32673 */
 "dtlb-read\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=32762 */
+/* offset=32749 */
 "dtlb-read-access\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=32845 */
+/* offset=32832 */
 "dtlb-read-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=32930 */
+/* offset=32917 */
 "dtlb-read-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003\000\00010\000\000\000\000\000"
-/* offset=33017 */
+/* offset=33004 */
 "dtlb-read-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=33097 */
+/* offset=33084 */
 "dtlb-read-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=33183 */
+/* offset=33170 */
 "dtlb-read-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=33264 */
+/* offset=33251 */
 "dtlb-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=33345 */
+/* offset=33332 */
 "dtlb-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\00010\000\000\000\000\000"
-/* offset=33421 */
+/* offset=33408 */
 "dtlb-speculative-load\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=33517 */
+/* offset=33504 */
 "dtlb-speculative-load-access\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=33620 */
+/* offset=33607 */
 "dtlb-speculative-load-miss\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=33721 */
+/* offset=33708 */
 "dtlb-speculative-load-misses\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=33824 */
+/* offset=33811 */
 "dtlb-speculative-load-ops\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=33924 */
+/* offset=33911 */
 "dtlb-speculative-load-reference\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34030 */
+/* offset=34017 */
 "dtlb-speculative-load-refs\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34131 */
+/* offset=34118 */
 "dtlb-speculative-read\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34227 */
+/* offset=34214 */
 "dtlb-speculative-read-access\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34330 */
+/* offset=34317 */
 "dtlb-speculative-read-miss\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=34431 */
+/* offset=34418 */
 "dtlb-speculative-read-misses\000legacy cache\000Data TLB prefetch misses\000legacy-cache-config=0x10203\000\00010\000\000\000\000\000"
-/* offset=34534 */
+/* offset=34521 */
 "dtlb-speculative-read-ops\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34634 */
+/* offset=34621 */
 "dtlb-speculative-read-reference\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34740 */
+/* offset=34727 */
 "dtlb-speculative-read-refs\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-config=0x203\000\00010\000\000\000\000\000"
-/* offset=34841 */
+/* offset=34828 */
 "dtlb-store\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=34923 */
+/* offset=34910 */
 "dtlb-store-access\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35012 */
+/* offset=34999 */
 "dtlb-store-miss\000legacy cache\000Data TLB write misses\000legacy-cache-config=0x10103\000\00010\000\000\000\000\000"
-/* offset=35099 */
+/* offset=35086 */
 "dtlb-store-misses\000legacy cache\000Data TLB write misses\000legacy-cache-config=0x10103\000\00000\000\000\000\000\000"
-/* offset=35188 */
+/* offset=35175 */
 "dtlb-store-ops\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35274 */
+/* offset=35261 */
 "dtlb-store-reference\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35366 */
+/* offset=35353 */
 "dtlb-store-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35453 */
+/* offset=35440 */
 "dtlb-stores\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00000\000\000\000\000\000"
-/* offset=35536 */
+/* offset=35523 */
 "dtlb-stores-access\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35626 */
+/* offset=35613 */
 "dtlb-stores-miss\000legacy cache\000Data TLB write misses\000legacy-cache-config=0x10103\000\00010\000\000\000\000\000"
-/* offset=35714 */
+/* offset=35701 */
 "dtlb-stores-misses\000legacy cache\000Data TLB write misses\000legacy-cache-config=0x10103\000\00010\000\000\000\000\000"
-/* offset=35804 */
+/* offset=35791 */
 "dtlb-stores-ops\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35891 */
+/* offset=35878 */
 "dtlb-stores-reference\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=35984 */
+/* offset=35971 */
 "dtlb-stores-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=36072 */
+/* offset=36059 */
 "dtlb-write\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=36154 */
+/* offset=36141 */
 "dtlb-write-access\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=36243 */
+/* offset=36230 */
 "dtlb-write-miss\000legacy cache\000Data TLB write misses\000legacy-cache-config=0x10103\000\00010\000\000\000\000\000"
-/* offset=36330 */
+/* offset=36317 */
 "dtlb-write-misses\000legacy cache\000Data TLB write misses\000legacy-cache-config=0x10103\000\00010\000\000\000\000\000"
-/* offset=36419 */
+/* offset=36406 */
 "dtlb-write-ops\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=36505 */
+/* offset=36492 */
 "dtlb-write-reference\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=36597 */
+/* offset=36584 */
 "dtlb-write-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x103\000\00010\000\000\000\000\000"
-/* offset=36684 */
+/* offset=36671 */
 "dummy\000software\000A placeholder event that doesn't count anything\000config=9\000\00000\000\000\000\000\000"
-/* offset=36764 */
+/* offset=36751 */
 "duration_time\000tool\000Wall clock interval time in nanoseconds\000config=1\000\00000\000\000\000\000\000"
-/* offset=36840 */
+/* offset=36827 */
 "eist_trans\000other\000Number of Enhanced Intel SpeedStep(R) Technology (EIST) transitions\000event=0x3a,period=200000\000\00000\000\000\000\000\000"
-/* offset=36958 */
+/* offset=36945 */
 "emulation-faults\000software\000Number of kernel handled unimplemented instruction faults handled through emulation\000config=8\000\00000\000\000\000\000\000"
-/* offset=37085 */
+/* offset=37072 */
 "event-hyphen\000uncore\000UNC_CBO_HYPHEN\000event=0xe0\000\00000\000\000\000\000\000"
-/* offset=37139 */
+/* offset=37126 */
 "event-two-hyph\000uncore\000UNC_CBO_TWO_HYPH\000event=0xc0\000\00000\000\000\000\000\000"
-/* offset=37197 */
+/* offset=37184 */
 "faults\000software\000Number of page faults [This event is an alias of page-faults]\000config=2\000\00000\000\000\000\000\000"
-/* offset=37292 */
+/* offset=37279 */
 "has_pmem\000tool\0001 if persistent memory installed otherwise 0\000config=4\000\00000\000\000\000\000\000"
-/* offset=37368 */
-"hisi_sccl,ddrc\000"
-/* offset=37383 */
-"hisi_sccl,l3c\000"
-/* offset=37397 */
+/* offset=37355 */
 "i-tlb\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=37476 */
+/* offset=37434 */
 "i-tlb-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=37562 */
+/* offset=37520 */
 "i-tlb-load\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=37646 */
+/* offset=37604 */
 "i-tlb-load-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=37737 */
+/* offset=37695 */
 "i-tlb-load-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=37830 */
+/* offset=37788 */
 "i-tlb-load-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=37925 */
+/* offset=37883 */
 "i-tlb-load-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38013 */
+/* offset=37971 */
 "i-tlb-load-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38107 */
+/* offset=38065 */
 "i-tlb-load-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38196 */
+/* offset=38154 */
 "i-tlb-loads\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38281 */
+/* offset=38239 */
 "i-tlb-loads-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38373 */
+/* offset=38331 */
 "i-tlb-loads-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=38467 */
+/* offset=38425 */
 "i-tlb-loads-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=38563 */
+/* offset=38521 */
 "i-tlb-loads-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38652 */
+/* offset=38610 */
 "i-tlb-loads-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38747 */
+/* offset=38705 */
 "i-tlb-loads-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=38837 */
+/* offset=38795 */
 "i-tlb-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=38925 */
+/* offset=38883 */
 "i-tlb-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=39015 */
+/* offset=38973 */
 "i-tlb-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39098 */
+/* offset=39056 */
 "i-tlb-read\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39182 */
+/* offset=39140 */
 "i-tlb-read-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39273 */
+/* offset=39231 */
 "i-tlb-read-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=39366 */
+/* offset=39324 */
 "i-tlb-read-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=39461 */
+/* offset=39419 */
 "i-tlb-read-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39549 */
+/* offset=39507 */
 "i-tlb-read-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39643 */
+/* offset=39601 */
 "i-tlb-read-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39732 */
+/* offset=39690 */
 "i-tlb-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39821 */
+/* offset=39779 */
 "i-tlb-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=39905 */
+/* offset=39863 */
 "idle-cycles-backend\000legacy hardware\000Stalled cycles during retirement [This event is an alias of stalled-cycles-backend]\000legacy-hardware-config=8\000\00000\000\000\000\000\000"
-/* offset=40058 */
+/* offset=40016 */
 "idle-cycles-frontend\000legacy hardware\000Stalled cycles during issue [This event is an alias of stalled-cycles-frontend]\000legacy-hardware-config=7\000\00000\000\000\000\000\000"
-/* offset=40208 */
+/* offset=40166 */
 "instruction-tlb\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=40297 */
+/* offset=40255 */
 "instruction-tlb-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=40393 */
+/* offset=40351 */
 "instruction-tlb-load\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=40487 */
+/* offset=40445 */
 "instruction-tlb-load-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=40588 */
+/* offset=40546 */
 "instruction-tlb-load-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=40691 */
+/* offset=40649 */
 "instruction-tlb-load-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=40796 */
+/* offset=40754 */
 "instruction-tlb-load-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=40894 */
+/* offset=40852 */
 "instruction-tlb-load-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=40998 */
+/* offset=40956 */
 "instruction-tlb-load-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=41097 */
+/* offset=41055 */
 "instruction-tlb-loads\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=41192 */
+/* offset=41150 */
 "instruction-tlb-loads-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=41294 */
+/* offset=41252 */
 "instruction-tlb-loads-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=41398 */
+/* offset=41356 */
 "instruction-tlb-loads-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=41504 */
+/* offset=41462 */
 "instruction-tlb-loads-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=41603 */
+/* offset=41561 */
 "instruction-tlb-loads-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=41708 */
+/* offset=41666 */
 "instruction-tlb-loads-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=41808 */
+/* offset=41766 */
 "instruction-tlb-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=41906 */
+/* offset=41864 */
 "instruction-tlb-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=42006 */
+/* offset=41964 */
 "instruction-tlb-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42099 */
+/* offset=42057 */
 "instruction-tlb-read\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42193 */
+/* offset=42151 */
 "instruction-tlb-read-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42294 */
+/* offset=42252 */
 "instruction-tlb-read-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=42397 */
+/* offset=42355 */
 "instruction-tlb-read-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=42502 */
+/* offset=42460 */
 "instruction-tlb-read-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42600 */
+/* offset=42558 */
 "instruction-tlb-read-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42704 */
+/* offset=42662 */
 "instruction-tlb-read-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42803 */
+/* offset=42761 */
 "instruction-tlb-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42902 */
+/* offset=42860 */
 "instruction-tlb-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=42996 */
+/* offset=42954 */
 "instructions\000legacy hardware\000Retired instructions. Be careful, these can be affected by various issues, most notably hardware interrupt counts\000legacy-hardware-config=1\000\00000\000\000\000\000\000"
-/* offset=43172 */
+/* offset=43130 */
 "itlb\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43250 */
+/* offset=43208 */
 "itlb-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43335 */
+/* offset=43293 */
 "itlb-load\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43418 */
+/* offset=43376 */
 "itlb-load-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43508 */
+/* offset=43466 */
 "itlb-load-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=43600 */
+/* offset=43558 */
 "itlb-load-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00000\000\000\000\000\000"
-/* offset=43694 */
+/* offset=43652 */
 "itlb-load-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43781 */
+/* offset=43739 */
 "itlb-load-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43874 */
+/* offset=43832 */
 "itlb-load-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=43962 */
+/* offset=43920 */
 "itlb-loads\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00000\000\000\000\000\000"
-/* offset=44046 */
+/* offset=44004 */
 "itlb-loads-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=44137 */
+/* offset=44095 */
 "itlb-loads-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=44230 */
+/* offset=44188 */
 "itlb-loads-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=44325 */
+/* offset=44283 */
 "itlb-loads-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=44413 */
+/* offset=44371 */
 "itlb-loads-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=44507 */
+/* offset=44465 */
 "itlb-loads-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=44596 */
+/* offset=44554 */
 "itlb-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=44683 */
+/* offset=44641 */
 "itlb-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=44772 */
+/* offset=44730 */
 "itlb-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=44854 */
+/* offset=44812 */
 "itlb-read\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=44937 */
+/* offset=44895 */
 "itlb-read-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=45027 */
+/* offset=44985 */
 "itlb-read-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=45119 */
+/* offset=45077 */
 "itlb-read-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=0x10004\000\00010\000\000\000\000\000"
-/* offset=45213 */
+/* offset=45171 */
 "itlb-read-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=45300 */
+/* offset=45258 */
 "itlb-read-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=45393 */
+/* offset=45351 */
 "itlb-read-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=45481 */
+/* offset=45439 */
 "itlb-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=45569 */
+/* offset=45527 */
 "itlb-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\000\00010\000\000\000\000\000"
-/* offset=45652 */
+/* offset=45610 */
 "l1-d\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=45733 */
+/* offset=45691 */
 "l1-d-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=45821 */
+/* offset=45779 */
 "l1-d-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=45907 */
+/* offset=45865 */
 "l1-d-load-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46000 */
+/* offset=45958 */
 "l1-d-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=46095 */
+/* offset=46053 */
 "l1-d-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=46192 */
+/* offset=46150 */
 "l1-d-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46282 */
+/* offset=46240 */
 "l1-d-load-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46378 */
+/* offset=46336 */
 "l1-d-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46469 */
+/* offset=46427 */
 "l1-d-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46556 */
+/* offset=46514 */
 "l1-d-loads-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46650 */
+/* offset=46608 */
 "l1-d-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=46746 */
+/* offset=46704 */
 "l1-d-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=46844 */
+/* offset=46802 */
 "l1-d-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=46935 */
+/* offset=46893 */
 "l1-d-loads-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=47032 */
+/* offset=46990 */
 "l1-d-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=47124 */
+/* offset=47082 */
 "l1-d-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=47214 */
+/* offset=47172 */
 "l1-d-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=47306 */
+/* offset=47264 */
 "l1-d-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=47391 */
+/* offset=47349 */
 "l1-d-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=47489 */
+/* offset=47447 */
 "l1-d-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=47594 */
+/* offset=47552 */
 "l1-d-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=47697 */
+/* offset=47655 */
 "l1-d-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=47802 */
+/* offset=47760 */
 "l1-d-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=47904 */
+/* offset=47862 */
 "l1-d-prefetch-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48012 */
+/* offset=47970 */
 "l1-d-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48115 */
+/* offset=48073 */
 "l1-d-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48215 */
+/* offset=48173 */
 "l1-d-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48322 */
+/* offset=48280 */
 "l1-d-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=48427 */
+/* offset=48385 */
 "l1-d-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=48534 */
+/* offset=48492 */
 "l1-d-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48638 */
+/* offset=48596 */
 "l1-d-prefetches-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48748 */
+/* offset=48706 */
 "l1-d-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=48853 */
+/* offset=48811 */
 "l1-d-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=48939 */
+/* offset=48897 */
 "l1-d-read-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=49032 */
+/* offset=48990 */
 "l1-d-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=49127 */
+/* offset=49085 */
 "l1-d-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=49224 */
+/* offset=49182 */
 "l1-d-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=49314 */
+/* offset=49272 */
 "l1-d-read-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=49410 */
+/* offset=49368 */
 "l1-d-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=49501 */
+/* offset=49459 */
 "l1-d-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=49592 */
+/* offset=49550 */
 "l1-d-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=49678 */
+/* offset=49636 */
 "l1-d-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=49784 */
+/* offset=49742 */
 "l1-d-speculative-load-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=49897 */
+/* offset=49855 */
 "l1-d-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=50008 */
+/* offset=49966 */
 "l1-d-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=50121 */
+/* offset=50079 */
 "l1-d-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=50231 */
+/* offset=50189 */
 "l1-d-speculative-load-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=50347 */
+/* offset=50305 */
 "l1-d-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=50458 */
+/* offset=50416 */
 "l1-d-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=50564 */
+/* offset=50522 */
 "l1-d-speculative-read-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=50677 */
+/* offset=50635 */
 "l1-d-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=50788 */
+/* offset=50746 */
 "l1-d-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=50901 */
+/* offset=50859 */
 "l1-d-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=51011 */
+/* offset=50969 */
 "l1-d-speculative-read-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=51127 */
+/* offset=51085 */
 "l1-d-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=51238 */
+/* offset=51196 */
 "l1-d-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=51330 */
+/* offset=51288 */
 "l1-d-store-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=51429 */
+/* offset=51387 */
 "l1-d-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=51526 */
+/* offset=51484 */
 "l1-d-store-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=51625 */
+/* offset=51583 */
 "l1-d-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=51721 */
+/* offset=51679 */
 "l1-d-store-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=51823 */
+/* offset=51781 */
 "l1-d-store-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=51920 */
+/* offset=51878 */
 "l1-d-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52013 */
+/* offset=51971 */
 "l1-d-stores-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52113 */
+/* offset=52071 */
 "l1-d-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=52211 */
+/* offset=52169 */
 "l1-d-stores-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=52311 */
+/* offset=52269 */
 "l1-d-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52408 */
+/* offset=52366 */
 "l1-d-stores-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52511 */
+/* offset=52469 */
 "l1-d-stores-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52609 */
+/* offset=52567 */
 "l1-d-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52701 */
+/* offset=52659 */
 "l1-d-write-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=52800 */
+/* offset=52758 */
 "l1-d-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=52897 */
+/* offset=52855 */
 "l1-d-write-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=52996 */
+/* offset=52954 */
 "l1-d-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=53092 */
+/* offset=53050 */
 "l1-d-write-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=53194 */
+/* offset=53152 */
 "l1-d-write-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=53291 */
+/* offset=53249 */
 "l1-data\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=53375 */
+/* offset=53333 */
 "l1-data-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=53466 */
+/* offset=53424 */
 "l1-data-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=53555 */
+/* offset=53513 */
 "l1-data-load-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=53651 */
+/* offset=53609 */
 "l1-data-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=53749 */
+/* offset=53707 */
 "l1-data-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=53849 */
+/* offset=53807 */
 "l1-data-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=53942 */
+/* offset=53900 */
 "l1-data-load-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54041 */
+/* offset=53999 */
 "l1-data-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54135 */
+/* offset=54093 */
 "l1-data-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54225 */
+/* offset=54183 */
 "l1-data-loads-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54322 */
+/* offset=54280 */
 "l1-data-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=54421 */
+/* offset=54379 */
 "l1-data-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=54522 */
+/* offset=54480 */
 "l1-data-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54616 */
+/* offset=54574 */
 "l1-data-loads-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54716 */
+/* offset=54674 */
 "l1-data-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=54811 */
+/* offset=54769 */
 "l1-data-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=54904 */
+/* offset=54862 */
 "l1-data-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=54999 */
+/* offset=54957 */
 "l1-data-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=55087 */
+/* offset=55045 */
 "l1-data-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=55188 */
+/* offset=55146 */
 "l1-data-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=55296 */
+/* offset=55254 */
 "l1-data-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=55402 */
+/* offset=55360 */
 "l1-data-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=55510 */
+/* offset=55468 */
 "l1-data-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=55615 */
+/* offset=55573 */
 "l1-data-prefetch-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=55726 */
+/* offset=55684 */
 "l1-data-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=55832 */
+/* offset=55790 */
 "l1-data-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=55935 */
+/* offset=55893 */
 "l1-data-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=56045 */
+/* offset=56003 */
 "l1-data-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=56153 */
+/* offset=56111 */
 "l1-data-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=56263 */
+/* offset=56221 */
 "l1-data-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=56370 */
+/* offset=56328 */
 "l1-data-prefetches-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=56483 */
+/* offset=56441 */
 "l1-data-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=56591 */
+/* offset=56549 */
 "l1-data-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=56680 */
+/* offset=56638 */
 "l1-data-read-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=56776 */
+/* offset=56734 */
 "l1-data-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=56874 */
+/* offset=56832 */
 "l1-data-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=56974 */
+/* offset=56932 */
 "l1-data-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=57067 */
+/* offset=57025 */
 "l1-data-read-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=57166 */
+/* offset=57124 */
 "l1-data-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=57260 */
+/* offset=57218 */
 "l1-data-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=57354 */
+/* offset=57312 */
 "l1-data-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=57443 */
+/* offset=57401 */
 "l1-data-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=57552 */
+/* offset=57510 */
 "l1-data-speculative-load-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=57668 */
+/* offset=57626 */
 "l1-data-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=57782 */
+/* offset=57740 */
 "l1-data-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=57898 */
+/* offset=57856 */
 "l1-data-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58011 */
+/* offset=57969 */
 "l1-data-speculative-load-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58130 */
+/* offset=58088 */
 "l1-data-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58244 */
+/* offset=58202 */
 "l1-data-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58353 */
+/* offset=58311 */
 "l1-data-speculative-read-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58469 */
+/* offset=58427 */
 "l1-data-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=58583 */
+/* offset=58541 */
 "l1-data-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=58699 */
+/* offset=58657 */
 "l1-data-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58812 */
+/* offset=58770 */
 "l1-data-speculative-read-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=58931 */
+/* offset=58889 */
 "l1-data-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=59045 */
+/* offset=59003 */
 "l1-data-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59140 */
+/* offset=59098 */
 "l1-data-store-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59242 */
+/* offset=59200 */
 "l1-data-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=59342 */
+/* offset=59300 */
 "l1-data-store-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=59444 */
+/* offset=59402 */
 "l1-data-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59543 */
+/* offset=59501 */
 "l1-data-store-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59648 */
+/* offset=59606 */
 "l1-data-store-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59748 */
+/* offset=59706 */
 "l1-data-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59844 */
+/* offset=59802 */
 "l1-data-stores-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=59947 */
+/* offset=59905 */
 "l1-data-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=60048 */
+/* offset=60006 */
 "l1-data-stores-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=60151 */
+/* offset=60109 */
 "l1-data-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=60251 */
+/* offset=60209 */
 "l1-data-stores-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=60357 */
+/* offset=60315 */
 "l1-data-stores-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=60458 */
+/* offset=60416 */
 "l1-data-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=60553 */
+/* offset=60511 */
 "l1-data-write-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=60655 */
+/* offset=60613 */
 "l1-data-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=60755 */
+/* offset=60713 */
 "l1-data-write-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=60857 */
+/* offset=60815 */
 "l1-data-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=60956 */
+/* offset=60914 */
 "l1-data-write-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=61061 */
+/* offset=61019 */
 "l1-data-write-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=61161 */
+/* offset=61119 */
 "l1-dcache\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=61247 */
+/* offset=61205 */
 "l1-dcache-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=61340 */
+/* offset=61298 */
 "l1-dcache-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=61431 */
+/* offset=61389 */
 "l1-dcache-load-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=61529 */
+/* offset=61487 */
 "l1-dcache-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=61629 */
+/* offset=61587 */
 "l1-dcache-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00000\000\000\000\000\000"
-/* offset=61731 */
+/* offset=61689 */
 "l1-dcache-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=61826 */
+/* offset=61784 */
 "l1-dcache-load-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=61927 */
+/* offset=61885 */
 "l1-dcache-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=62023 */
+/* offset=61981 */
 "l1-dcache-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00000\000\000\000\000\000"
-/* offset=62115 */
+/* offset=62073 */
 "l1-dcache-loads-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=62214 */
+/* offset=62172 */
 "l1-dcache-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=62315 */
+/* offset=62273 */
 "l1-dcache-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=62418 */
+/* offset=62376 */
 "l1-dcache-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=62514 */
+/* offset=62472 */
 "l1-dcache-loads-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=62616 */
+/* offset=62574 */
 "l1-dcache-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=62713 */
+/* offset=62671 */
 "l1-dcache-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=62808 */
+/* offset=62766 */
 "l1-dcache-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=62905 */
+/* offset=62863 */
 "l1-dcache-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=62995 */
+/* offset=62953 */
 "l1-dcache-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=63098 */
+/* offset=63056 */
 "l1-dcache-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=63208 */
+/* offset=63166 */
 "l1-dcache-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=63316 */
+/* offset=63274 */
 "l1-dcache-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00000\000\000\000\000\000"
-/* offset=63426 */
+/* offset=63384 */
 "l1-dcache-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=63533 */
+/* offset=63491 */
 "l1-dcache-prefetch-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=63646 */
+/* offset=63604 */
 "l1-dcache-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=63754 */
+/* offset=63712 */
 "l1-dcache-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00000\000\000\000\000\000"
-/* offset=63859 */
+/* offset=63817 */
 "l1-dcache-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=63971 */
+/* offset=63929 */
 "l1-dcache-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=64081 */
+/* offset=64039 */
 "l1-dcache-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=64193 */
+/* offset=64151 */
 "l1-dcache-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=64302 */
+/* offset=64260 */
 "l1-dcache-prefetches-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=64417 */
+/* offset=64375 */
 "l1-dcache-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=64527 */
+/* offset=64485 */
 "l1-dcache-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=64618 */
+/* offset=64576 */
 "l1-dcache-read-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=64716 */
+/* offset=64674 */
 "l1-dcache-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=64816 */
+/* offset=64774 */
 "l1-dcache-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=64918 */
+/* offset=64876 */
 "l1-dcache-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=65013 */
+/* offset=64971 */
 "l1-dcache-read-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=65114 */
+/* offset=65072 */
 "l1-dcache-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=65210 */
+/* offset=65168 */
 "l1-dcache-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=65306 */
+/* offset=65264 */
 "l1-dcache-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=65397 */
+/* offset=65355 */
 "l1-dcache-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=65508 */
+/* offset=65466 */
 "l1-dcache-speculative-load-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=65626 */
+/* offset=65584 */
 "l1-dcache-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=65742 */
+/* offset=65700 */
 "l1-dcache-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=65860 */
+/* offset=65818 */
 "l1-dcache-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=65975 */
+/* offset=65933 */
 "l1-dcache-speculative-load-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=66096 */
+/* offset=66054 */
 "l1-dcache-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=66212 */
+/* offset=66170 */
 "l1-dcache-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=66323 */
+/* offset=66281 */
 "l1-dcache-speculative-read-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=66441 */
+/* offset=66399 */
 "l1-dcache-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=66557 */
+/* offset=66515 */
 "l1-dcache-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=66675 */
+/* offset=66633 */
 "l1-dcache-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=66790 */
+/* offset=66748 */
 "l1-dcache-speculative-read-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=66911 */
+/* offset=66869 */
 "l1-dcache-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=67027 */
+/* offset=66985 */
 "l1-dcache-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=67124 */
+/* offset=67082 */
 "l1-dcache-store-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=67228 */
+/* offset=67186 */
 "l1-dcache-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=67330 */
+/* offset=67288 */
 "l1-dcache-store-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00000\000\000\000\000\000"
-/* offset=67434 */
+/* offset=67392 */
 "l1-dcache-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=67535 */
+/* offset=67493 */
 "l1-dcache-store-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=67642 */
+/* offset=67600 */
 "l1-dcache-store-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=67744 */
+/* offset=67702 */
 "l1-dcache-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00000\000\000\000\000\000"
-/* offset=67842 */
+/* offset=67800 */
 "l1-dcache-stores-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=67947 */
+/* offset=67905 */
 "l1-dcache-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=68050 */
+/* offset=68008 */
 "l1-dcache-stores-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=68155 */
+/* offset=68113 */
 "l1-dcache-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=68257 */
+/* offset=68215 */
 "l1-dcache-stores-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=68365 */
+/* offset=68323 */
 "l1-dcache-stores-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=68468 */
+/* offset=68426 */
 "l1-dcache-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=68565 */
+/* offset=68523 */
 "l1-dcache-write-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=68669 */
+/* offset=68627 */
 "l1-dcache-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=68771 */
+/* offset=68729 */
 "l1-dcache-write-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=68875 */
+/* offset=68833 */
 "l1-dcache-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=68976 */
+/* offset=68934 */
 "l1-dcache-write-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=69083 */
+/* offset=69041 */
 "l1-dcache-write-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=69185 */
+/* offset=69143 */
 "l1-i\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=69273 */
+/* offset=69231 */
 "l1-i-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=69368 */
+/* offset=69326 */
 "l1-i-load\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=69461 */
+/* offset=69419 */
 "l1-i-load-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=69561 */
+/* offset=69519 */
 "l1-i-load-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=69663 */
+/* offset=69621 */
 "l1-i-load-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=69767 */
+/* offset=69725 */
 "l1-i-load-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=69864 */
+/* offset=69822 */
 "l1-i-load-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=69967 */
+/* offset=69925 */
 "l1-i-load-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=70065 */
+/* offset=70023 */
 "l1-i-loads\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=70159 */
+/* offset=70117 */
 "l1-i-loads-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=70260 */
+/* offset=70218 */
 "l1-i-loads-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=70363 */
+/* offset=70321 */
 "l1-i-loads-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=70468 */
+/* offset=70426 */
 "l1-i-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=70566 */
+/* offset=70524 */
 "l1-i-loads-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=70670 */
+/* offset=70628 */
 "l1-i-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=70769 */
+/* offset=70727 */
 "l1-i-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=70866 */
+/* offset=70824 */
 "l1-i-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=70965 */
+/* offset=70923 */
 "l1-i-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=71057 */
+/* offset=71015 */
 "l1-i-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=71162 */
+/* offset=71120 */
 "l1-i-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=71274 */
+/* offset=71232 */
 "l1-i-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=71384 */
+/* offset=71342 */
 "l1-i-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=71496 */
+/* offset=71454 */
 "l1-i-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=71605 */
+/* offset=71563 */
 "l1-i-prefetch-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=71720 */
+/* offset=71678 */
 "l1-i-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=71830 */
+/* offset=71788 */
 "l1-i-prefetches\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=71937 */
+/* offset=71895 */
 "l1-i-prefetches-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=72051 */
+/* offset=72009 */
 "l1-i-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=72163 */
+/* offset=72121 */
 "l1-i-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=72277 */
+/* offset=72235 */
 "l1-i-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=72388 */
+/* offset=72346 */
 "l1-i-prefetches-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=72505 */
+/* offset=72463 */
 "l1-i-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=72617 */
+/* offset=72575 */
 "l1-i-read\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=72710 */
+/* offset=72668 */
 "l1-i-read-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=72810 */
+/* offset=72768 */
 "l1-i-read-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=72912 */
+/* offset=72870 */
 "l1-i-read-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=73016 */
+/* offset=72974 */
 "l1-i-read-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=73113 */
+/* offset=73071 */
 "l1-i-read-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=73216 */
+/* offset=73174 */
 "l1-i-read-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=73314 */
+/* offset=73272 */
 "l1-i-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=73412 */
+/* offset=73370 */
 "l1-i-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=73505 */
+/* offset=73463 */
 "l1-i-speculative-load\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=73618 */
+/* offset=73576 */
 "l1-i-speculative-load-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=73738 */
+/* offset=73696 */
 "l1-i-speculative-load-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=73856 */
+/* offset=73814 */
 "l1-i-speculative-load-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=73976 */
+/* offset=73934 */
 "l1-i-speculative-load-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=74093 */
+/* offset=74051 */
 "l1-i-speculative-load-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=74216 */
+/* offset=74174 */
 "l1-i-speculative-load-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=74334 */
+/* offset=74292 */
 "l1-i-speculative-read\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=74447 */
+/* offset=74405 */
 "l1-i-speculative-read-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=74567 */
+/* offset=74525 */
 "l1-i-speculative-read-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=74685 */
+/* offset=74643 */
 "l1-i-speculative-read-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=74805 */
+/* offset=74763 */
 "l1-i-speculative-read-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=74922 */
+/* offset=74880 */
 "l1-i-speculative-read-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=75045 */
+/* offset=75003 */
 "l1-i-speculative-read-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=75163 */
+/* offset=75121 */
 "l1-icache\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=75256 */
+/* offset=75214 */
 "l1-icache-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=75356 */
+/* offset=75314 */
 "l1-icache-load\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=75454 */
+/* offset=75412 */
 "l1-icache-load-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=75559 */
+/* offset=75517 */
 "l1-icache-load-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=75666 */
+/* offset=75624 */
 "l1-icache-load-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00000\000\000\000\000\000"
-/* offset=75775 */
+/* offset=75733 */
 "l1-icache-load-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=75877 */
+/* offset=75835 */
 "l1-icache-load-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=75985 */
+/* offset=75943 */
 "l1-icache-load-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=76088 */
+/* offset=76046 */
 "l1-icache-loads\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00000\000\000\000\000\000"
-/* offset=76187 */
+/* offset=76145 */
 "l1-icache-loads-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=76293 */
+/* offset=76251 */
 "l1-icache-loads-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=76401 */
+/* offset=76359 */
 "l1-icache-loads-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=76511 */
+/* offset=76469 */
 "l1-icache-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=76614 */
+/* offset=76572 */
 "l1-icache-loads-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=76723 */
+/* offset=76681 */
 "l1-icache-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=76827 */
+/* offset=76785 */
 "l1-icache-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=76929 */
+/* offset=76887 */
 "l1-icache-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=77033 */
+/* offset=76991 */
 "l1-icache-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=77130 */
+/* offset=77088 */
 "l1-icache-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=77240 */
+/* offset=77198 */
 "l1-icache-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=77357 */
+/* offset=77315 */
 "l1-icache-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=77472 */
+/* offset=77430 */
 "l1-icache-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00000\000\000\000\000\000"
-/* offset=77589 */
+/* offset=77547 */
 "l1-icache-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=77703 */
+/* offset=77661 */
 "l1-icache-prefetch-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=77823 */
+/* offset=77781 */
 "l1-icache-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=77938 */
+/* offset=77896 */
 "l1-icache-prefetches\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00000\000\000\000\000\000"
-/* offset=78050 */
+/* offset=78008 */
 "l1-icache-prefetches-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=78169 */
+/* offset=78127 */
 "l1-icache-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=78286 */
+/* offset=78244 */
 "l1-icache-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=78405 */
+/* offset=78363 */
 "l1-icache-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=78521 */
+/* offset=78479 */
 "l1-icache-prefetches-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=78643 */
+/* offset=78601 */
 "l1-icache-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=78760 */
+/* offset=78718 */
 "l1-icache-read\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=78858 */
+/* offset=78816 */
 "l1-icache-read-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=78963 */
+/* offset=78921 */
 "l1-icache-read-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=79070 */
+/* offset=79028 */
 "l1-icache-read-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=79179 */
+/* offset=79137 */
 "l1-icache-read-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=79281 */
+/* offset=79239 */
 "l1-icache-read-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=79389 */
+/* offset=79347 */
 "l1-icache-read-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=79492 */
+/* offset=79450 */
 "l1-icache-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=79595 */
+/* offset=79553 */
 "l1-icache-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=79693 */
+/* offset=79651 */
 "l1-icache-speculative-load\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=79811 */
+/* offset=79769 */
 "l1-icache-speculative-load-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=79936 */
+/* offset=79894 */
 "l1-icache-speculative-load-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=80059 */
+/* offset=80017 */
 "l1-icache-speculative-load-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=80184 */
+/* offset=80142 */
 "l1-icache-speculative-load-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=80306 */
+/* offset=80264 */
 "l1-icache-speculative-load-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=80434 */
+/* offset=80392 */
 "l1-icache-speculative-load-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=80557 */
+/* offset=80515 */
 "l1-icache-speculative-read\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=80675 */
+/* offset=80633 */
 "l1-icache-speculative-read-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=80800 */
+/* offset=80758 */
 "l1-icache-speculative-read-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=80923 */
+/* offset=80881 */
 "l1-icache-speculative-read-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=81048 */
+/* offset=81006 */
 "l1-icache-speculative-read-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=81170 */
+/* offset=81128 */
 "l1-icache-speculative-read-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=81298 */
+/* offset=81256 */
 "l1-icache-speculative-read-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=81421 */
+/* offset=81379 */
 "l1-instruction\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=81519 */
+/* offset=81477 */
 "l1-instruction-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=81624 */
+/* offset=81582 */
 "l1-instruction-load\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=81727 */
+/* offset=81685 */
 "l1-instruction-load-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=81837 */
+/* offset=81795 */
 "l1-instruction-load-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=81949 */
+/* offset=81907 */
 "l1-instruction-load-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=82063 */
+/* offset=82021 */
 "l1-instruction-load-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=82170 */
+/* offset=82128 */
 "l1-instruction-load-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=82283 */
+/* offset=82241 */
 "l1-instruction-load-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=82391 */
+/* offset=82349 */
 "l1-instruction-loads\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=82495 */
+/* offset=82453 */
 "l1-instruction-loads-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=82606 */
+/* offset=82564 */
 "l1-instruction-loads-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=82719 */
+/* offset=82677 */
 "l1-instruction-loads-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=82834 */
+/* offset=82792 */
 "l1-instruction-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=82942 */
+/* offset=82900 */
 "l1-instruction-loads-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=83056 */
+/* offset=83014 */
 "l1-instruction-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=83165 */
+/* offset=83123 */
 "l1-instruction-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=83272 */
+/* offset=83230 */
 "l1-instruction-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=83381 */
+/* offset=83339 */
 "l1-instruction-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=83483 */
+/* offset=83441 */
 "l1-instruction-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=83598 */
+/* offset=83556 */
 "l1-instruction-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=83720 */
+/* offset=83678 */
 "l1-instruction-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=83840 */
+/* offset=83798 */
 "l1-instruction-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=83962 */
+/* offset=83920 */
 "l1-instruction-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=84081 */
+/* offset=84039 */
 "l1-instruction-prefetch-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=84206 */
+/* offset=84164 */
 "l1-instruction-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=84326 */
+/* offset=84284 */
 "l1-instruction-prefetches\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=84443 */
+/* offset=84401 */
 "l1-instruction-prefetches-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=84567 */
+/* offset=84525 */
 "l1-instruction-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=84689 */
+/* offset=84647 */
 "l1-instruction-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=84813 */
+/* offset=84771 */
 "l1-instruction-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=84934 */
+/* offset=84892 */
 "l1-instruction-prefetches-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=85061 */
+/* offset=85019 */
 "l1-instruction-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=85183 */
+/* offset=85141 */
 "l1-instruction-read\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=85286 */
+/* offset=85244 */
 "l1-instruction-read-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=85396 */
+/* offset=85354 */
 "l1-instruction-read-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=85508 */
+/* offset=85466 */
 "l1-instruction-read-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=85622 */
+/* offset=85580 */
 "l1-instruction-read-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=85729 */
+/* offset=85687 */
 "l1-instruction-read-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=85842 */
+/* offset=85800 */
 "l1-instruction-read-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=85950 */
+/* offset=85908 */
 "l1-instruction-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=86058 */
+/* offset=86016 */
 "l1-instruction-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=86161 */
+/* offset=86119 */
 "l1-instruction-speculative-load\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=86284 */
+/* offset=86242 */
 "l1-instruction-speculative-load-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=86414 */
+/* offset=86372 */
 "l1-instruction-speculative-load-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=86542 */
+/* offset=86500 */
 "l1-instruction-speculative-load-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=86672 */
+/* offset=86630 */
 "l1-instruction-speculative-load-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=86799 */
+/* offset=86757 */
 "l1-instruction-speculative-load-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=86932 */
+/* offset=86890 */
 "l1-instruction-speculative-load-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=87060 */
+/* offset=87018 */
 "l1-instruction-speculative-read\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=87183 */
+/* offset=87141 */
 "l1-instruction-speculative-read-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=87313 */
+/* offset=87271 */
 "l1-instruction-speculative-read-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=87441 */
+/* offset=87399 */
 "l1-instruction-speculative-read-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=87571 */
+/* offset=87529 */
 "l1-instruction-speculative-read-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=87698 */
+/* offset=87656 */
 "l1-instruction-speculative-read-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=87831 */
+/* offset=87789 */
 "l1-instruction-speculative-read-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=87959 */
+/* offset=87917 */
 "l1d\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88039 */
+/* offset=87997 */
 "l1d-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88126 */
+/* offset=88084 */
 "l1d-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88211 */
+/* offset=88169 */
 "l1d-load-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88303 */
+/* offset=88261 */
 "l1d-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=88397 */
+/* offset=88355 */
 "l1d-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=88493 */
+/* offset=88451 */
 "l1d-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88582 */
+/* offset=88540 */
 "l1d-load-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88677 */
+/* offset=88635 */
 "l1d-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88767 */
+/* offset=88725 */
 "l1d-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88853 */
+/* offset=88811 */
 "l1d-loads-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=88946 */
+/* offset=88904 */
 "l1d-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=89041 */
+/* offset=88999 */
 "l1d-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=89138 */
+/* offset=89096 */
 "l1d-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=89228 */
+/* offset=89186 */
 "l1d-loads-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=89324 */
+/* offset=89282 */
 "l1d-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=89415 */
+/* offset=89373 */
 "l1d-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=89504 */
+/* offset=89462 */
 "l1d-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=89595 */
+/* offset=89553 */
 "l1d-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=89679 */
+/* offset=89637 */
 "l1d-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=89776 */
+/* offset=89734 */
 "l1d-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=89880 */
+/* offset=89838 */
 "l1d-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=89982 */
+/* offset=89940 */
 "l1d-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=90086 */
+/* offset=90044 */
 "l1d-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=90187 */
+/* offset=90145 */
 "l1d-prefetch-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=90294 */
+/* offset=90252 */
 "l1d-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=90396 */
+/* offset=90354 */
 "l1d-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=90495 */
+/* offset=90453 */
 "l1d-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=90601 */
+/* offset=90559 */
 "l1d-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=90705 */
+/* offset=90663 */
 "l1d-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=90811 */
+/* offset=90769 */
 "l1d-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=90914 */
+/* offset=90872 */
 "l1d-prefetches-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=91023 */
+/* offset=90981 */
 "l1d-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=91127 */
+/* offset=91085 */
 "l1d-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91212 */
+/* offset=91170 */
 "l1d-read-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91304 */
+/* offset=91262 */
 "l1d-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=91398 */
+/* offset=91356 */
 "l1d-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-config=0x10000\000\00010\000\000\000\000\000"
-/* offset=91494 */
+/* offset=91452 */
 "l1d-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91583 */
+/* offset=91541 */
 "l1d-read-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91678 */
+/* offset=91636 */
 "l1d-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91768 */
+/* offset=91726 */
 "l1d-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91858 */
+/* offset=91816 */
 "l1d-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0\000\00010\000\000\000\000\000"
-/* offset=91943 */
+/* offset=91901 */
 "l1d-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92048 */
+/* offset=92006 */
 "l1d-speculative-load-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92160 */
+/* offset=92118 */
 "l1d-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=92270 */
+/* offset=92228 */
 "l1d-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=92382 */
+/* offset=92340 */
 "l1d-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92491 */
+/* offset=92449 */
 "l1d-speculative-load-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92606 */
+/* offset=92564 */
 "l1d-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92716 */
+/* offset=92674 */
 "l1d-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92821 */
+/* offset=92779 */
 "l1d-speculative-read-access\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=92933 */
+/* offset=92891 */
 "l1d-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=93043 */
+/* offset=93001 */
 "l1d-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch misses\000legacy-cache-config=0x10200\000\00010\000\000\000\000\000"
-/* offset=93155 */
+/* offset=93113 */
 "l1d-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=93264 */
+/* offset=93222 */
 "l1d-speculative-read-reference\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=93379 */
+/* offset=93337 */
 "l1d-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-cache-config=0x200\000\00010\000\000\000\000\000"
-/* offset=93489 */
+/* offset=93447 */
 "l1d-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=93580 */
+/* offset=93538 */
 "l1d-store-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=93678 */
+/* offset=93636 */
 "l1d-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=93774 */
+/* offset=93732 */
 "l1d-store-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=93872 */
+/* offset=93830 */
 "l1d-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=93967 */
+/* offset=93925 */
 "l1d-store-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94068 */
+/* offset=94026 */
 "l1d-store-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94164 */
+/* offset=94122 */
 "l1d-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94256 */
+/* offset=94214 */
 "l1d-stores-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94355 */
+/* offset=94313 */
 "l1d-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=94452 */
+/* offset=94410 */
 "l1d-stores-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=94551 */
+/* offset=94509 */
 "l1d-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94647 */
+/* offset=94605 */
 "l1d-stores-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94749 */
+/* offset=94707 */
 "l1d-stores-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94846 */
+/* offset=94804 */
 "l1d-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=94937 */
+/* offset=94895 */
 "l1d-write-access\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=95035 */
+/* offset=94993 */
 "l1d-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=95131 */
+/* offset=95089 */
 "l1d-write-misses\000legacy cache\000Level 1 data cache write misses\000legacy-cache-config=0x10100\000\00010\000\000\000\000\000"
-/* offset=95229 */
+/* offset=95187 */
 "l1d-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=95324 */
+/* offset=95282 */
 "l1d-write-reference\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=95425 */
+/* offset=95383 */
 "l1d-write-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-config=0x100\000\00010\000\000\000\000\000"
-/* offset=95521 */
+/* offset=95479 */
 "l1i\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=95608 */
+/* offset=95566 */
 "l1i-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=95702 */
+/* offset=95660 */
 "l1i-load\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=95794 */
+/* offset=95752 */
 "l1i-load-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=95893 */
+/* offset=95851 */
 "l1i-load-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=95994 */
+/* offset=95952 */
 "l1i-load-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=96097 */
+/* offset=96055 */
 "l1i-load-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96193 */
+/* offset=96151 */
 "l1i-load-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96295 */
+/* offset=96253 */
 "l1i-load-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96392 */
+/* offset=96350 */
 "l1i-loads\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96485 */
+/* offset=96443 */
 "l1i-loads-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96585 */
+/* offset=96543 */
 "l1i-loads-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=96687 */
+/* offset=96645 */
 "l1i-loads-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=96791 */
+/* offset=96749 */
 "l1i-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96888 */
+/* offset=96846 */
 "l1i-loads-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=96991 */
+/* offset=96949 */
 "l1i-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=97089 */
+/* offset=97047 */
 "l1i-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=97185 */
+/* offset=97143 */
 "l1i-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=97283 */
+/* offset=97241 */
 "l1i-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=97374 */
+/* offset=97332 */
 "l1i-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=97478 */
+/* offset=97436 */
 "l1i-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=97589 */
+/* offset=97547 */
 "l1i-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=97698 */
+/* offset=97656 */
 "l1i-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=97809 */
+/* offset=97767 */
 "l1i-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=97917 */
+/* offset=97875 */
 "l1i-prefetch-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98031 */
+/* offset=97989 */
 "l1i-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98140 */
+/* offset=98098 */
 "l1i-prefetches\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98246 */
+/* offset=98204 */
 "l1i-prefetches-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98359 */
+/* offset=98317 */
 "l1i-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=98470 */
+/* offset=98428 */
 "l1i-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=98583 */
+/* offset=98541 */
 "l1i-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98693 */
+/* offset=98651 */
 "l1i-prefetches-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98809 */
+/* offset=98767 */
 "l1i-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=98920 */
+/* offset=98878 */
 "l1i-read\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99012 */
+/* offset=98970 */
 "l1i-read-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99111 */
+/* offset=99069 */
 "l1i-read-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=99212 */
+/* offset=99170 */
 "l1i-read-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-cache-config=0x10001\000\00010\000\000\000\000\000"
-/* offset=99315 */
+/* offset=99273 */
 "l1i-read-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99411 */
+/* offset=99369 */
 "l1i-read-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99513 */
+/* offset=99471 */
 "l1i-read-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99610 */
+/* offset=99568 */
 "l1i-reference\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99707 */
+/* offset=99665 */
 "l1i-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-config=1\000\00010\000\000\000\000\000"
-/* offset=99799 */
+/* offset=99757 */
 "l1i-speculative-load\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=99911 */
+/* offset=99869 */
 "l1i-speculative-load-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=100030 */
+/* offset=99988 */
 "l1i-speculative-load-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=100147 */
+/* offset=100105 */
 "l1i-speculative-load-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=100266 */
+/* offset=100224 */
 "l1i-speculative-load-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=100382 */
+/* offset=100340 */
 "l1i-speculative-load-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=100504 */
+/* offset=100462 */
 "l1i-speculative-load-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=100621 */
+/* offset=100579 */
 "l1i-speculative-read\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=100733 */
+/* offset=100691 */
 "l1i-speculative-read-access\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=100852 */
+/* offset=100810 */
 "l1i-speculative-read-miss\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=100969 */
+/* offset=100927 */
 "l1i-speculative-read-misses\000legacy cache\000Level 1 instruction cache prefetch misses\000legacy-cache-config=0x10201\000\00010\000\000\000\000\000"
-/* offset=101088 */
+/* offset=101046 */
 "l1i-speculative-read-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=101204 */
+/* offset=101162 */
 "l1i-speculative-read-reference\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=101326 */
+/* offset=101284 */
 "l1i-speculative-read-refs\000legacy cache\000Level 1 instruction cache prefetch accesses\000legacy-cache-config=0x201\000\00010\000\000\000\000\000"
-/* offset=101443 */
+/* offset=101401 */
 "l2\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=101540 */
+/* offset=101498 */
 "l2-access\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=101644 */
+/* offset=101602 */
 "l2-load\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=101746 */
+/* offset=101704 */
 "l2-load-access\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=101855 */
+/* offset=101813 */
 "l2-load-miss\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=101966 */
+/* offset=101924 */
 "l2-load-misses\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=102079 */
+/* offset=102037 */
 "l2-load-ops\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=102185 */
+/* offset=102143 */
 "l2-load-reference\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=102297 */
+/* offset=102255 */
 "l2-load-refs\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=102404 */
+/* offset=102362 */
 "l2-loads\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=102507 */
+/* offset=102465 */
 "l2-loads-access\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=102617 */
+/* offset=102575 */
 "l2-loads-miss\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=102729 */
+/* offset=102687 */
 "l2-loads-misses\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=102843 */
+/* offset=102801 */
 "l2-loads-ops\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=102950 */
+/* offset=102908 */
 "l2-loads-reference\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=103063 */
+/* offset=103021 */
 "l2-loads-refs\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=103171 */
+/* offset=103129 */
 "l2-miss\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=103277 */
+/* offset=103235 */
 "l2-misses\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=103385 */
+/* offset=103343 */
 "l2-ops\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=103486 */
+/* offset=103444 */
 "l2-prefetch\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=103600 */
+/* offset=103558 */
 "l2-prefetch-access\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=103721 */
+/* offset=103679 */
 "l2-prefetch-miss\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=103840 */
+/* offset=103798 */
 "l2-prefetch-misses\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=103961 */
+/* offset=103919 */
 "l2-prefetch-ops\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=104079 */
+/* offset=104037 */
 "l2-prefetch-reference\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=104203 */
+/* offset=104161 */
 "l2-prefetch-refs\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=104322 */
+/* offset=104280 */
 "l2-prefetches\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=104438 */
+/* offset=104396 */
 "l2-prefetches-access\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=104561 */
+/* offset=104519 */
 "l2-prefetches-miss\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=104682 */
+/* offset=104640 */
 "l2-prefetches-misses\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=104805 */
+/* offset=104763 */
 "l2-prefetches-ops\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=104925 */
+/* offset=104883 */
 "l2-prefetches-reference\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=105051 */
+/* offset=105009 */
 "l2-prefetches-refs\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=105172 */
+/* offset=105130 */
 "l2-read\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=105274 */
+/* offset=105232 */
 "l2-read-access\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=105383 */
+/* offset=105341 */
 "l2-read-miss\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=105494 */
+/* offset=105452 */
 "l2-read-misses\000legacy cache\000Level 2 (or higher) last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=105607 */
+/* offset=105565 */
 "l2-read-ops\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=105713 */
+/* offset=105671 */
 "l2-read-reference\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=105825 */
+/* offset=105783 */
 "l2-read-refs\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=105932 */
+/* offset=105890 */
 "l2-reference\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=106039 */
+/* offset=105997 */
 "l2-refs\000legacy cache\000Level 2 (or higher) last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=106141 */
+/* offset=106099 */
 "l2-speculative-load\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=106263 */
+/* offset=106221 */
 "l2-speculative-load-access\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=106392 */
+/* offset=106350 */
 "l2-speculative-load-miss\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=106519 */
+/* offset=106477 */
 "l2-speculative-load-misses\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=106648 */
+/* offset=106606 */
 "l2-speculative-load-ops\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=106774 */
+/* offset=106732 */
 "l2-speculative-load-reference\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=106906 */
+/* offset=106864 */
 "l2-speculative-load-refs\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=107033 */
+/* offset=106991 */
 "l2-speculative-read\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=107155 */
+/* offset=107113 */
 "l2-speculative-read-access\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=107284 */
+/* offset=107242 */
 "l2-speculative-read-miss\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=107411 */
+/* offset=107369 */
 "l2-speculative-read-misses\000legacy cache\000Level 2 (or higher) last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=107540 */
+/* offset=107498 */
 "l2-speculative-read-ops\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=107666 */
+/* offset=107624 */
 "l2-speculative-read-reference\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=107798 */
+/* offset=107756 */
 "l2-speculative-read-refs\000legacy cache\000Level 2 (or higher) last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=107925 */
+/* offset=107883 */
 "l2-store\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108033 */
+/* offset=107991 */
 "l2-store-access\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108148 */
+/* offset=108106 */
 "l2-store-miss\000legacy cache\000Level 2 (or higher) last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=108261 */
+/* offset=108219 */
 "l2-store-misses\000legacy cache\000Level 2 (or higher) last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=108376 */
+/* offset=108334 */
 "l2-store-ops\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108488 */
+/* offset=108446 */
 "l2-store-reference\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108606 */
+/* offset=108564 */
 "l2-store-refs\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108719 */
+/* offset=108677 */
 "l2-stores\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108828 */
+/* offset=108786 */
 "l2-stores-access\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=108944 */
+/* offset=108902 */
 "l2-stores-miss\000legacy cache\000Level 2 (or higher) last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=109058 */
+/* offset=109016 */
 "l2-stores-misses\000legacy cache\000Level 2 (or higher) last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=109174 */
+/* offset=109132 */
 "l2-stores-ops\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=109287 */
+/* offset=109245 */
 "l2-stores-reference\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=109406 */
+/* offset=109364 */
 "l2-stores-refs\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=109520 */
+/* offset=109478 */
 "l2-write\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=109628 */
+/* offset=109586 */
 "l2-write-access\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=109743 */
+/* offset=109701 */
 "l2-write-miss\000legacy cache\000Level 2 (or higher) last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=109856 */
+/* offset=109814 */
 "l2-write-misses\000legacy cache\000Level 2 (or higher) last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=109971 */
+/* offset=109929 */
 "l2-write-ops\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=110083 */
+/* offset=110041 */
 "l2-write-reference\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=110201 */
+/* offset=110159 */
 "l2-write-refs\000legacy cache\000Level 2 (or higher) last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=110314 */
+/* offset=110272 */
 "l3_cache_rd\000cache\000L3 cache access, read\000event=0x40\000\00000\000\000\000\000Attributable Level 3 cache access, read\000"
-/* offset=110412 */
+/* offset=110370 */
 "llc\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=110490 */
+/* offset=110448 */
 "llc-access\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=110575 */
+/* offset=110533 */
 "llc-load\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=110658 */
+/* offset=110616 */
 "llc-load-access\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=110748 */
+/* offset=110706 */
 "llc-load-miss\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=110840 */
+/* offset=110798 */
 "llc-load-misses\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00000\000\000\000\000\000"
-/* offset=110934 */
+/* offset=110892 */
 "llc-load-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111021 */
+/* offset=110979 */
 "llc-load-reference\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111114 */
+/* offset=111072 */
 "llc-load-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111202 */
+/* offset=111160 */
 "llc-loads\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00000\000\000\000\000\000"
-/* offset=111286 */
+/* offset=111244 */
 "llc-loads-access\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111377 */
+/* offset=111335 */
 "llc-loads-miss\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=111470 */
+/* offset=111428 */
 "llc-loads-misses\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=111565 */
+/* offset=111523 */
 "llc-loads-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111653 */
+/* offset=111611 */
 "llc-loads-reference\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111747 */
+/* offset=111705 */
 "llc-loads-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=111836 */
+/* offset=111794 */
 "llc-miss\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=111923 */
+/* offset=111881 */
 "llc-misses\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=112012 */
+/* offset=111970 */
 "llc-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=112094 */
+/* offset=112052 */
 "llc-prefetch\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=112189 */
+/* offset=112147 */
 "llc-prefetch-access\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=112291 */
+/* offset=112249 */
 "llc-prefetch-miss\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=112391 */
+/* offset=112349 */
 "llc-prefetch-misses\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00000\000\000\000\000\000"
-/* offset=112493 */
+/* offset=112451 */
 "llc-prefetch-ops\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=112592 */
+/* offset=112550 */
 "llc-prefetch-reference\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=112697 */
+/* offset=112655 */
 "llc-prefetch-refs\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=112797 */
+/* offset=112755 */
 "llc-prefetches\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00000\000\000\000\000\000"
-/* offset=112894 */
+/* offset=112852 */
 "llc-prefetches-access\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=112998 */
+/* offset=112956 */
 "llc-prefetches-miss\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=113100 */
+/* offset=113058 */
 "llc-prefetches-misses\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=113204 */
+/* offset=113162 */
 "llc-prefetches-ops\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=113305 */
+/* offset=113263 */
 "llc-prefetches-reference\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=113412 */
+/* offset=113370 */
 "llc-prefetches-refs\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=113514 */
+/* offset=113472 */
 "llc-read\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=113597 */
+/* offset=113555 */
 "llc-read-access\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=113687 */
+/* offset=113645 */
 "llc-read-miss\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=113779 */
+/* offset=113737 */
 "llc-read-misses\000legacy cache\000Last level cache read misses\000legacy-cache-config=0x10002\000\00010\000\000\000\000\000"
-/* offset=113873 */
+/* offset=113831 */
 "llc-read-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=113960 */
+/* offset=113918 */
 "llc-read-reference\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=114053 */
+/* offset=114011 */
 "llc-read-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=114141 */
+/* offset=114099 */
 "llc-reference\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=114229 */
+/* offset=114187 */
 "llc-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\000\00010\000\000\000\000\000"
-/* offset=114312 */
+/* offset=114270 */
 "llc-speculative-load\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=114415 */
+/* offset=114373 */
 "llc-speculative-load-access\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=114525 */
+/* offset=114483 */
 "llc-speculative-load-miss\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=114633 */
+/* offset=114591 */
 "llc-speculative-load-misses\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=114743 */
+/* offset=114701 */
 "llc-speculative-load-ops\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=114850 */
+/* offset=114808 */
 "llc-speculative-load-reference\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=114963 */
+/* offset=114921 */
 "llc-speculative-load-refs\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=115071 */
+/* offset=115029 */
 "llc-speculative-read\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=115174 */
+/* offset=115132 */
 "llc-speculative-read-access\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=115284 */
+/* offset=115242 */
 "llc-speculative-read-miss\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=115392 */
+/* offset=115350 */
 "llc-speculative-read-misses\000legacy cache\000Last level cache prefetch misses\000legacy-cache-config=0x10202\000\00010\000\000\000\000\000"
-/* offset=115502 */
+/* offset=115460 */
 "llc-speculative-read-ops\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=115609 */
+/* offset=115567 */
 "llc-speculative-read-reference\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=115722 */
+/* offset=115680 */
 "llc-speculative-read-refs\000legacy cache\000Last level cache prefetch accesses\000legacy-cache-config=0x202\000\00010\000\000\000\000\000"
-/* offset=115830 */
+/* offset=115788 */
 "llc-store\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=115919 */
+/* offset=115877 */
 "llc-store-access\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=116015 */
+/* offset=115973 */
 "llc-store-miss\000legacy cache\000Last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=116109 */
+/* offset=116067 */
 "llc-store-misses\000legacy cache\000Last level cache write misses\000legacy-cache-config=0x10102\000\00000\000\000\000\000\000"
-/* offset=116205 */
+/* offset=116163 */
 "llc-store-ops\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=116298 */
+/* offset=116256 */
 "llc-store-reference\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=116397 */
+/* offset=116355 */
 "llc-store-refs\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=116491 */
+/* offset=116449 */
 "llc-stores\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00000\000\000\000\000\000"
-/* offset=116581 */
+/* offset=116539 */
 "llc-stores-access\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=116678 */
+/* offset=116636 */
 "llc-stores-miss\000legacy cache\000Last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=116773 */
+/* offset=116731 */
 "llc-stores-misses\000legacy cache\000Last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=116870 */
+/* offset=116828 */
 "llc-stores-ops\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=116964 */
+/* offset=116922 */
 "llc-stores-reference\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117064 */
+/* offset=117022 */
 "llc-stores-refs\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117159 */
+/* offset=117117 */
 "llc-write\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117248 */
+/* offset=117206 */
 "llc-write-access\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117344 */
+/* offset=117302 */
 "llc-write-miss\000legacy cache\000Last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=117438 */
+/* offset=117396 */
 "llc-write-misses\000legacy cache\000Last level cache write misses\000legacy-cache-config=0x10102\000\00010\000\000\000\000\000"
-/* offset=117534 */
+/* offset=117492 */
 "llc-write-ops\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117627 */
+/* offset=117585 */
 "llc-write-reference\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117726 */
+/* offset=117684 */
 "llc-write-refs\000legacy cache\000Last level cache write accesses\000legacy-cache-config=0x102\000\00010\000\000\000\000\000"
-/* offset=117820 */
+/* offset=117778 */
 "major-faults\000software\000Number of major page faults. Major faults require I/O to handle\000config=6\000\00000\000\000\000\000\000"
-/* offset=117923 */
+/* offset=117881 */
 "migrations\000software\000Number of times a process has migrated to a new CPU [This event is an alias of cpu-migrations]\000config=4\000\00000\000\000\000\000\000"
-/* offset=118055 */
+/* offset=118013 */
 "minor-faults\000software\000Number of minor page faults. Minor faults don't require I/O to handle\000config=5\000\00000\000\000\000\000\000"
-/* offset=118164 */
+/* offset=118122 */
 "node\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118239 */
+/* offset=118197 */
 "node-access\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118321 */
+/* offset=118279 */
 "node-load\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118401 */
+/* offset=118359 */
 "node-load-access\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118488 */
+/* offset=118446 */
 "node-load-miss\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=118577 */
+/* offset=118535 */
 "node-load-misses\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00000\000\000\000\000\000"
-/* offset=118668 */
+/* offset=118626 */
 "node-load-ops\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118752 */
+/* offset=118710 */
 "node-load-reference\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118842 */
+/* offset=118800 */
 "node-load-refs\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=118927 */
+/* offset=118885 */
 "node-loads\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00000\000\000\000\000\000"
-/* offset=119008 */
+/* offset=118966 */
 "node-loads-access\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=119096 */
+/* offset=119054 */
 "node-loads-miss\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=119186 */
+/* offset=119144 */
 "node-loads-misses\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=119278 */
+/* offset=119236 */
 "node-loads-ops\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=119363 */
+/* offset=119321 */
 "node-loads-reference\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=119454 */
+/* offset=119412 */
 "node-loads-refs\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=119540 */
+/* offset=119498 */
 "node-miss\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=119624 */
+/* offset=119582 */
 "node-misses\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=119710 */
+/* offset=119668 */
 "node-ops\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=119789 */
+/* offset=119747 */
 "node-prefetch\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=119881 */
+/* offset=119839 */
 "node-prefetch-access\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=119980 */
+/* offset=119938 */
 "node-prefetch-miss\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=120077 */
+/* offset=120035 */
 "node-prefetch-misses\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00000\000\000\000\000\000"
-/* offset=120176 */
+/* offset=120134 */
 "node-prefetch-ops\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=120272 */
+/* offset=120230 */
 "node-prefetch-reference\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=120374 */
+/* offset=120332 */
 "node-prefetch-refs\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=120471 */
+/* offset=120429 */
 "node-prefetches\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00000\000\000\000\000\000"
-/* offset=120565 */
+/* offset=120523 */
 "node-prefetches-access\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=120666 */
+/* offset=120624 */
 "node-prefetches-miss\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=120765 */
+/* offset=120723 */
 "node-prefetches-misses\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=120866 */
+/* offset=120824 */
 "node-prefetches-ops\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=120964 */
+/* offset=120922 */
 "node-prefetches-reference\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=121068 */
+/* offset=121026 */
 "node-prefetches-refs\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=121167 */
+/* offset=121125 */
 "node-read\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121247 */
+/* offset=121205 */
 "node-read-access\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121334 */
+/* offset=121292 */
 "node-read-miss\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=121423 */
+/* offset=121381 */
 "node-read-misses\000legacy cache\000Local memory read misses\000legacy-cache-config=0x10006\000\00010\000\000\000\000\000"
-/* offset=121514 */
+/* offset=121472 */
 "node-read-ops\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121598 */
+/* offset=121556 */
 "node-read-reference\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121688 */
+/* offset=121646 */
 "node-read-refs\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121773 */
+/* offset=121731 */
 "node-reference\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121858 */
+/* offset=121816 */
 "node-refs\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\00010\000\000\000\000\000"
-/* offset=121938 */
+/* offset=121896 */
 "node-speculative-load\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122038 */
+/* offset=121996 */
 "node-speculative-load-access\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122145 */
+/* offset=122103 */
 "node-speculative-load-miss\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=122250 */
+/* offset=122208 */
 "node-speculative-load-misses\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=122357 */
+/* offset=122315 */
 "node-speculative-load-ops\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122461 */
+/* offset=122419 */
 "node-speculative-load-reference\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122571 */
+/* offset=122529 */
 "node-speculative-load-refs\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122676 */
+/* offset=122634 */
 "node-speculative-read\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122776 */
+/* offset=122734 */
 "node-speculative-read-access\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=122883 */
+/* offset=122841 */
 "node-speculative-read-miss\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=122988 */
+/* offset=122946 */
 "node-speculative-read-misses\000legacy cache\000Local memory prefetch misses\000legacy-cache-config=0x10206\000\00010\000\000\000\000\000"
-/* offset=123095 */
+/* offset=123053 */
 "node-speculative-read-ops\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=123199 */
+/* offset=123157 */
 "node-speculative-read-reference\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=123309 */
+/* offset=123267 */
 "node-speculative-read-refs\000legacy cache\000Local memory prefetch accesses\000legacy-cache-config=0x206\000\00010\000\000\000\000\000"
-/* offset=123414 */
+/* offset=123372 */
 "node-store\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=123500 */
+/* offset=123458 */
 "node-store-access\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=123593 */
+/* offset=123551 */
 "node-store-miss\000legacy cache\000Local memory write misses\000legacy-cache-config=0x10106\000\00010\000\000\000\000\000"
-/* offset=123684 */
+/* offset=123642 */
 "node-store-misses\000legacy cache\000Local memory write misses\000legacy-cache-config=0x10106\000\00000\000\000\000\000\000"
-/* offset=123777 */
+/* offset=123735 */
 "node-store-ops\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=123867 */
+/* offset=123825 */
 "node-store-reference\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=123963 */
+/* offset=123921 */
 "node-store-refs\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124054 */
+/* offset=124012 */
 "node-stores\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00000\000\000\000\000\000"
-/* offset=124141 */
+/* offset=124099 */
 "node-stores-access\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124235 */
+/* offset=124193 */
 "node-stores-miss\000legacy cache\000Local memory write misses\000legacy-cache-config=0x10106\000\00010\000\000\000\000\000"
-/* offset=124327 */
+/* offset=124285 */
 "node-stores-misses\000legacy cache\000Local memory write misses\000legacy-cache-config=0x10106\000\00010\000\000\000\000\000"
-/* offset=124421 */
+/* offset=124379 */
 "node-stores-ops\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124512 */
+/* offset=124470 */
 "node-stores-reference\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124609 */
+/* offset=124567 */
 "node-stores-refs\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124701 */
+/* offset=124659 */
 "node-write\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124787 */
+/* offset=124745 */
 "node-write-access\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=124880 */
+/* offset=124838 */
 "node-write-miss\000legacy cache\000Local memory write misses\000legacy-cache-config=0x10106\000\00010\000\000\000\000\000"
-/* offset=124971 */
+/* offset=124929 */
 "node-write-misses\000legacy cache\000Local memory write misses\000legacy-cache-config=0x10106\000\00010\000\000\000\000\000"
-/* offset=125064 */
+/* offset=125022 */
 "node-write-ops\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=125154 */
+/* offset=125112 */
 "node-write-reference\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=125250 */
+/* offset=125208 */
 "node-write-refs\000legacy cache\000Local memory write accesses\000legacy-cache-config=0x106\000\00010\000\000\000\000\000"
-/* offset=125341 */
+/* offset=125299 */
 "num_cores\000tool\000Number of cores. A core consists of 1 or more thread, with each thread being associated with a logical Linux CPU\000config=5\000\00000\000\000\000\000\000"
-/* offset=125486 */
+/* offset=125444 */
 "num_cpus\000tool\000Number of logical Linux CPUs. There may be multiple such CPUs on a core\000config=6\000\00000\000\000\000\000\000"
-/* offset=125589 */
+/* offset=125547 */
 "num_cpus_online\000tool\000Number of online logical Linux CPUs. There may be multiple such CPUs on a core\000config=7\000\00000\000\000\000\000\000"
-/* offset=125706 */
+/* offset=125664 */
 "num_dies\000tool\000Number of dies. Each die has 1 or more cores\000config=8\000\00000\000\000\000\000\000"
-/* offset=125782 */
+/* offset=125740 */
 "num_packages\000tool\000Number of packages. Each package has 1 or more die\000config=9\000\00000\000\000\000\000\000"
-/* offset=125868 */
+/* offset=125826 */
 "page-faults\000software\000Number of page faults [This event is an alias of faults]\000config=2\000\00000\000\000\000\000\000"
-/* offset=125963 */
+/* offset=125921 */
 "ref-cycles\000legacy hardware\000Total cycles; not affected by CPU frequency scaling\000legacy-hardware-config=9\000\00000\000\000\000\000\000"
-/* offset=126075 */
+/* offset=126033 */
 "segment_reg_loads.any\000other\000Number of segment register loads\000event=6,period=200000,umask=0x80\000\00000\000\000\000\000\000"
-/* offset=126177 */
+/* offset=126135 */
 "slots\000tool\000Number of functional units that in parallel can execute parts of an instruction\000config=0xa\000\00000\000\000\000\000\000"
-/* offset=126287 */
+/* offset=126245 */
 "smt_on\000tool\0001 if simultaneous multithreading (aka hyperthreading) is enable otherwise 0\000config=0xb\000\00000\000\000\000\000\000"
-/* offset=126394 */
-"software\000"
-/* offset=126403 */
+/* offset=126352 */
 "stalled-cycles-backend\000legacy hardware\000Stalled cycles during retirement [This event is an alias of idle-cycles-backend]\000legacy-hardware-config=8\000\00000\000\000\000\000\000"
-/* offset=126556 */
+/* offset=126505 */
 "stalled-cycles-frontend\000legacy hardware\000Stalled cycles during issue [This event is an alias of idle-cycles-frontend]\000legacy-hardware-config=7\000\00000\000\000\000\000\000"
-/* offset=126706 */
+/* offset=126655 */
 "sys_ccn_pmu.read_cycles\000uncore\000ccn read-cycles event\000config=0x2c\0000x01\00000\000\000\000\000\000"
-/* offset=126783 */
+/* offset=126732 */
 "sys_cmn_pmu.hnf_cache_miss\000uncore\000Counts total cache misses in first lookup result (high priority)\000eventid=1,type=5\000(434|436|43c|43a).*\00000\000\000\000\000\000"
-/* offset=126926 */
+/* offset=126875 */
 "sys_ddr_pmu.write_cycles\000uncore\000ddr write-cycles event\000event=0x2b\000v8\00000\000\000\000\000\000"
-/* offset=127002 */
+/* offset=126951 */
 "system_time\000tool\000System/kernel time in nanoseconds\000config=3\000\00000\000\000\000\000\000"
-/* offset=127070 */
+/* offset=127019 */
 "system_tsc_freq\000tool\000The amount a Time Stamp Counter (TSC) increases per second\000config=0xc\000\00000\000\000\000\000\000"
-/* offset=127169 */
+/* offset=127118 */
 "target_cpu\000tool\0001 if CPUs being analyzed, 0 if threads/processes\000config=0xe\000\00000\000\000\000\000\000"
-/* offset=127253 */
+/* offset=127202 */
 "task-clock\000software\000Per-task high-resolution timer based event\000config=1\000\000001e-6msec\000\000\000\000\000"
-/* offset=127341 */
-"tool\000"
-/* offset=127346 */
+/* offset=127290 */
 "unc_cbo_xsnp_response.miss_eviction\000uncore\000A cross-core snoop resulted from L3 Eviction which misses in some processor core\000event=0x22,umask=0x81\000\00000\000\000\000\000\000"
-/* offset=127500 */
-"uncore_cbox\000"
-/* offset=127512 */
+/* offset=127444 */
 "uncore_hisi_ddrc.flux_wcmd\000uncore\000DDRC write commands\000event=2\000\00000\000\000\000\000\000"
-/* offset=127582 */
+/* offset=127514 */
 "uncore_hisi_l3c.rd_hit_cpipe\000uncore\000Total read hits\000event=7\000\00000\000\000\000\000\000"
-/* offset=127650 */
-"uncore_imc\000"
-/* offset=127661 */
+/* offset=127582 */
 "uncore_imc.cache_hits\000uncore\000Total cache hits\000event=0x34\000\00000\000\000\000\000\000"
-/* offset=127726 */
-"uncore_imc_free_running\000"
-/* offset=127750 */
+/* offset=127647 */
 "uncore_imc_free_running.cache_miss\000uncore\000Total cache misses\000event=0x12\000\00000\000\000\000\000\000"
-/* offset=127830 */
-"uncore_sys_ccn_pmu\000"
-/* offset=127849 */
-"uncore_sys_cmn_pmu\000"
-/* offset=127868 */
-"uncore_sys_ddr_pmu\000"
-/* offset=127887 */
+/* offset=127727 */
 "user_time\000tool\000User (non-kernel) time in nanoseconds\000config=2\000\00000\000\000\000\000\000"
-/* offset=127957 */
+/* offset=127797 */
 "CPI\000\0001 / IPC\000\000\000\000\000\000\000\000000"
-/* offset=127980 */
+/* offset=127820 */
 "CPUs_utilized\000Default\000(software@cpu\\-clock\\,name\\=cpu\\-clock@ if #target_cpu else software@task\\-clock\\,name\\=task\\-clock@) / (duration_time * 1e9)\000\000Average CPU utilization\000\0001CPUs\000\000\000\000011"
-/* offset=128166 */
+/* offset=128006 */
 "DCache_L2_All\000\000DCache_L2_All_Hits + DCache_L2_All_Miss\000\000\000\000\000\000\000\000000"
-/* offset=128231 */
+/* offset=128071 */
 "DCache_L2_All_Hits\000\000l2_rqsts.demand_data_rd_hit + l2_rqsts.pf_hit + l2_rqsts.rfo_hit\000\000\000\000\000\000\000\000000"
-/* offset=128326 */
+/* offset=128166 */
 "DCache_L2_All_Miss\000\000max(l2_rqsts.all_demand_data_rd - l2_rqsts.demand_data_rd_hit, 0) + l2_rqsts.pf_miss + l2_rqsts.rfo_miss\000\000\000\000\000\000\000\000000"
-/* offset=128461 */
+/* offset=128301 */
 "DCache_L2_Hits\000\000d_ratio(DCache_L2_All_Hits, DCache_L2_All)\000\000\000\000\000\000\000\000000"
-/* offset=128530 */
+/* offset=128370 */
 "DCache_L2_Misses\000\000d_ratio(DCache_L2_All_Miss, DCache_L2_All)\000\000\000\000\000\000\000\000000"
-/* offset=128601 */
+/* offset=128441 */
 "Frontend_Bound_SMT\000\000idq_uops_not_delivered.core / (4 * (cpu_clk_unhalted.thread / 2 * (1 + cpu_clk_unhalted.one_thread_active / cpu_clk_unhalted.ref_xclk)))\000\000\000\000\000\000\000\000000"
-/* offset=128768 */
+/* offset=128608 */
 "IPC\000group1\000inst_retired.any / cpu_clk_unhalted.thread\000\000\000\000\000\000\000\000000"
-/* offset=128832 */
+/* offset=128672 */
 "L1D_Cache_Fill_BW\000\00064 * l1d.replacement / 1e9 / duration_time\000\000\000\000\000\000\000\000000"
-/* offset=128904 */
+/* offset=128744 */
 "M1\000\000ipc + M2\000\000\000\000\000\000\000\000000"
-/* offset=128927 */
+/* offset=128767 */
 "M2\000\000ipc + M1\000\000\000\000\000\000\000\000000"
-/* offset=128950 */
+/* offset=128790 */
 "M3\000\0001 / M3\000\000\000\000\000\000\000\000000"
-/* offset=128971 */
+/* offset=128811 */
 "backend_cycles_idle\000Default\000(stalled\\-cycles\\-backend / cpu\\-cycles if has_event(stalled\\-cycles\\-backend) else 0)\000backend_cycles_idle > 0.2\000Backend stalls per cycle\000\000\000\000\000\000001"
-/* offset=129145 */
+/* offset=128985 */
 "branch_frequency\000Default\000branches / (software@cpu\\-clock\\,name\\=cpu\\-clock@ if #target_cpu else software@task\\-clock\\,name\\=task\\-clock@)\000\000Branches per CPU second\000\0001000M/sec\000\000\000\000011"
-/* offset=129325 */
+/* offset=129165 */
 "branch_miss_rate\000Default\000branch\\-misses / branches\000branch_miss_rate > 0.05\000Branch miss rate\000\000100%\000\000\000\000001"
-/* offset=129429 */
+/* offset=129269 */
 "cache_miss_cycles\000group1\000dcache_miss_cpi + icache_miss_cycles\000\000\000\000\000\000\000\000000"
-/* offset=129501 */
+/* offset=129341 */
 "cs_per_second\000Default\000software@context\\-switches\\,name\\=context\\-switches@ * 1e9 / (software@cpu\\-clock\\,name\\=cpu\\-clock@ if #target_cpu else software@task\\-clock\\,name\\=task\\-clock@)\000\000Context switches per CPU second\000\0001cs/sec\000\000\000\000011"
-/* offset=129734 */
+/* offset=129574 */
 "cycles_frequency\000Default\000cpu\\-cycles / (software@cpu\\-clock\\,name\\=cpu\\-clock@ if #target_cpu else software@task\\-clock\\,name\\=task\\-clock@)\000\000Cycles per CPU second\000\0001GHz\000\000\000\000011"
-/* offset=129910 */
+/* offset=129750 */
 "dcache_miss_cpi\000\000l1d\\-loads\\-misses / inst_retired.any\000\000\000\000\000\000\000\000000"
-/* offset=129975 */
+/* offset=129815 */
 "dtlb_miss_rate\000Default3\000dTLB\\-load\\-misses / dTLB\\-loads\000dtlb_miss_rate > 0.05\000dTLB miss rate\000\000100%\000\000\000\000001"
-/* offset=130081 */
+/* offset=129921 */
 "frontend_cycles_idle\000Default\000(stalled\\-cycles\\-frontend / cpu\\-cycles if has_event(stalled\\-cycles\\-frontend) else 0)\000frontend_cycles_idle > 0.1\000Frontend stalls per cycle\000\000\000\000\000\000001"
-/* offset=130260 */
+/* offset=130100 */
 "icache_miss_cycles\000\000l1i\\-loads\\-misses / inst_retired.any\000\000\000\000\000\000\000\000000"
-/* offset=130328 */
+/* offset=130168 */
 "insn_per_cycle\000Default\000instructions / cpu\\-cycles\000insn_per_cycle < 1\000Instructions Per Cycle\000\0001instructions\000\000\000\000001"
-/* offset=130441 */
+/* offset=130281 */
 "itlb_miss_rate\000Default3\000iTLB\\-load\\-misses / iTLB\\-loads\000itlb_miss_rate > 0.05\000iTLB miss rate\000\000100%\000\000\000\000001"
-/* offset=130547 */
+/* offset=130387 */
 "l1_prefetch_miss_rate\000Default4\000L1\\-dcache\\-prefetch\\-misses / L1\\-dcache\\-prefetches\000l1_prefetch_miss_rate > 0.05\000L1 prefetch miss rate\000\000100%\000\000\000\000001"
-/* offset=130695 */
+/* offset=130535 */
 "l1d_miss_rate\000Default2\000L1\\-dcache\\-load\\-misses / L1\\-dcache\\-loads\000l1d_miss_rate > 0.05\000L1D  miss rate\000\000100%\000\000\000\000001"
-/* offset=130811 */
+/* offset=130651 */
 "l1i_miss_rate\000Default3\000L1\\-icache\\-load\\-misses / L1\\-icache\\-loads\000l1i_miss_rate > 0.05\000L1I miss rate\000\000100%\000\000\000\000001"
-/* offset=130926 */
+/* offset=130766 */
 "llc_miss_rate\000Default2\000LLC\\-load\\-misses / LLC\\-loads\000llc_miss_rate > 0.05\000LLC miss rate\000\000100%\000\000\000\000001"
-/* offset=131027 */
+/* offset=130867 */
 "migrations_per_second\000Default\000software@cpu\\-migrations\\,name\\=cpu\\-migrations@ * 1e9 / (software@cpu\\-clock\\,name\\=cpu\\-clock@ if #target_cpu else software@task\\-clock\\,name\\=task\\-clock@)\000\000Process migrations to a new CPU per CPU second\000\0001migrations/sec\000\000\000\000011"
-/* offset=131287 */
+/* offset=131127 */
 "page_faults_per_second\000Default\000software@page\\-faults\\,name\\=page\\-faults@ * 1e9 / (software@cpu\\-clock\\,name\\=cpu\\-clock@ if #target_cpu else software@task\\-clock\\,name\\=task\\-clock@)\000\000Page faults per CPU second\000\0001faults/sec\000\000\000\000011"
-/* offset=131518 */
+/* offset=131358 */
 "stalled_cycles_per_instruction\000Default\000(max(stalled\\-cycles\\-frontend, stalled\\-cycles\\-backend) / instructions if has_event(stalled\\-cycles\\-frontend) & has_event(stalled\\-cycles\\-backend) else (stalled\\-cycles\\-frontend / instructions if has_event(stalled\\-cycles\\-frontend) else (stalled\\-cycles\\-backend / instructions if has_event(stalled\\-cycles\\-backend) else 0)))\000\000Max front or backend stalls per instruction\000\000\000\000\000\000001"
 ;
 
@@ -3259,1865 +3237,1865 @@ static const struct compact_pmu_event pmu_events__common_default_core[] = {
 	/* data-tlb-write-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-c... */
 	{ 29578 },
 	/* dtlb\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\0001... */
-	{ 29815 },
+	{ 29802 },
 	/* dtlb-access\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\0... */
-	{ 29886 },
+	{ 29873 },
 	/* dtlb-load\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000... */
-	{ 29964 },
+	{ 29951 },
 	/* dtlb-load-access\000legacy cache\000Data TLB read accesses\000legacy-cache-confi... */
-	{ 30040 },
+	{ 30027 },
 	/* dtlb-load-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x... */
-	{ 30123 },
+	{ 30110 },
 	/* dtlb-load-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=... */
-	{ 30208 },
+	{ 30195 },
 	/* dtlb-load-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3... */
-	{ 30295 },
+	{ 30282 },
 	/* dtlb-load-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-co... */
-	{ 30375 },
+	{ 30362 },
 	/* dtlb-load-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=... */
-	{ 30461 },
+	{ 30448 },
 	/* dtlb-loads\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\00... */
-	{ 30542 },
+	{ 30529 },
 	/* dtlb-loads-access\000legacy cache\000Data TLB read accesses\000legacy-cache-conf... */
-	{ 30619 },
+	{ 30606 },
 	/* dtlb-loads-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0... */
-	{ 30703 },
+	{ 30690 },
 	/* dtlb-loads-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config... */
-	{ 30789 },
+	{ 30776 },
 	/* dtlb-loads-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=... */
-	{ 30877 },
+	{ 30864 },
 	/* dtlb-loads-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-c... */
-	{ 30958 },
+	{ 30945 },
 	/* dtlb-loads-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config... */
-	{ 31045 },
+	{ 31032 },
 	/* dtlb-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x10003... */
-	{ 31127 },
+	{ 31114 },
 	/* dtlb-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x100... */
-	{ 31207 },
+	{ 31194 },
 	/* dtlb-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000\... */
-	{ 31289 },
+	{ 31276 },
 	/* dtlb-prefetch\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-conf... */
-	{ 31364 },
+	{ 31351 },
 	/* dtlb-prefetch-access\000legacy cache\000Data TLB prefetch accesses\000legacy-cac... */
-	{ 31452 },
+	{ 31439 },
 	/* dtlb-prefetch-miss\000legacy cache\000Data TLB prefetch misses\000legacy-cache-c... */
-	{ 31547 },
+	{ 31534 },
 	/* dtlb-prefetch-misses\000legacy cache\000Data TLB prefetch misses\000legacy-cache... */
-	{ 31640 },
+	{ 31627 },
 	/* dtlb-prefetch-ops\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-... */
-	{ 31735 },
+	{ 31722 },
 	/* dtlb-prefetch-reference\000legacy cache\000Data TLB prefetch accesses\000legacy-... */
-	{ 31827 },
+	{ 31814 },
 	/* dtlb-prefetch-refs\000legacy cache\000Data TLB prefetch accesses\000legacy-cache... */
-	{ 31925 },
+	{ 31912 },
 	/* dtlb-prefetches\000legacy cache\000Data TLB prefetch accesses\000legacy-cache-co... */
-	{ 32018 },
+	{ 32005 },
 	/* dtlb-prefetches-access\000legacy cache\000Data TLB prefetch accesses\000legacy-c... */
-	{ 32108 },
+	{ 32095 },
 	/* dtlb-prefetches-miss\000legacy cache\000Data TLB prefetch misses\000legacy-cache... */
-	{ 32205 },
+	{ 32192 },
 	/* dtlb-prefetches-misses\000legacy cache\000Data TLB prefetch misses\000legacy-cac... */
-	{ 32300 },
+	{ 32287 },
 	/* dtlb-prefetches-ops\000legacy cache\000Data TLB prefetch accesses\000legacy-cach... */
-	{ 32397 },
+	{ 32384 },
 	/* dtlb-prefetches-reference\000legacy cache\000Data TLB prefetch accesses\000legac... */
-	{ 32491 },
+	{ 32478 },
 	/* dtlb-prefetches-refs\000legacy cache\000Data TLB prefetch accesses\000legacy-cac... */
-	{ 32591 },
+	{ 32578 },
 	/* dtlb-read\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000... */
-	{ 32686 },
+	{ 32673 },
 	/* dtlb-read-access\000legacy cache\000Data TLB read accesses\000legacy-cache-confi... */
-	{ 32762 },
+	{ 32749 },
 	/* dtlb-read-miss\000legacy cache\000Data TLB read misses\000legacy-cache-config=0x... */
-	{ 32845 },
+	{ 32832 },
 	/* dtlb-read-misses\000legacy cache\000Data TLB read misses\000legacy-cache-config=... */
-	{ 32930 },
+	{ 32917 },
 	/* dtlb-read-ops\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3... */
-	{ 33017 },
+	{ 33004 },
 	/* dtlb-read-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-co... */
-	{ 33097 },
+	{ 33084 },
 	/* dtlb-read-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=... */
-	{ 33183 },
+	{ 33170 },
 	/* dtlb-reference\000legacy cache\000Data TLB read accesses\000legacy-cache-config=... */
-	{ 33264 },
+	{ 33251 },
 	/* dtlb-refs\000legacy cache\000Data TLB read accesses\000legacy-cache-config=3\000... */
-	{ 33345 },
+	{ 33332 },
 	/* dtlb-speculative-load\000legacy cache\000Data TLB prefetch accesses\000legacy-ca... */
-	{ 33421 },
+	{ 33408 },
 	/* dtlb-speculative-load-access\000legacy cache\000Data TLB prefetch accesses\000le... */
-	{ 33517 },
+	{ 33504 },
 	/* dtlb-speculative-load-miss\000legacy cache\000Data TLB prefetch misses\000legacy... */
-	{ 33620 },
+	{ 33607 },
 	/* dtlb-speculative-load-misses\000legacy cache\000Data TLB prefetch misses\000lega... */
-	{ 33721 },
+	{ 33708 },
 	/* dtlb-speculative-load-ops\000legacy cache\000Data TLB prefetch accesses\000legac... */
-	{ 33824 },
+	{ 33811 },
 	/* dtlb-speculative-load-reference\000legacy cache\000Data TLB prefetch accesses\00... */
-	{ 33924 },
+	{ 33911 },
 	/* dtlb-speculative-load-refs\000legacy cache\000Data TLB prefetch accesses\000lega... */
-	{ 34030 },
+	{ 34017 },
 	/* dtlb-speculative-read\000legacy cache\000Data TLB prefetch accesses\000legacy-ca... */
-	{ 34131 },
+	{ 34118 },
 	/* dtlb-speculative-read-access\000legacy cache\000Data TLB prefetch accesses\000le... */
-	{ 34227 },
+	{ 34214 },
 	/* dtlb-speculative-read-miss\000legacy cache\000Data TLB prefetch misses\000legacy... */
-	{ 34330 },
+	{ 34317 },
 	/* dtlb-speculative-read-misses\000legacy cache\000Data TLB prefetch misses\000lega... */
-	{ 34431 },
+	{ 34418 },
 	/* dtlb-speculative-read-ops\000legacy cache\000Data TLB prefetch accesses\000legac... */
-	{ 34534 },
+	{ 34521 },
 	/* dtlb-speculative-read-reference\000legacy cache\000Data TLB prefetch accesses\00... */
-	{ 34634 },
+	{ 34621 },
 	/* dtlb-speculative-read-refs\000legacy cache\000Data TLB prefetch accesses\000lega... */
-	{ 34740 },
+	{ 34727 },
 	/* dtlb-store\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x1... */
-	{ 34841 },
+	{ 34828 },
 	/* dtlb-store-access\000legacy cache\000Data TLB write accesses\000legacy-cache-con... */
-	{ 34923 },
+	{ 34910 },
 	/* dtlb-store-miss\000legacy cache\000Data TLB write misses\000legacy-cache-config=... */
-	{ 35012 },
+	{ 34999 },
 	/* dtlb-store-misses\000legacy cache\000Data TLB write misses\000legacy-cache-confi... */
-	{ 35099 },
+	{ 35086 },
 	/* dtlb-store-ops\000legacy cache\000Data TLB write accesses\000legacy-cache-config... */
-	{ 35188 },
+	{ 35175 },
 	/* dtlb-store-reference\000legacy cache\000Data TLB write accesses\000legacy-cache-... */
-	{ 35274 },
+	{ 35261 },
 	/* dtlb-store-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-confi... */
-	{ 35366 },
+	{ 35353 },
 	/* dtlb-stores\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x... */
-	{ 35453 },
+	{ 35440 },
 	/* dtlb-stores-access\000legacy cache\000Data TLB write accesses\000legacy-cache-co... */
-	{ 35536 },
+	{ 35523 },
 	/* dtlb-stores-miss\000legacy cache\000Data TLB write misses\000legacy-cache-config... */
-	{ 35626 },
+	{ 35613 },
 	/* dtlb-stores-misses\000legacy cache\000Data TLB write misses\000legacy-cache-conf... */
-	{ 35714 },
+	{ 35701 },
 	/* dtlb-stores-ops\000legacy cache\000Data TLB write accesses\000legacy-cache-confi... */
-	{ 35804 },
+	{ 35791 },
 	/* dtlb-stores-reference\000legacy cache\000Data TLB write accesses\000legacy-cache... */
-	{ 35891 },
+	{ 35878 },
 	/* dtlb-stores-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-conf... */
-	{ 35984 },
+	{ 35971 },
 	/* dtlb-write\000legacy cache\000Data TLB write accesses\000legacy-cache-config=0x1... */
-	{ 36072 },
+	{ 36059 },
 	/* dtlb-write-access\000legacy cache\000Data TLB write accesses\000legacy-cache-con... */
-	{ 36154 },
+	{ 36141 },
 	/* dtlb-write-miss\000legacy cache\000Data TLB write misses\000legacy-cache-config=... */
-	{ 36243 },
+	{ 36230 },
 	/* dtlb-write-misses\000legacy cache\000Data TLB write misses\000legacy-cache-confi... */
-	{ 36330 },
+	{ 36317 },
 	/* dtlb-write-ops\000legacy cache\000Data TLB write accesses\000legacy-cache-config... */
-	{ 36419 },
+	{ 36406 },
 	/* dtlb-write-reference\000legacy cache\000Data TLB write accesses\000legacy-cache-... */
-	{ 36505 },
+	{ 36492 },
 	/* dtlb-write-refs\000legacy cache\000Data TLB write accesses\000legacy-cache-confi... */
-	{ 36597 },
+	{ 36584 },
 	/* i-tlb\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\... */
-	{ 37397 },
+	{ 37355 },
 	/* i-tlb-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-co... */
-	{ 37476 },
+	{ 37434 },
 	/* i-tlb-load\000legacy cache\000Instruction TLB read accesses\000legacy-cache-conf... */
-	{ 37562 },
+	{ 37520 },
 	/* i-tlb-load-access\000legacy cache\000Instruction TLB read accesses\000legacy-cac... */
-	{ 37646 },
+	{ 37604 },
 	/* i-tlb-load-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-c... */
-	{ 37737 },
+	{ 37695 },
 	/* i-tlb-load-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache... */
-	{ 37830 },
+	{ 37788 },
 	/* i-tlb-load-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-... */
-	{ 37925 },
+	{ 37883 },
 	/* i-tlb-load-reference\000legacy cache\000Instruction TLB read accesses\000legacy-... */
-	{ 38013 },
+	{ 37971 },
 	/* i-tlb-load-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache... */
-	{ 38107 },
+	{ 38065 },
 	/* i-tlb-loads\000legacy cache\000Instruction TLB read accesses\000legacy-cache-con... */
-	{ 38196 },
+	{ 38154 },
 	/* i-tlb-loads-access\000legacy cache\000Instruction TLB read accesses\000legacy-ca... */
-	{ 38281 },
+	{ 38239 },
 	/* i-tlb-loads-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-... */
-	{ 38373 },
+	{ 38331 },
 	/* i-tlb-loads-misses\000legacy cache\000Instruction TLB read misses\000legacy-cach... */
-	{ 38467 },
+	{ 38425 },
 	/* i-tlb-loads-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache... */
-	{ 38563 },
+	{ 38521 },
 	/* i-tlb-loads-reference\000legacy cache\000Instruction TLB read accesses\000legacy... */
-	{ 38652 },
+	{ 38610 },
 	/* i-tlb-loads-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cach... */
-	{ 38747 },
+	{ 38705 },
 	/* i-tlb-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config... */
-	{ 38837 },
+	{ 38795 },
 	/* i-tlb-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-conf... */
-	{ 38925 },
+	{ 38883 },
 	/* i-tlb-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-confi... */
-	{ 39015 },
+	{ 38973 },
 	/* i-tlb-read\000legacy cache\000Instruction TLB read accesses\000legacy-cache-conf... */
-	{ 39098 },
+	{ 39056 },
 	/* i-tlb-read-access\000legacy cache\000Instruction TLB read accesses\000legacy-cac... */
-	{ 39182 },
+	{ 39140 },
 	/* i-tlb-read-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-c... */
-	{ 39273 },
+	{ 39231 },
 	/* i-tlb-read-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache... */
-	{ 39366 },
+	{ 39324 },
 	/* i-tlb-read-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-... */
-	{ 39461 },
+	{ 39419 },
 	/* i-tlb-read-reference\000legacy cache\000Instruction TLB read accesses\000legacy-... */
-	{ 39549 },
+	{ 39507 },
 	/* i-tlb-read-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache... */
-	{ 39643 },
+	{ 39601 },
 	/* i-tlb-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache... */
-	{ 39732 },
+	{ 39690 },
 	/* i-tlb-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-conf... */
-	{ 39821 },
+	{ 39779 },
 	/* idle-cycles-backend\000legacy hardware\000Stalled cycles during retirement [This... */
-	{ 39905 },
+	{ 39863 },
 	/* idle-cycles-frontend\000legacy hardware\000Stalled cycles during issue [This eve... */
-	{ 40058 },
+	{ 40016 },
 	/* instruction-tlb\000legacy cache\000Instruction TLB read accesses\000legacy-cache... */
-	{ 40208 },
+	{ 40166 },
 	/* instruction-tlb-access\000legacy cache\000Instruction TLB read accesses\000legac... */
-	{ 40297 },
+	{ 40255 },
 	/* instruction-tlb-load\000legacy cache\000Instruction TLB read accesses\000legacy-... */
-	{ 40393 },
+	{ 40351 },
 	/* instruction-tlb-load-access\000legacy cache\000Instruction TLB read accesses\000... */
-	{ 40487 },
+	{ 40445 },
 	/* instruction-tlb-load-miss\000legacy cache\000Instruction TLB read misses\000lega... */
-	{ 40588 },
+	{ 40546 },
 	/* instruction-tlb-load-misses\000legacy cache\000Instruction TLB read misses\000le... */
-	{ 40691 },
+	{ 40649 },
 	/* instruction-tlb-load-ops\000legacy cache\000Instruction TLB read accesses\000leg... */
-	{ 40796 },
+	{ 40754 },
 	/* instruction-tlb-load-reference\000legacy cache\000Instruction TLB read accesses\... */
-	{ 40894 },
+	{ 40852 },
 	/* instruction-tlb-load-refs\000legacy cache\000Instruction TLB read accesses\000le... */
-	{ 40998 },
+	{ 40956 },
 	/* instruction-tlb-loads\000legacy cache\000Instruction TLB read accesses\000legacy... */
-	{ 41097 },
+	{ 41055 },
 	/* instruction-tlb-loads-access\000legacy cache\000Instruction TLB read accesses\00... */
-	{ 41192 },
+	{ 41150 },
 	/* instruction-tlb-loads-miss\000legacy cache\000Instruction TLB read misses\000leg... */
-	{ 41294 },
+	{ 41252 },
 	/* instruction-tlb-loads-misses\000legacy cache\000Instruction TLB read misses\000l... */
-	{ 41398 },
+	{ 41356 },
 	/* instruction-tlb-loads-ops\000legacy cache\000Instruction TLB read accesses\000le... */
-	{ 41504 },
+	{ 41462 },
 	/* instruction-tlb-loads-reference\000legacy cache\000Instruction TLB read accesses... */
-	{ 41603 },
+	{ 41561 },
 	/* instruction-tlb-loads-refs\000legacy cache\000Instruction TLB read accesses\000l... */
-	{ 41708 },
+	{ 41666 },
 	/* instruction-tlb-miss\000legacy cache\000Instruction TLB read misses\000legacy-ca... */
-	{ 41808 },
+	{ 41766 },
 	/* instruction-tlb-misses\000legacy cache\000Instruction TLB read misses\000legacy-... */
-	{ 41906 },
+	{ 41864 },
 	/* instruction-tlb-ops\000legacy cache\000Instruction TLB read accesses\000legacy-c... */
-	{ 42006 },
+	{ 41964 },
 	/* instruction-tlb-read\000legacy cache\000Instruction TLB read accesses\000legacy-... */
-	{ 42099 },
+	{ 42057 },
 	/* instruction-tlb-read-access\000legacy cache\000Instruction TLB read accesses\000... */
-	{ 42193 },
+	{ 42151 },
 	/* instruction-tlb-read-miss\000legacy cache\000Instruction TLB read misses\000lega... */
-	{ 42294 },
+	{ 42252 },
 	/* instruction-tlb-read-misses\000legacy cache\000Instruction TLB read misses\000le... */
-	{ 42397 },
+	{ 42355 },
 	/* instruction-tlb-read-ops\000legacy cache\000Instruction TLB read accesses\000leg... */
-	{ 42502 },
+	{ 42460 },
 	/* instruction-tlb-read-reference\000legacy cache\000Instruction TLB read accesses\... */
-	{ 42600 },
+	{ 42558 },
 	/* instruction-tlb-read-refs\000legacy cache\000Instruction TLB read accesses\000le... */
-	{ 42704 },
+	{ 42662 },
 	/* instruction-tlb-reference\000legacy cache\000Instruction TLB read accesses\000le... */
-	{ 42803 },
+	{ 42761 },
 	/* instruction-tlb-refs\000legacy cache\000Instruction TLB read accesses\000legacy-... */
-	{ 42902 },
+	{ 42860 },
 	/* instructions\000legacy hardware\000Retired instructions. Be careful, these can b... */
-	{ 42996 },
+	{ 42954 },
 	/* itlb\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config=4\0... */
-	{ 43172 },
+	{ 43130 },
 	/* itlb-access\000legacy cache\000Instruction TLB read accesses\000legacy-cache-con... */
-	{ 43250 },
+	{ 43208 },
 	/* itlb-load\000legacy cache\000Instruction TLB read accesses\000legacy-cache-confi... */
-	{ 43335 },
+	{ 43293 },
 	/* itlb-load-access\000legacy cache\000Instruction TLB read accesses\000legacy-cach... */
-	{ 43418 },
+	{ 43376 },
 	/* itlb-load-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-co... */
-	{ 43508 },
+	{ 43466 },
 	/* itlb-load-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-... */
-	{ 43600 },
+	{ 43558 },
 	/* itlb-load-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-c... */
-	{ 43694 },
+	{ 43652 },
 	/* itlb-load-reference\000legacy cache\000Instruction TLB read accesses\000legacy-c... */
-	{ 43781 },
+	{ 43739 },
 	/* itlb-load-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-... */
-	{ 43874 },
+	{ 43832 },
 	/* itlb-loads\000legacy cache\000Instruction TLB read accesses\000legacy-cache-conf... */
-	{ 43962 },
+	{ 43920 },
 	/* itlb-loads-access\000legacy cache\000Instruction TLB read accesses\000legacy-cac... */
-	{ 44046 },
+	{ 44004 },
 	/* itlb-loads-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-c... */
-	{ 44137 },
+	{ 44095 },
 	/* itlb-loads-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache... */
-	{ 44230 },
+	{ 44188 },
 	/* itlb-loads-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-... */
-	{ 44325 },
+	{ 44283 },
 	/* itlb-loads-reference\000legacy cache\000Instruction TLB read accesses\000legacy-... */
-	{ 44413 },
+	{ 44371 },
 	/* itlb-loads-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache... */
-	{ 44507 },
+	{ 44465 },
 	/* itlb-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-config=... */
-	{ 44596 },
+	{ 44554 },
 	/* itlb-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-confi... */
-	{ 44683 },
+	{ 44641 },
 	/* itlb-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-config... */
-	{ 44772 },
+	{ 44730 },
 	/* itlb-read\000legacy cache\000Instruction TLB read accesses\000legacy-cache-confi... */
-	{ 44854 },
+	{ 44812 },
 	/* itlb-read-access\000legacy cache\000Instruction TLB read accesses\000legacy-cach... */
-	{ 44937 },
+	{ 44895 },
 	/* itlb-read-miss\000legacy cache\000Instruction TLB read misses\000legacy-cache-co... */
-	{ 45027 },
+	{ 44985 },
 	/* itlb-read-misses\000legacy cache\000Instruction TLB read misses\000legacy-cache-... */
-	{ 45119 },
+	{ 45077 },
 	/* itlb-read-ops\000legacy cache\000Instruction TLB read accesses\000legacy-cache-c... */
-	{ 45213 },
+	{ 45171 },
 	/* itlb-read-reference\000legacy cache\000Instruction TLB read accesses\000legacy-c... */
-	{ 45300 },
+	{ 45258 },
 	/* itlb-read-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-... */
-	{ 45393 },
+	{ 45351 },
 	/* itlb-reference\000legacy cache\000Instruction TLB read accesses\000legacy-cache-... */
-	{ 45481 },
+	{ 45439 },
 	/* itlb-refs\000legacy cache\000Instruction TLB read accesses\000legacy-cache-confi... */
-	{ 45569 },
+	{ 45527 },
 	/* l1-d\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=... */
-	{ 45652 },
+	{ 45610 },
 	/* l1-d-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-... */
-	{ 45733 },
+	{ 45691 },
 	/* l1-d-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-co... */
-	{ 45821 },
+	{ 45779 },
 	/* l1-d-load-access\000legacy cache\000Level 1 data cache read accesses\000legacy-c... */
-	{ 45907 },
+	{ 45865 },
 	/* l1-d-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache... */
-	{ 46000 },
+	{ 45958 },
 	/* l1-d-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cac... */
-	{ 46095 },
+	{ 46053 },
 	/* l1-d-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 46192 },
+	{ 46150 },
 	/* l1-d-load-reference\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 46282 },
+	{ 46240 },
 	/* l1-d-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 46378 },
+	{ 46336 },
 	/* l1-d-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-c... */
-	{ 46469 },
+	{ 46427 },
 	/* l1-d-loads-access\000legacy cache\000Level 1 data cache read accesses\000legacy-... */
-	{ 46556 },
+	{ 46514 },
 	/* l1-d-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cach... */
-	{ 46650 },
+	{ 46608 },
 	/* l1-d-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy-ca... */
-	{ 46746 },
+	{ 46704 },
 	/* l1-d-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 46844 },
+	{ 46802 },
 	/* l1-d-loads-reference\000legacy cache\000Level 1 data cache read accesses\000lega... */
-	{ 46935 },
+	{ 46893 },
 	/* l1-d-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-ca... */
-	{ 47032 },
+	{ 46990 },
 	/* l1-d-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-conf... */
-	{ 47124 },
+	{ 47082 },
 	/* l1-d-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-co... */
-	{ 47214 },
+	{ 47172 },
 	/* l1-d-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-con... */
-	{ 47306 },
+	{ 47264 },
 	/* l1-d-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-... */
-	{ 47391 },
+	{ 47349 },
 	/* l1-d-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\000... */
-	{ 47489 },
+	{ 47447 },
 	/* l1-d-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000lega... */
-	{ 47594 },
+	{ 47552 },
 	/* l1-d-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\000le... */
-	{ 47697 },
+	{ 47655 },
 	/* l1-d-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000leg... */
-	{ 47802 },
+	{ 47760 },
 	/* l1-d-prefetch-reference\000legacy cache\000Level 1 data cache prefetch accesses\... */
-	{ 47904 },
+	{ 47862 },
 	/* l1-d-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\000le... */
-	{ 48012 },
+	{ 47970 },
 	/* l1-d-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000legac... */
-	{ 48115 },
+	{ 48073 },
 	/* l1-d-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesses\0... */
-	{ 48215 },
+	{ 48173 },
 	/* l1-d-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\000le... */
-	{ 48322 },
+	{ 48280 },
 	/* l1-d-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\000... */
-	{ 48427 },
+	{ 48385 },
 	/* l1-d-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\000l... */
-	{ 48534 },
+	{ 48492 },
 	/* l1-d-prefetches-reference\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 48638 },
+	{ 48596 },
 	/* l1-d-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\000... */
-	{ 48748 },
+	{ 48706 },
 	/* l1-d-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-co... */
-	{ 48853 },
+	{ 48811 },
 	/* l1-d-read-access\000legacy cache\000Level 1 data cache read accesses\000legacy-c... */
-	{ 48939 },
+	{ 48897 },
 	/* l1-d-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache... */
-	{ 49032 },
+	{ 48990 },
 	/* l1-d-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cac... */
-	{ 49127 },
+	{ 49085 },
 	/* l1-d-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 49224 },
+	{ 49182 },
 	/* l1-d-read-reference\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 49314 },
+	{ 49272 },
 	/* l1-d-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 49410 },
+	{ 49368 },
 	/* l1-d-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 49501 },
+	{ 49459 },
 	/* l1-d-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-co... */
-	{ 49592 },
+	{ 49550 },
 	/* l1-d-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses\00... */
-	{ 49678 },
+	{ 49636 },
 	/* l1-d-speculative-load-access\000legacy cache\000Level 1 data cache prefetch acce... */
-	{ 49784 },
+	{ 49742 },
 	/* l1-d-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch misses... */
-	{ 49897 },
+	{ 49855 },
 	/* l1-d-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch miss... */
-	{ 50008 },
+	{ 49966 },
 	/* l1-d-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 50121 },
+	{ 50079 },
 	/* l1-d-speculative-load-reference\000legacy cache\000Level 1 data cache prefetch a... */
-	{ 50231 },
+	{ 50189 },
 	/* l1-d-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch access... */
-	{ 50347 },
+	{ 50305 },
 	/* l1-d-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses\00... */
-	{ 50458 },
+	{ 50416 },
 	/* l1-d-speculative-read-access\000legacy cache\000Level 1 data cache prefetch acce... */
-	{ 50564 },
+	{ 50522 },
 	/* l1-d-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch misses... */
-	{ 50677 },
+	{ 50635 },
 	/* l1-d-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch miss... */
-	{ 50788 },
+	{ 50746 },
 	/* l1-d-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 50901 },
+	{ 50859 },
 	/* l1-d-speculative-read-reference\000legacy cache\000Level 1 data cache prefetch a... */
-	{ 51011 },
+	{ 50969 },
 	/* l1-d-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch access... */
-	{ 51127 },
+	{ 51085 },
 	/* l1-d-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-... */
-	{ 51238 },
+	{ 51196 },
 	/* l1-d-store-access\000legacy cache\000Level 1 data cache write accesses\000legacy... */
-	{ 51330 },
+	{ 51288 },
 	/* l1-d-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cac... */
-	{ 51429 },
+	{ 51387 },
 	/* l1-d-store-misses\000legacy cache\000Level 1 data cache write misses\000legacy-c... */
-	{ 51526 },
+	{ 51484 },
 	/* l1-d-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-ca... */
-	{ 51625 },
+	{ 51583 },
 	/* l1-d-store-reference\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 51721 },
+	{ 51679 },
 	/* l1-d-store-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-c... */
-	{ 51823 },
+	{ 51781 },
 	/* l1-d-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-cache... */
-	{ 51920 },
+	{ 51878 },
 	/* l1-d-stores-access\000legacy cache\000Level 1 data cache write accesses\000legac... */
-	{ 52013 },
+	{ 51971 },
 	/* l1-d-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy-ca... */
-	{ 52113 },
+	{ 52071 },
 	/* l1-d-stores-misses\000legacy cache\000Level 1 data cache write misses\000legacy-... */
-	{ 52211 },
+	{ 52169 },
 	/* l1-d-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-c... */
-	{ 52311 },
+	{ 52269 },
 	/* l1-d-stores-reference\000legacy cache\000Level 1 data cache write accesses\000le... */
-	{ 52408 },
+	{ 52366 },
 	/* l1-d-stores-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-... */
-	{ 52511 },
+	{ 52469 },
 	/* l1-d-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-... */
-	{ 52609 },
+	{ 52567 },
 	/* l1-d-write-access\000legacy cache\000Level 1 data cache write accesses\000legacy... */
-	{ 52701 },
+	{ 52659 },
 	/* l1-d-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cac... */
-	{ 52800 },
+	{ 52758 },
 	/* l1-d-write-misses\000legacy cache\000Level 1 data cache write misses\000legacy-c... */
-	{ 52897 },
+	{ 52855 },
 	/* l1-d-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-ca... */
-	{ 52996 },
+	{ 52954 },
 	/* l1-d-write-reference\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 53092 },
+	{ 53050 },
 	/* l1-d-write-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-c... */
-	{ 53194 },
+	{ 53152 },
 	/* l1-data\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-conf... */
-	{ 53291 },
+	{ 53249 },
 	/* l1-data-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 53375 },
+	{ 53333 },
 	/* l1-data-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache... */
-	{ 53466 },
+	{ 53424 },
 	/* l1-data-load-access\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 53555 },
+	{ 53513 },
 	/* l1-data-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-ca... */
-	{ 53651 },
+	{ 53609 },
 	/* l1-data-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-... */
-	{ 53749 },
+	{ 53707 },
 	/* l1-data-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-c... */
-	{ 53849 },
+	{ 53807 },
 	/* l1-data-load-reference\000legacy cache\000Level 1 data cache read accesses\000le... */
-	{ 53942 },
+	{ 53900 },
 	/* l1-data-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-... */
-	{ 54041 },
+	{ 53999 },
 	/* l1-data-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 54135 },
+	{ 54093 },
 	/* l1-data-loads-access\000legacy cache\000Level 1 data cache read accesses\000lega... */
-	{ 54225 },
+	{ 54183 },
 	/* l1-data-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-c... */
-	{ 54322 },
+	{ 54280 },
 	/* l1-data-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy... */
-	{ 54421 },
+	{ 54379 },
 	/* l1-data-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-... */
-	{ 54522 },
+	{ 54480 },
 	/* l1-data-loads-reference\000legacy cache\000Level 1 data cache read accesses\000l... */
-	{ 54616 },
+	{ 54574 },
 	/* l1-data-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy... */
-	{ 54716 },
+	{ 54674 },
 	/* l1-data-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-c... */
-	{ 54811 },
+	{ 54769 },
 	/* l1-data-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache... */
-	{ 54904 },
+	{ 54862 },
 	/* l1-data-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-... */
-	{ 54999 },
+	{ 54957 },
 	/* l1-data-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000lega... */
-	{ 55087 },
+	{ 55045 },
 	/* l1-data-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\... */
-	{ 55188 },
+	{ 55146 },
 	/* l1-data-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000l... */
-	{ 55296 },
+	{ 55254 },
 	/* l1-data-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\00... */
-	{ 55402 },
+	{ 55360 },
 	/* l1-data-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000... */
-	{ 55510 },
+	{ 55468 },
 	/* l1-data-prefetch-reference\000legacy cache\000Level 1 data cache prefetch access... */
-	{ 55615 },
+	{ 55573 },
 	/* l1-data-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\00... */
-	{ 55726 },
+	{ 55684 },
 	/* l1-data-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000le... */
-	{ 55832 },
+	{ 55790 },
 	/* l1-data-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 55935 },
+	{ 55893 },
 	/* l1-data-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\00... */
-	{ 56045 },
+	{ 56003 },
 	/* l1-data-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\... */
-	{ 56153 },
+	{ 56111 },
 	/* l1-data-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\0... */
-	{ 56263 },
+	{ 56221 },
 	/* l1-data-prefetches-reference\000legacy cache\000Level 1 data cache prefetch acce... */
-	{ 56370 },
+	{ 56328 },
 	/* l1-data-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\... */
-	{ 56483 },
+	{ 56441 },
 	/* l1-data-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache... */
-	{ 56591 },
+	{ 56549 },
 	/* l1-data-read-access\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 56680 },
+	{ 56638 },
 	/* l1-data-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-ca... */
-	{ 56776 },
+	{ 56734 },
 	/* l1-data-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-... */
-	{ 56874 },
+	{ 56832 },
 	/* l1-data-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-c... */
-	{ 56974 },
+	{ 56932 },
 	/* l1-data-read-reference\000legacy cache\000Level 1 data cache read accesses\000le... */
-	{ 57067 },
+	{ 57025 },
 	/* l1-data-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-... */
-	{ 57166 },
+	{ 57124 },
 	/* l1-data-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-... */
-	{ 57260 },
+	{ 57218 },
 	/* l1-data-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache... */
-	{ 57354 },
+	{ 57312 },
 	/* l1-data-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses... */
-	{ 57443 },
+	{ 57401 },
 	/* l1-data-speculative-load-access\000legacy cache\000Level 1 data cache prefetch a... */
-	{ 57552 },
+	{ 57510 },
 	/* l1-data-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch mis... */
-	{ 57668 },
+	{ 57626 },
 	/* l1-data-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch m... */
-	{ 57782 },
+	{ 57740 },
 	/* l1-data-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch acce... */
-	{ 57898 },
+	{ 57856 },
 	/* l1-data-speculative-load-reference\000legacy cache\000Level 1 data cache prefetc... */
-	{ 58011 },
+	{ 57969 },
 	/* l1-data-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch acc... */
-	{ 58130 },
+	{ 58088 },
 	/* l1-data-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses... */
-	{ 58244 },
+	{ 58202 },
 	/* l1-data-speculative-read-access\000legacy cache\000Level 1 data cache prefetch a... */
-	{ 58353 },
+	{ 58311 },
 	/* l1-data-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch mis... */
-	{ 58469 },
+	{ 58427 },
 	/* l1-data-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch m... */
-	{ 58583 },
+	{ 58541 },
 	/* l1-data-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch acce... */
-	{ 58699 },
+	{ 58657 },
 	/* l1-data-speculative-read-reference\000legacy cache\000Level 1 data cache prefetc... */
-	{ 58812 },
+	{ 58770 },
 	/* l1-data-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch acc... */
-	{ 58931 },
+	{ 58889 },
 	/* l1-data-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cac... */
-	{ 59045 },
+	{ 59003 },
 	/* l1-data-store-access\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 59140 },
+	{ 59098 },
 	/* l1-data-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-... */
-	{ 59242 },
+	{ 59200 },
 	/* l1-data-store-misses\000legacy cache\000Level 1 data cache write misses\000legac... */
-	{ 59342 },
+	{ 59300 },
 	/* l1-data-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy... */
-	{ 59444 },
+	{ 59402 },
 	/* l1-data-store-reference\000legacy cache\000Level 1 data cache write accesses\000... */
-	{ 59543 },
+	{ 59501 },
 	/* l1-data-store-refs\000legacy cache\000Level 1 data cache write accesses\000legac... */
-	{ 59648 },
+	{ 59606 },
 	/* l1-data-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-ca... */
-	{ 59748 },
+	{ 59706 },
 	/* l1-data-stores-access\000legacy cache\000Level 1 data cache write accesses\000le... */
-	{ 59844 },
+	{ 59802 },
 	/* l1-data-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy... */
-	{ 59947 },
+	{ 59905 },
 	/* l1-data-stores-misses\000legacy cache\000Level 1 data cache write misses\000lega... */
-	{ 60048 },
+	{ 60006 },
 	/* l1-data-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legac... */
-	{ 60151 },
+	{ 60109 },
 	/* l1-data-stores-reference\000legacy cache\000Level 1 data cache write accesses\00... */
-	{ 60251 },
+	{ 60209 },
 	/* l1-data-stores-refs\000legacy cache\000Level 1 data cache write accesses\000lega... */
-	{ 60357 },
+	{ 60315 },
 	/* l1-data-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cac... */
-	{ 60458 },
+	{ 60416 },
 	/* l1-data-write-access\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 60553 },
+	{ 60511 },
 	/* l1-data-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-... */
-	{ 60655 },
+	{ 60613 },
 	/* l1-data-write-misses\000legacy cache\000Level 1 data cache write misses\000legac... */
-	{ 60755 },
+	{ 60713 },
 	/* l1-data-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy... */
-	{ 60857 },
+	{ 60815 },
 	/* l1-data-write-reference\000legacy cache\000Level 1 data cache write accesses\000... */
-	{ 60956 },
+	{ 60914 },
 	/* l1-data-write-refs\000legacy cache\000Level 1 data cache write accesses\000legac... */
-	{ 61061 },
+	{ 61019 },
 	/* l1-dcache\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-co... */
-	{ 61161 },
+	{ 61119 },
 	/* l1-dcache-access\000legacy cache\000Level 1 data cache read accesses\000legacy-c... */
-	{ 61247 },
+	{ 61205 },
 	/* l1-dcache-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 61340 },
+	{ 61298 },
 	/* l1-dcache-load-access\000legacy cache\000Level 1 data cache read accesses\000leg... */
-	{ 61431 },
+	{ 61389 },
 	/* l1-dcache-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-... */
-	{ 61529 },
+	{ 61487 },
 	/* l1-dcache-load-misses\000legacy cache\000Level 1 data cache read misses\000legac... */
-	{ 61629 },
+	{ 61587 },
 	/* l1-dcache-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy... */
-	{ 61731 },
+	{ 61689 },
 	/* l1-dcache-load-reference\000legacy cache\000Level 1 data cache read accesses\000... */
-	{ 61826 },
+	{ 61784 },
 	/* l1-dcache-load-refs\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 61927 },
+	{ 61885 },
 	/* l1-dcache-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-ca... */
-	{ 62023 },
+	{ 61981 },
 	/* l1-dcache-loads-access\000legacy cache\000Level 1 data cache read accesses\000le... */
-	{ 62115 },
+	{ 62073 },
 	/* l1-dcache-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy... */
-	{ 62214 },
+	{ 62172 },
 	/* l1-dcache-loads-misses\000legacy cache\000Level 1 data cache read misses\000lega... */
-	{ 62315 },
+	{ 62273 },
 	/* l1-dcache-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 62418 },
+	{ 62376 },
 	/* l1-dcache-loads-reference\000legacy cache\000Level 1 data cache read accesses\00... */
-	{ 62514 },
+	{ 62472 },
 	/* l1-dcache-loads-refs\000legacy cache\000Level 1 data cache read accesses\000lega... */
-	{ 62616 },
+	{ 62574 },
 	/* l1-dcache-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache... */
-	{ 62713 },
+	{ 62671 },
 	/* l1-dcache-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cac... */
-	{ 62808 },
+	{ 62766 },
 	/* l1-dcache-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 62905 },
+	{ 62863 },
 	/* l1-dcache-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000le... */
-	{ 62995 },
+	{ 62953 },
 	/* l1-dcache-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 63098 },
+	{ 63056 },
 	/* l1-dcache-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\00... */
-	{ 63208 },
+	{ 63166 },
 	/* l1-dcache-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\... */
-	{ 63316 },
+	{ 63274 },
 	/* l1-dcache-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\0... */
-	{ 63426 },
+	{ 63384 },
 	/* l1-dcache-prefetch-reference\000legacy cache\000Level 1 data cache prefetch acce... */
-	{ 63533 },
+	{ 63491 },
 	/* l1-dcache-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\... */
-	{ 63646 },
+	{ 63604 },
 	/* l1-dcache-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000... */
-	{ 63754 },
+	{ 63712 },
 	/* l1-dcache-prefetches-access\000legacy cache\000Level 1 data cache prefetch acces... */
-	{ 63859 },
+	{ 63817 },
 	/* l1-dcache-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\... */
-	{ 63971 },
+	{ 63929 },
 	/* l1-dcache-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misse... */
-	{ 64081 },
+	{ 64039 },
 	/* l1-dcache-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses... */
-	{ 64193 },
+	{ 64151 },
 	/* l1-dcache-prefetches-reference\000legacy cache\000Level 1 data cache prefetch ac... */
-	{ 64302 },
+	{ 64260 },
 	/* l1-dcache-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 64417 },
+	{ 64375 },
 	/* l1-dcache-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 64527 },
+	{ 64485 },
 	/* l1-dcache-read-access\000legacy cache\000Level 1 data cache read accesses\000leg... */
-	{ 64618 },
+	{ 64576 },
 	/* l1-dcache-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-... */
-	{ 64716 },
+	{ 64674 },
 	/* l1-dcache-read-misses\000legacy cache\000Level 1 data cache read misses\000legac... */
-	{ 64816 },
+	{ 64774 },
 	/* l1-dcache-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy... */
-	{ 64918 },
+	{ 64876 },
 	/* l1-dcache-read-reference\000legacy cache\000Level 1 data cache read accesses\000... */
-	{ 65013 },
+	{ 64971 },
 	/* l1-dcache-read-refs\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 65114 },
+	{ 65072 },
 	/* l1-dcache-reference\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 65210 },
+	{ 65168 },
 	/* l1-dcache-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 65306 },
+	{ 65264 },
 	/* l1-dcache-speculative-load\000legacy cache\000Level 1 data cache prefetch access... */
-	{ 65397 },
+	{ 65355 },
 	/* l1-dcache-speculative-load-access\000legacy cache\000Level 1 data cache prefetch... */
-	{ 65508 },
+	{ 65466 },
 	/* l1-dcache-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch m... */
-	{ 65626 },
+	{ 65584 },
 	/* l1-dcache-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch... */
-	{ 65742 },
+	{ 65700 },
 	/* l1-dcache-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch ac... */
-	{ 65860 },
+	{ 65818 },
 	/* l1-dcache-speculative-load-reference\000legacy cache\000Level 1 data cache prefe... */
-	{ 65975 },
+	{ 65933 },
 	/* l1-dcache-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch a... */
-	{ 66096 },
+	{ 66054 },
 	/* l1-dcache-speculative-read\000legacy cache\000Level 1 data cache prefetch access... */
-	{ 66212 },
+	{ 66170 },
 	/* l1-dcache-speculative-read-access\000legacy cache\000Level 1 data cache prefetch... */
-	{ 66323 },
+	{ 66281 },
 	/* l1-dcache-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch m... */
-	{ 66441 },
+	{ 66399 },
 	/* l1-dcache-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch... */
-	{ 66557 },
+	{ 66515 },
 	/* l1-dcache-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch ac... */
-	{ 66675 },
+	{ 66633 },
 	/* l1-dcache-speculative-read-reference\000legacy cache\000Level 1 data cache prefe... */
-	{ 66790 },
+	{ 66748 },
 	/* l1-dcache-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch a... */
-	{ 66911 },
+	{ 66869 },
 	/* l1-dcache-store\000legacy cache\000Level 1 data cache write accesses\000legacy-c... */
-	{ 67027 },
+	{ 66985 },
 	/* l1-dcache-store-access\000legacy cache\000Level 1 data cache write accesses\000l... */
-	{ 67124 },
+	{ 67082 },
 	/* l1-dcache-store-miss\000legacy cache\000Level 1 data cache write misses\000legac... */
-	{ 67228 },
+	{ 67186 },
 	/* l1-dcache-store-misses\000legacy cache\000Level 1 data cache write misses\000leg... */
-	{ 67330 },
+	{ 67288 },
 	/* l1-dcache-store-ops\000legacy cache\000Level 1 data cache write accesses\000lega... */
-	{ 67434 },
+	{ 67392 },
 	/* l1-dcache-store-reference\000legacy cache\000Level 1 data cache write accesses\0... */
-	{ 67535 },
+	{ 67493 },
 	/* l1-dcache-store-refs\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 67642 },
+	{ 67600 },
 	/* l1-dcache-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-... */
-	{ 67744 },
+	{ 67702 },
 	/* l1-dcache-stores-access\000legacy cache\000Level 1 data cache write accesses\000... */
-	{ 67842 },
+	{ 67800 },
 	/* l1-dcache-stores-miss\000legacy cache\000Level 1 data cache write misses\000lega... */
-	{ 67947 },
+	{ 67905 },
 	/* l1-dcache-stores-misses\000legacy cache\000Level 1 data cache write misses\000le... */
-	{ 68050 },
+	{ 68008 },
 	/* l1-dcache-stores-ops\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 68155 },
+	{ 68113 },
 	/* l1-dcache-stores-reference\000legacy cache\000Level 1 data cache write accesses\... */
-	{ 68257 },
+	{ 68215 },
 	/* l1-dcache-stores-refs\000legacy cache\000Level 1 data cache write accesses\000le... */
-	{ 68365 },
+	{ 68323 },
 	/* l1-dcache-write\000legacy cache\000Level 1 data cache write accesses\000legacy-c... */
-	{ 68468 },
+	{ 68426 },
 	/* l1-dcache-write-access\000legacy cache\000Level 1 data cache write accesses\000l... */
-	{ 68565 },
+	{ 68523 },
 	/* l1-dcache-write-miss\000legacy cache\000Level 1 data cache write misses\000legac... */
-	{ 68669 },
+	{ 68627 },
 	/* l1-dcache-write-misses\000legacy cache\000Level 1 data cache write misses\000leg... */
-	{ 68771 },
+	{ 68729 },
 	/* l1-dcache-write-ops\000legacy cache\000Level 1 data cache write accesses\000lega... */
-	{ 68875 },
+	{ 68833 },
 	/* l1-dcache-write-reference\000legacy cache\000Level 1 data cache write accesses\0... */
-	{ 68976 },
+	{ 68934 },
 	/* l1-dcache-write-refs\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 69083 },
+	{ 69041 },
 	/* l1-i\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-... */
-	{ 69185 },
+	{ 69143 },
 	/* l1-i-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy... */
-	{ 69273 },
+	{ 69231 },
 	/* l1-i-load\000legacy cache\000Level 1 instruction cache read accesses\000legacy-c... */
-	{ 69368 },
+	{ 69326 },
 	/* l1-i-load-access\000legacy cache\000Level 1 instruction cache read accesses\000l... */
-	{ 69461 },
+	{ 69419 },
 	/* l1-i-load-miss\000legacy cache\000Level 1 instruction cache read misses\000legac... */
-	{ 69561 },
+	{ 69519 },
 	/* l1-i-load-misses\000legacy cache\000Level 1 instruction cache read misses\000leg... */
-	{ 69663 },
+	{ 69621 },
 	/* l1-i-load-ops\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 69767 },
+	{ 69725 },
 	/* l1-i-load-reference\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 69864 },
+	{ 69822 },
 	/* l1-i-load-refs\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 69967 },
+	{ 69925 },
 	/* l1-i-loads\000legacy cache\000Level 1 instruction cache read accesses\000legacy-... */
-	{ 70065 },
+	{ 70023 },
 	/* l1-i-loads-access\000legacy cache\000Level 1 instruction cache read accesses\000... */
-	{ 70159 },
+	{ 70117 },
 	/* l1-i-loads-miss\000legacy cache\000Level 1 instruction cache read misses\000lega... */
-	{ 70260 },
+	{ 70218 },
 	/* l1-i-loads-misses\000legacy cache\000Level 1 instruction cache read misses\000le... */
-	{ 70363 },
+	{ 70321 },
 	/* l1-i-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 70468 },
+	{ 70426 },
 	/* l1-i-loads-reference\000legacy cache\000Level 1 instruction cache read accesses\... */
-	{ 70566 },
+	{ 70524 },
 	/* l1-i-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\000le... */
-	{ 70670 },
+	{ 70628 },
 	/* l1-i-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cac... */
-	{ 70769 },
+	{ 70727 },
 	/* l1-i-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-c... */
-	{ 70866 },
+	{ 70824 },
 	/* l1-i-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-ca... */
-	{ 70965 },
+	{ 70923 },
 	/* l1-i-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesses\000... */
-	{ 71057 },
+	{ 71015 },
 	/* l1-i-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch acces... */
-	{ 71162 },
+	{ 71120 },
 	/* l1-i-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch misses\... */
-	{ 71274 },
+	{ 71232 },
 	/* l1-i-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch misse... */
-	{ 71384 },
+	{ 71342 },
 	/* l1-i-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch accesses... */
-	{ 71496 },
+	{ 71454 },
 	/* l1-i-prefetch-reference\000legacy cache\000Level 1 instruction cache prefetch ac... */
-	{ 71605 },
+	{ 71563 },
 	/* l1-i-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch accesse... */
-	{ 71720 },
+	{ 71678 },
 	/* l1-i-prefetches\000legacy cache\000Level 1 instruction cache prefetch accesses\0... */
-	{ 71830 },
+	{ 71788 },
 	/* l1-i-prefetches-access\000legacy cache\000Level 1 instruction cache prefetch acc... */
-	{ 71937 },
+	{ 71895 },
 	/* l1-i-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch misse... */
-	{ 72051 },
+	{ 72009 },
 	/* l1-i-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetch mis... */
-	{ 72163 },
+	{ 72121 },
 	/* l1-i-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch access... */
-	{ 72277 },
+	{ 72235 },
 	/* l1-i-prefetches-reference\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 72388 },
+	{ 72346 },
 	/* l1-i-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch acces... */
-	{ 72505 },
+	{ 72463 },
 	/* l1-i-read\000legacy cache\000Level 1 instruction cache read accesses\000legacy-c... */
-	{ 72617 },
+	{ 72575 },
 	/* l1-i-read-access\000legacy cache\000Level 1 instruction cache read accesses\000l... */
-	{ 72710 },
+	{ 72668 },
 	/* l1-i-read-miss\000legacy cache\000Level 1 instruction cache read misses\000legac... */
-	{ 72810 },
+	{ 72768 },
 	/* l1-i-read-misses\000legacy cache\000Level 1 instruction cache read misses\000leg... */
-	{ 72912 },
+	{ 72870 },
 	/* l1-i-read-ops\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 73016 },
+	{ 72974 },
 	/* l1-i-read-reference\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 73113 },
+	{ 73071 },
 	/* l1-i-read-refs\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 73216 },
+	{ 73174 },
 	/* l1-i-reference\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 73314 },
+	{ 73272 },
 	/* l1-i-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-c... */
-	{ 73412 },
+	{ 73370 },
 	/* l1-i-speculative-load\000legacy cache\000Level 1 instruction cache prefetch acce... */
-	{ 73505 },
+	{ 73463 },
 	/* l1-i-speculative-load-access\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 73618 },
+	{ 73576 },
 	/* l1-i-speculative-load-miss\000legacy cache\000Level 1 instruction cache prefetch... */
-	{ 73738 },
+	{ 73696 },
 	/* l1-i-speculative-load-misses\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 73856 },
+	{ 73814 },
 	/* l1-i-speculative-load-ops\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 73976 },
+	{ 73934 },
 	/* l1-i-speculative-load-reference\000legacy cache\000Level 1 instruction cache pre... */
-	{ 74093 },
+	{ 74051 },
 	/* l1-i-speculative-load-refs\000legacy cache\000Level 1 instruction cache prefetch... */
-	{ 74216 },
+	{ 74174 },
 	/* l1-i-speculative-read\000legacy cache\000Level 1 instruction cache prefetch acce... */
-	{ 74334 },
+	{ 74292 },
 	/* l1-i-speculative-read-access\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 74447 },
+	{ 74405 },
 	/* l1-i-speculative-read-miss\000legacy cache\000Level 1 instruction cache prefetch... */
-	{ 74567 },
+	{ 74525 },
 	/* l1-i-speculative-read-misses\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 74685 },
+	{ 74643 },
 	/* l1-i-speculative-read-ops\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 74805 },
+	{ 74763 },
 	/* l1-i-speculative-read-reference\000legacy cache\000Level 1 instruction cache pre... */
-	{ 74922 },
+	{ 74880 },
 	/* l1-i-speculative-read-refs\000legacy cache\000Level 1 instruction cache prefetch... */
-	{ 75045 },
+	{ 75003 },
 	/* l1-icache\000legacy cache\000Level 1 instruction cache read accesses\000legacy-c... */
-	{ 75163 },
+	{ 75121 },
 	/* l1-icache-access\000legacy cache\000Level 1 instruction cache read accesses\000l... */
-	{ 75256 },
+	{ 75214 },
 	/* l1-icache-load\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 75356 },
+	{ 75314 },
 	/* l1-icache-load-access\000legacy cache\000Level 1 instruction cache read accesses... */
-	{ 75454 },
+	{ 75412 },
 	/* l1-icache-load-miss\000legacy cache\000Level 1 instruction cache read misses\000... */
-	{ 75559 },
+	{ 75517 },
 	/* l1-icache-load-misses\000legacy cache\000Level 1 instruction cache read misses\0... */
-	{ 75666 },
+	{ 75624 },
 	/* l1-icache-load-ops\000legacy cache\000Level 1 instruction cache read accesses\00... */
-	{ 75775 },
+	{ 75733 },
 	/* l1-icache-load-reference\000legacy cache\000Level 1 instruction cache read acces... */
-	{ 75877 },
+	{ 75835 },
 	/* l1-icache-load-refs\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 75985 },
+	{ 75943 },
 	/* l1-icache-loads\000legacy cache\000Level 1 instruction cache read accesses\000le... */
-	{ 76088 },
+	{ 76046 },
 	/* l1-icache-loads-access\000legacy cache\000Level 1 instruction cache read accesse... */
-	{ 76187 },
+	{ 76145 },
 	/* l1-icache-loads-miss\000legacy cache\000Level 1 instruction cache read misses\00... */
-	{ 76293 },
+	{ 76251 },
 	/* l1-icache-loads-misses\000legacy cache\000Level 1 instruction cache read misses\... */
-	{ 76401 },
+	{ 76359 },
 	/* l1-icache-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 76511 },
+	{ 76469 },
 	/* l1-icache-loads-reference\000legacy cache\000Level 1 instruction cache read acce... */
-	{ 76614 },
+	{ 76572 },
 	/* l1-icache-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\... */
-	{ 76723 },
+	{ 76681 },
 	/* l1-icache-miss\000legacy cache\000Level 1 instruction cache read misses\000legac... */
-	{ 76827 },
+	{ 76785 },
 	/* l1-icache-misses\000legacy cache\000Level 1 instruction cache read misses\000leg... */
-	{ 76929 },
+	{ 76887 },
 	/* l1-icache-ops\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 77033 },
+	{ 76991 },
 	/* l1-icache-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesse... */
-	{ 77130 },
+	{ 77088 },
 	/* l1-icache-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 77240 },
+	{ 77198 },
 	/* l1-icache-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch mi... */
-	{ 77357 },
+	{ 77315 },
 	/* l1-icache-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 77472 },
+	{ 77430 },
 	/* l1-icache-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch acc... */
-	{ 77589 },
+	{ 77547 },
 	/* l1-icache-prefetch-reference\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 77703 },
+	{ 77661 },
 	/* l1-icache-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch ac... */
-	{ 77823 },
+	{ 77781 },
 	/* l1-icache-prefetches\000legacy cache\000Level 1 instruction cache prefetch acces... */
-	{ 77938 },
+	{ 77896 },
 	/* l1-icache-prefetches-access\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 78050 },
+	{ 78008 },
 	/* l1-icache-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 78169 },
+	{ 78127 },
 	/* l1-icache-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 78286 },
+	{ 78244 },
 	/* l1-icache-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch a... */
-	{ 78405 },
+	{ 78363 },
 	/* l1-icache-prefetches-reference\000legacy cache\000Level 1 instruction cache pref... */
-	{ 78521 },
+	{ 78479 },
 	/* l1-icache-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 78643 },
+	{ 78601 },
 	/* l1-icache-read\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 78760 },
+	{ 78718 },
 	/* l1-icache-read-access\000legacy cache\000Level 1 instruction cache read accesses... */
-	{ 78858 },
+	{ 78816 },
 	/* l1-icache-read-miss\000legacy cache\000Level 1 instruction cache read misses\000... */
-	{ 78963 },
+	{ 78921 },
 	/* l1-icache-read-misses\000legacy cache\000Level 1 instruction cache read misses\0... */
-	{ 79070 },
+	{ 79028 },
 	/* l1-icache-read-ops\000legacy cache\000Level 1 instruction cache read accesses\00... */
-	{ 79179 },
+	{ 79137 },
 	/* l1-icache-read-reference\000legacy cache\000Level 1 instruction cache read acces... */
-	{ 79281 },
+	{ 79239 },
 	/* l1-icache-read-refs\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 79389 },
+	{ 79347 },
 	/* l1-icache-reference\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 79492 },
+	{ 79450 },
 	/* l1-icache-refs\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 79595 },
+	{ 79553 },
 	/* l1-icache-speculative-load\000legacy cache\000Level 1 instruction cache prefetch... */
-	{ 79693 },
+	{ 79651 },
 	/* l1-icache-speculative-load-access\000legacy cache\000Level 1 instruction cache p... */
-	{ 79811 },
+	{ 79769 },
 	/* l1-icache-speculative-load-miss\000legacy cache\000Level 1 instruction cache pre... */
-	{ 79936 },
+	{ 79894 },
 	/* l1-icache-speculative-load-misses\000legacy cache\000Level 1 instruction cache p... */
-	{ 80059 },
+	{ 80017 },
 	/* l1-icache-speculative-load-ops\000legacy cache\000Level 1 instruction cache pref... */
-	{ 80184 },
+	{ 80142 },
 	/* l1-icache-speculative-load-reference\000legacy cache\000Level 1 instruction cach... */
-	{ 80306 },
+	{ 80264 },
 	/* l1-icache-speculative-load-refs\000legacy cache\000Level 1 instruction cache pre... */
-	{ 80434 },
+	{ 80392 },
 	/* l1-icache-speculative-read\000legacy cache\000Level 1 instruction cache prefetch... */
-	{ 80557 },
+	{ 80515 },
 	/* l1-icache-speculative-read-access\000legacy cache\000Level 1 instruction cache p... */
-	{ 80675 },
+	{ 80633 },
 	/* l1-icache-speculative-read-miss\000legacy cache\000Level 1 instruction cache pre... */
-	{ 80800 },
+	{ 80758 },
 	/* l1-icache-speculative-read-misses\000legacy cache\000Level 1 instruction cache p... */
-	{ 80923 },
+	{ 80881 },
 	/* l1-icache-speculative-read-ops\000legacy cache\000Level 1 instruction cache pref... */
-	{ 81048 },
+	{ 81006 },
 	/* l1-icache-speculative-read-reference\000legacy cache\000Level 1 instruction cach... */
-	{ 81170 },
+	{ 81128 },
 	/* l1-icache-speculative-read-refs\000legacy cache\000Level 1 instruction cache pre... */
-	{ 81298 },
+	{ 81256 },
 	/* l1-instruction\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 81421 },
+	{ 81379 },
 	/* l1-instruction-access\000legacy cache\000Level 1 instruction cache read accesses... */
-	{ 81519 },
+	{ 81477 },
 	/* l1-instruction-load\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 81624 },
+	{ 81582 },
 	/* l1-instruction-load-access\000legacy cache\000Level 1 instruction cache read acc... */
-	{ 81727 },
+	{ 81685 },
 	/* l1-instruction-load-miss\000legacy cache\000Level 1 instruction cache read misse... */
-	{ 81837 },
+	{ 81795 },
 	/* l1-instruction-load-misses\000legacy cache\000Level 1 instruction cache read mis... */
-	{ 81949 },
+	{ 81907 },
 	/* l1-instruction-load-ops\000legacy cache\000Level 1 instruction cache read access... */
-	{ 82063 },
+	{ 82021 },
 	/* l1-instruction-load-reference\000legacy cache\000Level 1 instruction cache read ... */
-	{ 82170 },
+	{ 82128 },
 	/* l1-instruction-load-refs\000legacy cache\000Level 1 instruction cache read acces... */
-	{ 82283 },
+	{ 82241 },
 	/* l1-instruction-loads\000legacy cache\000Level 1 instruction cache read accesses\... */
-	{ 82391 },
+	{ 82349 },
 	/* l1-instruction-loads-access\000legacy cache\000Level 1 instruction cache read ac... */
-	{ 82495 },
+	{ 82453 },
 	/* l1-instruction-loads-miss\000legacy cache\000Level 1 instruction cache read miss... */
-	{ 82606 },
+	{ 82564 },
 	/* l1-instruction-loads-misses\000legacy cache\000Level 1 instruction cache read mi... */
-	{ 82719 },
+	{ 82677 },
 	/* l1-instruction-loads-ops\000legacy cache\000Level 1 instruction cache read acces... */
-	{ 82834 },
+	{ 82792 },
 	/* l1-instruction-loads-reference\000legacy cache\000Level 1 instruction cache read... */
-	{ 82942 },
+	{ 82900 },
 	/* l1-instruction-loads-refs\000legacy cache\000Level 1 instruction cache read acce... */
-	{ 83056 },
+	{ 83014 },
 	/* l1-instruction-miss\000legacy cache\000Level 1 instruction cache read misses\000... */
-	{ 83165 },
+	{ 83123 },
 	/* l1-instruction-misses\000legacy cache\000Level 1 instruction cache read misses\0... */
-	{ 83272 },
+	{ 83230 },
 	/* l1-instruction-ops\000legacy cache\000Level 1 instruction cache read accesses\00... */
-	{ 83381 },
+	{ 83339 },
 	/* l1-instruction-prefetch\000legacy cache\000Level 1 instruction cache prefetch ac... */
-	{ 83483 },
+	{ 83441 },
 	/* l1-instruction-prefetch-access\000legacy cache\000Level 1 instruction cache pref... */
-	{ 83598 },
+	{ 83556 },
 	/* l1-instruction-prefetch-miss\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 83720 },
+	{ 83678 },
 	/* l1-instruction-prefetch-misses\000legacy cache\000Level 1 instruction cache pref... */
-	{ 83840 },
+	{ 83798 },
 	/* l1-instruction-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 83962 },
+	{ 83920 },
 	/* l1-instruction-prefetch-reference\000legacy cache\000Level 1 instruction cache p... */
-	{ 84081 },
+	{ 84039 },
 	/* l1-instruction-prefetch-refs\000legacy cache\000Level 1 instruction cache prefet... */
-	{ 84206 },
+	{ 84164 },
 	/* l1-instruction-prefetches\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 84326 },
+	{ 84284 },
 	/* l1-instruction-prefetches-access\000legacy cache\000Level 1 instruction cache pr... */
-	{ 84443 },
+	{ 84401 },
 	/* l1-instruction-prefetches-miss\000legacy cache\000Level 1 instruction cache pref... */
-	{ 84567 },
+	{ 84525 },
 	/* l1-instruction-prefetches-misses\000legacy cache\000Level 1 instruction cache pr... */
-	{ 84689 },
+	{ 84647 },
 	/* l1-instruction-prefetches-ops\000legacy cache\000Level 1 instruction cache prefe... */
-	{ 84813 },
+	{ 84771 },
 	/* l1-instruction-prefetches-reference\000legacy cache\000Level 1 instruction cache... */
-	{ 84934 },
+	{ 84892 },
 	/* l1-instruction-prefetches-refs\000legacy cache\000Level 1 instruction cache pref... */
-	{ 85061 },
+	{ 85019 },
 	/* l1-instruction-read\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 85183 },
+	{ 85141 },
 	/* l1-instruction-read-access\000legacy cache\000Level 1 instruction cache read acc... */
-	{ 85286 },
+	{ 85244 },
 	/* l1-instruction-read-miss\000legacy cache\000Level 1 instruction cache read misse... */
-	{ 85396 },
+	{ 85354 },
 	/* l1-instruction-read-misses\000legacy cache\000Level 1 instruction cache read mis... */
-	{ 85508 },
+	{ 85466 },
 	/* l1-instruction-read-ops\000legacy cache\000Level 1 instruction cache read access... */
-	{ 85622 },
+	{ 85580 },
 	/* l1-instruction-read-reference\000legacy cache\000Level 1 instruction cache read ... */
-	{ 85729 },
+	{ 85687 },
 	/* l1-instruction-read-refs\000legacy cache\000Level 1 instruction cache read acces... */
-	{ 85842 },
+	{ 85800 },
 	/* l1-instruction-reference\000legacy cache\000Level 1 instruction cache read acces... */
-	{ 85950 },
+	{ 85908 },
 	/* l1-instruction-refs\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 86058 },
+	{ 86016 },
 	/* l1-instruction-speculative-load\000legacy cache\000Level 1 instruction cache pre... */
-	{ 86161 },
+	{ 86119 },
 	/* l1-instruction-speculative-load-access\000legacy cache\000Level 1 instruction ca... */
-	{ 86284 },
+	{ 86242 },
 	/* l1-instruction-speculative-load-miss\000legacy cache\000Level 1 instruction cach... */
-	{ 86414 },
+	{ 86372 },
 	/* l1-instruction-speculative-load-misses\000legacy cache\000Level 1 instruction ca... */
-	{ 86542 },
+	{ 86500 },
 	/* l1-instruction-speculative-load-ops\000legacy cache\000Level 1 instruction cache... */
-	{ 86672 },
+	{ 86630 },
 	/* l1-instruction-speculative-load-reference\000legacy cache\000Level 1 instruction... */
-	{ 86799 },
+	{ 86757 },
 	/* l1-instruction-speculative-load-refs\000legacy cache\000Level 1 instruction cach... */
-	{ 86932 },
+	{ 86890 },
 	/* l1-instruction-speculative-read\000legacy cache\000Level 1 instruction cache pre... */
-	{ 87060 },
+	{ 87018 },
 	/* l1-instruction-speculative-read-access\000legacy cache\000Level 1 instruction ca... */
-	{ 87183 },
+	{ 87141 },
 	/* l1-instruction-speculative-read-miss\000legacy cache\000Level 1 instruction cach... */
-	{ 87313 },
+	{ 87271 },
 	/* l1-instruction-speculative-read-misses\000legacy cache\000Level 1 instruction ca... */
-	{ 87441 },
+	{ 87399 },
 	/* l1-instruction-speculative-read-ops\000legacy cache\000Level 1 instruction cache... */
-	{ 87571 },
+	{ 87529 },
 	/* l1-instruction-speculative-read-reference\000legacy cache\000Level 1 instruction... */
-	{ 87698 },
+	{ 87656 },
 	/* l1-instruction-speculative-read-refs\000legacy cache\000Level 1 instruction cach... */
-	{ 87831 },
+	{ 87789 },
 	/* l1d\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-config=0... */
-	{ 87959 },
+	{ 87917 },
 	/* l1d-access\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-c... */
-	{ 88039 },
+	{ 87997 },
 	/* l1d-load\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-con... */
-	{ 88126 },
+	{ 88084 },
 	/* l1d-load-access\000legacy cache\000Level 1 data cache read accesses\000legacy-ca... */
-	{ 88211 },
+	{ 88169 },
 	/* l1d-load-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-... */
-	{ 88303 },
+	{ 88261 },
 	/* l1d-load-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cach... */
-	{ 88397 },
+	{ 88355 },
 	/* l1d-load-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache... */
-	{ 88493 },
+	{ 88451 },
 	/* l1d-load-reference\000legacy cache\000Level 1 data cache read accesses\000legacy... */
-	{ 88582 },
+	{ 88540 },
 	/* l1d-load-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 88677 },
+	{ 88635 },
 	/* l1d-loads\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-co... */
-	{ 88767 },
+	{ 88725 },
 	/* l1d-loads-access\000legacy cache\000Level 1 data cache read accesses\000legacy-c... */
-	{ 88853 },
+	{ 88811 },
 	/* l1d-loads-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache... */
-	{ 88946 },
+	{ 88904 },
 	/* l1d-loads-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cac... */
-	{ 89041 },
+	{ 88999 },
 	/* l1d-loads-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 89138 },
+	{ 89096 },
 	/* l1d-loads-reference\000legacy cache\000Level 1 data cache read accesses\000legac... */
-	{ 89228 },
+	{ 89186 },
 	/* l1d-loads-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cac... */
-	{ 89324 },
+	{ 89282 },
 	/* l1d-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-confi... */
-	{ 89415 },
+	{ 89373 },
 	/* l1d-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cache-con... */
-	{ 89504 },
+	{ 89462 },
 	/* l1d-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-conf... */
-	{ 89595 },
+	{ 89553 },
 	/* l1d-prefetch\000legacy cache\000Level 1 data cache prefetch accesses\000legacy-c... */
-	{ 89679 },
+	{ 89637 },
 	/* l1d-prefetch-access\000legacy cache\000Level 1 data cache prefetch accesses\000l... */
-	{ 89776 },
+	{ 89734 },
 	/* l1d-prefetch-miss\000legacy cache\000Level 1 data cache prefetch misses\000legac... */
-	{ 89880 },
+	{ 89838 },
 	/* l1d-prefetch-misses\000legacy cache\000Level 1 data cache prefetch misses\000leg... */
-	{ 89982 },
+	{ 89940 },
 	/* l1d-prefetch-ops\000legacy cache\000Level 1 data cache prefetch accesses\000lega... */
-	{ 90086 },
+	{ 90044 },
 	/* l1d-prefetch-reference\000legacy cache\000Level 1 data cache prefetch accesses\0... */
-	{ 90187 },
+	{ 90145 },
 	/* l1d-prefetch-refs\000legacy cache\000Level 1 data cache prefetch accesses\000leg... */
-	{ 90294 },
+	{ 90252 },
 	/* l1d-prefetches\000legacy cache\000Level 1 data cache prefetch accesses\000legacy... */
-	{ 90396 },
+	{ 90354 },
 	/* l1d-prefetches-access\000legacy cache\000Level 1 data cache prefetch accesses\00... */
-	{ 90495 },
+	{ 90453 },
 	/* l1d-prefetches-miss\000legacy cache\000Level 1 data cache prefetch misses\000leg... */
-	{ 90601 },
+	{ 90559 },
 	/* l1d-prefetches-misses\000legacy cache\000Level 1 data cache prefetch misses\000l... */
-	{ 90705 },
+	{ 90663 },
 	/* l1d-prefetches-ops\000legacy cache\000Level 1 data cache prefetch accesses\000le... */
-	{ 90811 },
+	{ 90769 },
 	/* l1d-prefetches-reference\000legacy cache\000Level 1 data cache prefetch accesses... */
-	{ 90914 },
+	{ 90872 },
 	/* l1d-prefetches-refs\000legacy cache\000Level 1 data cache prefetch accesses\000l... */
-	{ 91023 },
+	{ 90981 },
 	/* l1d-read\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-con... */
-	{ 91127 },
+	{ 91085 },
 	/* l1d-read-access\000legacy cache\000Level 1 data cache read accesses\000legacy-ca... */
-	{ 91212 },
+	{ 91170 },
 	/* l1d-read-miss\000legacy cache\000Level 1 data cache read misses\000legacy-cache-... */
-	{ 91304 },
+	{ 91262 },
 	/* l1d-read-misses\000legacy cache\000Level 1 data cache read misses\000legacy-cach... */
-	{ 91398 },
+	{ 91356 },
 	/* l1d-read-ops\000legacy cache\000Level 1 data cache read accesses\000legacy-cache... */
-	{ 91494 },
+	{ 91452 },
 	/* l1d-read-reference\000legacy cache\000Level 1 data cache read accesses\000legacy... */
-	{ 91583 },
+	{ 91541 },
 	/* l1d-read-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 91678 },
+	{ 91636 },
 	/* l1d-reference\000legacy cache\000Level 1 data cache read accesses\000legacy-cach... */
-	{ 91768 },
+	{ 91726 },
 	/* l1d-refs\000legacy cache\000Level 1 data cache read accesses\000legacy-cache-con... */
-	{ 91858 },
+	{ 91816 },
 	/* l1d-speculative-load\000legacy cache\000Level 1 data cache prefetch accesses\000... */
-	{ 91943 },
+	{ 91901 },
 	/* l1d-speculative-load-access\000legacy cache\000Level 1 data cache prefetch acces... */
-	{ 92048 },
+	{ 92006 },
 	/* l1d-speculative-load-miss\000legacy cache\000Level 1 data cache prefetch misses\... */
-	{ 92160 },
+	{ 92118 },
 	/* l1d-speculative-load-misses\000legacy cache\000Level 1 data cache prefetch misse... */
-	{ 92270 },
+	{ 92228 },
 	/* l1d-speculative-load-ops\000legacy cache\000Level 1 data cache prefetch accesses... */
-	{ 92382 },
+	{ 92340 },
 	/* l1d-speculative-load-reference\000legacy cache\000Level 1 data cache prefetch ac... */
-	{ 92491 },
+	{ 92449 },
 	/* l1d-speculative-load-refs\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 92606 },
+	{ 92564 },
 	/* l1d-speculative-read\000legacy cache\000Level 1 data cache prefetch accesses\000... */
-	{ 92716 },
+	{ 92674 },
 	/* l1d-speculative-read-access\000legacy cache\000Level 1 data cache prefetch acces... */
-	{ 92821 },
+	{ 92779 },
 	/* l1d-speculative-read-miss\000legacy cache\000Level 1 data cache prefetch misses\... */
-	{ 92933 },
+	{ 92891 },
 	/* l1d-speculative-read-misses\000legacy cache\000Level 1 data cache prefetch misse... */
-	{ 93043 },
+	{ 93001 },
 	/* l1d-speculative-read-ops\000legacy cache\000Level 1 data cache prefetch accesses... */
-	{ 93155 },
+	{ 93113 },
 	/* l1d-speculative-read-reference\000legacy cache\000Level 1 data cache prefetch ac... */
-	{ 93264 },
+	{ 93222 },
 	/* l1d-speculative-read-refs\000legacy cache\000Level 1 data cache prefetch accesse... */
-	{ 93379 },
+	{ 93337 },
 	/* l1d-store\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-c... */
-	{ 93489 },
+	{ 93447 },
 	/* l1d-store-access\000legacy cache\000Level 1 data cache write accesses\000legacy-... */
-	{ 93580 },
+	{ 93538 },
 	/* l1d-store-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cach... */
-	{ 93678 },
+	{ 93636 },
 	/* l1d-store-misses\000legacy cache\000Level 1 data cache write misses\000legacy-ca... */
-	{ 93774 },
+	{ 93732 },
 	/* l1d-store-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cac... */
-	{ 93872 },
+	{ 93830 },
 	/* l1d-store-reference\000legacy cache\000Level 1 data cache write accesses\000lega... */
-	{ 93967 },
+	{ 93925 },
 	/* l1d-store-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-ca... */
-	{ 94068 },
+	{ 94026 },
 	/* l1d-stores\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-... */
-	{ 94164 },
+	{ 94122 },
 	/* l1d-stores-access\000legacy cache\000Level 1 data cache write accesses\000legacy... */
-	{ 94256 },
+	{ 94214 },
 	/* l1d-stores-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cac... */
-	{ 94355 },
+	{ 94313 },
 	/* l1d-stores-misses\000legacy cache\000Level 1 data cache write misses\000legacy-c... */
-	{ 94452 },
+	{ 94410 },
 	/* l1d-stores-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-ca... */
-	{ 94551 },
+	{ 94509 },
 	/* l1d-stores-reference\000legacy cache\000Level 1 data cache write accesses\000leg... */
-	{ 94647 },
+	{ 94605 },
 	/* l1d-stores-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-c... */
-	{ 94749 },
+	{ 94707 },
 	/* l1d-write\000legacy cache\000Level 1 data cache write accesses\000legacy-cache-c... */
-	{ 94846 },
+	{ 94804 },
 	/* l1d-write-access\000legacy cache\000Level 1 data cache write accesses\000legacy-... */
-	{ 94937 },
+	{ 94895 },
 	/* l1d-write-miss\000legacy cache\000Level 1 data cache write misses\000legacy-cach... */
-	{ 95035 },
+	{ 94993 },
 	/* l1d-write-misses\000legacy cache\000Level 1 data cache write misses\000legacy-ca... */
-	{ 95131 },
+	{ 95089 },
 	/* l1d-write-ops\000legacy cache\000Level 1 data cache write accesses\000legacy-cac... */
-	{ 95229 },
+	{ 95187 },
 	/* l1d-write-reference\000legacy cache\000Level 1 data cache write accesses\000lega... */
-	{ 95324 },
+	{ 95282 },
 	/* l1d-write-refs\000legacy cache\000Level 1 data cache write accesses\000legacy-ca... */
-	{ 95425 },
+	{ 95383 },
 	/* l1i\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cache-c... */
-	{ 95521 },
+	{ 95479 },
 	/* l1i-access\000legacy cache\000Level 1 instruction cache read accesses\000legacy-... */
-	{ 95608 },
+	{ 95566 },
 	/* l1i-load\000legacy cache\000Level 1 instruction cache read accesses\000legacy-ca... */
-	{ 95702 },
+	{ 95660 },
 	/* l1i-load-access\000legacy cache\000Level 1 instruction cache read accesses\000le... */
-	{ 95794 },
+	{ 95752 },
 	/* l1i-load-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy... */
-	{ 95893 },
+	{ 95851 },
 	/* l1i-load-misses\000legacy cache\000Level 1 instruction cache read misses\000lega... */
-	{ 95994 },
+	{ 95952 },
 	/* l1i-load-ops\000legacy cache\000Level 1 instruction cache read accesses\000legac... */
-	{ 96097 },
+	{ 96055 },
 	/* l1i-load-reference\000legacy cache\000Level 1 instruction cache read accesses\00... */
-	{ 96193 },
+	{ 96151 },
 	/* l1i-load-refs\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 96295 },
+	{ 96253 },
 	/* l1i-loads\000legacy cache\000Level 1 instruction cache read accesses\000legacy-c... */
-	{ 96392 },
+	{ 96350 },
 	/* l1i-loads-access\000legacy cache\000Level 1 instruction cache read accesses\000l... */
-	{ 96485 },
+	{ 96443 },
 	/* l1i-loads-miss\000legacy cache\000Level 1 instruction cache read misses\000legac... */
-	{ 96585 },
+	{ 96543 },
 	/* l1i-loads-misses\000legacy cache\000Level 1 instruction cache read misses\000leg... */
-	{ 96687 },
+	{ 96645 },
 	/* l1i-loads-ops\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 96791 },
+	{ 96749 },
 	/* l1i-loads-reference\000legacy cache\000Level 1 instruction cache read accesses\0... */
-	{ 96888 },
+	{ 96846 },
 	/* l1i-loads-refs\000legacy cache\000Level 1 instruction cache read accesses\000leg... */
-	{ 96991 },
+	{ 96949 },
 	/* l1i-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy-cach... */
-	{ 97089 },
+	{ 97047 },
 	/* l1i-misses\000legacy cache\000Level 1 instruction cache read misses\000legacy-ca... */
-	{ 97185 },
+	{ 97143 },
 	/* l1i-ops\000legacy cache\000Level 1 instruction cache read accesses\000legacy-cac... */
-	{ 97283 },
+	{ 97241 },
 	/* l1i-prefetch\000legacy cache\000Level 1 instruction cache prefetch accesses\000l... */
-	{ 97374 },
+	{ 97332 },
 	/* l1i-prefetch-access\000legacy cache\000Level 1 instruction cache prefetch access... */
-	{ 97478 },
+	{ 97436 },
 	/* l1i-prefetch-miss\000legacy cache\000Level 1 instruction cache prefetch misses\0... */
-	{ 97589 },
+	{ 97547 },
 	/* l1i-prefetch-misses\000legacy cache\000Level 1 instruction cache prefetch misses... */
-	{ 97698 },
+	{ 97656 },
 	/* l1i-prefetch-ops\000legacy cache\000Level 1 instruction cache prefetch accesses\... */
-	{ 97809 },
+	{ 97767 },
 	/* l1i-prefetch-reference\000legacy cache\000Level 1 instruction cache prefetch acc... */
-	{ 97917 },
+	{ 97875 },
 	/* l1i-prefetch-refs\000legacy cache\000Level 1 instruction cache prefetch accesses... */
-	{ 98031 },
+	{ 97989 },
 	/* l1i-prefetches\000legacy cache\000Level 1 instruction cache prefetch accesses\00... */
-	{ 98140 },
+	{ 98098 },
 	/* l1i-prefetches-access\000legacy cache\000Level 1 instruction cache prefetch acce... */
-	{ 98246 },
+	{ 98204 },
 	/* l1i-prefetches-miss\000legacy cache\000Level 1 instruction cache prefetch misses... */
-	{ 98359 },
+	{ 98317 },
 	/* l1i-prefetches-misses\000legacy cache\000Level 1 instruction cache prefetch miss... */
-	{ 98470 },
+	{ 98428 },
 	/* l1i-prefetches-ops\000legacy cache\000Level 1 instruction cache prefetch accesse... */
-	{ 98583 },
+	{ 98541 },
 	/* l1i-prefetches-reference\000legacy cache\000Level 1 instruction cache prefetch a... */
-	{ 98693 },
+	{ 98651 },
 	/* l1i-prefetches-refs\000legacy cache\000Level 1 instruction cache prefetch access... */
-	{ 98809 },
+	{ 98767 },
 	/* l1i-read\000legacy cache\000Level 1 instruction cache read accesses\000legacy-ca... */
-	{ 98920 },
+	{ 98878 },
 	/* l1i-read-access\000legacy cache\000Level 1 instruction cache read accesses\000le... */
-	{ 99012 },
+	{ 98970 },
 	/* l1i-read-miss\000legacy cache\000Level 1 instruction cache read misses\000legacy... */
-	{ 99111 },
+	{ 99069 },
 	/* l1i-read-misses\000legacy cache\000Level 1 instruction cache read misses\000lega... */
-	{ 99212 },
+	{ 99170 },
 	/* l1i-read-ops\000legacy cache\000Level 1 instruction cache read accesses\000legac... */
-	{ 99315 },
+	{ 99273 },
 	/* l1i-read-reference\000legacy cache\000Level 1 instruction cache read accesses\00... */
-	{ 99411 },
+	{ 99369 },
 	/* l1i-read-refs\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 99513 },
+	{ 99471 },
 	/* l1i-reference\000legacy cache\000Level 1 instruction cache read accesses\000lega... */
-	{ 99610 },
+	{ 99568 },
 	/* l1i-refs\000legacy cache\000Level 1 instruction cache read accesses\000legacy-ca... */
-	{ 99707 },
+	{ 99665 },
 	/* l1i-speculative-load\000legacy cache\000Level 1 instruction cache prefetch acces... */
-	{ 99799 },
+	{ 99757 },
 	/* l1i-speculative-load-access\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 99911 },
+	{ 99869 },
 	/* l1i-speculative-load-miss\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 100030 },
+	{ 99988 },
 	/* l1i-speculative-load-misses\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 100147 },
+	{ 100105 },
 	/* l1i-speculative-load-ops\000legacy cache\000Level 1 instruction cache prefetch a... */
-	{ 100266 },
+	{ 100224 },
 	/* l1i-speculative-load-reference\000legacy cache\000Level 1 instruction cache pref... */
-	{ 100382 },
+	{ 100340 },
 	/* l1i-speculative-load-refs\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 100504 },
+	{ 100462 },
 	/* l1i-speculative-read\000legacy cache\000Level 1 instruction cache prefetch acces... */
-	{ 100621 },
+	{ 100579 },
 	/* l1i-speculative-read-access\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 100733 },
+	{ 100691 },
 	/* l1i-speculative-read-miss\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 100852 },
+	{ 100810 },
 	/* l1i-speculative-read-misses\000legacy cache\000Level 1 instruction cache prefetc... */
-	{ 100969 },
+	{ 100927 },
 	/* l1i-speculative-read-ops\000legacy cache\000Level 1 instruction cache prefetch a... */
-	{ 101088 },
+	{ 101046 },
 	/* l1i-speculative-read-reference\000legacy cache\000Level 1 instruction cache pref... */
-	{ 101204 },
+	{ 101162 },
 	/* l1i-speculative-read-refs\000legacy cache\000Level 1 instruction cache prefetch ... */
-	{ 101326 },
+	{ 101284 },
 	/* l2\000legacy cache\000Level 2 (or higher) last level cache read accesses\000lega... */
-	{ 101443 },
+	{ 101401 },
 	/* l2-access\000legacy cache\000Level 2 (or higher) last level cache read accesses\... */
-	{ 101540 },
+	{ 101498 },
 	/* l2-load\000legacy cache\000Level 2 (or higher) last level cache read accesses\00... */
-	{ 101644 },
+	{ 101602 },
 	/* l2-load-access\000legacy cache\000Level 2 (or higher) last level cache read acce... */
-	{ 101746 },
+	{ 101704 },
 	/* l2-load-miss\000legacy cache\000Level 2 (or higher) last level cache read misses... */
-	{ 101855 },
+	{ 101813 },
 	/* l2-load-misses\000legacy cache\000Level 2 (or higher) last level cache read miss... */
-	{ 101966 },
+	{ 101924 },
 	/* l2-load-ops\000legacy cache\000Level 2 (or higher) last level cache read accesse... */
-	{ 102079 },
+	{ 102037 },
 	/* l2-load-reference\000legacy cache\000Level 2 (or higher) last level cache read a... */
-	{ 102185 },
+	{ 102143 },
 	/* l2-load-refs\000legacy cache\000Level 2 (or higher) last level cache read access... */
-	{ 102297 },
+	{ 102255 },
 	/* l2-loads\000legacy cache\000Level 2 (or higher) last level cache read accesses\0... */
-	{ 102404 },
+	{ 102362 },
 	/* l2-loads-access\000legacy cache\000Level 2 (or higher) last level cache read acc... */
-	{ 102507 },
+	{ 102465 },
 	/* l2-loads-miss\000legacy cache\000Level 2 (or higher) last level cache read misse... */
-	{ 102617 },
+	{ 102575 },
 	/* l2-loads-misses\000legacy cache\000Level 2 (or higher) last level cache read mis... */
-	{ 102729 },
+	{ 102687 },
 	/* l2-loads-ops\000legacy cache\000Level 2 (or higher) last level cache read access... */
-	{ 102843 },
+	{ 102801 },
 	/* l2-loads-reference\000legacy cache\000Level 2 (or higher) last level cache read ... */
-	{ 102950 },
+	{ 102908 },
 	/* l2-loads-refs\000legacy cache\000Level 2 (or higher) last level cache read acces... */
-	{ 103063 },
+	{ 103021 },
 	/* l2-miss\000legacy cache\000Level 2 (or higher) last level cache read misses\000l... */
-	{ 103171 },
+	{ 103129 },
 	/* l2-misses\000legacy cache\000Level 2 (or higher) last level cache read misses\00... */
-	{ 103277 },
+	{ 103235 },
 	/* l2-ops\000legacy cache\000Level 2 (or higher) last level cache read accesses\000... */
-	{ 103385 },
+	{ 103343 },
 	/* l2-prefetch\000legacy cache\000Level 2 (or higher) last level cache prefetch acc... */
-	{ 103486 },
+	{ 103444 },
 	/* l2-prefetch-access\000legacy cache\000Level 2 (or higher) last level cache prefe... */
-	{ 103600 },
+	{ 103558 },
 	/* l2-prefetch-miss\000legacy cache\000Level 2 (or higher) last level cache prefetc... */
-	{ 103721 },
+	{ 103679 },
 	/* l2-prefetch-misses\000legacy cache\000Level 2 (or higher) last level cache prefe... */
-	{ 103840 },
+	{ 103798 },
 	/* l2-prefetch-ops\000legacy cache\000Level 2 (or higher) last level cache prefetch... */
-	{ 103961 },
+	{ 103919 },
 	/* l2-prefetch-reference\000legacy cache\000Level 2 (or higher) last level cache pr... */
-	{ 104079 },
+	{ 104037 },
 	/* l2-prefetch-refs\000legacy cache\000Level 2 (or higher) last level cache prefetc... */
-	{ 104203 },
+	{ 104161 },
 	/* l2-prefetches\000legacy cache\000Level 2 (or higher) last level cache prefetch a... */
-	{ 104322 },
+	{ 104280 },
 	/* l2-prefetches-access\000legacy cache\000Level 2 (or higher) last level cache pre... */
-	{ 104438 },
+	{ 104396 },
 	/* l2-prefetches-miss\000legacy cache\000Level 2 (or higher) last level cache prefe... */
-	{ 104561 },
+	{ 104519 },
 	/* l2-prefetches-misses\000legacy cache\000Level 2 (or higher) last level cache pre... */
-	{ 104682 },
+	{ 104640 },
 	/* l2-prefetches-ops\000legacy cache\000Level 2 (or higher) last level cache prefet... */
-	{ 104805 },
+	{ 104763 },
 	/* l2-prefetches-reference\000legacy cache\000Level 2 (or higher) last level cache ... */
-	{ 104925 },
+	{ 104883 },
 	/* l2-prefetches-refs\000legacy cache\000Level 2 (or higher) last level cache prefe... */
-	{ 105051 },
+	{ 105009 },
 	/* l2-read\000legacy cache\000Level 2 (or higher) last level cache read accesses\00... */
-	{ 105172 },
+	{ 105130 },
 	/* l2-read-access\000legacy cache\000Level 2 (or higher) last level cache read acce... */
-	{ 105274 },
+	{ 105232 },
 	/* l2-read-miss\000legacy cache\000Level 2 (or higher) last level cache read misses... */
-	{ 105383 },
+	{ 105341 },
 	/* l2-read-misses\000legacy cache\000Level 2 (or higher) last level cache read miss... */
-	{ 105494 },
+	{ 105452 },
 	/* l2-read-ops\000legacy cache\000Level 2 (or higher) last level cache read accesse... */
-	{ 105607 },
+	{ 105565 },
 	/* l2-read-reference\000legacy cache\000Level 2 (or higher) last level cache read a... */
-	{ 105713 },
+	{ 105671 },
 	/* l2-read-refs\000legacy cache\000Level 2 (or higher) last level cache read access... */
-	{ 105825 },
+	{ 105783 },
 	/* l2-reference\000legacy cache\000Level 2 (or higher) last level cache read access... */
-	{ 105932 },
+	{ 105890 },
 	/* l2-refs\000legacy cache\000Level 2 (or higher) last level cache read accesses\00... */
-	{ 106039 },
+	{ 105997 },
 	/* l2-speculative-load\000legacy cache\000Level 2 (or higher) last level cache pref... */
-	{ 106141 },
+	{ 106099 },
 	/* l2-speculative-load-access\000legacy cache\000Level 2 (or higher) last level cac... */
-	{ 106263 },
+	{ 106221 },
 	/* l2-speculative-load-miss\000legacy cache\000Level 2 (or higher) last level cache... */
-	{ 106392 },
+	{ 106350 },
 	/* l2-speculative-load-misses\000legacy cache\000Level 2 (or higher) last level cac... */
-	{ 106519 },
+	{ 106477 },
 	/* l2-speculative-load-ops\000legacy cache\000Level 2 (or higher) last level cache ... */
-	{ 106648 },
+	{ 106606 },
 	/* l2-speculative-load-reference\000legacy cache\000Level 2 (or higher) last level ... */
-	{ 106774 },
+	{ 106732 },
 	/* l2-speculative-load-refs\000legacy cache\000Level 2 (or higher) last level cache... */
-	{ 106906 },
+	{ 106864 },
 	/* l2-speculative-read\000legacy cache\000Level 2 (or higher) last level cache pref... */
-	{ 107033 },
+	{ 106991 },
 	/* l2-speculative-read-access\000legacy cache\000Level 2 (or higher) last level cac... */
-	{ 107155 },
+	{ 107113 },
 	/* l2-speculative-read-miss\000legacy cache\000Level 2 (or higher) last level cache... */
-	{ 107284 },
+	{ 107242 },
 	/* l2-speculative-read-misses\000legacy cache\000Level 2 (or higher) last level cac... */
-	{ 107411 },
+	{ 107369 },
 	/* l2-speculative-read-ops\000legacy cache\000Level 2 (or higher) last level cache ... */
-	{ 107540 },
+	{ 107498 },
 	/* l2-speculative-read-reference\000legacy cache\000Level 2 (or higher) last level ... */
-	{ 107666 },
+	{ 107624 },
 	/* l2-speculative-read-refs\000legacy cache\000Level 2 (or higher) last level cache... */
-	{ 107798 },
+	{ 107756 },
 	/* l2-store\000legacy cache\000Level 2 (or higher) last level cache write accesses\... */
-	{ 107925 },
+	{ 107883 },
 	/* l2-store-access\000legacy cache\000Level 2 (or higher) last level cache write ac... */
-	{ 108033 },
+	{ 107991 },
 	/* l2-store-miss\000legacy cache\000Level 2 (or higher) last level cache write miss... */
-	{ 108148 },
+	{ 108106 },
 	/* l2-store-misses\000legacy cache\000Level 2 (or higher) last level cache write mi... */
-	{ 108261 },
+	{ 108219 },
 	/* l2-store-ops\000legacy cache\000Level 2 (or higher) last level cache write acces... */
-	{ 108376 },
+	{ 108334 },
 	/* l2-store-reference\000legacy cache\000Level 2 (or higher) last level cache write... */
-	{ 108488 },
+	{ 108446 },
 	/* l2-store-refs\000legacy cache\000Level 2 (or higher) last level cache write acce... */
-	{ 108606 },
+	{ 108564 },
 	/* l2-stores\000legacy cache\000Level 2 (or higher) last level cache write accesses... */
-	{ 108719 },
+	{ 108677 },
 	/* l2-stores-access\000legacy cache\000Level 2 (or higher) last level cache write a... */
-	{ 108828 },
+	{ 108786 },
 	/* l2-stores-miss\000legacy cache\000Level 2 (or higher) last level cache write mis... */
-	{ 108944 },
+	{ 108902 },
 	/* l2-stores-misses\000legacy cache\000Level 2 (or higher) last level cache write m... */
-	{ 109058 },
+	{ 109016 },
 	/* l2-stores-ops\000legacy cache\000Level 2 (or higher) last level cache write acce... */
-	{ 109174 },
+	{ 109132 },
 	/* l2-stores-reference\000legacy cache\000Level 2 (or higher) last level cache writ... */
-	{ 109287 },
+	{ 109245 },
 	/* l2-stores-refs\000legacy cache\000Level 2 (or higher) last level cache write acc... */
-	{ 109406 },
+	{ 109364 },
 	/* l2-write\000legacy cache\000Level 2 (or higher) last level cache write accesses\... */
-	{ 109520 },
+	{ 109478 },
 	/* l2-write-access\000legacy cache\000Level 2 (or higher) last level cache write ac... */
-	{ 109628 },
+	{ 109586 },
 	/* l2-write-miss\000legacy cache\000Level 2 (or higher) last level cache write miss... */
-	{ 109743 },
+	{ 109701 },
 	/* l2-write-misses\000legacy cache\000Level 2 (or higher) last level cache write mi... */
-	{ 109856 },
+	{ 109814 },
 	/* l2-write-ops\000legacy cache\000Level 2 (or higher) last level cache write acces... */
-	{ 109971 },
+	{ 109929 },
 	/* l2-write-reference\000legacy cache\000Level 2 (or higher) last level cache write... */
-	{ 110083 },
+	{ 110041 },
 	/* l2-write-refs\000legacy cache\000Level 2 (or higher) last level cache write acce... */
-	{ 110201 },
+	{ 110159 },
 	/* llc\000legacy cache\000Last level cache read accesses\000legacy-cache-config=2\0... */
-	{ 110412 },
+	{ 110370 },
 	/* llc-access\000legacy cache\000Last level cache read accesses\000legacy-cache-con... */
-	{ 110490 },
+	{ 110448 },
 	/* llc-load\000legacy cache\000Last level cache read accesses\000legacy-cache-confi... */
-	{ 110575 },
+	{ 110533 },
 	/* llc-load-access\000legacy cache\000Last level cache read accesses\000legacy-cach... */
-	{ 110658 },
+	{ 110616 },
 	/* llc-load-miss\000legacy cache\000Last level cache read misses\000legacy-cache-co... */
-	{ 110748 },
+	{ 110706 },
 	/* llc-load-misses\000legacy cache\000Last level cache read misses\000legacy-cache-... */
-	{ 110840 },
+	{ 110798 },
 	/* llc-load-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-c... */
-	{ 110934 },
+	{ 110892 },
 	/* llc-load-reference\000legacy cache\000Last level cache read accesses\000legacy-c... */
-	{ 111021 },
+	{ 110979 },
 	/* llc-load-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-... */
-	{ 111114 },
+	{ 111072 },
 	/* llc-loads\000legacy cache\000Last level cache read accesses\000legacy-cache-conf... */
-	{ 111202 },
+	{ 111160 },
 	/* llc-loads-access\000legacy cache\000Last level cache read accesses\000legacy-cac... */
-	{ 111286 },
+	{ 111244 },
 	/* llc-loads-miss\000legacy cache\000Last level cache read misses\000legacy-cache-c... */
-	{ 111377 },
+	{ 111335 },
 	/* llc-loads-misses\000legacy cache\000Last level cache read misses\000legacy-cache... */
-	{ 111470 },
+	{ 111428 },
 	/* llc-loads-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-... */
-	{ 111565 },
+	{ 111523 },
 	/* llc-loads-reference\000legacy cache\000Last level cache read accesses\000legacy-... */
-	{ 111653 },
+	{ 111611 },
 	/* llc-loads-refs\000legacy cache\000Last level cache read accesses\000legacy-cache... */
-	{ 111747 },
+	{ 111705 },
 	/* llc-miss\000legacy cache\000Last level cache read misses\000legacy-cache-config=... */
-	{ 111836 },
+	{ 111794 },
 	/* llc-misses\000legacy cache\000Last level cache read misses\000legacy-cache-confi... */
-	{ 111923 },
+	{ 111881 },
 	/* llc-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-config... */
-	{ 112012 },
+	{ 111970 },
 	/* llc-prefetch\000legacy cache\000Last level cache prefetch accesses\000legacy-cac... */
-	{ 112094 },
+	{ 112052 },
 	/* llc-prefetch-access\000legacy cache\000Last level cache prefetch accesses\000leg... */
-	{ 112189 },
+	{ 112147 },
 	/* llc-prefetch-miss\000legacy cache\000Last level cache prefetch misses\000legacy-... */
-	{ 112291 },
+	{ 112249 },
 	/* llc-prefetch-misses\000legacy cache\000Last level cache prefetch misses\000legac... */
-	{ 112391 },
+	{ 112349 },
 	/* llc-prefetch-ops\000legacy cache\000Last level cache prefetch accesses\000legacy... */
-	{ 112493 },
+	{ 112451 },
 	/* llc-prefetch-reference\000legacy cache\000Last level cache prefetch accesses\000... */
-	{ 112592 },
+	{ 112550 },
 	/* llc-prefetch-refs\000legacy cache\000Last level cache prefetch accesses\000legac... */
-	{ 112697 },
+	{ 112655 },
 	/* llc-prefetches\000legacy cache\000Last level cache prefetch accesses\000legacy-c... */
-	{ 112797 },
+	{ 112755 },
 	/* llc-prefetches-access\000legacy cache\000Last level cache prefetch accesses\000l... */
-	{ 112894 },
+	{ 112852 },
 	/* llc-prefetches-miss\000legacy cache\000Last level cache prefetch misses\000legac... */
-	{ 112998 },
+	{ 112956 },
 	/* llc-prefetches-misses\000legacy cache\000Last level cache prefetch misses\000leg... */
-	{ 113100 },
+	{ 113058 },
 	/* llc-prefetches-ops\000legacy cache\000Last level cache prefetch accesses\000lega... */
-	{ 113204 },
+	{ 113162 },
 	/* llc-prefetches-reference\000legacy cache\000Last level cache prefetch accesses\0... */
-	{ 113305 },
+	{ 113263 },
 	/* llc-prefetches-refs\000legacy cache\000Last level cache prefetch accesses\000leg... */
-	{ 113412 },
+	{ 113370 },
 	/* llc-read\000legacy cache\000Last level cache read accesses\000legacy-cache-confi... */
-	{ 113514 },
+	{ 113472 },
 	/* llc-read-access\000legacy cache\000Last level cache read accesses\000legacy-cach... */
-	{ 113597 },
+	{ 113555 },
 	/* llc-read-miss\000legacy cache\000Last level cache read misses\000legacy-cache-co... */
-	{ 113687 },
+	{ 113645 },
 	/* llc-read-misses\000legacy cache\000Last level cache read misses\000legacy-cache-... */
-	{ 113779 },
+	{ 113737 },
 	/* llc-read-ops\000legacy cache\000Last level cache read accesses\000legacy-cache-c... */
-	{ 113873 },
+	{ 113831 },
 	/* llc-read-reference\000legacy cache\000Last level cache read accesses\000legacy-c... */
-	{ 113960 },
+	{ 113918 },
 	/* llc-read-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-... */
-	{ 114053 },
+	{ 114011 },
 	/* llc-reference\000legacy cache\000Last level cache read accesses\000legacy-cache-... */
-	{ 114141 },
+	{ 114099 },
 	/* llc-refs\000legacy cache\000Last level cache read accesses\000legacy-cache-confi... */
-	{ 114229 },
+	{ 114187 },
 	/* llc-speculative-load\000legacy cache\000Last level cache prefetch accesses\000le... */
-	{ 114312 },
+	{ 114270 },
 	/* llc-speculative-load-access\000legacy cache\000Last level cache prefetch accesse... */
-	{ 114415 },
+	{ 114373 },
 	/* llc-speculative-load-miss\000legacy cache\000Last level cache prefetch misses\00... */
-	{ 114525 },
+	{ 114483 },
 	/* llc-speculative-load-misses\000legacy cache\000Last level cache prefetch misses\... */
-	{ 114633 },
+	{ 114591 },
 	/* llc-speculative-load-ops\000legacy cache\000Last level cache prefetch accesses\0... */
-	{ 114743 },
+	{ 114701 },
 	/* llc-speculative-load-reference\000legacy cache\000Last level cache prefetch acce... */
-	{ 114850 },
+	{ 114808 },
 	/* llc-speculative-load-refs\000legacy cache\000Last level cache prefetch accesses\... */
-	{ 114963 },
+	{ 114921 },
 	/* llc-speculative-read\000legacy cache\000Last level cache prefetch accesses\000le... */
-	{ 115071 },
+	{ 115029 },
 	/* llc-speculative-read-access\000legacy cache\000Last level cache prefetch accesse... */
-	{ 115174 },
+	{ 115132 },
 	/* llc-speculative-read-miss\000legacy cache\000Last level cache prefetch misses\00... */
-	{ 115284 },
+	{ 115242 },
 	/* llc-speculative-read-misses\000legacy cache\000Last level cache prefetch misses\... */
-	{ 115392 },
+	{ 115350 },
 	/* llc-speculative-read-ops\000legacy cache\000Last level cache prefetch accesses\0... */
-	{ 115502 },
+	{ 115460 },
 	/* llc-speculative-read-reference\000legacy cache\000Last level cache prefetch acce... */
-	{ 115609 },
+	{ 115567 },
 	/* llc-speculative-read-refs\000legacy cache\000Last level cache prefetch accesses\... */
-	{ 115722 },
+	{ 115680 },
 	/* llc-store\000legacy cache\000Last level cache write accesses\000legacy-cache-con... */
-	{ 115830 },
+	{ 115788 },
 	/* llc-store-access\000legacy cache\000Last level cache write accesses\000legacy-ca... */
-	{ 115919 },
+	{ 115877 },
 	/* llc-store-miss\000legacy cache\000Last level cache write misses\000legacy-cache-... */
-	{ 116015 },
+	{ 115973 },
 	/* llc-store-misses\000legacy cache\000Last level cache write misses\000legacy-cach... */
-	{ 116109 },
+	{ 116067 },
 	/* llc-store-ops\000legacy cache\000Last level cache write accesses\000legacy-cache... */
-	{ 116205 },
+	{ 116163 },
 	/* llc-store-reference\000legacy cache\000Last level cache write accesses\000legacy... */
-	{ 116298 },
+	{ 116256 },
 	/* llc-store-refs\000legacy cache\000Last level cache write accesses\000legacy-cach... */
-	{ 116397 },
+	{ 116355 },
 	/* llc-stores\000legacy cache\000Last level cache write accesses\000legacy-cache-co... */
-	{ 116491 },
+	{ 116449 },
 	/* llc-stores-access\000legacy cache\000Last level cache write accesses\000legacy-c... */
-	{ 116581 },
+	{ 116539 },
 	/* llc-stores-miss\000legacy cache\000Last level cache write misses\000legacy-cache... */
-	{ 116678 },
+	{ 116636 },
 	/* llc-stores-misses\000legacy cache\000Last level cache write misses\000legacy-cac... */
-	{ 116773 },
+	{ 116731 },
 	/* llc-stores-ops\000legacy cache\000Last level cache write accesses\000legacy-cach... */
-	{ 116870 },
+	{ 116828 },
 	/* llc-stores-reference\000legacy cache\000Last level cache write accesses\000legac... */
-	{ 116964 },
+	{ 116922 },
 	/* llc-stores-refs\000legacy cache\000Last level cache write accesses\000legacy-cac... */
-	{ 117064 },
+	{ 117022 },
 	/* llc-write\000legacy cache\000Last level cache write accesses\000legacy-cache-con... */
-	{ 117159 },
+	{ 117117 },
 	/* llc-write-access\000legacy cache\000Last level cache write accesses\000legacy-ca... */
-	{ 117248 },
+	{ 117206 },
 	/* llc-write-miss\000legacy cache\000Last level cache write misses\000legacy-cache-... */
-	{ 117344 },
+	{ 117302 },
 	/* llc-write-misses\000legacy cache\000Last level cache write misses\000legacy-cach... */
-	{ 117438 },
+	{ 117396 },
 	/* llc-write-ops\000legacy cache\000Last level cache write accesses\000legacy-cache... */
-	{ 117534 },
+	{ 117492 },
 	/* llc-write-reference\000legacy cache\000Last level cache write accesses\000legacy... */
-	{ 117627 },
+	{ 117585 },
 	/* llc-write-refs\000legacy cache\000Last level cache write accesses\000legacy-cach... */
-	{ 117726 },
+	{ 117684 },
 	/* node\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\000\... */
-	{ 118164 },
+	{ 118122 },
 	/* node-access\000legacy cache\000Local memory read accesses\000legacy-cache-config... */
-	{ 118239 },
+	{ 118197 },
 	/* node-load\000legacy cache\000Local memory read accesses\000legacy-cache-config=6... */
-	{ 118321 },
+	{ 118279 },
 	/* node-load-access\000legacy cache\000Local memory read accesses\000legacy-cache-c... */
-	{ 118401 },
+	{ 118359 },
 	/* node-load-miss\000legacy cache\000Local memory read misses\000legacy-cache-confi... */
-	{ 118488 },
+	{ 118446 },
 	/* node-load-misses\000legacy cache\000Local memory read misses\000legacy-cache-con... */
-	{ 118577 },
+	{ 118535 },
 	/* node-load-ops\000legacy cache\000Local memory read accesses\000legacy-cache-conf... */
-	{ 118668 },
+	{ 118626 },
 	/* node-load-reference\000legacy cache\000Local memory read accesses\000legacy-cach... */
-	{ 118752 },
+	{ 118710 },
 	/* node-load-refs\000legacy cache\000Local memory read accesses\000legacy-cache-con... */
-	{ 118842 },
+	{ 118800 },
 	/* node-loads\000legacy cache\000Local memory read accesses\000legacy-cache-config=... */
-	{ 118927 },
+	{ 118885 },
 	/* node-loads-access\000legacy cache\000Local memory read accesses\000legacy-cache-... */
-	{ 119008 },
+	{ 118966 },
 	/* node-loads-miss\000legacy cache\000Local memory read misses\000legacy-cache-conf... */
-	{ 119096 },
+	{ 119054 },
 	/* node-loads-misses\000legacy cache\000Local memory read misses\000legacy-cache-co... */
-	{ 119186 },
+	{ 119144 },
 	/* node-loads-ops\000legacy cache\000Local memory read accesses\000legacy-cache-con... */
-	{ 119278 },
+	{ 119236 },
 	/* node-loads-reference\000legacy cache\000Local memory read accesses\000legacy-cac... */
-	{ 119363 },
+	{ 119321 },
 	/* node-loads-refs\000legacy cache\000Local memory read accesses\000legacy-cache-co... */
-	{ 119454 },
+	{ 119412 },
 	/* node-miss\000legacy cache\000Local memory read misses\000legacy-cache-config=0x1... */
-	{ 119540 },
+	{ 119498 },
 	/* node-misses\000legacy cache\000Local memory read misses\000legacy-cache-config=0... */
-	{ 119624 },
+	{ 119582 },
 	/* node-ops\000legacy cache\000Local memory read accesses\000legacy-cache-config=6\... */
-	{ 119710 },
+	{ 119668 },
 	/* node-prefetch\000legacy cache\000Local memory prefetch accesses\000legacy-cache-... */
-	{ 119789 },
+	{ 119747 },
 	/* node-prefetch-access\000legacy cache\000Local memory prefetch accesses\000legacy... */
-	{ 119881 },
+	{ 119839 },
 	/* node-prefetch-miss\000legacy cache\000Local memory prefetch misses\000legacy-cac... */
-	{ 119980 },
+	{ 119938 },
 	/* node-prefetch-misses\000legacy cache\000Local memory prefetch misses\000legacy-c... */
-	{ 120077 },
+	{ 120035 },
 	/* node-prefetch-ops\000legacy cache\000Local memory prefetch accesses\000legacy-ca... */
-	{ 120176 },
+	{ 120134 },
 	/* node-prefetch-reference\000legacy cache\000Local memory prefetch accesses\000leg... */
-	{ 120272 },
+	{ 120230 },
 	/* node-prefetch-refs\000legacy cache\000Local memory prefetch accesses\000legacy-c... */
-	{ 120374 },
+	{ 120332 },
 	/* node-prefetches\000legacy cache\000Local memory prefetch accesses\000legacy-cach... */
-	{ 120471 },
+	{ 120429 },
 	/* node-prefetches-access\000legacy cache\000Local memory prefetch accesses\000lega... */
-	{ 120565 },
+	{ 120523 },
 	/* node-prefetches-miss\000legacy cache\000Local memory prefetch misses\000legacy-c... */
-	{ 120666 },
+	{ 120624 },
 	/* node-prefetches-misses\000legacy cache\000Local memory prefetch misses\000legacy... */
-	{ 120765 },
+	{ 120723 },
 	/* node-prefetches-ops\000legacy cache\000Local memory prefetch accesses\000legacy-... */
-	{ 120866 },
+	{ 120824 },
 	/* node-prefetches-reference\000legacy cache\000Local memory prefetch accesses\000l... */
-	{ 120964 },
+	{ 120922 },
 	/* node-prefetches-refs\000legacy cache\000Local memory prefetch accesses\000legacy... */
-	{ 121068 },
+	{ 121026 },
 	/* node-read\000legacy cache\000Local memory read accesses\000legacy-cache-config=6... */
-	{ 121167 },
+	{ 121125 },
 	/* node-read-access\000legacy cache\000Local memory read accesses\000legacy-cache-c... */
-	{ 121247 },
+	{ 121205 },
 	/* node-read-miss\000legacy cache\000Local memory read misses\000legacy-cache-confi... */
-	{ 121334 },
+	{ 121292 },
 	/* node-read-misses\000legacy cache\000Local memory read misses\000legacy-cache-con... */
-	{ 121423 },
+	{ 121381 },
 	/* node-read-ops\000legacy cache\000Local memory read accesses\000legacy-cache-conf... */
-	{ 121514 },
+	{ 121472 },
 	/* node-read-reference\000legacy cache\000Local memory read accesses\000legacy-cach... */
-	{ 121598 },
+	{ 121556 },
 	/* node-read-refs\000legacy cache\000Local memory read accesses\000legacy-cache-con... */
-	{ 121688 },
+	{ 121646 },
 	/* node-reference\000legacy cache\000Local memory read accesses\000legacy-cache-con... */
-	{ 121773 },
+	{ 121731 },
 	/* node-refs\000legacy cache\000Local memory read accesses\000legacy-cache-config=6... */
-	{ 121858 },
+	{ 121816 },
 	/* node-speculative-load\000legacy cache\000Local memory prefetch accesses\000legac... */
-	{ 121938 },
+	{ 121896 },
 	/* node-speculative-load-access\000legacy cache\000Local memory prefetch accesses\0... */
-	{ 122038 },
+	{ 121996 },
 	/* node-speculative-load-miss\000legacy cache\000Local memory prefetch misses\000le... */
-	{ 122145 },
+	{ 122103 },
 	/* node-speculative-load-misses\000legacy cache\000Local memory prefetch misses\000... */
-	{ 122250 },
+	{ 122208 },
 	/* node-speculative-load-ops\000legacy cache\000Local memory prefetch accesses\000l... */
-	{ 122357 },
+	{ 122315 },
 	/* node-speculative-load-reference\000legacy cache\000Local memory prefetch accesse... */
-	{ 122461 },
+	{ 122419 },
 	/* node-speculative-load-refs\000legacy cache\000Local memory prefetch accesses\000... */
-	{ 122571 },
+	{ 122529 },
 	/* node-speculative-read\000legacy cache\000Local memory prefetch accesses\000legac... */
-	{ 122676 },
+	{ 122634 },
 	/* node-speculative-read-access\000legacy cache\000Local memory prefetch accesses\0... */
-	{ 122776 },
+	{ 122734 },
 	/* node-speculative-read-miss\000legacy cache\000Local memory prefetch misses\000le... */
-	{ 122883 },
+	{ 122841 },
 	/* node-speculative-read-misses\000legacy cache\000Local memory prefetch misses\000... */
-	{ 122988 },
+	{ 122946 },
 	/* node-speculative-read-ops\000legacy cache\000Local memory prefetch accesses\000l... */
-	{ 123095 },
+	{ 123053 },
 	/* node-speculative-read-reference\000legacy cache\000Local memory prefetch accesse... */
-	{ 123199 },
+	{ 123157 },
 	/* node-speculative-read-refs\000legacy cache\000Local memory prefetch accesses\000... */
-	{ 123309 },
+	{ 123267 },
 	/* node-store\000legacy cache\000Local memory write accesses\000legacy-cache-config... */
-	{ 123414 },
+	{ 123372 },
 	/* node-store-access\000legacy cache\000Local memory write accesses\000legacy-cache... */
-	{ 123500 },
+	{ 123458 },
 	/* node-store-miss\000legacy cache\000Local memory write misses\000legacy-cache-con... */
-	{ 123593 },
+	{ 123551 },
 	/* node-store-misses\000legacy cache\000Local memory write misses\000legacy-cache-c... */
-	{ 123684 },
+	{ 123642 },
 	/* node-store-ops\000legacy cache\000Local memory write accesses\000legacy-cache-co... */
-	{ 123777 },
+	{ 123735 },
 	/* node-store-reference\000legacy cache\000Local memory write accesses\000legacy-ca... */
-	{ 123867 },
+	{ 123825 },
 	/* node-store-refs\000legacy cache\000Local memory write accesses\000legacy-cache-c... */
-	{ 123963 },
+	{ 123921 },
 	/* node-stores\000legacy cache\000Local memory write accesses\000legacy-cache-confi... */
-	{ 124054 },
+	{ 124012 },
 	/* node-stores-access\000legacy cache\000Local memory write accesses\000legacy-cach... */
-	{ 124141 },
+	{ 124099 },
 	/* node-stores-miss\000legacy cache\000Local memory write misses\000legacy-cache-co... */
-	{ 124235 },
+	{ 124193 },
 	/* node-stores-misses\000legacy cache\000Local memory write misses\000legacy-cache-... */
-	{ 124327 },
+	{ 124285 },
 	/* node-stores-ops\000legacy cache\000Local memory write accesses\000legacy-cache-c... */
-	{ 124421 },
+	{ 124379 },
 	/* node-stores-reference\000legacy cache\000Local memory write accesses\000legacy-c... */
-	{ 124512 },
+	{ 124470 },
 	/* node-stores-refs\000legacy cache\000Local memory write accesses\000legacy-cache-... */
-	{ 124609 },
+	{ 124567 },
 	/* node-write\000legacy cache\000Local memory write accesses\000legacy-cache-config... */
-	{ 124701 },
+	{ 124659 },
 	/* node-write-access\000legacy cache\000Local memory write accesses\000legacy-cache... */
-	{ 124787 },
+	{ 124745 },
 	/* node-write-miss\000legacy cache\000Local memory write misses\000legacy-cache-con... */
-	{ 124880 },
+	{ 124838 },
 	/* node-write-misses\000legacy cache\000Local memory write misses\000legacy-cache-c... */
-	{ 124971 },
+	{ 124929 },
 	/* node-write-ops\000legacy cache\000Local memory write accesses\000legacy-cache-co... */
-	{ 125064 },
+	{ 125022 },
 	/* node-write-reference\000legacy cache\000Local memory write accesses\000legacy-ca... */
-	{ 125154 },
+	{ 125112 },
 	/* node-write-refs\000legacy cache\000Local memory write accesses\000legacy-cache-c... */
-	{ 125250 },
+	{ 125208 },
 	/* ref-cycles\000legacy hardware\000Total cycles; not affected by CPU frequency sca... */
-	{ 125963 },
+	{ 125921 },
 	/* stalled-cycles-backend\000legacy hardware\000Stalled cycles during retirement [T... */
-	{ 126403 },
+	{ 126352 },
 	/* stalled-cycles-frontend\000legacy hardware\000Stalled cycles during issue [This ... */
-	{ 126556 },
+	{ 126505 },
 };
 static const struct compact_pmu_event pmu_events__common_software[] = {
 	/* alignment-faults\000software\000Number of kernel handled memory alignment faults... */
@@ -5135,115 +5113,115 @@ static const struct compact_pmu_event pmu_events__common_software[] = {
 	/* cs\000software\000Number of context switches [This event is an alias of context-... */
 	{ 15283 },
 	/* dummy\000software\000A placeholder event that doesn't count anything\000config=9... */
-	{ 36684 },
+	{ 36671 },
 	/* emulation-faults\000software\000Number of kernel handled unimplemented instructi... */
-	{ 36958 },
+	{ 36945 },
 	/* faults\000software\000Number of page faults [This event is an alias of page-faul... */
-	{ 37197 },
+	{ 37184 },
 	/* major-faults\000software\000Number of major page faults. Major faults require I/... */
-	{ 117820 },
+	{ 117778 },
 	/* migrations\000software\000Number of times a process has migrated to a new CPU [T... */
-	{ 117923 },
+	{ 117881 },
 	/* minor-faults\000software\000Number of minor page faults. Minor faults don't requ... */
-	{ 118055 },
+	{ 118013 },
 	/* page-faults\000software\000Number of page faults [This event is an alias of faul... */
-	{ 125868 },
+	{ 125826 },
 	/* task-clock\000software\000Per-task high-resolution timer based event\000config=1... */
-	{ 127253 },
+	{ 127202 },
 };
 static const struct compact_pmu_event pmu_events__common_tool[] = {
 	/* core_wide\000tool\0001 if not SMT, if SMT are events being gathered on all SMT t... */
 	{ 14789 },
 	/* duration_time\000tool\000Wall clock interval time in nanoseconds\000config=1\000... */
-	{ 36764 },
+	{ 36751 },
 	/* has_pmem\000tool\0001 if persistent memory installed otherwise 0\000config=4\000... */
-	{ 37292 },
+	{ 37279 },
 	/* num_cores\000tool\000Number of cores. A core consists of 1 or more thread, with ... */
-	{ 125341 },
+	{ 125299 },
 	/* num_cpus\000tool\000Number of logical Linux CPUs. There may be multiple such CPU... */
-	{ 125486 },
+	{ 125444 },
 	/* num_cpus_online\000tool\000Number of online logical Linux CPUs. There may be mul... */
-	{ 125589 },
+	{ 125547 },
 	/* num_dies\000tool\000Number of dies. Each die has 1 or more cores\000config=8\000... */
-	{ 125706 },
+	{ 125664 },
 	/* num_packages\000tool\000Number of packages. Each package has 1 or more die\000co... */
-	{ 125782 },
+	{ 125740 },
 	/* slots\000tool\000Number of functional units that in parallel can execute parts o... */
-	{ 126177 },
+	{ 126135 },
 	/* smt_on\000tool\0001 if simultaneous multithreading (aka hyperthreading) is enabl... */
-	{ 126287 },
+	{ 126245 },
 	/* system_time\000tool\000System/kernel time in nanoseconds\000config=3\000\00000\0... */
-	{ 127002 },
+	{ 126951 },
 	/* system_tsc_freq\000tool\000The amount a Time Stamp Counter (TSC) increases per s... */
-	{ 127070 },
+	{ 127019 },
 	/* target_cpu\000tool\0001 if CPUs being analyzed, 0 if threads/processes\000config... */
-	{ 127169 },
+	{ 127118 },
 	/* user_time\000tool\000User (non-kernel) time in nanoseconds\000config=2\000\00000... */
-	{ 127887 },
+	{ 127727 },
 
 };
 
 static const struct pmu_table_entry pmu_events__common[] = {
 	{
 		.entries = pmu_events__common_default_core,
+		.pmu_name = "default_core",
 		.num_entries = ARRAY_SIZE(pmu_events__common_default_core),
-		.pmu_name = { 29669 /* default_core\000 */ },
 	},
 	{
 		.entries = pmu_events__common_software,
+		.pmu_name = "software",
 		.num_entries = ARRAY_SIZE(pmu_events__common_software),
-		.pmu_name = { 126394 /* software\000 */ },
 	},
 	{
 		.entries = pmu_events__common_tool,
+		.pmu_name = "tool",
 		.num_entries = ARRAY_SIZE(pmu_events__common_tool),
-		.pmu_name = { 127341 /* tool\000 */ },
 	},
 };
 
 static const struct compact_pmu_event pmu_metrics__common_default_core[] = {
 	/* CPUs_utilized\000Default\000(software@cpu\\-clock\\,name\\=cpu\\-clock@ if #targ... */
-	{ 127980 },
+	{ 127820 },
 	/* backend_cycles_idle\000Default\000(stalled\\-cycles\\-backend / cpu\\-cycles if ... */
-	{ 128971 },
+	{ 128811 },
 	/* branch_frequency\000Default\000branches / (software@cpu\\-clock\\,name\\=cpu\\-c... */
-	{ 129145 },
+	{ 128985 },
 	/* branch_miss_rate\000Default\000branch\\-misses / branches\000branch_miss_rate > ... */
-	{ 129325 },
+	{ 129165 },
 	/* cs_per_second\000Default\000software@context\\-switches\\,name\\=context\\-switc... */
-	{ 129501 },
+	{ 129341 },
 	/* cycles_frequency\000Default\000cpu\\-cycles / (software@cpu\\-clock\\,name\\=cpu... */
-	{ 129734 },
+	{ 129574 },
 	/* dtlb_miss_rate\000Default3\000dTLB\\-load\\-misses / dTLB\\-loads\000dtlb_miss_r... */
-	{ 129975 },
+	{ 129815 },
 	/* frontend_cycles_idle\000Default\000(stalled\\-cycles\\-frontend / cpu\\-cycles i... */
-	{ 130081 },
+	{ 129921 },
 	/* insn_per_cycle\000Default\000instructions / cpu\\-cycles\000insn_per_cycle < 1\0... */
-	{ 130328 },
+	{ 130168 },
 	/* itlb_miss_rate\000Default3\000iTLB\\-load\\-misses / iTLB\\-loads\000itlb_miss_r... */
-	{ 130441 },
+	{ 130281 },
 	/* l1_prefetch_miss_rate\000Default4\000L1\\-dcache\\-prefetch\\-misses / L1\\-dcac... */
-	{ 130547 },
+	{ 130387 },
 	/* l1d_miss_rate\000Default2\000L1\\-dcache\\-load\\-misses / L1\\-dcache\\-loads\0... */
-	{ 130695 },
+	{ 130535 },
 	/* l1i_miss_rate\000Default3\000L1\\-icache\\-load\\-misses / L1\\-icache\\-loads\0... */
-	{ 130811 },
+	{ 130651 },
 	/* llc_miss_rate\000Default2\000LLC\\-load\\-misses / LLC\\-loads\000llc_miss_rate ... */
-	{ 130926 },
+	{ 130766 },
 	/* migrations_per_second\000Default\000software@cpu\\-migrations\\,name\\=cpu\\-mig... */
-	{ 131027 },
+	{ 130867 },
 	/* page_faults_per_second\000Default\000software@page\\-faults\\,name\\=page\\-faul... */
-	{ 131287 },
+	{ 131127 },
 	/* stalled_cycles_per_instruction\000Default\000(max(stalled\\-cycles\\-frontend, s... */
-	{ 131518 },
+	{ 131358 },
 
 };
 
 static const struct pmu_table_entry pmu_metrics__common[] = {
 	{
 		.entries = pmu_metrics__common_default_core,
+		.pmu_name = "default_core",
 		.num_entries = ARRAY_SIZE(pmu_metrics__common_default_core),
-		.pmu_name = { 29669 /* default_core\000 */ },
 	},
 };
 
@@ -5253,144 +5231,144 @@ static const struct compact_pmu_event pmu_events__test_soc_cpu_default_core[] = 
 	/* bp_l2_btb_correct\000branch\000L2 BTB Correction\000event=0x8b\000\00000\000\000... */
 	{ 154 },
 	/* dispatch_blocked.any\000other\000Memory cluster signals to block micro-op dispat... */
-	{ 29682 },
+	{ 29669 },
 	/* eist_trans\000other\000Number of Enhanced Intel SpeedStep(R) Technology (EIST) t... */
-	{ 36840 },
+	{ 36827 },
 	/* l3_cache_rd\000cache\000L3 cache access, read\000event=0x40\000\00000\000\000\00... */
-	{ 110314 },
+	{ 110272 },
 	/* segment_reg_loads.any\000other\000Number of segment register loads\000event=6,pe... */
-	{ 126075 },
+	{ 126033 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_cpu_hisi_sccl_ddrc[] = {
 	/* uncore_hisi_ddrc.flux_wcmd\000uncore\000DDRC write commands\000event=2\000\00000... */
-	{ 127512 },
+	{ 127444 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_cpu_hisi_sccl_l3c[] = {
 	/* uncore_hisi_l3c.rd_hit_cpipe\000uncore\000Total read hits\000event=7\000\00000\0... */
-	{ 127582 },
+	{ 127514 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_cpu_uncore_cbox[] = {
 	/* event-hyphen\000uncore\000UNC_CBO_HYPHEN\000event=0xe0\000\00000\000\000\000\000... */
-	{ 37085 },
+	{ 37072 },
 	/* event-two-hyph\000uncore\000UNC_CBO_TWO_HYPH\000event=0xc0\000\00000\000\000\000... */
-	{ 37139 },
+	{ 37126 },
 	/* unc_cbo_xsnp_response.miss_eviction\000uncore\000A cross-core snoop resulted fro... */
-	{ 127346 },
+	{ 127290 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_cpu_uncore_imc[] = {
 	/* uncore_imc.cache_hits\000uncore\000Total cache hits\000event=0x34\000\00000\000\... */
-	{ 127661 },
+	{ 127582 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_cpu_uncore_imc_free_running[] = {
 	/* uncore_imc_free_running.cache_miss\000uncore\000Total cache misses\000event=0x12... */
-	{ 127750 },
+	{ 127647 },
 
 };
 
 static const struct pmu_table_entry pmu_events__test_soc_cpu[] = {
 	{
 		.entries = pmu_events__test_soc_cpu_default_core,
+		.pmu_name = "default_core",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_cpu_default_core),
-		.pmu_name = { 29669 /* default_core\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_cpu_hisi_sccl_ddrc,
+		.pmu_name = "hisi_sccl,ddrc",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_cpu_hisi_sccl_ddrc),
-		.pmu_name = { 37368 /* hisi_sccl,ddrc\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_cpu_hisi_sccl_l3c,
+		.pmu_name = "hisi_sccl,l3c",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_cpu_hisi_sccl_l3c),
-		.pmu_name = { 37383 /* hisi_sccl,l3c\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_cpu_uncore_cbox,
+		.pmu_name = "uncore_cbox",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_cpu_uncore_cbox),
-		.pmu_name = { 127500 /* uncore_cbox\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_cpu_uncore_imc,
+		.pmu_name = "uncore_imc",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_cpu_uncore_imc),
-		.pmu_name = { 127650 /* uncore_imc\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_cpu_uncore_imc_free_running,
+		.pmu_name = "uncore_imc_free_running",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_cpu_uncore_imc_free_running),
-		.pmu_name = { 127726 /* uncore_imc_free_running\000 */ },
 	},
 };
 
 static const struct compact_pmu_event pmu_metrics__test_soc_cpu_default_core[] = {
 	/* CPI\000\0001 / IPC\000\000\000\000\000\000\000\000000 */
-	{ 127957 },
+	{ 127797 },
 	/* DCache_L2_All\000\000DCache_L2_All_Hits + DCache_L2_All_Miss\000\000\000\000\000... */
-	{ 128166 },
+	{ 128006 },
 	/* DCache_L2_All_Hits\000\000l2_rqsts.demand_data_rd_hit + l2_rqsts.pf_hit + l2_rqs... */
-	{ 128231 },
+	{ 128071 },
 	/* DCache_L2_All_Miss\000\000max(l2_rqsts.all_demand_data_rd - l2_rqsts.demand_data... */
-	{ 128326 },
+	{ 128166 },
 	/* DCache_L2_Hits\000\000d_ratio(DCache_L2_All_Hits, DCache_L2_All)\000\000\000\000... */
-	{ 128461 },
+	{ 128301 },
 	/* DCache_L2_Misses\000\000d_ratio(DCache_L2_All_Miss, DCache_L2_All)\000\000\000\0... */
-	{ 128530 },
+	{ 128370 },
 	/* Frontend_Bound_SMT\000\000idq_uops_not_delivered.core / (4 * (cpu_clk_unhalted.t... */
-	{ 128601 },
+	{ 128441 },
 	/* IPC\000group1\000inst_retired.any / cpu_clk_unhalted.thread\000\000\000\000\000\... */
-	{ 128768 },
+	{ 128608 },
 	/* L1D_Cache_Fill_BW\000\00064 * l1d.replacement / 1e9 / duration_time\000\000\000\... */
-	{ 128832 },
+	{ 128672 },
 	/* M1\000\000ipc + M2\000\000\000\000\000\000\000\000000 */
-	{ 128904 },
+	{ 128744 },
 	/* M2\000\000ipc + M1\000\000\000\000\000\000\000\000000 */
-	{ 128927 },
+	{ 128767 },
 	/* M3\000\0001 / M3\000\000\000\000\000\000\000\000000 */
-	{ 128950 },
+	{ 128790 },
 	/* cache_miss_cycles\000group1\000dcache_miss_cpi + icache_miss_cycles\000\000\000\... */
-	{ 129429 },
+	{ 129269 },
 	/* dcache_miss_cpi\000\000l1d\\-loads\\-misses / inst_retired.any\000\000\000\000\0... */
-	{ 129910 },
+	{ 129750 },
 	/* icache_miss_cycles\000\000l1i\\-loads\\-misses / inst_retired.any\000\000\000\00... */
-	{ 130260 },
+	{ 130100 },
 
 };
 
 static const struct pmu_table_entry pmu_metrics__test_soc_cpu[] = {
 	{
 		.entries = pmu_metrics__test_soc_cpu_default_core,
+		.pmu_name = "default_core",
 		.num_entries = ARRAY_SIZE(pmu_metrics__test_soc_cpu_default_core),
-		.pmu_name = { 29669 /* default_core\000 */ },
 	},
 };
 
 static const struct compact_pmu_event pmu_events__test_soc_sys_uncore_sys_ccn_pmu[] = {
 	/* sys_ccn_pmu.read_cycles\000uncore\000ccn read-cycles event\000config=0x2c\0000x0... */
-	{ 126706 },
+	{ 126655 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_sys_uncore_sys_cmn_pmu[] = {
 	/* sys_cmn_pmu.hnf_cache_miss\000uncore\000Counts total cache misses in first looku... */
-	{ 126783 },
+	{ 126732 },
 };
 static const struct compact_pmu_event pmu_events__test_soc_sys_uncore_sys_ddr_pmu[] = {
 	/* sys_ddr_pmu.write_cycles\000uncore\000ddr write-cycles event\000event=0x2b\000v8... */
-	{ 126926 },
+	{ 126875 },
 
 };
 
 static const struct pmu_table_entry pmu_events__test_soc_sys[] = {
 	{
 		.entries = pmu_events__test_soc_sys_uncore_sys_ccn_pmu,
+		.pmu_name = "uncore_sys_ccn_pmu",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_sys_uncore_sys_ccn_pmu),
-		.pmu_name = { 127830 /* uncore_sys_ccn_pmu\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_sys_uncore_sys_cmn_pmu,
+		.pmu_name = "uncore_sys_cmn_pmu",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_sys_uncore_sys_cmn_pmu),
-		.pmu_name = { 127849 /* uncore_sys_cmn_pmu\000 */ },
 	},
 	{
 		.entries = pmu_events__test_soc_sys_uncore_sys_ddr_pmu,
+		.pmu_name = "uncore_sys_ddr_pmu",
 		.num_entries = ARRAY_SIZE(pmu_events__test_soc_sys_uncore_sys_ddr_pmu),
-		.pmu_name = { 127868 /* uncore_sys_ddr_pmu\000 */ },
 	},
 };
 
@@ -5549,7 +5527,7 @@ static int pmu_events_table__for_each_event_pmu(const struct pmu_events_table *t
 {
 	int ret;
 	struct pmu_event pe = {
-		.pmu = &big_c_string[pmu->pmu_name.offset],
+		.pmu = pmu->pmu_name,
 	};
 
 	for (uint32_t i = 0; i < pmu->num_entries; i++) {
@@ -5570,7 +5548,7 @@ static int pmu_events_table__find_event_pmu(const struct pmu_events_table *table
 					    void *data)
 {
 	struct pmu_event pe = {
-		.pmu = &big_c_string[pmu->pmu_name.offset],
+		.pmu = pmu->pmu_name,
 	};
 	int low = 0, high = pmu->num_entries - 1;
 
@@ -5615,10 +5593,9 @@ int pmu_events_table__for_each_event(const struct pmu_events_table *table,
 		return 0;
 	for (size_t i = 0; i < table->num_pmus; i++) {
 		const struct pmu_table_entry *table_pmu = &table->pmus[i];
-		const char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 		int ret;
 
-		if (pmu && !perf_pmu__name_wildcard_match(pmu, pmu_name))
+		if (pmu && !perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 			continue;
 
 		ret = pmu_events_table__for_each_event_pmu(table, table_pmu, fn, data);
@@ -5638,10 +5615,9 @@ int pmu_events_table__find_event(const struct pmu_events_table *table,
 		return PMU_EVENTS__NOT_FOUND;
 	for (size_t i = 0; i < table->num_pmus; i++) {
 		const struct pmu_table_entry *table_pmu = &table->pmus[i];
-		const char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 		int ret;
 
-		if (pmu && !perf_pmu__name_wildcard_match(pmu, pmu_name))
+		if (pmu && !perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 			continue;
 
 		ret = pmu_events_table__find_event_pmu(table, table_pmu, name, fn, data);
@@ -5659,9 +5635,8 @@ size_t pmu_events_table__num_events(const struct pmu_events_table *table, struct
 		return 0;
 	for (size_t i = 0; i < table->num_pmus; i++) {
 		const struct pmu_table_entry *table_pmu = &table->pmus[i];
-		const char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 
-		if (perf_pmu__name_wildcard_match(pmu, pmu_name))
+		if (perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 			count += table_pmu->num_entries;
 	}
 	return count;
@@ -5674,7 +5649,7 @@ static int pmu_metrics_table__for_each_metric_pmu(const struct pmu_metrics_table
 {
 	int ret;
 	struct pmu_metric pm = {
-		.pmu = &big_c_string[pmu->pmu_name.offset],
+		.pmu = pmu->pmu_name,
 	};
 
 	for (uint32_t i = 0; i < pmu->num_entries; i++) {
@@ -5695,7 +5670,7 @@ static int pmu_metrics_table__find_metric_pmu(const struct pmu_metrics_table *ta
 					    void *data)
 {
 	struct pmu_metric pm = {
-		.pmu = &big_c_string[pmu->pmu_name.offset],
+		.pmu = pmu->pmu_name,
 	};
 	int low = 0, high = pmu->num_entries - 1;
 
@@ -5756,10 +5731,9 @@ int pmu_metrics_table__find_metric(const struct pmu_metrics_table *table,
 		return 0;
 	for (size_t i = 0; i < table->num_pmus; i++) {
 		const struct pmu_table_entry *table_pmu = &table->pmus[i];
-		const char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 		int ret;
 
-		if (pmu && !perf_pmu__name_wildcard_match(pmu, pmu_name))
+		if (pmu && !perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 			continue;
 
 		ret = pmu_metrics_table__find_metric_pmu(table, table_pmu, metric, fn, data);
@@ -5830,9 +5804,7 @@ static const struct pmu_events_map *map_for_pmu(struct perf_pmu *pmu)
 
 	if (pmu) {
 		for (size_t i = 0; i < ARRAY_SIZE(pmu_events__common); i++) {
-			const char *pmu_name = &big_c_string[pmu_events__common[i].pmu_name.offset];
-
-			if (!strcmp(pmu_name, pmu->name)) {
+			if (!strcmp(pmu_events__common[i].pmu_name, pmu->name)) {
 				const struct pmu_events_map *map = &pmu_events_map[0];
 
 				while (strcmp("common", map->arch))
@@ -5857,9 +5829,8 @@ const struct pmu_events_table *perf_pmu__find_events_table(struct perf_pmu *pmu)
 
 	for (size_t i = 0; i < map->event_table.num_pmus; i++) {
 		const struct pmu_table_entry *table_pmu = &map->event_table.pmus[i];
-		const char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 
-		if (perf_pmu__name_wildcard_match(pmu, pmu_name))
+		if (perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 			return &map->event_table;
 	}
 	return NULL;

@@ -568,12 +568,11 @@ def print_pending_events() -> None:
 static const struct pmu_table_entry {_pending_events_tblname}[] = {{
 """)
   for (pmu, tbl_pmu) in sorted(pmus):
-    pmu_name_bytes = (pmu + '\0').encode('utf-8')
-    pmu_comment = bytes_to_c_literal(pmu_name_bytes).replace('*/', r'\*\/')
+    pmu_lit = bytes_to_c_literal(pmu.encode('utf-8'))
     _args.output_file.write(f"""\t{{
 \t\t.entries = {_pending_events_tblname}_{tbl_pmu},
+\t\t.pmu_name = "{pmu_lit}",
 \t\t.num_entries = ARRAY_SIZE({_pending_events_tblname}_{tbl_pmu}),
-\t\t.pmu_name = {{ {_bcs.offsets[pmu_name_bytes]} /* {pmu_comment} */ }},
 \t}},
 """)
   _args.output_file.write('};\n\n')
@@ -625,12 +624,11 @@ def print_pending_metrics() -> None:
 static const struct pmu_table_entry {_pending_metrics_tblname}[] = {{
 """)
   for (pmu, tbl_pmu) in sorted(pmus):
-    pmu_name_bytes = (pmu + '\0').encode('utf-8')
-    pmu_comment = bytes_to_c_literal(pmu_name_bytes).replace('*/', r'\*\/')
+    pmu_lit = bytes_to_c_literal(pmu.encode('utf-8'))
     _args.output_file.write(f"""\t{{
 \t\t.entries = {_pending_metrics_tblname}_{tbl_pmu},
+\t\t.pmu_name = "{pmu_lit}",
 \t\t.num_entries = ARRAY_SIZE({_pending_metrics_tblname}_{tbl_pmu}),
-\t\t.pmu_name = {{ {_bcs.offsets[pmu_name_bytes]} /* {pmu_comment} */ }},
 \t}},
 """)
   _args.output_file.write('};\n\n')
@@ -669,12 +667,9 @@ def preprocess_one_file(parents: Sequence[str], item: os.DirEntry) -> None:
 
   topic = get_topic(item.name)
   for event in read_json_events(item.path, topic):
-    pmu_name = (event.pmu + '\0').encode('utf-8')
     if event.name:
-      _bcs.add(pmu_name, is_metric=False)
       _bcs.add(event.build_bytes(is_metric=False), is_metric=False)
     if event.metric_name:
-      _bcs.add(pmu_name, is_metric=True)
       _bcs.add(event.build_bytes(is_metric=True), is_metric=True)
 
 def process_one_file(parents: Sequence[str], item: os.DirEntry) -> None:
@@ -971,7 +966,7 @@ static int pmu_events_table__for_each_event_pmu(const struct pmu_events_table *t
 {
 \tint ret;
 \tstruct pmu_event pe = {
-\t\t.pmu = &big_c_string[pmu->pmu_name.offset],
+\t\t.pmu = pmu->pmu_name,
 \t};
 
 \tfor (uint32_t i = 0; i < pmu->num_entries; i++) {
@@ -992,7 +987,7 @@ static int pmu_events_table__find_event_pmu(const struct pmu_events_table *table
 \t\t\t\t\t    void *data)
 {
 \tstruct pmu_event pe = {
-\t\t.pmu = &big_c_string[pmu->pmu_name.offset],
+\t\t.pmu = pmu->pmu_name,
 \t};
 \tint low = 0, high = pmu->num_entries - 1;
 
@@ -1037,10 +1032,9 @@ int pmu_events_table__for_each_event(const struct pmu_events_table *table,
 \t\treturn 0;
 \tfor (size_t i = 0; i < table->num_pmus; i++) {
 \t\tconst struct pmu_table_entry *table_pmu = &table->pmus[i];
-\t\tconst char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 \t\tint ret;
 
-\t\tif (pmu && !perf_pmu__name_wildcard_match(pmu, pmu_name))
+\t\tif (pmu && !perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 \t\t\tcontinue;
 
 \t\tret = pmu_events_table__for_each_event_pmu(table, table_pmu, fn, data);
@@ -1060,10 +1054,9 @@ int pmu_events_table__find_event(const struct pmu_events_table *table,
 \t\treturn PMU_EVENTS__NOT_FOUND;
 \tfor (size_t i = 0; i < table->num_pmus; i++) {
 \t\tconst struct pmu_table_entry *table_pmu = &table->pmus[i];
-\t\tconst char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 \t\tint ret;
 
-\t\tif (pmu && !perf_pmu__name_wildcard_match(pmu, pmu_name))
+\t\tif (pmu && !perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 \t\t\tcontinue;
 
 \t\tret = pmu_events_table__find_event_pmu(table, table_pmu, name, fn, data);
@@ -1081,9 +1074,8 @@ size_t pmu_events_table__num_events(const struct pmu_events_table *table, struct
 \t\treturn 0;
 \tfor (size_t i = 0; i < table->num_pmus; i++) {
 \t\tconst struct pmu_table_entry *table_pmu = &table->pmus[i];
-\t\tconst char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 
-\t\tif (perf_pmu__name_wildcard_match(pmu, pmu_name))
+\t\tif (perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 \t\t\tcount += table_pmu->num_entries;
 \t}
 \treturn count;
@@ -1096,7 +1088,7 @@ static int pmu_metrics_table__for_each_metric_pmu(const struct pmu_metrics_table
 {
 \tint ret;
 \tstruct pmu_metric pm = {
-\t\t.pmu = &big_c_string[pmu->pmu_name.offset],
+\t\t.pmu = pmu->pmu_name,
 \t};
 
 \tfor (uint32_t i = 0; i < pmu->num_entries; i++) {
@@ -1117,7 +1109,7 @@ static int pmu_metrics_table__find_metric_pmu(const struct pmu_metrics_table *ta
 \t\t\t\t\t    void *data)
 {
 \tstruct pmu_metric pm = {
-\t\t.pmu = &big_c_string[pmu->pmu_name.offset],
+\t\t.pmu = pmu->pmu_name,
 \t};
 \tint low = 0, high = pmu->num_entries - 1;
 
@@ -1178,10 +1170,9 @@ int pmu_metrics_table__find_metric(const struct pmu_metrics_table *table,
 \t\treturn 0;
 \tfor (size_t i = 0; i < table->num_pmus; i++) {
 \t\tconst struct pmu_table_entry *table_pmu = &table->pmus[i];
-\t\tconst char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 \t\tint ret;
 
-\t\tif (pmu && !perf_pmu__name_wildcard_match(pmu, pmu_name))
+\t\tif (pmu && !perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 \t\t\tcontinue;
 
 \t\tret = pmu_metrics_table__find_metric_pmu(table, table_pmu, metric, fn, data);
@@ -1252,9 +1243,7 @@ static const struct pmu_events_map *map_for_pmu(struct perf_pmu *pmu)
 
 \tif (pmu) {
 \t\tfor (size_t i = 0; i < ARRAY_SIZE(pmu_events__common); i++) {
-\t\t\tconst char *pmu_name = &big_c_string[pmu_events__common[i].pmu_name.offset];
-
-\t\t\tif (!strcmp(pmu_name, pmu->name)) {
+\t\t\tif (!strcmp(pmu_events__common[i].pmu_name, pmu->name)) {
 \t\t\t\tconst struct pmu_events_map *map = &pmu_events_map[0];
 
 \t\t\t\twhile (strcmp("common", map->arch))
@@ -1279,9 +1268,8 @@ const struct pmu_events_table *perf_pmu__find_events_table(struct perf_pmu *pmu)
 
 \tfor (size_t i = 0; i < map->event_table.num_pmus; i++) {
 \t\tconst struct pmu_table_entry *table_pmu = &map->event_table.pmus[i];
-\t\tconst char *pmu_name = &big_c_string[table_pmu->pmu_name.offset];
 
-\t\tif (perf_pmu__name_wildcard_match(pmu, pmu_name))
+\t\tif (perf_pmu__name_wildcard_match(pmu, table_pmu->pmu_name))
 \t\t\treturn &map->event_table;
 \t}
 \treturn NULL;
@@ -1531,8 +1519,8 @@ struct compact_pmu_event {
 
 struct pmu_table_entry {
 \tconst struct compact_pmu_event *entries;
+\tconst char *pmu_name;
 \tuint32_t num_entries;
-\tstruct compact_pmu_event pmu_name;
 };
 
 """)
