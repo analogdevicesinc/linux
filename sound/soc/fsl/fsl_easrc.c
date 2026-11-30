@@ -2411,10 +2411,24 @@ static int fsl_easrc_runtime_resume(struct device *dev)
 		    % ctx_priv->in_params.sample_rate != 0)
 			ctx_priv->out_missed_sample += 1;
 
+		ret = regmap_update_bits(easrc->regmap, REG_EASRC_CCE1(i),
+					 EASRC_CCE1_COEF_WS_MASK,
+					 EASRC_PF_ST1_COEFF_WR <<
+					 EASRC_CCE1_COEF_WS_SHIFT);
+		if (ret)
+			goto disable_mem_clk;
+
 		ret = fsl_easrc_write_pf_coeff_mem(easrc, i,
 						   ctx_priv->st1_coeff,
 						   ctx_priv->st1_num_taps,
 						   ctx_priv->st1_addexp);
+		if (ret)
+			goto disable_mem_clk;
+
+		ret = regmap_update_bits(easrc->regmap, REG_EASRC_CCE1(i),
+					 EASRC_CCE1_COEF_WS_MASK,
+					 EASRC_PF_ST2_COEFF_WR <<
+					 EASRC_CCE1_COEF_WS_SHIFT);
 		if (ret)
 			goto disable_mem_clk;
 
