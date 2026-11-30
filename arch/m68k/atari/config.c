@@ -70,7 +70,7 @@ int atari_rtc_year_offset;
 
 /* local function prototypes */
 static void atari_reset(void);
-static void atari_get_model(char *model);
+static void atari_get_model(char *model, size_t model_size);
 static void atari_get_hardware_list(struct seq_file *m);
 #ifdef CONFIG_HEARTBEAT
 static void atari_heartbeat(int on);
@@ -569,39 +569,31 @@ static void atari_reset(void)
 }
 
 
-static void atari_get_model(char *model)
+static void atari_get_model(char *model, size_t model_size)
 {
-	strcpy(model, "Atari ");
+	const char *name;
+
 	switch (atari_mch_cookie >> 16) {
 	case ATARI_MCH_ST:
-		if (ATARIHW_PRESENT(MSTE_CLK))
-			strcat(model, "Mega ST");
-		else
-			strcat(model, "ST");
+		name = ATARIHW_PRESENT(MSTE_CLK) ? "Mega ST" : "ST";
 		break;
 	case ATARI_MCH_STE:
-		if (MACH_IS_MSTE)
-			strcat(model, "Mega STE");
-		else
-			strcat(model, "STE");
+		name = MACH_IS_MSTE ? "Mega STE" : "STE";
 		break;
 	case ATARI_MCH_TT:
-		if (MACH_IS_MEDUSA)
-			/* Medusa has TT _MCH cookie */
-			strcat(model, "Medusa");
-		else
-			strcat(model, "TT");
+		/* Medusa has TT _MCH cookie */
+		name = MACH_IS_MEDUSA ? "Medusa" : "TT";
 		break;
 	case ATARI_MCH_FALCON:
-		strcat(model, "Falcon");
-		if (MACH_IS_AB40)
-			strcat(model, " (with Afterburner040)");
+		name = MACH_IS_AB40 ? "Falcon (with Afterburner040)" : "Falcon";
 		break;
 	default:
-		sprintf(model + strlen(model), "(unknown mach cookie 0x%lx)",
-			atari_mch_cookie);
-		break;
+		snprintf(model, model_size, "Atari (unknown mach cookie 0x%lx)",
+			 atari_mch_cookie);
+		return;
 	}
+
+	snprintf(model, model_size, "Atari %s", name);
 }
 
 
