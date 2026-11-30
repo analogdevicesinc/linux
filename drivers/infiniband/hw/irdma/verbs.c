@@ -659,6 +659,16 @@ static void irdma_setup_virt_qp(struct irdma_device *iwdev,
 }
 
 /**
+ * irdma_wq_pages - Number of HW pages covered by a given ring size (in quanta)
+ * @quanta: ring size in quanta
+ */
+static u32 irdma_wq_pages(u32 quanta)
+{
+	return max(DIV_ROUND_UP(quanta * IRDMA_QP_WQE_MIN_SIZE,
+				IRDMA_HW_PAGE_SIZE), 1U);
+}
+
+/**
  * irdma_setup_umode_qp - setup sq and rq size in user mode qp
  * @ucontext: user context
  * @req: user request pointer
@@ -677,6 +687,7 @@ static int irdma_setup_umode_qp(struct irdma_ucontext *ucontext,
 				struct uverbs_attr_bundle *attrs)
 {
 	struct irdma_qp_uk_init_info *ukinfo = &info->qp_uk_init_info;
+	struct irdma_qp_mr *qpmr;
 	u32 sq_quanta, rq_quanta;
 	unsigned long flags;
 	int ret;
@@ -720,6 +731,8 @@ static int irdma_setup_umode_qp(struct irdma_ucontext *ucontext,
 			(ukinfo->rq_depth - IRDMA_RQ_RSVD) >> ukinfo->rq_shift;
 		ukinfo->sq_size = ukinfo->sq_depth >> ukinfo->sq_shift;
 		ukinfo->rq_size = ukinfo->rq_depth >> ukinfo->rq_shift;
+		sq_quanta = ukinfo->sq_depth;
+		rq_quanta = ukinfo->rq_depth;
 	}
 
 	if (attrs && uverbs_attr_is_valid(attrs, UVERBS_ATTR_CREATE_QP_BUF_UMEM)) {
@@ -767,6 +780,11 @@ static int irdma_setup_umode_qp(struct irdma_ucontext *ucontext,
 			return ret;
 		}
 	}
+
+	qpmr = &iwqp->iwpbl->qp_mr;
+	if (qpmr->sq_pages < irdma_wq_pages(sq_quanta) ||
+	    qpmr->rq_pages < irdma_wq_pages(rq_quanta))
+		return -EINVAL;
 
 	irdma_setup_virt_qp(iwdev, iwqp, info);
 
@@ -2256,6 +2274,13 @@ static int irdma_resize_cq(struct ib_cq *ibcq, unsigned int entries,
 			return -ENOMEM;
 
 		cqmr_buf = &iwpbl_buf->cq_mr;
+		cqe_size = iwcq->sc_cq.cq_uk.avoid_mem_cflct ? 64 : 32;
+		if (cqmr_buf->cq_pages < DIV_ROUND_UP(info.cq_size * cqe_size,
+						      IRDMA_HW_PAGE_SIZE)) {
+			ret = -EINVAL;
+			goto error;
+		}
+
 		if (iwpbl_buf->pbl_allocated) {
 			info.virtual_map = true;
 			info.pbl_chunk_size = 1;
@@ -2454,6 +2479,7 @@ static int irdma_setup_umode_srq(struct irdma_device *iwdev,
 	struct irdma_srq_mr *srqmr;
 	struct irdma_pbl *iwpbl;
 	unsigned long flags;
+	u8 shift;
 	int ret;
 
 	iwsrq->user_mode = true;
@@ -2464,13 +2490,14 @@ static int irdma_setup_umode_srq(struct irdma_device *iwdev,
 	if (ret)
 		return ret;
 
+	irdma_get_wqe_shift(ukinfo->uk_attrs, ukinfo->max_srq_frag_cnt, 0,
+			    &shift);
+
 	if (attrs && uverbs_attr_is_valid(attrs, UVERBS_ATTR_CREATE_SRQ_BUF_UMEM)) {
 		struct irdma_mem_reg_req srq_req = {};
 		struct ib_umem *umem;
 		u32 total;
-		u8 shift;
 
-		irdma_get_wqe_shift(ukinfo->uk_attrs, ukinfo->max_srq_frag_cnt, 0, &shift);
 		srq_req.rq_pages =
 			DIV_ROUND_UP((ukinfo->srq_size << shift) * IRDMA_QP_WQE_MIN_SIZE,
 				     IRDMA_HW_PAGE_SIZE);
@@ -2508,6 +2535,8 @@ static int irdma_setup_umode_srq(struct irdma_device *iwdev,
 		iwsrq->iwpbl = iwpbl;
 	}
 	srqmr = &iwpbl->srq_mr;
+	if (srqmr->rq_pages < irdma_wq_pages(ukinfo->srq_size << shift))
+		return -EINVAL;
 
 	if (iwpbl->pbl_allocated) {
 		info->virtual_map = true;
@@ -2904,6 +2933,9 @@ static int irdma_setup_umode_cq(struct irdma_device *iwdev,
 	}
 
 	cqmr = &iwcq->iwpbl->cq_mr;
+	if (cqmr->cq_pages < DIV_ROUND_UP(ukinfo->cq_size * cqe_size,
+					  IRDMA_HW_PAGE_SIZE))
+		return -EINVAL;
 
 	if (rf->sc_dev.hw_attrs.uk_attrs.feature_flags &
 	    IRDMA_FEATURE_CQ_RESIZE) {
@@ -3307,6 +3339,8 @@ static int irdma_handle_q_mem(struct irdma_device *iwdev,
 	case IRDMA_MEMREG_TYPE_QP:
 		total = req->sq_pages + req->rq_pages;
 		hmc_p = &qpmr->sq_pbl;
+		qpmr->sq_pages = req->sq_pages;
+		qpmr->rq_pages = req->rq_pages;
 		qpmr->shadow = (dma_addr_t)arr[total];
 		/* Need to use physical address for RQ of QP
 		 * in case it is associated with SRQ.
@@ -3333,6 +3367,7 @@ static int irdma_handle_q_mem(struct irdma_device *iwdev,
 		break;
 	case IRDMA_MEMREG_TYPE_SRQ:
 		hmc_p = &srqmr->srq_pbl;
+		srqmr->rq_pages = req->rq_pages;
 		srqmr->shadow = (dma_addr_t)arr[req->rq_pages];
 		if (lvl)
 			ret = irdma_check_mem_contiguous(arr, req->rq_pages,
@@ -3345,6 +3380,7 @@ static int irdma_handle_q_mem(struct irdma_device *iwdev,
 	break;
 	case IRDMA_MEMREG_TYPE_CQ:
 		hmc_p = &cqmr->cq_pbl;
+		cqmr->cq_pages = req->cq_pages;
 
 		if (!(iwdev->rf->sc_dev.hw_attrs.uk_attrs.feature_flags &
 		      IRDMA_FEATURE_CQ_RESIZE))
