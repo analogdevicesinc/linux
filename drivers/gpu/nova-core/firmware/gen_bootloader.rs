@@ -221,7 +221,6 @@ impl GenericBootloader {
                     dmem_desc,
                 };
 
-                falcon.load(&fw)?;
                 falcon.boot(&fw, Some(mbox0), None)
             },
         )
