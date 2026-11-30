@@ -1266,11 +1266,17 @@ static int l2cap_sock_defer(struct sock *sk)
 		} else if (chan->mode == L2CAP_MODE_EXT_FLOWCTL) {
 			sk->sk_state = BT_CONNECTED;
 			chan->state = BT_CONNECTED;
+			/* Data can't be sent until the response of the request
+			 * is sent, which may wait for other channels of it.
+			 */
+			set_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags);
 			release_sock(sk);
+			/* The channel is accepted, only the ones still pending
+			 * shall time out while waiting for the response.
+			 */
+			__clear_chan_timer(chan);
 			__l2cap_ecred_conn_rsp_defer(chan);
 		} else if (bdaddr_type_is_le(chan->src_type)) {
-			sk->sk_state = BT_CONNECTED;
-			chan->state = BT_CONNECTED;
 			release_sock(sk);
 			__l2cap_le_connect_rsp_defer(chan);
 		} else {
@@ -1873,7 +1879,11 @@ static void l2cap_sock_resume_cb(struct l2cap_chan *chan)
 	if (!sk)
 		return;
 
-	lock_sock(sk);
+	/* Like l2cap_sock_teardown_cb(), lock the socket with the nesting level
+	 * of the channel since this may be called with a sibling channel
+	 * locked, e.g. by the response of an Enhanced Credit Based request.
+	 */
+	lock_sock_nested(sk, atomic_read(&chan->nesting));
 
 	if (test_and_clear_bit(FLAG_PENDING_SECURITY, &chan->flags)) {
 		sk->sk_state = BT_CONNECTED;
