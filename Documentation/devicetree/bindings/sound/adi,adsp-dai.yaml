@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright (c) 2026 Analog Devices, Inc.
 %YAML 1.2
 ---
 $id: http://devicetree.org/schemas/sound/adi,adsp-dai.yaml#
@@ -38,12 +39,30 @@ properties:
   reg:
     maxItems: 1
 
+  '#clock-cells':
+    const: 1
+    description:
+      The DAI provides the clocks of its PCG units, named by their HRM
+      letter. Clock IDs are defined in include/dt-bindings/clock/adi,adsp-pcg.h.
+
   clocks:
-    maxItems: 1
+    minItems: 1
+    maxItems: 9
 
   clock-names:
-    items:
-      - const: sclk
+    description:
+      The clocks are in a fixed order, which depends on the SoC. sclk clocks
+      the register interface and is a PCG input, as are the other clocks.
+      sys_clkinN are the SYS_CLKIN pins. On the SC58x, DAIn is hardwired to
+      SYS_CLKINn, which is given as sys_clkin. fracnpllN are the outputs of
+      the SC84x fractional-N PLLs.
+
+      extN is an external input clock for the Nth PCG unit of this DAI, routed
+      from a DAI pin to PCG0_EXTCLKx_I via the SRU, where the units are A, B,
+      E, F on DAI0 and C, D, G, H on DAI1. Inputs which are not connected or not
+      used are given as <0> in the clocks property.
+    minItems: 1
+    maxItems: 9
 
   adi,pads-syscon:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -54,6 +73,7 @@ properties:
 required:
   - compatible
   - reg
+  - '#clock-cells'
   - clocks
   - clock-names
 
@@ -70,14 +90,115 @@ allOf:
       required:
         - adi,pads-syscon
 
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: adi,adsp-sc573-dai
+    then:
+      properties:
+        clocks:
+          maxItems: 5
+        clock-names:
+          minItems: 1
+          items:
+            - const: sclk
+            - const: sys_clkin0
+            - const: sys_clkin1
+            - const: ext0
+            - const: ext1
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: adi,adsp-sc589-dai
+    then:
+      properties:
+        clocks:
+          maxItems: 4
+        clock-names:
+          minItems: 1
+          items:
+            - const: sclk
+            - const: sys_clkin
+            - const: ext0
+            - const: ext1
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: adi,adsp-sc598-dai
+    then:
+      properties:
+        clocks:
+          maxItems: 7
+        clock-names:
+          minItems: 1
+          items:
+            - const: sclk
+            - const: sys_clkin0
+            - const: sys_clkin1
+            - const: ext0
+            - const: ext1
+            - const: ext2
+            - const: ext3
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: adi,adsp-sc846-dai
+    then:
+      properties:
+        clock-names:
+          minItems: 1
+          items:
+            - const: sclk
+            - const: sys_clkin0
+            - const: sys_clkin1
+            - const: fracnpll0
+            - const: fracnpll1
+            - const: ext0
+            - const: ext1
+            - const: ext2
+            - const: ext3
+
 additionalProperties: false
 
 examples:
   - |
+    /* SC598 DAI1, with an external clock for PCG unit D */
     audio-controller@310ca000 {
         compatible = "adi,adsp-sc598-dai";
         reg = <0x310ca000 0x400>;
-        clocks = <&clk 42>;
-        clock-names = "sclk";
+        #clock-cells = <1>;
+        clocks = <&clk 42>, <&sys_clkin0>, <&sys_clkin1>, <0>, <&ext_mclk>;
+        clock-names = "sclk", "sys_clkin0", "sys_clkin1", "ext0", "ext1";
+        adi,pads-syscon = <&pads_syscon>;
+    };
+
+  - |
+    /* SC589 DAI1, which is hardwired to SYS_CLKIN1 */
+    audio-controller@310cb000 {
+        compatible = "adi,adsp-sc589-dai";
+        reg = <0x310cb000 0x400>;
+        #clock-cells = <1>;
+        clocks = <&clk 15>, <&sys_clkin1>;
+        clock-names = "sclk", "sys_clkin";
+        adi,pads-syscon = <&pads_syscon>;
+    };
+
+  - |
+    /* SC846 DAI0, with both fractional-N PLLs */
+    audio-controller@310c9000 {
+        compatible = "adi,adsp-sc846-dai";
+        reg = <0x310c9000 0x400>;
+        #clock-cells = <1>;
+        clocks = <&clk 20>, <&sys_clkin0>, <&sys_clkin1>,
+                 <&fracnpll 0>, <&fracnpll 1>;
+        clock-names = "sclk", "sys_clkin0", "sys_clkin1",
+                      "fracnpll0", "fracnpll1";
         adi,pads-syscon = <&pads_syscon>;
     };
