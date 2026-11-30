@@ -282,8 +282,8 @@ static struct sk_buff *netc_rcv(struct sk_buff *skb,
 	sw_id = FIELD_GET(NETC_TAG_SWITCH, tag_cmn->switch_port);
 	/* ENETC VEPA switch ID (0) is not supported yet */
 	if (!sw_id) {
-		dev_warn_ratelimited(&ndev->dev,
-				     "VEPA switch ID is not supported yet\n");
+		dev_info_once(&ndev->dev,
+			      "VEPA switch ID is not supported yet\n");
 		goto err_free_skb;
 	}
 
