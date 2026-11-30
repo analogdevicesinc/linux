@@ -2966,6 +2966,7 @@ err_dev_create:
 	usb_del_gadget_udc(&usb3->gadget);
 
 err_reset:
+	pm_runtime_disable(&pdev->dev);
 	reset_control_assert(usb3->usbp_rstc);
 
 err_add_udc:
