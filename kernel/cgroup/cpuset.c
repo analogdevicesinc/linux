@@ -121,6 +121,12 @@ static DEFINE_MUTEX(cpuset_top_mutex);
 static DEFINE_MUTEX(cpuset_mutex);
 
 /*
+ * Scratch mask for task attachment and sched domain generation. Each user
+ * must initialize the mask and hold cpuset_mutex for its entire use.
+ */
+static cpumask_var_t cpuset_scratch_mask;
+
+/*
  * File level internal variables below follow one of the following exclusion
  * rules.
  *
@@ -866,10 +872,10 @@ static int generate_sched_domains(cpumask_var_t **domains,
 {
 	struct cpuset *cp;	/* top-down scan of cpusets */
 	struct cpuset **csa;	/* array of all cpuset ptrs */
-	int i, j;		/* indices for partition finding loops */
 	cpumask_var_t *doms;	/* resulting partition; i.e. sched domains */
 	int ndoms = 0;		/* number of sched domains in result */
 	struct cgroup_subsys_state *pos_css;
+	int i;
 
 	if (!cpuset_v2())
 		return cpuset1_generate_sched_domains(domains, attributes);
@@ -908,14 +914,16 @@ static int generate_sched_domains(cpumask_var_t **domains,
 	}
 	rcu_read_unlock();
 
-	for (i = 0; i < ndoms; i++) {
-		for (j = i + 1; j < ndoms; j++) {
-			if (cpusets_overlap(csa[i], csa[j]))
-				/*
-				 * Cgroup v2 shouldn't pass down overlapping
-				 * partition root cpusets.
-				 */
-				WARN_ON_ONCE(1);
+	/* Each CPU can belong to only one load-balancing partition. */
+	if (ndoms > 1) {
+		struct cpumask *seen = cpuset_scratch_mask;
+
+		cpumask_copy(seen, csa[0]->effective_cpus);
+		for (i = 1; i < ndoms; i++) {
+			const struct cpumask *cpus = csa[i]->effective_cpus;
+
+			WARN_ON_ONCE(cpumask_intersects(seen, cpus));
+			cpumask_or(seen, seen, cpus);
 		}
 	}
 
@@ -3306,13 +3314,6 @@ static void cpuset_cancel_attach(struct cgroup_taskset *tset)
 	mutex_unlock(&cpuset_mutex);
 }
 
-/*
- * Protected by cpuset_mutex. cpus_attach is used only by cpuset_attach_task()
- * but we can't allocate it dynamically there.  Define it global and
- * allocate from cpuset_init().
- */
-static cpumask_var_t cpus_attach;
-
 static void cpuset_attach_task(struct cpuset *cs, struct task_struct *task)
 {
 	struct mm_struct *mm;
@@ -3320,15 +3321,15 @@ static void cpuset_attach_task(struct cpuset *cs, struct task_struct *task)
 	lockdep_assert_cpuset_lock_held();
 
 	if (cs != &top_cpuset)
-		guarantee_active_cpus(task, cpus_attach);
+		guarantee_active_cpus(task, cpuset_scratch_mask);
 	else
-		cpumask_andnot(cpus_attach, task_cpu_possible_mask(task),
+		cpumask_andnot(cpuset_scratch_mask, task_cpu_possible_mask(task),
 			       subpartitions_cpus);
 	/*
 	 * can_attach beforehand should guarantee that this doesn't
 	 * fail.  TODO: have a better way to handle failure here
 	 */
-	WARN_ON_ONCE(set_cpus_allowed_ptr(task, cpus_attach));
+	WARN_ON_ONCE(set_cpus_allowed_ptr(task, cpuset_scratch_mask));
 
 	if (cpuset_v2() && !attach_ctx.mems_updated)
 		return;
@@ -3923,7 +3924,7 @@ int __init cpuset_init(void)
 
 	cpuset1_init(&top_cpuset);
 
-	BUG_ON(!alloc_cpumask_var(&cpus_attach, GFP_KERNEL));
+	BUG_ON(!alloc_cpumask_var(&cpuset_scratch_mask, GFP_KERNEL));
 
 	if (housekeeping_enabled(HK_TYPE_DOMAIN_BOOT))
 		cpumask_andnot(isolated_cpus, cpu_possible_mask,

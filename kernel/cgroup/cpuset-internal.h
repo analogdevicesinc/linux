@@ -258,7 +258,7 @@ static inline int is_spread_slab(const struct cpuset *cs)
 }
 
 /*
- * Helper routine for generate_sched_domains().
+ * Helper routine for cpuset1_generate_sched_domains().
  * Do cpusets a, b have overlapping effective cpus_allowed masks?
  */
 static inline int cpusets_overlap(struct cpuset *a, struct cpuset *b)
