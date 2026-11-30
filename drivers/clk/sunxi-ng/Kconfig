@@ -133,6 +133,7 @@ config SUN8I_R40_CCU
 	tristate "Support for the Allwinner R40 CCU"
 	default ARCH_SUNXI
 	depends on MACH_SUN8I || COMPILE_TEST
+	select REGMAP_MMIO
 
 config SUN9I_A80_CCU
 	tristate "Support for the Allwinner A80 CCU"
