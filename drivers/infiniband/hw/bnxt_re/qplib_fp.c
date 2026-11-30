@@ -2077,6 +2077,8 @@ done:
 /* CQ */
 int bnxt_qplib_create_cq(struct bnxt_qplib_res *res, struct bnxt_qplib_cq *cq)
 {
+	u8 normal_maxbuf = cq->coalescing->normal_maxbuf;
+	u8 during_maxbuf = cq->coalescing->during_maxbuf;
 	struct bnxt_qplib_rcfw *rcfw = res->rcfw;
 	struct bnxt_qplib_hwq_attr hwq_attr = {};
 	struct creq_create_cq_resp resp = {};
@@ -2118,13 +2120,17 @@ int bnxt_qplib_create_cq(struct bnxt_qplib_res *res, struct bnxt_qplib_cq *cq)
 	if (_is_cq_coalescing_supported(res->dattr->dev_cap_flags2) &&
 	    cq->coalescing->enable) {
 		req.flags |= cpu_to_le16(CMDQ_CREATE_CQ_FLAGS_COALESCING_VALID);
+		if (cq->max_wqe == 1) {
+			normal_maxbuf = 0x1;
+			during_maxbuf = 0x1;
+		}
 		coalescing |= ((cq->coalescing->buf_maxtime <<
 				CMDQ_CREATE_CQ_BUF_MAXTIME_SFT) &
 			       CMDQ_CREATE_CQ_BUF_MAXTIME_MASK);
-		coalescing |= ((cq->coalescing->normal_maxbuf <<
+		coalescing |= ((normal_maxbuf <<
 				CMDQ_CREATE_CQ_NORMAL_MAXBUF_SFT) &
 			       CMDQ_CREATE_CQ_NORMAL_MAXBUF_MASK);
-		coalescing |= ((cq->coalescing->during_maxbuf <<
+		coalescing |= ((during_maxbuf <<
 				CMDQ_CREATE_CQ_DURING_MAXBUF_SFT) &
 			       CMDQ_CREATE_CQ_DURING_MAXBUF_MASK);
 		if (cq->coalescing->en_ring_idle_mode)
