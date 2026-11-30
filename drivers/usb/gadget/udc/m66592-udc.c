@@ -729,7 +729,7 @@ __acquires(m66592->lock)
 	usb_gadget_giveback_request(&ep->ep, &req->req);
 	spin_lock(&ep->m66592->lock);
 
-	if (restart) {
+	if (restart && !list_empty(&ep->queue)) {
 		req = list_entry(ep->queue.next, struct m66592_request, queue);
 		if (ep->ep.desc)
 			start_packet(ep, req);
