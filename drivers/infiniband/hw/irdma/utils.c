@@ -1598,6 +1598,9 @@ static int irdma_gen1_puda_get_tcpip_info(struct irdma_puda_cmpl_info *info,
 	}
 
 	buf->tcphlen = tcph->doff << 2;
+	if (buf->tcphlen < sizeof(*tcph) || pkt_len < iphlen + buf->tcphlen)
+		return -EINVAL;
+
 	buf->datalen = pkt_len - iphlen - buf->tcphlen;
 	buf->data = buf->datalen ? buf->tcph + buf->tcphlen : NULL;
 	buf->hdrlen = buf->maclen + iphlen + buf->tcphlen;
@@ -1637,6 +1640,10 @@ int irdma_puda_get_tcpip_info(struct irdma_puda_cmpl_info *info,
 	pkt_len = info->payload_len;
 	buf->totallen = pkt_len;
 	buf->tcphlen = tcph->doff << 2;
+	if (buf->tcphlen < sizeof(*tcph) ||
+	    pkt_len < IRDMA_TCP_OFFSET + buf->tcphlen)
+		return -EINVAL;
+
 	buf->datalen = pkt_len - IRDMA_TCP_OFFSET - buf->tcphlen;
 	buf->data = buf->datalen ? buf->tcph + buf->tcphlen : NULL;
 	buf->hdrlen = IRDMA_TCP_OFFSET + buf->tcphlen;
