@@ -47,7 +47,6 @@ use kernel::{
     sync::{
         aref::ARef,
         Arc,
-        ArcBorrow,
         Mutex, //
     },
     uapi, //
@@ -315,11 +314,11 @@ pub(crate) struct GpuVmData<'a> {
 ///
 /// Each VM can be mapped into a hardware address space slot.
 #[pin_data]
-pub(crate) struct Vm<'res> {
+pub(crate) struct Vm<'a, 'res> {
     /// Data referenced by an AS when the VM is active
     as_data: Arc<VmAsData<'res>>,
     /// MMU manager.
-    mmu: Arc<Mmu<'res>>,
+    mmu: &'a Mmu<'res>,
     /// Parent device used for DMA mapping and page-table operations.
     dev: &'res Device<Bound>,
     /// DRM GPUVM core for managing virtual address space.
@@ -332,59 +331,59 @@ pub(crate) struct Vm<'res> {
     va_range: Range<u64>,
 }
 
-impl<'res> Vm<'res> {
+impl<'a, 'res> Vm<'a, 'res> {
     /// Creates a new GPU virtual address space.
     ///
     /// The VM is initialized with a page table configured according to the GPU's
     /// address translation capabilities and registered with the GPUVM framework.
-    pub(crate) fn new(
+    pub(crate) fn new<'b>(
         dev: &'res Device<Bound>,
-        ddev: &TyrDrmDevice,
-        mmu: ArcBorrow<'_, Mmu<'res>>,
-        gpu_info: &GpuInfo,
-    ) -> Result<Arc<Vm<'res>>> {
-        let mmu_features = MMU_FEATURES::from_raw(gpu_info.mmu_features);
-        let va_bits = mmu_features.va_bits().get();
-        let pa_bits = mmu_features.pa_bits().get();
+        ddev: &'b TyrDrmDevice,
+        mmu: &'a Mmu<'res>,
+        gpu_info: &'b GpuInfo,
+    ) -> impl PinInit<Self, Error> + 'b
+    where
+        'a: 'b,
+    {
+        pin_init::pin_init_scope(move || {
+            let mmu_features = MMU_FEATURES::from_raw(gpu_info.mmu_features);
+            let va_bits = mmu_features.va_bits().get();
+            let pa_bits = mmu_features.pa_bits().get();
 
-        let range = 0..(1u64 << va_bits);
-        let reserve_range = 0..0u64;
+            let range = 0..(1u64 << va_bits);
+            let reserve_range = 0..0u64;
 
-        // dummy_obj is used to initialize the GPUVM tree.
-        let dummy_obj = gem::new_dummy_object(ddev).inspect_err(|e| {
-            dev_err!(dev, "Failed to create dummy GEM object: {:?}", e);
-        })?;
+            // dummy_obj is used to initialize the GPUVM tree.
+            let dummy_obj = gem::new_dummy_object(ddev).inspect_err(|e| {
+                dev_err!(dev, "Failed to create dummy GEM object: {:?}", e);
+            })?;
 
-        let gpuvm_unique = GpuVm::new::<Error, _>(
-            c"Tyr::GpuVm",
-            ddev,
-            &*dummy_obj,
-            range.clone(),
-            reserve_range,
-            GpuVmData::<'res> {
-                _phantom: PhantomData::<&()>,
-            },
-        )
-        .inspect_err(|e| {
-            dev_err!(dev, "Failed to create GpuVm: {:?}", e);
-        })?;
-        let gpuvm = ARef::from(&*gpuvm_unique);
+            let gpuvm_unique = GpuVm::new::<Error, _>(
+                c"Tyr::GpuVm",
+                ddev,
+                &*dummy_obj,
+                range.clone(),
+                reserve_range,
+                GpuVmData::<'res> {
+                    _phantom: PhantomData::<&()>,
+                },
+            )
+            .inspect_err(|e| {
+                dev_err!(dev, "Failed to create GpuVm: {:?}", e);
+            })?;
+            let gpuvm = ARef::from(&*gpuvm_unique);
 
-        let as_data = Arc::pin_init(VmAsData::new(&mmu, dev, va_bits, pa_bits), GFP_KERNEL)?;
+            let as_data = Arc::pin_init(VmAsData::new(mmu, dev, va_bits, pa_bits), GFP_KERNEL)?;
 
-        let vm = Arc::pin_init(
-            pin_init!(Self{
+            Ok(try_pin_init!(Self {
                 as_data,
                 dev,
-                mmu: mmu.into(),
+                mmu,
                 gpuvm,
                 gpuvm_unique <- new_mutex!(gpuvm_unique),
                 va_range: range,
-            }),
-            GFP_KERNEL,
-        )?;
-
-        Ok(vm)
+            }))
+        })
     }
 
     /// Returns the parent device used by this VM for DMA mapping and page-table operations.
@@ -423,11 +422,11 @@ impl<'res> Vm<'res> {
     ///
     /// This handles both map and unmap operations by coordinating between the
     /// GPUVM framework and the hardware page table.
-    fn exec_op<'a>(
+    fn exec_op<'b>(
         &self,
         gpuvm_unique: &mut UniqueRefGpuVm<GpuVmData<'res>>,
         req: VmOpRequest<'res>,
-        resources: &'a mut VmOpResources<'res>,
+        resources: &'b mut VmOpResources<'res>,
     ) -> Result {
         let pt = &self.as_data.page_table;
 
@@ -436,7 +435,7 @@ impl<'res> Vm<'res> {
                 let mut pt_upd = PtUpdateContext::new(
                     self.dev,
                     pt,
-                    &self.mmu,
+                    self.mmu,
                     &self.as_data,
                     req.region,
                     PtOpType::Map(PtMapArgs {
@@ -458,7 +457,7 @@ impl<'res> Vm<'res> {
                 let mut pt_upd = PtUpdateContext::new(
                     self.dev,
                     pt,
-                    &self.mmu,
+                    self.mmu,
                     &self.as_data,
                     req.region,
                     PtOpType::Unmap,

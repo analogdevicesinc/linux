@@ -9,6 +9,10 @@
 // this driver. A conversion that cannot be avoided is justified in a
 // `// CAST:` comment and marked with `#[expect(clippy::as_conversions)]`.
 #![deny(clippy::as_conversions)]
+#![allow(
+    clippy::multiple_bound_locations,
+    reason = "pin_data generates additional outlives bounds for borrowed fields"
+)]
 
 use crate::driver::TyrPlatformDriver;
 
