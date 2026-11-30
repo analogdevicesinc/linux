@@ -687,6 +687,8 @@ impl Table {
     /// entries.
     #[cfg(CONFIG_OF)]
     pub fn from_of_cpumask(dev: &Device, cpumask: &mut Cpumask) -> Result<Self> {
+        let cpus = CpumaskVar::try_clone(cpumask)?;
+
         // SAFETY: The cpumask is valid and the returned pointer will be owned by the [`Table`]
         // instance.
         //
@@ -696,7 +698,7 @@ impl Table {
 
         // Fetch the newly created table.
         let mut table = Self::from_dev(dev)?;
-        table.cpus = Some(CpumaskVar::try_clone(cpumask)?);
+        table.cpus = Some(cpus);
 
         Ok(table)
     }
