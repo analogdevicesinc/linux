@@ -220,12 +220,15 @@ static u32 cpi_isp_port_code(u32 sink_code)
 static int
 cpi_querycap(struct file *file, void *priv, struct v4l2_capability *cap)
 {
+	struct video_device *vdev = video_devdata(file);
 	struct cpi_dev *cpi = video_drvdata(file);
 
-	strscpy(cap->driver, "cpi-video-device", sizeof(cap->driver));
-	strscpy(cap->card, "cpi-video-device", sizeof(cap->card));
+	strscpy(cap->driver, "alif-cpi", sizeof(cap->driver));
+	strscpy(cap->card, vdev->name, sizeof(cap->card));
 	snprintf(cap->bus_info, sizeof(cap->bus_info), "platform:%s",
 		 dev_name(&cpi->pdev->dev));
+	cap->device_caps = vdev->device_caps;
+	cap->capabilities = cap->device_caps | V4L2_CAP_DEVICE_CAPS;
 	return 0;
 }
 
@@ -924,9 +927,27 @@ static int cpi_sram_mmap(void *buf_priv, struct vm_area_struct *vma)
 			       vma->vm_page_prot);
 }
 
+static void *cpi_sram_get_userptr(struct vb2_buffer *vb, struct device *dev,
+				  unsigned long vaddr, unsigned long size)
+{
+	return vb2_vmalloc_memops.get_userptr(vb, dev, vaddr, size);
+}
+
+static void cpi_sram_put_userptr(void *buf_priv)
+{
+	vb2_vmalloc_memops.put_userptr(buf_priv);
+}
+
+/*
+ * MMAP uses the SRAM gen_pool. USERPTR pins user pages through vmalloc memops
+ * but DMA still goes through the CPI bounce buffer. get_userptr/put_userptr
+ * are required here so vb2_verify_memory_type() passes before queue_setup().
+ */
 static const struct vb2_mem_ops cpi_sram_memops = {
 	.alloc		= cpi_sram_alloc,
 	.put		= cpi_sram_put,
+	.get_userptr	= cpi_sram_get_userptr,
+	.put_userptr	= cpi_sram_put_userptr,
 	.cookie		= cpi_sram_cookie,
 	.vaddr		= cpi_sram_vaddr,
 	.num_users	= cpi_sram_num_users,
@@ -1231,6 +1252,13 @@ static int cpi_register_video_device(struct cpi_dev *cpi)
 	q->io_modes = VB2_MMAP | VB2_USERPTR | VB2_READ;
 
 	q->ops = &vb2_video_qops;
+	/*
+	 * vb2_verify_memory_type() checks q->mem_ops before queue_setup().
+	 * cpi_sram_memops implements MMAP (SRAM pool) and USERPTR (delegates
+	 * page pinning to vb2_vmalloc_memops). queue_setup() still selects
+	 * vb2_vmalloc_memops for USERPTR buffer lifetime and cpi_sram_memops
+	 * for MMAP.
+	 */
 	q->mem_ops = &cpi_sram_memops;
 
 	q->buf_struct_size = sizeof(struct rx_buffer);
