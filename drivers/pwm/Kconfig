@@ -696,6 +696,7 @@ config PWM_STI
 	tristate "STiH4xx PWM support"
 	depends on ARCH_STI || COMPILE_TEST
 	depends on HAS_IOMEM && OF
+	select REGMAP_MMIO
 	help
 	  Generic PWM framework driver for STiH4xx SoCs.
 
