@@ -1176,7 +1176,7 @@ config REGULATOR_QCOM_REFGEN
 	tristate "Qualcomm REFGEN regulator driver"
 	depends on ARCH_QCOM || COMPILE_TEST
 	depends on HAS_IOMEM
-	depends on REGMAP
+	select REGMAP_MMIO
 	help
 	  This driver supports the MMIO-mapped reference voltage regulator,
 	  used internally by some PHYs on many Qualcomm SoCs.
