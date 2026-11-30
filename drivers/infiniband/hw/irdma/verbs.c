@@ -2938,6 +2938,8 @@ static int irdma_setup_umode_cq(struct irdma_device *iwdev,
 				return -EPROTO;
 		}
 		cqmr_shadow = &iwcq->iwpbl_shadow->cq_mr;
+		if (iwcq->iwpbl_shadow->pbl_allocated)
+			return -EINVAL;
 		info->shadow_area_pa = cqmr_shadow->cq_pbl.addr;
 	} else {
 		info->shadow_area_pa = cqmr->shadow;
