@@ -142,7 +142,7 @@ TEST_F(open_o_creat_o_dir, existing_dir_eexist)
 TEST_F(open_o_creat_o_dir, rejects_writable_acc_mode)
 {
 	EXPECT_EQ(openat_o_mkdir(self->dfd, "rdwrdir", O_RDWR, S_IRWXU), -1);
-	EXPECT_EQ(errno, ENOTDIR);
+	EXPECT_EQ(errno, EINVAL);
 }
 
 /*
