@@ -448,7 +448,7 @@ static struct mlx5_ib_mr *alloc_cacheable_mr(struct ib_pd *pd,
 	else
 		page_size = mlx5_umem_mkc_find_best_pgsz(pd_to_mdev(pd), umem,
 							 iova, access_mode);
-	if (WARN_ON(!page_size))
+	if (!page_size)
 		return ERR_PTR(-EINVAL);
 
 	mr = _mlx5_frmr_pool_alloc(pd, umem, access_flags, access_mode,
@@ -1273,7 +1273,7 @@ static bool can_use_umr_rereg_pas(struct mlx5_ib_mr *mr,
 	*page_size =
 		mlx5_umem_mkc_find_best_pgsz(mr_to_mdev(mr), new_umem, iova,
 					     access_mode);
-	if (WARN_ON(!*page_size))
+	if (!*page_size)
 		return false;
 	return (mr->ibmr.frmr.key.num_dma_blocks) >=
 	       ib_umem_num_dma_blocks(new_umem, *page_size);
