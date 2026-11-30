@@ -8,8 +8,10 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/dma-mapping.h>
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/sizes.h>
 
 #include <sound/asoundef.h>
@@ -594,9 +596,17 @@ static int xlnx_formatter_pcm_probe(struct platform_device *pdev)
 {
 	int ret;
 	u32 val;
+	u32 addr_width;
 	struct xlnx_pcm_drv_data *aud_drv_data;
 	struct device *dev = &pdev->dev;
 	struct clk *axi_clk, *aud_mclk, *axis_clk;
+
+	if (device_property_read_u32(dev, "xlnx,addrwidth", &addr_width))
+		addr_width = 32;
+
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(addr_width));
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to set the DMA mask\n");
 
 	axi_clk = devm_clk_get_enabled(dev, "s_axi_lite_aclk");
 	if (IS_ERR(axi_clk))
