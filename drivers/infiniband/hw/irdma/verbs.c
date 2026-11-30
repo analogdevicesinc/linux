@@ -1117,8 +1117,8 @@ static int irdma_create_qp(struct ib_qp *ibqp,
 		iwqp->ibqp.qp_num = qp_num;
 	}
 
+	qp->qp_uk.qp_id = qp_num;
 	iwqp->iwpd = iwpd;
-	qp = &iwqp->sc_qp;
 	iwqp->iwscq = to_iwcq(init_attr->send_cq);
 	iwqp->iwrcq = to_iwcq(init_attr->recv_cq);
 	iwqp->host_ctx.va = init_info.host_ctx;
