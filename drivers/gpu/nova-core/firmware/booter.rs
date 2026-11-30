@@ -152,7 +152,7 @@ impl BooterFirmware {
             (
                 app0_code_offset,
                 Some(FalconDmaLoadTarget {
-                    src_start: 0,
+                    src_start: os_code_offset,
                     dst_start: os_code_offset,
                     len: os_code_size,
                 }),
