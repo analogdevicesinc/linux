@@ -1319,10 +1319,11 @@ static struct dentry *kernfs_iop_mkdir(const struct mnt_idmap *idmap,
 	}
 
 	/*
-	 * Find the node that ->mkdir() created.  The parent's i_rwsem is
-	 * held, so only a removal from inside the kernel can make it go
-	 * away again, and then the open fails like one of a removed
-	 * directory.
+	 * Find the node that ->mkdir() created.  Holding the parent's
+	 * i_rwsem keeps anything else from taking the name, but removing
+	 * an ancestor (rmdir of a resctrl control group) removes it too.
+	 * Return -ESTALE then.  The VFS walks again and fails the way it
+	 * does when the removal came first.
 	 */
 	scoped_guard(rwsem_read, &root->kernfs_rwsem) {
 		if (kernfs_ns_enabled(parent))
