@@ -24,8 +24,11 @@ void scan_set_proto(struct scan *scan, const struct image_func *func, unsigned i
  * Leave out a constant if each path from the entry to its return has an effect
  * on an object which FUNC gets a pointer to, see text_flow.h.
  * A function which ftrace cannot patch has none: no program can attach to it.
+ * Set ASYNC if any instruction of FUNC loads -EINPROGRESS, whether it is left
+ * out or not.
  * Return how many there are, or -EINVAL if the code cannot be decoded.
  */
-int scan_func(struct scan *scan, const struct image_func *func, const int64_t **values);
+int scan_func(struct scan *scan, const struct image_func *func, const int64_t **values,
+	      bool *async);
 
 #endif

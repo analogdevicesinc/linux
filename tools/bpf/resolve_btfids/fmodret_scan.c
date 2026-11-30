@@ -201,7 +201,7 @@ static int add_value(struct scan *s, int64_t v)
 	return 0;
 }
 
-int scan_func(struct scan *s, const struct image_func *f, const int64_t **values)
+int scan_func(struct scan *s, const struct image_func *f, const int64_t **values, bool *async)
 {
 	const struct text_flow *flow = &s->flow;
 	int err = decode_func(s, f);
@@ -217,6 +217,7 @@ int scan_func(struct scan *s, const struct image_func *f, const int64_t **values
 	text_flow_solve(&s->flow);
 
 	s->nr_values = 0;
+	*async = false;
 	for (i = 0; i < flow->nr_insns && !err; i++) {
 		const struct text_insn *insn = &flow->insns[i];
 		uint64_t imm[2] = { insn->imm, insn->imm2 };
@@ -225,6 +226,8 @@ int scan_func(struct scan *s, const struct image_func *f, const int64_t **values
 
 		if (insn->kind != TEXT_MOV_IMM && insn->kind != TEXT_SELECT_IMM)
 			continue;
+		/* -EINPROGRESS of the kernel, not of the build host */
+		*async |= (int32_t)imm[0] == -115 || (int32_t)imm[1] == -115;
 		if (flow->reach[i].path == TEXT_EFFECT_PATH)
 			continue;
 		out = text_flow_out(flow, i);

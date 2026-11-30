@@ -14,6 +14,9 @@
  * join is the union. Branches are not evaluated, calls write what the ABI lets
  * them write, memory is not tracked.
  *
+ * Only one condition counts: a register which is compared with -MAX_ERRNO, as
+ * by IS_ERR(), leaves the set. The function returns no error which it tests.
+ *
  * A copy may convert the value, and only the last conversion counts. So there
  * are three sets.
  */

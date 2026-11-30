@@ -140,9 +140,10 @@ static bool *find_bpf_funcs(const struct btf *btf)
  * wait, not that the function failed. Their numbers are those of the kernel, in
  * asm-generic/errno.h. The errno.h of the build host can have other numbers.
  *
- * ASYNC: the function returns -EINPROGRESS too. Then its -EBUSY is no failure
+ * ASYNC: the function may return -EINPROGRESS too. Then its -EBUSY is no failure
  * either. In the crypto API it says that the request is queued on the backlog:
- * crypto_wait_req() waits after both.
+ * crypto_wait_req() waits after both. scan_func() may leave out an -EINPROGRESS
+ * which the function returns, so any one which it loads counts.
  */
 static bool means_failure(int error, bool async)
 {
@@ -158,20 +159,18 @@ static int cmp_error(const void *va, const void *vb)
 
 /*
  * Write the tag for a function which returns SIZE bytes, and in them one of the
- * NR VALUES of the return value register. In 8 bytes an error is sign extended.
+ * NR VALUES of the return value register. For ASYNC see means_failure(). In 8
+ * bytes an error is sign extended.
  * Return false if there is nothing to tag.
  *
  * The machine code cannot tell the -EPERM of a permission check from the -1 of a
  * comparator or of "no such index": a function whose only error is -1 has none.
  */
-static bool format_tag(char *tag, const int64_t *values, size_t nr, __u32 size)
+static bool format_tag(char *tag, const int64_t *values, size_t nr, __u32 size, bool async)
 {
-	bool async = false;
 	size_t i, n = 0;
 	int errors[nr];
 
-	for (i = 0; i < nr; i++)
-		async |= (int)values[i] == -115;
 	for (i = 0; i < nr; i++) {
 		int error = values[i];
 
@@ -332,6 +331,7 @@ int fmodret_tag(Elf *elf, struct btf *btf, const char *deny_path, int verbose)
 		const struct btf_type *t = btf__type_by_id(btf, id);
 		const struct image_func *func;
 		const int64_t *values;
+		bool async;
 		const char *name;
 		__u32 size;
 
@@ -360,7 +360,7 @@ int fmodret_tag(Elf *elf, struct btf *btf, const char *deny_path, int verbose)
 		if (denied && denied[func - img.funcs])
 			continue;
 		nr_scanned++;
-		err = scan_func(scan, func, &values);
+		err = scan_func(scan, func, &values, &async);
 		if (err == -EINVAL) {
 			nr_undecodable++;
 			err = 0;
@@ -368,7 +368,7 @@ int fmodret_tag(Elf *elf, struct btf *btf, const char *deny_path, int verbose)
 		if (err > 0) {
 			char tag[sizeof(TAG) + 6 * err];
 
-			if (!format_tag(tag, values, err, size))
+			if (!format_tag(tag, values, err, size, async))
 				continue;
 			if (verbose > 1)
 				fprintf(stderr, "fmodret: %s %s\n", name, tag + strlen(TAG));

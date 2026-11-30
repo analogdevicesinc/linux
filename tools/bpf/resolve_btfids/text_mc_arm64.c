@@ -22,6 +22,9 @@ static const struct mc_pattern arm64_patterns[] = {
 	{ "CSINCWr",	 TEXT_SELECT, .src = 1, .src2 = 1 },
 	/* and rd, rn, rm, asr #31: rn or 0 */
 	{ "ANDWrs",	 TEXT_SELECT, .src = 1, .src2 = 1, .predicates = { IMM(3, 2 << 6 | 31) } },
+	/* cmn of IS_ERR() */
+	{ "ADDSXri",	 TEXT_CMP_IMM, .dst = 1, .src = 1, .imm = 2, .shift = 3, .negate = true,
+			 .predicates = { ZERO_REG(0) } },
 	/* HINT: nop, bti, yield, wfe ... */
 	{ "HINT", TEXT_OTHER }, { "AUTIASP", TEXT_OTHER }, { "PRFMui", TEXT_OTHER },
 	{ "HINT", TEXT_OTHER, .nop = true, .predicates = { IMM(0, 0) } },	/* nop */
@@ -59,6 +62,9 @@ static const struct mc_test arm64_tests[] = {
 	T("00 05 89 1a", TEXT_SELECT, .is32 = true, SRC(8)),		/* csinc w0, w8, w9, eq */
 	T("00 7d 89 0a", TEXT_SELECT, .is32 = true, SRC(8)),		/* and w0, w8, w9, asr #31 */
 	T("00 01 09 0a", TEXT_OTHER, .defs = BIT(0)),			/* and w0, w8, w9 */
+	T("7f fe 3f b1", TEXT_CMP_IMM, SRC(19), IMMS(-4095, -4095)),	/* cmn x19, #4095 */
+	T("1f 04 40 b1", TEXT_CMP_IMM, IMMS(-4096, -4096)),		/* cmn x0, #1, lsl #12 */
+	T("60 fe 3f b1", TEXT_OTHER, .defs = BIT(0)),			/* adds x0, x19, #4095 */
 	T("1f 20 03 d5", TEXT_OTHER, .nop = true),			/* nop */
 	T("5f 24 03 d5", TEXT_OTHER),					/* bti c */
 	T("bf 23 03 d5", TEXT_OTHER, .defs = BIT(30)),			/* autiasp */

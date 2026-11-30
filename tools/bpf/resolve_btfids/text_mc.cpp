@@ -250,8 +250,8 @@ bool holds(const MCInst &inst, const mc_predicate &p)
 /* Describe INST as PATTERN says. Return false, and leave TI alone, if it does not match */
 bool match(const MCInst &inst, const Opcode &o, const mc_pattern &pattern, text_insn *ti)
 {
-	const Reg &dst = reg_of(inst, o, pattern.dst, true);
 	u8 kind = pattern.kind, src = 0, src2 = 0;
+	const Reg &dst = reg_of(inst, o, pattern.dst, kind != TEXT_CMP_IMM);
 	bool is32 = dst.bits == 32;
 	u64 imm = pattern.value;
 
@@ -271,6 +271,8 @@ bool match(const MCInst &inst, const Opcode &o, const mc_pattern &pattern, text_
 			imm <<= inst.getOperand(pattern.shift).getImm();
 		if (pattern.invert)
 			imm = ~imm;
+		if (pattern.negate)
+			imm = -imm;
 		if (is32)
 			imm = (u32)imm;
 	}
@@ -288,7 +290,7 @@ bool match(const MCInst &inst, const Opcode &o, const mc_pattern &pattern, text_
 	}
 	ti->kind = kind;
 	ti->is32 = is32;
-	ti->dst = dst.nr;
+	ti->dst = kind == TEXT_CMP_IMM ? 0 : dst.nr;
 	ti->src = src;
 	ti->src2 = src2;
 	ti->op = pattern.op;
@@ -370,7 +372,8 @@ int decode(const void *code, unsigned int len, u64 addr, text_insn *ti)
 	ti->load = d.MII->get(inst.getOpcode()).mayLoad();
 	for (const mc_pattern *pattern : o.patterns) {
 		if (match(inst, o, *pattern, ti)) {
-			ti->defs &= ~(1U << ti->dst);
+			if (ti->kind != TEXT_CMP_IMM)
+				ti->defs &= ~(1U << ti->dst);
 			return 0;
 		}
 	}

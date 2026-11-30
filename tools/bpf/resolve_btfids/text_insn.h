@@ -23,6 +23,7 @@ enum text_insn_kind {
 	TEXT_SEXT32,		/* dst = (s32)src */
 	TEXT_SELECT,		/* dst = src or src2 */
 	TEXT_SELECT_IMM,	/* dst = src or imm */
+	TEXT_CMP_IMM,		/* the flags = src compared with imm, dst is not written */
 	TEXT_BRANCH,		/* to imm, 0 if it is computed */
 	TEXT_COND_BRANCH,	/* to imm or to the next instruction */
 	TEXT_CALL,		/* of imm, 0 if it is computed */

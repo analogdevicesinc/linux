@@ -5,6 +5,7 @@
 
 #include <linux/bits.h>
 #include <linux/compiler.h>
+#include <linux/err.h>
 
 #include "text_flow.h"
 
@@ -56,7 +57,8 @@ void text_flow_fold(struct text_flow *flow)
 			defs = TEXT_ALL_REGS;
 		else if (insn->kind == TEXT_CALL)
 			defs |= flow->arch->caller_saved;
-		else if (insn->kind != TEXT_OTHER && insn->kind != TEXT_COND_BRANCH)
+		else if (insn->kind != TEXT_OTHER && insn->kind != TEXT_CMP_IMM &&
+			 insn->kind != TEXT_COND_BRANCH)
 			defs |= BIT(insn->dst);
 		for (r = 0; defs && r < TEXT_MAX_REGS; r++)
 			if (defs & BIT(r))
@@ -156,6 +158,12 @@ static struct text_facts transfer(const struct text_flow *flow, u32 i)
 		if (insn->kind == TEXT_SELECT)
 			copy(&in, &out, insn->dst, insn->src2, cast);
 		break;
+	case TEXT_CMP_IMM:
+		/* IS_ERR(src) ? NULL : src. Count no error which the function tests itself */
+		if (!insn->is32 &&
+		    (insn->imm == -(u64)MAX_ERRNO || insn->imm == -(u64)MAX_ERRNO - 1))
+			kill(&in, BIT(insn->src));
+		break;
 	}
 	return in;
 }
@@ -170,7 +178,7 @@ static u32 transfer_based(const struct text_flow *flow, const struct text_insn *
 		return based;
 	if (insn->kind == TEXT_CALL)
 		return based & ~(defs | flow->arch->caller_saved);
-	if (insn->kind != TEXT_OTHER && insn->kind < TEXT_BRANCH)
+	if (insn->kind != TEXT_OTHER && insn->kind != TEXT_CMP_IMM && insn->kind < TEXT_BRANCH)
 		defs |= BIT(insn->dst);
 	if (insn->kind == TEXT_MOV_IMM || insn->load || !(insn->uses & based))
 		return based & ~defs;
