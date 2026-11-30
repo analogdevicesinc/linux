@@ -120,6 +120,7 @@ config SPI_AMLOGIC_SPISG
 	tristate "Amlogic SPISG controller"
 	depends on COMMON_CLK
 	depends on ARCH_MESON || COMPILE_TEST
+	select REGMAP_MMIO
 	help
 	  This enables master mode support for the SPISG (SPI scatter-gather
 	  communication controller), which is available on platforms such as
