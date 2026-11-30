@@ -311,6 +311,12 @@ struct inode *ntfs_stream_lookup_inode_by_name(struct inode *dir_ino,
 		iput(inode);
 		return ERR_PTR(-EIO);
 	}
+	if (inode == dir_ino) {
+		iput(inode);
+		if (NTFS_I(dir_ino)->mft_no == FILE_root)
+			return ERR_PTR(-ENOENT);
+		return ERR_PTR(-EIO);
+	}
 	return inode;
 }
 
