@@ -19,7 +19,6 @@ use crate::{
     falcon::{
         gsp::Gsp,
         Falcon,
-        FalconDmaLoadable,
         FalconFbifTarget, //
     },
     firmware::{
@@ -28,6 +27,7 @@ use crate::{
             BootloaderDmemDescV2,
             GenericBootloader, //
         },
+        FalconUCodeDesc, //
     },
     gpu::Chipset,
     num::FromSafeCast, //
@@ -52,61 +52,45 @@ impl<'a> FwsecFirmwareWithBl<'a> {
         dev: &'a Device<device::Bound>,
         chipset: Chipset,
     ) -> Result<Self> {
+        // Bootloader-loaded FWSEC is only used with V2.
+        let desc = match &firmware.desc {
+            FalconUCodeDesc::V2(desc) => desc,
+            FalconUCodeDesc::V3(_) => return Err(EINVAL),
+        };
+
         let bootloader = GenericBootloader::new(dev, chipset)?;
 
         // `BootloaderDmemDescV2` expects the source to be a mirror image of the destination and
         // uses the same offset parameter for both.
         //
-        // Thus, the start of the source object needs to be padded with the difference between the
-        // destination and source offsets.
+        // Thus, the start of the source object needs to be padded with `imem_phys_base`, the IMEM
+        // offset at which the code is loaded.
         //
         // In practice, this is expected to always be zero but is required for code correctness.
-        let (align_padding, firmware_dma) = {
-            let align_padding = {
-                let imem_sec = firmware.imem_sec_load_params();
+        let align_padding = usize::from_safe_cast(desc.imem_phys_base);
 
-                imem_sec
-                    .dst_start
-                    .checked_sub(imem_sec.src_start)
-                    .map(usize::from_safe_cast)
-                    .ok_or(EOVERFLOW)?
-            };
-
+        let firmware_dma = {
             let mut firmware_obj = KVVec::zeroed(align_padding, GFP_KERNEL)?;
             firmware_obj.extend_from_slice(firmware.ucode.0.as_slice(), GFP_KERNEL)?;
 
-            (
-                align_padding,
-                Coherent::from_slice(dev, firmware_obj.as_slice(), GFP_KERNEL)?,
-            )
+            Coherent::from_slice(dev, firmware_obj.as_slice(), GFP_KERNEL)?
         };
 
         let dmem_desc = {
-            let imem_sec = firmware.imem_sec_load_params();
-            let imem_ns = firmware.imem_ns_load_params().ok_or(EINVAL)?;
-            let dmem = firmware.dmem_load_params();
-
             // The bootloader does not have a data destination offset field and copies the data at
-            // the start of DMEM, so it can only be used if the destination offset of the firmware
-            // is 0.
-            if dmem.dst_start != 0 {
+            // the start of DMEM, so it can only be used if `dmem_phys_base` is 0.
+            if desc.dmem_phys_base != 0 {
                 return Err(EINVAL);
             }
 
-            // Start of data section is the added padding + the DMEM `src_start` field.
+            // Start of data section is the added padding + the `dmem_offset` field.
             let data_dma_base = firmware_dma
                 .dma_address()
                 .checked_add(u64::from_safe_cast(align_padding))
-                .and_then(|offset| offset.checked_add(dmem.src_start.into()))
+                .and_then(|offset| offset.checked_add(desc.dmem_offset.into()))
                 .ok_or(EOVERFLOW)?;
 
-            BootloaderDmemDescV2::new(
-                &imem_ns,
-                &imem_sec,
-                &dmem,
-                firmware_dma.dma_address(),
-                data_dma_base,
-            )
+            BootloaderDmemDescV2::new(desc, firmware_dma.dma_address(), data_dma_base)
         };
 
         Ok(Self {

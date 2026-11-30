@@ -22,7 +22,6 @@ use crate::{
         gsp::Gsp,
         Falcon,
         FalconBromParams,
-        FalconDmaLoadTarget,
         FalconFbifMemType,
         FalconFbifTarget,
         FalconFirmware,
@@ -30,9 +29,12 @@ use crate::{
         FalconPioImemLoadTarget,
         FalconPioLoadable, //
     },
-    firmware::tlv::{
-        request_tlv, //
-        Tlv,
+    firmware::{
+        tlv::{
+            request_tlv, //
+            Tlv,
+        },
+        FalconUCodeDescV2, //
     },
     gpu::Chipset,
     num::FromSafeCast, //
@@ -91,29 +93,29 @@ impl BootloaderDmemDescV2 {
     /// Creates the descriptor of an image whose code is at `code_dma_base` and whose data is at
     /// `data_dma_base`.
     ///
-    /// `imem_ns` and `imem_sec` locate the non-secure and secure code in the image, and `dmem`
-    /// gives the size of its data. The code DMA object must be a mirror image of the target IMEM
-    /// layout, because the bootloader uses the destination offset of each code segment as its
-    /// source offset too.
-    pub(crate) fn new(
-        imem_ns: &FalconDmaLoadTarget,
-        imem_sec: &FalconDmaLoadTarget,
-        dmem: &FalconDmaLoadTarget,
-        code_dma_base: u64,
-        data_dma_base: u64,
-    ) -> Self {
+    /// The code DMA object must be a mirror image of the target IMEM layout, because the
+    /// bootloader uses the destination offset of each code segment as its source offset too.
+    pub(super) fn new(desc: &FalconUCodeDescV2, code_dma_base: u64, data_dma_base: u64) -> Self {
+        // `imem_sec_base` is the *virtual* start address of the secure IMEM segment, so subtract
+        // `imem_virt_base` to get its physical offset.
+        let imem_sec_start = desc.imem_sec_base.saturating_sub(desc.imem_virt_base);
+
         Self {
             reserved: [0; 4],
             signature: [0; 4],
             ctx_dma: Self::FALCON_DMAIDX_PHYS_SYS_NCOH,
             code_dma_base,
-            non_sec_code_off: imem_ns.dst_start,
-            non_sec_code_size: imem_ns.len,
-            sec_code_off: imem_sec.dst_start,
-            sec_code_size: imem_sec.len,
+            // Non-secure code always starts at offset 0 of the image, so it is loaded at
+            // `imem_phys_base`.
+            non_sec_code_off: desc.imem_phys_base,
+            // `imem_load_size` includes the size of the secure segment, so subtract it to
+            // get the correct amount of data to copy.
+            non_sec_code_size: desc.imem_load_size.saturating_sub(desc.imem_sec_size),
+            sec_code_off: desc.imem_phys_base.saturating_add(imem_sec_start),
+            sec_code_size: desc.imem_sec_size,
             code_entry_point: 0,
             data_dma_base,
-            data_size: dmem.len,
+            data_size: desc.dmem_load_size,
             argc: 0,
             argv: 0,
         }
