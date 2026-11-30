@@ -1299,6 +1299,14 @@ int try_online_node(int nid)
 {
 	int ret;
 
+	/*
+	 * A node with present CPUs is never offlined, see try_offline_node().
+	 * Skip mem_hotplug_begin(), which waits for an RCU grace period, when
+	 * the node is already online.
+	 */
+	if (node_online(nid))
+		return 0;
+
 	mem_hotplug_begin();
 	ret =  __try_online_node(nid, true);
 	mem_hotplug_done();
