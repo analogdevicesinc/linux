@@ -49,6 +49,12 @@ properties:
       - description: AXI4-Stream clock of the MM2S data mover
       - description: AXI4-Stream clock of the S2MM data mover
 
+  xlnx,addrwidth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [32, 64]
+    default: 32
+    description: Width of the AXI4 master address bus in bits.
+
 required:
   - compatible
   - reg
@@ -73,5 +79,6 @@ examples:
       clock-names = "s_axi_lite_aclk", "aud_mclk",
                     "m_axis_mm2s_aclk", "s_axis_s2mm_aclk";
       clocks = <&clk 71>, <&clk_wiz_1 0>, <&clk 72>, <&clk 73>;
+      xlnx,addrwidth = <64>;
     };
 ...
