@@ -11,6 +11,11 @@
 #include <string.h>
 #include <strings.h>
 
+/*
+ * Offset passed to pmu_events__get_string(): a flat byte offset into
+ * big_c_string[] when uncompressed, or (block_id << 16) | sub_offset into
+ * ~8 KiB compressed blocks when built with block-indexed string compression.
+ */
 struct compact_pmu_event {
 	uint32_t offset;
 };
