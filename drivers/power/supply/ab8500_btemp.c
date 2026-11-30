@@ -456,7 +456,7 @@ static void ab8500_btemp_periodic(struct ab8500_btemp *di,
 	 */
 	cancel_delayed_work_sync(&di->btemp_periodic_work);
 
-	if (enable)
+	if (enable && di->btemp_wq)
 		queue_delayed_work(di->btemp_wq, &di->btemp_periodic_work, 0);
 }
 
@@ -675,8 +675,10 @@ static void ab8500_btemp_unbind(struct device *dev, struct device *master,
 {
 	struct ab8500_btemp *di = dev_get_drvdata(dev);
 
-	/* Delete the work queue */
+	/* Stop the periodic measurement and delete the work queue */
+	cancel_delayed_work_sync(&di->btemp_periodic_work);
 	destroy_workqueue(di->btemp_wq);
+	di->btemp_wq = NULL;
 }
 
 static const struct component_ops ab8500_btemp_component_ops = {
