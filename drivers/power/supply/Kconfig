@@ -114,6 +114,7 @@ config BATTERY_CHAGALL
 	tristate "Pegatron Chagall battery driver"
 	depends on I2C
 	depends on LEDS_CLASS
+	select REGMAP_I2C
 	help
 	  Say Y to include support for Cypress CG7153AM IC based battery
 	  fuel gauge with custom firmware found in Pegatron Chagall based
