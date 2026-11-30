@@ -2328,6 +2328,7 @@ F:	drivers/tty/serial/adi_uart4.c
 F:	drivers/usb/musb/adi.c
 F:	drivers/usb/musb/adi.h
 F:	drivers/watchdog/adi_wdt.c
+F:	include/dt-bindings/clock/adi,adsp-pcg.h
 F:	include/dt-bindings/clock/adi-sc5xx-clock.h
 F:	include/dt-bindings/pinctrl/adi,adsp-*pinctrl.h
 F:	include/dt-bindings/pinctrl/adi-adsp-sru.h
