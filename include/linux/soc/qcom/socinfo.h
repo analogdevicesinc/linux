@@ -187,6 +187,7 @@ enum qcom_socinfo_feature_code {
 #define QCOM_ID_CQ7790M			731
 #define QCOM_ID_CQ7790S			732
 #define QCOM_ID_SM8950			735
+#define QCOM_ID_QAM8787P		742
 #define QCOM_ID_CQ2390M			756
 #define QCOM_ID_CQ2390S			758
 #define QCOM_ID_IQ2390S			759
