@@ -590,6 +590,9 @@ static ssize_t airoha_snand_dirmap_read(struct spi_mem_dirmap_desc *desc,
 
 	as_ctrl = spi_controller_get_devdata(spi->controller);
 
+	/* offs may carry the plane select bit, keep only the column */
+	offs &= ~desc->info.offset;
+
 	/* minimum oob size is 64 */
 	bytes = round_up(offs + len, 64);
 
@@ -780,6 +783,9 @@ static ssize_t airoha_snand_dirmap_write(struct spi_mem_dirmap_desc *desc,
 	int err;
 
 	as_ctrl = spi_controller_get_devdata(spi->controller);
+
+	/* offs may carry the plane select bit, keep only the column */
+	offs &= ~desc->info.offset;
 
 	/* minimum oob size is 64 */
 	bytes = round_up(offs + len, 64);
