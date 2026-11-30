@@ -925,7 +925,7 @@ __acquires(r8a66597->lock)
 	usb_gadget_giveback_request(&ep->ep, &req->req);
 	spin_lock(&ep->r8a66597->lock);
 
-	if (restart) {
+	if (restart && !list_empty(&ep->queue)) {
 		req = get_request_from_ep(ep);
 		if (ep->ep.desc)
 			start_packet(ep, req);
