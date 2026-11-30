@@ -3149,6 +3149,10 @@ static struct uniwill_device_descriptor x4sp4nal_descriptor __initdata = {
 	.kbd_led_max_brightness = 2,
 };
 
+static struct uniwill_device_descriptor slimbook_executive_rpl_descriptor __initdata = {
+	.features = UNIWILL_FEATURE_BATTERY_CHARGE_LIMIT,
+};
+
 static const struct dmi_system_id uniwill_dmi_table[] __initconst = {
 	{
 		.ident = "AiStone X4SP4NAL",
@@ -3676,6 +3680,15 @@ static const struct dmi_system_id uniwill_dmi_table[] __initconst = {
 			DMI_EXACT_MATCH(DMI_BOARD_NAME, "PF5LUXG"),
 		},
 		.driver_data = &pfxnuxx_pfxluxx_phxprxx_descriptor,
+	},
+	{
+		.ident = "SLIMBOOK Executive (13th Gen Intel)",
+		.matches = {
+			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "SLIMBOOK"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Executive"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_SKU, "Executive-RPL"),
+		},
+		.driver_data = &slimbook_executive_rpl_descriptor,
 	},
 	{ }
 };
