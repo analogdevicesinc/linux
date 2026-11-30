@@ -477,20 +477,13 @@ static int iommufd_take_all_iova_rwsem(struct iommufd_ctx *ictx,
 
 static bool need_charge_update(struct iopt_pages *pages)
 {
-	switch (pages->account_mode) {
-	case IOPT_PAGES_ACCOUNT_NONE:
-		return false;
-	case IOPT_PAGES_ACCOUNT_MM:
-		return pages->source_mm != current->mm;
-	case IOPT_PAGES_ACCOUNT_USER:
-		/*
-		 * Update when mm changes because it also accounts
-		 * in mm->pinned_vm.
-		 */
-		return (pages->source_user != current_user()) ||
-		       (pages->source_mm != current->mm);
-	}
-	return true;
+	/* iopt_pages_update_pinned() always adjusts pinned_vm */
+	if (pages->source_mm != current->mm)
+		return true;
+	/* and for USER mode it adjusts user->locked_vm */
+	if (pages->account_mode == IOPT_PAGES_ACCOUNT_USER)
+		return pages->source_user != current_user();
+	return false;
 }
 
 static int charge_current(unsigned long *npinned)
