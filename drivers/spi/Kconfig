@@ -538,6 +538,7 @@ config SPI_IMX
 config SPI_INGENIC
 	tristate "Ingenic SoCs SPI controller"
 	depends on MACH_INGENIC || COMPILE_TEST
+	select REGMAP_MMIO
 	help
 	  This enables support for the Ingenic SoCs SPI controller.
 
