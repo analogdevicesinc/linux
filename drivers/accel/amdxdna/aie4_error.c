@@ -14,6 +14,8 @@
 #include "aie.h"
 #include "aie4_msg_priv.h"
 #include "aie4_pci.h"
+#include "amdxdna_ctx.h"
+#include "amdxdna_error.h"
 #include "amdxdna_mailbox.h"
 #include "amdxdna_pci_drv.h"
 
@@ -26,6 +28,7 @@
  * @addr: DMA address of the slice
  * @resp: last response; status is MAX_AIE4_MSG_STATUS_CODE when none
  * @resp_gen: @gen when the last response arrived
+ * @resp_ctx_gen: device context generation when the last response arrived
  */
 struct aie4_async_event {
 	struct amdxdna_dev_hdl			*ndev;
@@ -35,6 +38,7 @@ struct aie4_async_event {
 	dma_addr_t				addr;
 	struct aie4_msg_async_event_config_resp	resp;
 	u32					resp_gen;
+	u64					resp_ctx_gen;
 };
 
 /*
@@ -63,6 +67,8 @@ static int aie4_async_event_cb(void *handle, void __iomem *data, size_t size)
 
 	/* Tag the response with the channel it arrived on. */
 	e->resp_gen = READ_ONCE(e->events->gen);
+	/* Contexts created after this event are not the one it reports. */
+	e->resp_ctx_gen = READ_ONCE(e->ndev->ctx_gen);
 	e->resp.type = readl(data +
 		offsetof(struct aie4_msg_async_event_config_resp, type));
 	wmb(); /* Update status last; the worker reads it first */
@@ -110,6 +116,68 @@ static bool aie4_tdr_detected(u32 error_type)
 	       error_type == AIE4_ASYNC_EVENT_CTX_ERR_PREEMPTION_TIMEOUT;
 }
 
+static enum amdxdna_error_num aie4_ctx_error_num(u32 error_type)
+{
+	switch (error_type) {
+	case AIE4_ASYNC_EVENT_CTX_ERR_HWSCH_FAILURE:
+	case AIE4_ASYNC_EVENT_CTX_ERR_STOP_FAILURE:
+		return AMDXDNA_ERROR_NUM_KDS_CU;
+	case AIE4_ASYNC_EVENT_CTX_ERR_AIE_FAILURE:
+	case AIE4_ASYNC_EVENT_CTX_ERR_PREEMPTION_TIMEOUT:
+	case AIE4_ASYNC_EVENT_CTX_ERR_NEW_PROCESS_FAILURE:
+	case AIE4_ASYNC_EVENT_CTX_ERR_UC_CRITICAL_ERROR:
+	case AIE4_ASYNC_EVENT_CTX_ERR_UC_COMPLETION_TIMEOUT:
+		return AMDXDNA_ERROR_NUM_KDS_EXEC;
+	default:
+		return AMDXDNA_ERROR_NUM_UNKNOWN;
+	}
+}
+
+/* Keep the error for the DRM_AMDXDNA_HW_LAST_ASYNC_ERR query. */
+static void aie4_record_async_error(struct amdxdna_dev_hdl *ndev,
+				    enum amdxdna_error_num err_num,
+				    u32 ctx_status, u32 ctx_id)
+{
+	struct amdxdna_async_error *rec = &ndev->last_async_err;
+
+	drm_WARN_ON(&ndev->aie.xdna->ddev, !mutex_is_locked(&ndev->aie.xdna->dev_lock));
+	rec->err_code = AMDXDNA_ERROR_ENCODE(err_num, AMDXDNA_ERROR_MODULE_AIE_CORE);
+	rec->ts_us = ktime_to_us(ktime_get_real());
+	rec->ex_err_code = AMDXDNA_EXTRA_ERR_CTX_ENCODE(ctx_status, ctx_id);
+}
+
+/* Reset the context with firmware ID ctx_id that existed at generation gen. */
+static void aie4_reset_hwctx_by_id(struct amdxdna_dev_hdl *ndev, u32 ctx_id,
+				   u64 gen, const struct aie4_async_ctx_error *ctx_err)
+{
+	struct amdxdna_dev *xdna = ndev->aie.xdna;
+	bool found = false;
+	struct amdxdna_client *client;
+	struct amdxdna_hwctx *hwctx;
+	unsigned long hwctx_id;
+	int idx;
+
+	drm_WARN_ON(&xdna->ddev, !mutex_is_locked(&xdna->dev_lock));
+
+	amdxdna_for_each_client(xdna, client) {
+		idx = srcu_read_lock(&client->hwctx_srcu);
+		amdxdna_for_each_hwctx(client, hwctx_id, hwctx) {
+			if (!hwctx->priv || hwctx->priv->hw_ctx_id != ctx_id ||
+			    hwctx->priv->gen > gen)
+				continue;
+			found = true;
+			aie4_hwctx_reset(hwctx, ctx_err);
+			break;
+		}
+		srcu_read_unlock(&client->hwctx_srcu, idx);
+		if (found)
+			break;
+	}
+
+	if (!found)
+		XDNA_DBG(xdna, "Context %u was already reset or destroyed", ctx_id);
+}
+
 static void aie4_log_health_report(struct amdxdna_dev *xdna,
 				   struct aie4_msg_app_health_report *health)
 {
@@ -147,6 +215,7 @@ static void aie4_async_ctx_error(struct aie4_async_event *e)
 	struct amdxdna_dev_hdl *ndev = e->ndev;
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
 	u32 ctx_id = ctx_err->ctx_id;
+	u32 ctx_status = 0;
 
 	if (aie4_tdr_detected(ctx_err->error_type))
 		XDNA_ERR(xdna, "TDR on context %u: %s", ctx_id,
@@ -155,6 +224,13 @@ static void aie4_async_ctx_error(struct aie4_async_event *e)
 		XDNA_ERR(xdna, "Firmware reported context %u event: %s", ctx_id,
 			 aie4_ctx_error_str(ctx_err->error_type));
 	aie4_log_health_report(xdna, health);
+
+	if (health->version)
+		ctx_status = FIELD_GET(AIE4_APP_HEALTH_CTX_STATUS, health->ctx_num_uc);
+	aie4_record_async_error(ndev, aie4_ctx_error_num(ctx_err->error_type),
+				ctx_status, ctx_id);
+
+	aie4_reset_hwctx_by_id(ndev, ctx_id, e->resp_ctx_gen, ctx_err);
 }
 
 static void aie4_async_event_report(struct aie4_async_event *e)

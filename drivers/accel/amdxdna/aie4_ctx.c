@@ -258,6 +258,9 @@ int aie4_hwctx_create(struct amdxdna_hwctx *hwctx)
 	}
 
 	priv->hw_ctx_id = resp.hw_context_id;
+	/* Firmware reuses context IDs; let error handlers skip newer contexts. */
+	WRITE_ONCE(ndev->ctx_gen, ndev->ctx_gen + 1);
+	priv->gen = ndev->ctx_gen;
 
 	hwctx->fw_ctx_id = resp.hw_context_id;
 	hwctx->start_col = 0;
@@ -277,24 +280,13 @@ int aie4_hwctx_create(struct amdxdna_hwctx *hwctx)
 		hwctx->fw_ctx_id = -1;
 		return ret;
 	}
-	WRITE_ONCE(priv->has_error, false);
+	WRITE_ONCE(priv->has_reset, false);
 	WRITE_ONCE(priv->cert_comp, cert_comp);
 	mutex_unlock(&priv->io_lock);
 	hwctx->doorbell_offset = CTX_INVALID_DOORBELL;
 	wake_up_all(&priv->job_list_wq);
 
 	return 0;
-}
-
-/* Linked cert_comp acts as connected sentinel for submit waiters. */
-static bool aie4_hwctx_connected(struct amdxdna_hwctx *hwctx)
-{
-	return !!READ_ONCE(hwctx->priv->cert_comp);
-}
-
-static bool aie4_hwctx_has_error(struct amdxdna_hwctx *hwctx)
-{
-	return READ_ONCE(hwctx->priv->has_error);
 }
 
 void aie4_hwctx_destroy(struct amdxdna_hwctx *hwctx, enum aie4_hwctx_flags flags)
@@ -304,26 +296,21 @@ void aie4_hwctx_destroy(struct amdxdna_hwctx *hwctx, enum aie4_hwctx_flags flags
 	struct amdxdna_dev *xdna = client->xdna;
 	struct amdxdna_dev_hdl *ndev = xdna->dev_handle;
 	struct cert_comp *cert_comp;
-	bool has_error = false;
+	bool has_reset = false;
 
 	drm_WARN_ON(&xdna->ddev, !mutex_is_locked(&xdna->dev_lock));
 
 	if (flags == AIE4_HWCTX_DISCONNECT || flags == AIE4_HWCTX_ERROR)
-		has_error = true;
+		has_reset = true;
 
 	mutex_lock(&priv->io_lock);
-	if (has_error)
-		WRITE_ONCE(priv->has_error, true);
-	cert_comp = priv->cert_comp;
-	WRITE_ONCE(priv->cert_comp, NULL);
-	mutex_unlock(&priv->io_lock);
+	if (has_reset)
+		WRITE_ONCE(priv->has_reset, true);
 
-	if (cert_comp)
-		wake_up_all(&cert_comp->waitq);
-
-	if (has_error)
-		wake_up_all(&priv->job_list_wq);
-
+	/*
+	 * Destroy the firmware context first; woken waiters complete its jobs.
+	 * Hold io_lock so no submitter publishes to the context meanwhile.
+	 */
 	if (flags != AIE4_HWCTX_DISCONNECT && priv->hw_ctx_id != CTX_INVALID_ID) {
 		/*
 		 * Pairs with aie4_hwctx_create(): detach debug buffers.
@@ -334,6 +321,16 @@ void aie4_hwctx_destroy(struct amdxdna_hwctx *hwctx, enum aie4_hwctx_flags flags
 		aie4_msg_destroy_context(ndev, priv->hw_ctx_id);
 	}
 
+	cert_comp = priv->cert_comp;
+	WRITE_ONCE(priv->cert_comp, NULL);
+	mutex_unlock(&priv->io_lock);
+
+	if (cert_comp)
+		wake_up_all(&cert_comp->waitq);
+
+	if (has_reset)
+		wake_up_all(&priv->job_list_wq);
+
 	if (cert_comp)
 		aie4_put_cert_comp(cert_comp);
 
@@ -341,8 +338,8 @@ void aie4_hwctx_destroy(struct amdxdna_hwctx *hwctx, enum aie4_hwctx_flags flags
 	hwctx->fw_ctx_id = -1;
 	hwctx->doorbell_offset = CTX_INVALID_DOORBELL;
 
-	/* Skip cancel_work_sync on error so worker can abort in-flight jobs. */
-	if (!has_error)
+	/* On reset, the worker still retires running jobs: completed or faulted. */
+	if (!has_reset)
 		cancel_work_sync(&priv->job_work);
 }
 
@@ -545,13 +542,6 @@ static u64 get_read_index(struct amdxdna_hwctx *hwctx)
 	return ri;
 }
 
-/* Verify cert_comp remains linked to detect disconnect or reset. */
-static bool check_cert_comp_linked(struct amdxdna_hwctx *hwctx, struct cert_comp *comp)
-{
-	/* READ_ONCE pairs with the link/unlink WRITE_ONCE. */
-	return comp == READ_ONCE(hwctx->priv->cert_comp);
-}
-
 /*
  * Lockless wait condition: wake on completion or disconnect. Record
  * completion, so callers do not re-read state that can change after the
@@ -561,29 +551,54 @@ static inline bool cmd_done_or_unlinked(struct amdxdna_hwctx *hwctx, u64 seq,
 					struct cert_comp *comp, bool *done)
 {
 	*done = get_read_index(hwctx) > seq;
-	return *done || !check_cert_comp_linked(hwctx, comp);
+	/* An unlinked cert_comp means a disconnect or reset; pairs with WRITE_ONCE. */
+	return *done || (comp != READ_ONCE(hwctx->priv->cert_comp));
 }
 
 /*
- * Return 0 once seq completed, -ENODEV if the context is lost, or -EAGAIN
- * if it is suspended by power management before seq completed.
+ * Return 0 once seq completed, -ETIME when the user timeout expires, -ENODEV
+ * if the context is lost, or -EAGAIN to wait again: the context was suspended
+ * or reset, or an unlimited wait reached the job timeout.
  */
 int aie4_cmd_wait(struct amdxdna_hwctx *hwctx, u64 seq, u32 timeout)
 {
 	unsigned long wait_jifs = MAX_SCHEDULE_TIMEOUT;
-	struct cert_comp *cert_comp = aie4_get_cert_comp(hwctx);
+	struct amdxdna_hwctx_priv *priv = hwctx->priv;
+	struct cert_comp *cert_comp;
 	bool done = false;
 	long ret;
 
+	if (timeout)
+		wait_jifs = msecs_to_jiffies(timeout);
+
+	/* A reset disconnects the context for a while; wait for it to end. */
+	ret = wait_event_interruptible_timeout(priv->job_list_wq,
+					       !READ_ONCE(priv->resetting), wait_jifs);
+	if (ret < 0)
+		return ret;
+	if (!ret)
+		return -ETIME;
+	wait_jifs = ret;
+	/*
+	 * A completion can arrive without its interrupt. Bound an unlimited
+	 * wait by the job timeout, which re-checks it; user space waits again
+	 * on -EAGAIN.
+	 */
+	if (!timeout)
+		wait_jifs = msecs_to_jiffies(AIE4_JOB_TIMEOUT_MS);
+
+	cert_comp = aie4_get_cert_comp(hwctx);
 	if (!cert_comp) {
 		/* Not connected: read_index in host memory is still valid. */
 		if (get_read_index(hwctx) > seq)
 			return 0;
-		return aie4_hwctx_has_error(hwctx) ? -ENODEV : -EAGAIN;
+		/*
+		 * A reset in progress is retried; a context still reset after it
+		 * is dead. Read both flags under io_lock, where the reset sets them.
+		 */
+		guard(mutex)(&priv->io_lock);
+		return priv->has_reset && !priv->resetting ? -ENODEV : -EAGAIN;
 	}
-
-	if (timeout)
-		wait_jifs = msecs_to_jiffies(timeout);
 
 	ret = wait_event_interruptible_timeout(cert_comp->waitq,
 					       cmd_done_or_unlinked(hwctx, seq, cert_comp,
@@ -595,11 +610,11 @@ int aie4_cmd_wait(struct amdxdna_hwctx *hwctx, u64 seq, u32 timeout)
 		return ret;
 	if (done)
 		return 0;
-	if (!ret)
+	if (!ret && timeout)
 		return -ETIME;
 
-	/* Woken by disconnect before seq completed. */
-	return aie4_hwctx_has_error(hwctx) ? -ENODEV : -EAGAIN;
+	/* User space retries -EAGAIN. */
+	return -EAGAIN;
 }
 
 /* ---- kernel-mode submission (driver fills the queue and rings doorbell) ---- */
@@ -648,6 +663,22 @@ static int wait_till_seq_completed(struct amdxdna_hwctx *hwctx, u64 seq,
 	return ret ? -EAGAIN : -ETIME;
 }
 
+/*
+ * During a reset, a submitter with no published command waits for the new
+ * firmware context; one that published part of a chain returns so the reset
+ * can complete it.
+ */
+static bool aie4_submit_wait_done(struct amdxdna_hwctx *hwctx)
+{
+	struct amdxdna_sched_job *job = READ_ONCE(hwctx->priv->pending_head);
+
+	if (!AIE4_HWCTX_HAS_RESET(hwctx))
+		return AIE4_HWCTX_CONNECTED(hwctx);
+
+	return !(READ_ONCE(hwctx->priv->resetting) && job &&
+		 job->aie4_job_state == AIE4_JOB_STATE_PENDING);
+}
+
 static int wait_till_connected_hsa_not_full(struct amdxdna_hwctx *hwctx)
 {
 	struct amdxdna_dev *xdna = hwctx->client->xdna;
@@ -669,17 +700,20 @@ static int wait_till_connected_hsa_not_full(struct amdxdna_hwctx *hwctx)
 				hsa_not_full = true;
 		}
 		ret = wait_event_freezable(priv->job_list_wq,
-					   aie4_hwctx_connected(hwctx) ||
-					   aie4_hwctx_has_error(hwctx));
+					   aie4_submit_wait_done(hwctx));
 		mutex_lock(&priv->io_lock);
 		if (ret)
 			return ret;
-		if (aie4_hwctx_has_error(hwctx)) {
-			XDNA_DBG(xdna, "ctx %s in error; unwinding -ENODEV",
+		if (AIE4_HWCTX_HAS_RESET(hwctx)) {
+			/* A reset started after the wait; wait for the new context. */
+			if (!aie4_submit_wait_done(hwctx))
+				continue;
+			XDNA_DBG(xdna, "ctx %s is reset; unwinding -ENODEV",
 				 hwctx->name);
 			return -ENODEV;
 		}
-	} while (!hsa_not_full || !aie4_hwctx_connected(hwctx));
+	} while (!hsa_not_full || !AIE4_HWCTX_CONNECTED(hwctx) ||
+		 AIE4_HWCTX_HAS_RESET(hwctx));
 
 	return 0;
 }
@@ -956,6 +990,107 @@ static void job_abort(struct amdxdna_sched_job *job)
 }
 
 /*
+ * Mark the job that faulted, or that the job timeout found hung, as timed
+ * out. Use only the command BOs looked up at submit, as the command BO is
+ * writable by user space and its handles may be gone.
+ */
+/* Context health data of a timed-out command, read by user space. */
+struct aie4_ctx_health {
+	struct amdxdna_ctx_health	header;
+	u32				ctx_state;
+	u32				num_uc;
+	u32				ctx_error_type;
+	struct aie4_uc_health_info	uc_info[AIE4_MPNPUFW_MAX_UC_COUNT];
+};
+
+/* Write the health data, with no more uC entries than fit in @size. */
+static void aie4_fill_ctx_health(const struct aie4_async_ctx_error *report,
+				 void *data, size_t size)
+{
+	const struct aie4_msg_app_health_report *app = &report->app_health_report;
+	struct aie4_ctx_health health = {
+		.header.version = AMDXDNA_CMD_CTX_HEALTH_V1,
+		.header.npu_gen = AMDXDNA_CMD_CTX_HEALTH_AIE4,
+	};
+	size_t len = offsetof(struct aie4_ctx_health, uc_info);
+	u32 num_uc = 0;
+
+	if (size < len)
+		return;
+
+	/* The error type is valid without an app health report. */
+	health.ctx_error_type = report->error_type;
+	if (app->version) {
+		num_uc = min_t(u32, FIELD_GET(AIE4_APP_HEALTH_NUM_UC, app->ctx_num_uc),
+			       AIE4_MPNPUFW_MAX_UC_COUNT);
+		num_uc = min_t(u32, num_uc, (size - len) / sizeof(health.uc_info[0]));
+		health.ctx_state = FIELD_GET(AIE4_APP_HEALTH_CTX_STATUS, app->ctx_num_uc);
+		memcpy(health.uc_info, app->uc_info, num_uc * sizeof(health.uc_info[0]));
+	}
+	health.num_uc = num_uc;
+
+	memcpy(data, &health, len + num_uc * sizeof(health.uc_info[0]));
+}
+
+/*
+ * Mark the job that faulted as timed out, with the health data from
+ * @report. Use only the command BOs looked up at submit, as the command BO
+ * is writable by user space and its handles may be gone.
+ */
+static void job_fault(struct amdxdna_sched_job *job,
+		      const struct aie4_async_ctx_error *report)
+{
+	const struct aie4_msg_app_health_report *app = &report->app_health_report;
+	struct amdxdna_hwctx *hwctx = job->hwctx;
+	struct amdxdna_gem_obj *abo = job->cmd_bo;
+	struct amdxdna_cmd_chain *cc;
+	struct amdxdna_cmd *cmd;
+	u32 cmd_idx, len;
+
+	XDNA_ERR(hwctx->client->xdna, "%s job %lld timed out", hwctx->name, job->seq);
+	amdxdna_cmd_set_state(job->cmd_bo, ERT_CMD_STATE_TIMEOUT);
+
+	if (job->aie4_cmd_bo_cnt) {
+		/* The run list index is valid only with a health report. */
+		cmd_idx = app->version ? app->runlist_read_idx : 0;
+		if (cmd_idx >= job->aie4_cmd_bo_cnt)
+			cmd_idx = 0;
+		/* Bounds-checked against the BO size. */
+		cc = amdxdna_cmd_get_payload(job->cmd_bo, &len);
+		if (cc && len >= offsetofend(struct amdxdna_cmd_chain, error_index))
+			cc->error_index = cmd_idx;
+		abo = job->aie4_cmd_bos[cmd_idx];
+	}
+
+	cmd = amdxdna_gem_vmap(abo);
+	if (cmd) {
+		memset(cmd->data, 0xff, abo->mem.size - sizeof(*cmd));
+		aie4_fill_ctx_health(report, cmd->data, abo->mem.size - sizeof(*cmd));
+	}
+
+	dma_fence_set_error(job->fence, -ETIME);
+	if (get_read_index(hwctx) <= job->seq)
+		update_read_index(hwctx, job->seq + 1);
+	job_done(job);
+}
+
+/* Return true once per reset for a fault, so only the oldest job times out. */
+static bool aie4_hwctx_take_fault(struct amdxdna_hwctx *hwctx,
+				  struct aie4_async_ctx_error *report)
+{
+	struct amdxdna_hwctx_priv *priv = hwctx->priv;
+	bool fault;
+
+	mutex_lock(&priv->io_lock);
+	fault = priv->reset_fault;
+	priv->reset_fault = false;
+	*report = priv->reset_report;
+	mutex_unlock(&priv->io_lock);
+
+	return fault;
+}
+
+/*
  * Stop a context whose running job timed out, so the NPU no longer
  * accesses the job BOs before the worker aborts the jobs and signals
  * their fences. Paths holding dev_lock flush this worker, so do not
@@ -969,7 +1104,7 @@ static void job_timeout(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *j
 		return;
 
 	/* The job may have completed or the context disconnected meanwhile. */
-	if (aie4_hwctx_connected(hwctx) && get_read_index(hwctx) <= job->seq) {
+	if (AIE4_HWCTX_CONNECTED(hwctx) && get_read_index(hwctx) <= job->seq) {
 		XDNA_ERR(xdna, "hwctx %s job %llu timed out", hwctx->name, job->seq);
 		aie4_hwctx_stop(hwctx);
 	}
@@ -982,6 +1117,7 @@ static void job_worker(struct work_struct *work)
 		container_of(work, struct amdxdna_hwctx_priv, job_work);
 	struct amdxdna_hwctx *hwctx = priv->hwctx;
 	struct amdxdna_sched_job *job;
+	struct aie4_async_ctx_error report;
 	int ret;
 
 	while ((job = peek_running_job(hwctx))) {
@@ -998,9 +1134,12 @@ static void job_worker(struct work_struct *work)
 				job_abort(job);
 			else
 				job_complete(job);
-		} else if (aie4_hwctx_has_error(hwctx)) {
+		} else if (AIE4_HWCTX_HAS_RESET(hwctx)) {
 			dequeue_running_job(hwctx, job);
-			job_abort(job);
+			if (aie4_hwctx_take_fault(hwctx, &report))
+				job_fault(job, &report);
+			else
+				job_abort(job);
 		} else {
 			/* Disconnected by suspend; resume requeues the worker. */
 			break;
@@ -1035,6 +1174,53 @@ int aie4_hwctx_wait_for_running(struct amdxdna_hwctx *hwctx)
 	queue_work(priv->job_work_q, &priv->job_work);
 	flush_work(&priv->job_work);
 	return ret;
+}
+
+/*
+ * Reset a context: destroy the firmware context, complete the running jobs,
+ * then create the firmware context again. Called with dev_lock held.
+ */
+void aie4_hwctx_reset(struct amdxdna_hwctx *hwctx,
+		      const struct aie4_async_ctx_error *ctx_err)
+{
+	struct amdxdna_hwctx_priv *priv = hwctx->priv;
+	struct amdxdna_dev *xdna = hwctx->client->xdna;
+	int ret;
+
+	drm_WARN_ON(&xdna->ddev, !mutex_is_locked(&xdna->dev_lock));
+
+	XDNA_ERR(xdna, "Resetting hwctx %s", hwctx->name);
+
+	mutex_lock(&priv->io_lock);
+	WRITE_ONCE(priv->resetting, true);
+	/* Under io_lock, so a submitter does not publish to the old context. */
+	WRITE_ONCE(priv->has_reset, true);
+	priv->reset_fault = true;
+	if (ctx_err)
+		priv->reset_report = *ctx_err;
+	else
+		memset(&priv->reset_report, 0, sizeof(priv->reset_report));
+	mutex_unlock(&priv->io_lock);
+
+	aie4_hwctx_destroy(hwctx, AIE4_HWCTX_ERROR);
+	/*
+	 * A chain submitter that did not stop could publish the rest of its
+	 * chain to a new context, so leave the context reset instead.
+	 */
+	ret = aie4_hwctx_wait_for_running(hwctx);
+	if (!ret)
+		ret = aie4_hwctx_create(hwctx);
+	if (ret)
+		XDNA_ERR(xdna, "Failed to create hwctx %s after reset, ret %d",
+			 hwctx->name, ret);
+
+	mutex_lock(&priv->io_lock);
+	priv->reset_fault = false;
+	WRITE_ONCE(priv->resetting, false);
+	mutex_unlock(&priv->io_lock);
+
+	/* Waiters and submitters re-check now that the reset finished. */
+	wake_up_all(&priv->job_list_wq);
 }
 
 void aie4_hwctx_resume_jobs(struct amdxdna_hwctx *hwctx)

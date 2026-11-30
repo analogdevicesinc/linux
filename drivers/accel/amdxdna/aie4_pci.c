@@ -1039,6 +1039,25 @@ dev_exit:
 	return ret;
 }
 
+/* Only the last context error is kept, so return one element. */
+static int aie4_get_array(struct amdxdna_client *client,
+			  struct amdxdna_drm_get_array *args)
+{
+	struct amdxdna_dev_hdl *ndev = client->xdna->dev_handle;
+
+	if (args->param != DRM_AMDXDNA_HW_LAST_ASYNC_ERR)
+		return -EOPNOTSUPP;
+
+	args->num_element = 1;
+	args->element_size = min_t(u32, args->element_size,
+				   sizeof(ndev->last_async_err));
+	if (copy_to_user(u64_to_user_ptr(args->buffer), &ndev->last_async_err,
+			 args->element_size))
+		return -EFAULT;
+
+	return 0;
+}
+
 static int aie4_alloc_work_buffer(struct amdxdna_dev_hdl *ndev)
 {
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
@@ -1281,6 +1300,10 @@ int aie4_hwctx_resume_all(struct amdxdna_dev_hdl *ndev)
 	amdxdna_for_each_client(xdna, client) {
 		idx = srcu_read_lock(&client->hwctx_srcu);
 		amdxdna_for_each_hwctx(client, hwctx_id, hwctx) {
+			/* Skip recreating a context marked dead by a failed reset. */
+			if (AIE4_HWCTX_HAS_RESET(hwctx) &&
+			    !READ_ONCE(hwctx->priv->resetting))
+				continue;
 			ret = aie4_hwctx_create(hwctx);
 			if (ret)
 				goto error;
@@ -1503,6 +1526,7 @@ const struct amdxdna_dev_ops aie4_vf_ops = {
 	.cmd_wait		= aie4_cmd_wait,
 	.get_aie_info		= aie4_get_info,
 	.set_aie_state		= aie4_set_state,
+	.get_array		= aie4_get_array,
 	.resume			= pm_ptr(aie4_vf_resume),
 	.suspend		= pm_ptr(aie4_vf_suspend),
 };
@@ -1520,6 +1544,7 @@ const struct amdxdna_dev_ops aie4_classic_ops = {
 	.cmd_wait		= aie4_cmd_wait,
 	.get_aie_info		= aie4_get_info,
 	.set_aie_state		= aie4_set_state,
+	.get_array		= aie4_get_array,
 	.resume			= pm_ptr(aie4_classic_resume),
 	.suspend		= pm_ptr(aie4_classic_suspend),
 	.runtime_resume		= pm_ptr(aie4_classic_resume),

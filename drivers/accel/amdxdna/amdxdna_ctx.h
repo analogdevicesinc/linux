@@ -89,6 +89,7 @@ struct amdxdna_cmd_preempt_data {
 
 #define AMDXDNA_CMD_CTX_HEALTH_V1	1
 #define AMDXDNA_CMD_CTX_HEALTH_AIE2	0
+#define AMDXDNA_CMD_CTX_HEALTH_AIE4	1
 struct amdxdna_ctx_health {
 	u32 version;
 	u32 npu_gen;
