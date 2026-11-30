@@ -13,6 +13,7 @@ use kernel::{
         DmaAddress, //
     },
     io::io_write,
+    num::casts::FromSafeCast,
     pci,
     prelude::*, //
 };
@@ -50,7 +51,6 @@ use crate::{
         cmdq::Cmdq,
         fw::GspArgumentsPadded, //
     },
-    num,
     vgpu::VgpuManager, //
 };
 
@@ -90,7 +90,7 @@ impl<const NUM_PAGES: usize> PteArray<NUM_PAGES> {
         for i in 0..NUM_PAGES {
             io_write!(view, .0[build: i],
                 start
-                    .checked_add(num::usize_as_u64(i) << GSP_PAGE_SHIFT)
+                    .checked_add(u64::from_safe_cast(i) << GSP_PAGE_SHIFT)
                     .ok_or(EOVERFLOW)?
             );
         }

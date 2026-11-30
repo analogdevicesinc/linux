@@ -58,7 +58,6 @@ use crate::{
         GSP_PAGE_SHIFT,
         GSP_PAGE_SIZE, //
     },
-    num,
     sbuffer::SBufferIter, //
 };
 
@@ -234,7 +233,7 @@ impl<'a> DmaGspMem<'a> {
     /// Returns the size of the region of the CPU message queue that the driver is currently allowed
     /// to write to, in bytes.
     fn driver_write_area_size(&self) -> usize {
-        num::u32_as_usize(self.cpuq_free_slots()) * GSP_PAGE_SIZE
+        usize::from_safe_cast(self.cpuq_free_slots()) * GSP_PAGE_SIZE
     }
 
     /// Returns the number of slots of the GSP message queue that the driver is currently allowed

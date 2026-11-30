@@ -36,7 +36,10 @@
 
 use core::marker::PhantomData;
 
-use kernel::prelude::*;
+use kernel::{
+    num::casts::IntoSafeCast,
+    prelude::*, //
+};
 
 use super::{
     DualPdeOps,
@@ -48,18 +51,13 @@ use super::{
     PdeOps,
     PteOps, //
 };
-use crate::{
-    mm::{
-        pramin,
-        GpuMm,
-        Pfn,
-        Vfn,
-        VirtualAddress,
-        VramAddress, //
-    },
-    num::{
-        IntoSafeCast, //
-    },
+use crate::mm::{
+    pramin,
+    GpuMm,
+    Pfn,
+    Vfn,
+    VirtualAddress,
+    VramAddress, //
 };
 
 /// Result of walking to a PTE.

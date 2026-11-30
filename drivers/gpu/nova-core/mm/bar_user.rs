@@ -6,6 +6,7 @@
 use kernel::{
     io::Io,
     new_mutex,
+    num::casts::arch::IntoSafeCastArch,
     prelude::*,
     sync::Mutex, //
 };
@@ -25,11 +26,16 @@ use crate::{
         VramAddress,
         PAGE_SIZE, //
     },
-    num::IntoSafeCast,
 };
 
 #[cfg(CONFIG_NOVA_CORE_SELFTESTS)]
-use kernel::device;
+use kernel::{
+    device,
+    num::casts::{
+        arch::FromSafeCastArch,
+        IntoSafeCast, //
+    }, //
+};
 
 /// BAR1 user interface for virtual memory mappings.
 ///
@@ -131,7 +137,7 @@ impl BarUserAccess<'_> {
             return Err(EINVAL);
         }
 
-        let base_vfn: usize = self.mapped().vfn_start.raw().into_safe_cast();
+        let base_vfn: usize = self.mapped().vfn_start.raw().into_safe_cast_arch();
         let base = base_vfn.checked_mul(PAGE_SIZE).ok_or(EOVERFLOW)?;
         base.checked_add(offset).ok_or(EOVERFLOW)
     }
@@ -245,7 +251,7 @@ pub(crate) fn run_self_test(
     let test_vfn = mapped.vfn_start;
 
     // Pre-compute test addresses for the PRAMIN to BAR1 read test.
-    let vfn_offset: usize = test_vfn.raw().into_safe_cast();
+    let vfn_offset: usize = test_vfn.raw().into_safe_cast_arch();
     let bar1_base_offset = vfn_offset.checked_mul(PAGE_SIZE).ok_or(EOVERFLOW)?;
     let bar1_read_offset: usize = bar1_base_offset + 0x100;
     let vram_read_addr = test_vram + 0x100;
@@ -330,11 +336,11 @@ pub(crate) fn run_self_test(
     let mut total_size = 0usize;
 
     for block in blocks.iter() {
-        total_size += IntoSafeCast::<usize>::into_safe_cast(block.size());
+        total_size += usize::from_safe_cast_arch(block.size());
 
         // Map all pages of this block.
         let page_size: u64 = PAGE_SIZE.into_safe_cast();
-        let num_pages: usize = (block.size() / page_size).into_safe_cast();
+        let num_pages: usize = (block.size() / page_size).into_safe_cast_arch();
 
         let mut pfns = KVec::new();
         for j in 0..num_pages {
@@ -348,7 +354,7 @@ pub(crate) fn run_self_test(
         }
 
         let mapped = vmm.map_pages(mm, &pfns, None, true)?;
-        let bar1_base_vfn: usize = mapped.vfn_start.raw().into_safe_cast();
+        let bar1_base_vfn: usize = mapped.vfn_start.raw().into_safe_cast_arch();
         let bar1_base = bar1_base_vfn.checked_mul(PAGE_SIZE).ok_or(EOVERFLOW)?;
 
         for j in 0..num_pages {

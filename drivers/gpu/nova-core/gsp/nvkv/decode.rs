@@ -7,6 +7,7 @@ use core::marker::PhantomData;
 
 use kernel::{
     alloc::ArrayVec,
+    num::casts::IntoSafeCast,
     prelude::*, //
 };
 use pin_init::{
@@ -14,16 +15,13 @@ use pin_init::{
     stack_try_pin_init, //
 };
 
-use crate::{
-    gsp::nvkv::{
-        Array,
-        Index,
-        Key,
-        KeyId,
-        Op,
-        Opcode, //
-    },
-    num::IntoSafeCast, //
+use crate::gsp::nvkv::{
+    Array,
+    Index,
+    Key,
+    KeyId,
+    Op,
+    Opcode, //
 };
 
 /// Defines a schema struct together with its [`Schema`] and [`Visit`] implementations that decode

@@ -10,6 +10,7 @@ use core::marker::PhantomData;
 use kernel::{
     device,
     dma::Coherent,
+    num::casts::IntoSafeCast,
     prelude::*, //
 };
 
@@ -35,7 +36,6 @@ use crate::{
         Unsigned, //
     },
     gpu::Chipset,
-    num::IntoSafeCast,
 };
 
 /// Signature for Booter firmware. Their size is encoded into the header and not known a compile

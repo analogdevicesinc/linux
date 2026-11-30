@@ -17,6 +17,7 @@ use kernel::{
         Io,
         Mmio, //
     },
+    num::casts::FromSafeCast,
     prelude::*,
     sizes::SZ_4K,
     time::Delta,
@@ -27,7 +28,6 @@ use crate::{
     driver::Bar0,
     falcon::hal::LoadMethod,
     gpu::Chipset,
-    num::FromSafeCast,
     regs, //
 };
 

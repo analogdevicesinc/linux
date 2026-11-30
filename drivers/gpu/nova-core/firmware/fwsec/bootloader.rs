@@ -12,6 +12,7 @@ use kernel::{
         Device, //
     },
     dma::Coherent,
+    num::casts::FromSafeCast,
     prelude::*, //
 };
 
@@ -30,7 +31,6 @@ use crate::{
         FalconUCodeDesc, //
     },
     gpu::Chipset,
-    num::FromSafeCast, //
 };
 
 /// Wrapper for [`FwsecFirmware`] that includes the bootloader performing the actual load

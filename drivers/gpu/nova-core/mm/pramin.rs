@@ -13,6 +13,10 @@ use kernel::{
         Io,
         Mmio, //
     },
+    num::casts::{
+        arch::IntoSafeCastArch,
+        IntoSafeCast, //
+    },
     prelude::*,
     ptr::{
         Alignable,
@@ -37,7 +41,6 @@ use crate::{
         },
         VramAddress, //
     },
-    num::IntoSafeCast, //
 };
 
 /// Size of the PRAMIN window (1 MiB).
@@ -156,7 +159,7 @@ impl<'gpu> Pramin<'gpu> {
             self.window_range = window_range;
         }
 
-        Ok((addr - self.window_range.start).into_safe_cast())
+        Ok((addr - self.window_range.start).into_safe_cast_arch())
     }
 
     /// Return a typed MMIO view of a `T` at `vram_addr`.

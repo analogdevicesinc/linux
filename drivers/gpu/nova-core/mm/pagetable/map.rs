@@ -11,6 +11,7 @@ use kernel::{
         GpuBuddyAllocMode, //
     },
     io::io_write,
+    num::casts::IntoSafeCast,
     prelude::*,
     ptr::Alignment,
     rbtree::{
@@ -40,17 +41,12 @@ use super::{
     PdeOps,
     PteOps, //
 };
-use crate::{
-    mm::{
-        GpuMm,
-        Pfn,
-        Vfn,
-        VramAddress,
-        PAGE_SIZE, //
-    },
-    num::{
-        IntoSafeCast, //
-    },
+use crate::mm::{
+    GpuMm,
+    Pfn,
+    Vfn,
+    VramAddress,
+    PAGE_SIZE, //
 };
 
 /// A pre-allocated and zeroed page table page.

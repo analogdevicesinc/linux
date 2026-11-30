@@ -20,6 +20,10 @@ use kernel::{
         io_read,
         io_write, //
     },
+    num::casts::{
+        FromSafeCast,
+        IntoSafeCast, //
+    },
     prelude::*,
     ptr::{
         Alignable,
@@ -60,10 +64,6 @@ use crate::{
         MctpHeader,
         NvdmHeader,
         NvdmType, //
-    },
-    num::{
-        self,
-        FromSafeCast, //
     },
 };
 
@@ -688,7 +688,7 @@ impl LibosMemoryRegionInitArgument {
         let init_inner = init!(bindings::LibosMemoryRegionInitArgument {
             id8: id8(name),
             pa: obj.dma_address(),
-            size: num::usize_as_u64(obj.size()),
+            size: obj.size().into_safe_cast(),
             kind: cv!(bindings::LibosMemoryRegionKind_LIBOS_MEMORY_REGION_CONTIGUOUS),
             loc: cv!(bindings::LibosMemoryRegionLoc_LIBOS_MEMORY_REGION_LOC_SYSMEM),
             ..Zeroable::init_zeroed()
@@ -888,7 +888,7 @@ impl RpcMessageHeader {
     /// Returns the length of the RPC's payload, not including the message and RPC headers.
     pub(crate) fn rpc_length(&self) -> usize {
         // `length` includes the length of the RPC message header.
-        num::u32_as_usize(self.inner.length).saturating_sub(size_of::<Self>())
+        usize::from_safe_cast(self.inner.length).saturating_sub(size_of::<Self>())
     }
 
     /// Returns the sequence number of the message.
@@ -1150,7 +1150,7 @@ impl GmcApiHeader {
 
     /// Returns the size in bytes of the payload following the header.
     pub(crate) fn payload_size(&self) -> usize {
-        num::u32_as_usize(self.inner.size)
+        self.inner.size.into_safe_cast()
     }
 
     /// Returns the `NV_STATUS` carried by a response to a command.

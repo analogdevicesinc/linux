@@ -8,6 +8,7 @@
 use kernel::{
     device,
     num::{
+        casts::FromSafeCast,
         Bounded,
         TryIntoBounded, //
     },
@@ -38,7 +39,6 @@ use crate::{
         FalconUCodeDescV2, //
     },
     gpu::Chipset,
-    num::FromSafeCast, //
 };
 
 /// Structure used by the boot-loader to load the rest of the code.
