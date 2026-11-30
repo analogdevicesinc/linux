@@ -112,11 +112,31 @@ struct symbol {
  * struct symbols - A locked collection of symbols stored in a sorted array.
  *
  * The @symbols array of @cnt pointers (within an allocation of @allocated
- * slots) keeps a start-address-sorted prefix @symbols[0 .. @sorted_cnt)
- * followed by an optional unsorted tail @symbols[@sorted_cnt .. @cnt) from
- * bulk symbols__insert() appends. When @sorted_cnt == @cnt, the entire array
- * is sorted; otherwise the unsorted tail is lazily sorted and merged into the
- * prefix on lookup or iteration.
+ * slots) is partitioned into up to three contiguous regions:
+ *
+ *   [0 .. @sorted_cnt)
+ *       Primary run, sorted by ascending symbol start address.
+ *   [@sorted_cnt .. @sorted_cnt + @sorted_tail_cnt)
+ *       Optional secondary sorted run holding out-of-order dynamic insertions
+ *       from dso__insert_symbol() whose start addresses precede
+ *       @symbols[@sorted_cnt - 1]->start (so the two runs overlap in address
+ *       range rather than forming one ascending sequence). Keeping @sorted_cnt
+ *       at the boundary between the two runs avoids memmoving the primary run
+ *       on every insertion while allowing O(log N) binary search across both
+ *       runs under a read lock; once the secondary run reaches
+ *       O(sqrt(@sorted_cnt)) entries (or a single contiguous run is required),
+ *       the two runs are merged and @sorted_cnt advances to @cnt.
+ *   [@sorted_cnt + @sorted_tail_cnt .. @cnt)
+ *       Optional unsorted tail from bulk symbols__insert() appends, lazily
+ *       sorted and merged into the primary run on lookup or iteration.
+ *
+ * Invariants:
+ * - @sorted_cnt == @cnt: all entries form a single sorted run
+ *   (@sorted_tail_cnt is 0).
+ * - @sorted_cnt + @sorted_tail_cnt == @cnt: all entries reside in the two
+ *   sorted runs and can be binary-searched without sorting.
+ * - @sorted_cnt + @sorted_tail_cnt < @cnt: unsorted entries are present and
+ *   must be sorted under @lock for writing before searching.
  */
 struct symbols {
 	/** @lock: Read/write semaphore synchronizing access to the arrays. */
@@ -131,11 +151,13 @@ struct symbols {
 	struct symbol **symbols_by_name __guarded_by(&lock);
 	/** @cnt: Total number of valid symbol pointers in @symbols. */
 	unsigned int cnt __guarded_by(&lock);
-	/**
-	 * @sorted_cnt: Length of the leading start-address-sorted prefix in
-	 * @symbols. The entire @symbols array is sorted iff @sorted_cnt == @cnt.
-	 */
+	/** @sorted_cnt: Length of the primary start-address-sorted prefix. */
 	unsigned int sorted_cnt __guarded_by(&lock);
+	/**
+	 * @sorted_tail_cnt: Length of the secondary start-address-sorted run
+	 * immediately following @sorted_cnt (0 when absent).
+	 */
+	unsigned int sorted_tail_cnt __guarded_by(&lock);
 	/** @allocated: Capacity (in entries) of the @symbols allocation. */
 	unsigned int allocated __guarded_by(&lock);
 };
