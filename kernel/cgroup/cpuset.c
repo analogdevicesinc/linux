@@ -868,7 +868,6 @@ static int generate_sched_domains(cpumask_var_t **domains,
 	struct cpuset **csa;	/* array of all cpuset ptrs */
 	int i, j;		/* indices for partition finding loops */
 	cpumask_var_t *doms;	/* resulting partition; i.e. sched domains */
-	struct sched_domain_attr *dattr;  /* attributes for custom domains */
 	int ndoms = 0;		/* number of sched domains in result */
 	struct cgroup_subsys_state *pos_css;
 
@@ -876,7 +875,6 @@ static int generate_sched_domains(cpumask_var_t **domains,
 		return cpuset1_generate_sched_domains(domains, attributes);
 
 	doms = NULL;
-	dattr = NULL;
 	csa = NULL;
 
 	/* Special case for the 99% of systems with one, full, sched domain */
@@ -927,15 +925,8 @@ generate_doms:
 		goto done;
 
 	/*
-	 * The rest of the code, including the scheduler, can deal with
-	 * dattr==NULL case. No need to abort if alloc fails.
-	 */
-	dattr = kmalloc_objs(struct sched_domain_attr, ndoms);
-
-	/*
-	 * Cgroup v2 doesn't support domain attributes, just set all of them
-	 * to SD_ATTR_INIT. Also non-isolating partition root CPUs are a
-	 * subset of HK_TYPE_DOMAIN_BOOT housekeeping CPUs.
+	 * Non-isolating child partition root CPUs are a subset of
+	 * HK_TYPE_DOMAIN_BOOT housekeeping CPUs.
 	 */
 	for (i = 0; i < ndoms; i++) {
 		/*
@@ -947,8 +938,6 @@ generate_doms:
 				    housekeeping_cpumask(HK_TYPE_DOMAIN_BOOT));
 		else
 			cpumask_copy(doms[i], csa[i]->effective_cpus);
-		if (dattr)
-			dattr[i] = SD_ATTR_INIT;
 	}
 
 done:
@@ -961,8 +950,12 @@ done:
 	if (doms == NULL)
 		ndoms = 1;
 
+	/*
+	 * Cgroup v2 uses the default domain attributes. The scheduler treats
+	 * a NULL attribute array as SD_ATTR_INIT for every partition.
+	 */
 	*domains    = doms;
-	*attributes = dattr;
+	*attributes = NULL;
 	return ndoms;
 }
 
