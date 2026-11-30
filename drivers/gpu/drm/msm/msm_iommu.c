@@ -225,7 +225,9 @@ __flush_pgtable(void *arg)
 }
 
 static const struct map_ops pgtable_ops = {
-	__unmap_pgtable, __map_pgtable, __flush_pgtable
+	.unmap = __unmap_pgtable,
+	.map = __map_pgtable,
+	.flush = __flush_pgtable,
 };
 
 static int msm_iommu_pagetable_unmap(struct msm_mmu *mmu, u64 iova, size_t size)
@@ -759,7 +761,9 @@ __flush_iommu(void *arg)
 }
 
 static const struct map_ops iommu_ops = {
-	__unmap_iommu, __map_iommu, __flush_iommu
+	.unmap = __unmap_iommu,
+	.map = __map_iommu,
+	.flush = __flush_iommu,
 };
 
 static int msm_iommu_map(struct msm_mmu *mmu, uint64_t iova,
