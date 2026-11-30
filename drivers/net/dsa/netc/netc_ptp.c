@@ -37,7 +37,7 @@ static void netc_port_tstamp_timeout_work(struct work_struct *work)
 	skb_queue_walk_safe(&np->tstamp_queue, skb, skb_tmp) {
 		if (time_is_after_jiffies64(NETC_SKB_CB(skb)->ptp_tx_time +
 					    NETC_TSTAMP_TIMEOUT))
-			continue;
+			break;
 
 		dev_dbg_ratelimited(np->switch_priv->dev,
 				    "Port %d ts_req_id %u which seems lost\n",
