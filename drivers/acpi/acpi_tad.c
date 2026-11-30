@@ -923,7 +923,6 @@ static int acpi_tad_probe(struct platform_device *pdev)
 	 */
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
-	pm_runtime_suspend(dev);
 
 	/*
 	 * acpi_tad_remove() needs to run after unregistering the RTC class
