@@ -2603,7 +2603,7 @@ static int irdma_create_srq(struct ib_srq *ibsrq,
 	err_code = irdma_get_srqdepth(ukinfo->uk_attrs, attr->max_wr,
 				      shift, &depth);
 	if (err_code)
-		return err_code;
+		goto free_rsrc;
 
 	/* Actual SRQ size in WRs for ring and HW */
 	ukinfo->srq_size = depth >> shift;
