@@ -71,7 +71,7 @@ typedef void (*eventfs_release)(const char *name, void *data);
  * @release:	The callback when the fops of the file is released
  * @read_only:	Set if this file can be part of the read-only eventfs file system
  *
- * See evenfs_callback() typedef for how to set up @callback.
+ * See eventfs_callback() typedef for how to set up @callback.
  */
 struct eventfs_entry {
 	const char			*name;
