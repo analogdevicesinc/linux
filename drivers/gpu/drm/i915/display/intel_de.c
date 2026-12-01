@@ -165,6 +165,7 @@ u8 intel_de_read8(struct intel_display *display, intel_reg_t reg)
 
 void intel_de_write8(struct intel_display *display, intel_reg_t reg, u8 val)
 {
+	/* this is only used on VGA registers (possible on pre-g4x) */
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 5 || display->platform.g4x);
 
 	trace_intel_reg_rw(true, reg, val, sizeof(val));
