@@ -1296,7 +1296,7 @@ struct bpf_insn_aux_data {
 	/* a subprog returned here without a pointer to release, and its R0 may not be 0 */
 	u64 call_brings_nothing:1;
 	/* An access to arena, see check_arena_site() */
-	u64 fault_skips:1; /* a fault is skipped: no pad, or the frame cannot be cancelled */
+	u64 fault_skips:1; /* a fault is skipped: its subprog cannot be cancelled */
 	u64 fault_empty:1; /* in this pass a state that holds nothing passed without a record */
 	u64 fault_unwinds:1; /* in the final program a fault goes to 'fault_pad' of the subprog */
 	u64 unwind_goto_follows:1; /* the verifier added an unwind_goto after the insn */
@@ -1551,22 +1551,25 @@ struct bpf_subprog_info {
 	bool did_unwind: 1;
 	/*
 	 * It did so at a site with no other way out, see bpf_pads_must_unwind(). A fault in arena
-	 * has one: the access is skipped. So has a may_goto of the program: in a stuck subprog it
-	 * jumps.
+	 * and a may_goto of the program have one: in a stuck subprog the fault is skipped and the
+	 * may_goto jumps.
 	 */
 	bool must_unwind: 1;
-	/*
-	 * It did so at a site that the program keeps for sure, see site_is_certain(), and that is
-	 * no access to arena.
-	 */
+	/* it did so at a site that the program keeps for sure, see site_is_certain() */
 	bool unwinds_for_sure: 1;
 	/*
-	 * may_goto_unwinds: in this pass a frame of it was cancelled at a may_goto of the program.
+	 * soft_unwinds: in this pass a frame of it was cancelled at a may_goto of the program or at
+	 * an access to arena.
 	 * stuck: it cannot be cancelled. In all its frames, in this pass and in every later one, a
-	 * may_goto of the program jumps, see stuck_frame_calls().
+	 * may_goto of the program jumps and a fault in arena is skipped, see stuck_frame_calls().
 	 */
-	bool may_goto_unwinds: 1;
+	bool soft_unwinds: 1;
 	bool stuck: 1;
+	/*
+	 * 'pad_skip_gen' of the env when bpf_pad_skip_faults() walked the subprog and the subprogs
+	 * that were cancelled below it. While the two are equal, all of them are marked stuck.
+	 */
+	u32 skip_gen;
 	/*
 	 * In this pass a frame of it made a call that did not mark the callee stuck. If the subprog
 	 * is marked stuck later, the pass is repeated, see stuck_frame_calls().
@@ -1802,6 +1805,7 @@ struct bpf_verifier_env {
 	u64 pass_max_cost;		/* see bpf_undo_precision() */
 	bool aborted;			/* a thaw does not take it back */
 	bool no_mem;			/* a table cannot grow, see bpf_check_limits() */
+	u32 pad_skip_gen;		/* see 'skip_gen' of struct bpf_subprog_info */
 	/* What a pass writes. Each pass starts from the snapshot. */
 	struct_group_tagged(bpf_env_per_pass, per_pass,
 	int err;			/* the first error */
@@ -2354,6 +2358,7 @@ void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *su
 bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
 void bpf_pads_must_unwind(struct bpf_verifier_env *env);
 void bpf_pads_mark_used(struct bpf_verifier_env *env);
+int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
 int bpf_pads_settle(struct bpf_verifier_env *env);
 bool bpf_pads_conflict(struct bpf_verifier_env *env, const struct bpf_insn_aux_data *aux);
 void bpf_pads_note_causes(struct bpf_verifier_env *env);

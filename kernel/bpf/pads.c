@@ -381,8 +381,9 @@ static void charge_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
 	plan->bytes = bytes;
 }
 
-/* @callee came back to the call of @plan: it takes its place in the list */
-static int plan_add_callee(struct bpf_verifier_env *env, struct bpf_pad_plan *plan, u32 callee)
+/* Add @callee, which came back to the call at @call_idx, to the sorted list of @plan */
+static int plan_add_callee(struct bpf_verifier_env *env, struct bpf_pad_plan *plan, int call_idx,
+			   u32 callee)
 {
 	u32 n = plan->nr_callees, mid, lo = 0, hi = n, *list;
 
@@ -407,6 +408,9 @@ static int plan_add_callee(struct bpf_verifier_env *env, struct bpf_pad_plan *pl
 	memmove(&plan->callee[lo + 1], &plan->callee[lo], (n - lo) * sizeof(*list));
 	plan->callee[lo] = callee;
 	plan->nr_callees++;
+	/* what bpf_pad_skip_faults() found below the function of the call is no longer all */
+	if (bpf_find_containing_subprog(env, call_idx)->skip_gen)
+		env->pad_skip_gen++;
 	charge_plan(env, plan);
 	return 0;
 }
@@ -439,7 +443,7 @@ int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee)
 
 	if (!plan)
 		return -ENOMEM;
-	return plan_add_callee(env, plan, callee);
+	return plan_add_callee(env, plan, call_idx, callee);
 }
 
 /* Free a list of records. Returns the bytes that they had charged to env->mem. */
@@ -488,6 +492,7 @@ void bpf_pads_new_round(struct bpf_verifier_env *env)
 	int i;
 
 	env->pads_late = false;
+	env->pad_skip_gen++;
 	for (i = 0; i < env->prog->len; i++, aux++) {
 		env->mem -= bpf_pad_plans_free(aux);
 		env->mem -= bpf_pad_note_free(aux->pad_note);
@@ -505,6 +510,7 @@ void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, b
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	int i;
 
+	env->pad_skip_gen++;
 	for (i = 0; i < env->prog->len; i++, aux++, moved++) {
 		if (save) {
 			env->mem -= free_plans(moved->plans);
@@ -2401,10 +2407,11 @@ static int settle_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
 }
 
 /*
- * Is the pad the only way out of the site of @plan, whatever the subprog turns out to be? An access
- * to arena that faults can be skipped. may_goto of the program can jump where the program says, as
- * it does in a subprog that cannot unwind. So can all of them below a call, unless a subprog comes
- * back to the call that is left elsewhere.
+ * Is the pad the only way to continue at the site of @plan? It is not at an access to arena, which
+ * can be skipped when it faults, nor at a may_goto of the program, which can jump where the program
+ * says. That is what they do in a function whose frames cannot be cancelled, which is marked
+ * 'stuck': for example the callback of a helper that has no unwind label. A call has another way
+ * too if its callees were cancelled at such insns only.
  */
 bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
 {
@@ -2503,34 +2510,14 @@ static bool plan_is_stuck(const struct bpf_pad_plan *plan)
 }
 
 /*
- * Does the site of @plan need a pad wherever its frame can unwind? If so a conflict there is an
- * error, and hidden slots are worth their stores. All sites do, but for:
- *   - an access to arena, and a call that has nothing but such accesses below it: they are
- *     skipped, see skip_faults().
- * may_goto of the program needs one, and so does a call above it: the jump that the program
- * has there was not verified.
- */
-static bool site_needs_pad(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
-{
-	if (bpf_pad_must_unwind(env, plan))
-		return true;
-	if (plan->kind == BPF_SITE_FAULT)
-		return false;
-	return plan->kind != BPF_SITE_CALL || (sites_below(env, plan) & BIT(BPF_SITE_MAY_GOTO));
-}
-
-/*
- * Is the conflict of @plan an error? Not where the frame cannot unwind and the site has another way
- * out, see bpf_pad_must_unwind(): what comes back to a call there is made unable to unwind, see
- * skip_faults().
+ * Is the conflict of @plan an error? It is one at every site: a prog that goes on from a loop that
+ * was out of time, or from an access that faulted, was not verified. But not where the frame cannot
+ * unwind and the site has another way out, see bpf_pad_must_unwind(): what comes back to a call
+ * there is stuck, see bpf_pad_skip_faults().
  */
 static bool plan_rejects(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
 {
-	if (!plan->conflict)
-		return false;
-	if (bpf_pad_must_unwind(env, plan))
-		return true;
-	return !plan_is_stuck(plan) && site_needs_pad(env, plan);
+	return plan->conflict && (bpf_pad_must_unwind(env, plan) || !plan_is_stuck(plan));
 }
 
 /*
@@ -2551,10 +2538,9 @@ static bool acquires_stack_obj(struct bpf_verifier_env *env, const struct bpf_su
 }
 
 /*
- * The groups of which @plan has something that its pad cannot tell whether it is held, or where.
- * Slots are stores on the normal path: none where there is another way out, and none for a site
- * that the program does not have.
- * @all_ptrs: no insn of the function acquires an iterator or a dynptr.
+ * Returns the groups for which the pad of @plan needs hidden slots: it cannot tell whether a
+ * resource is held, or it has no location for it. Slots are stores on the normal path, so a site
+ * that the program does not keep asks for none. @all_ptrs: see acquires_stack_obj().
  */
 static u8 plan_needs_slots(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 			   bool all_ptrs)
@@ -2562,7 +2548,7 @@ static u8 plan_needs_slots(struct bpf_verifier_env *env, const struct bpf_pad_pl
 	u8 groups = plan->sections_differ;
 	int i, err;
 
-	if (!plan->used || plan->conflict || !site_needs_pad(env, plan))
+	if (!plan->used || plan->conflict)
 		return 0;
 	if (plan->no_place && all_ptrs)
 		groups |= BIT(BPF_PAD_GROUP_REFS);
@@ -2770,7 +2756,7 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 	for (i = sub->start; i < sub[1].start; i++)
 		for (plan = aux[i].pad_plans; plan; plan = plan->next)
 			if (plan->used && plan_has_slots(plan) &&
-			    !plan_has_room(plan, group, slots) && site_needs_pad(env, plan))
+			    !plan_has_room(plan, group, slots))
 				return 0;
 	sub->hidden_words += words;
 	err = bpf_hidden_slots_fit(env);
@@ -2782,7 +2768,7 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 		sub->pend_off = pend_off;
 	for (i = sub->start; i < sub[1].start; i++) {
 		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
-			/* it has another way out */
+			/* the program does not have its site */
 			if (plan_has_slots(plan) && !plan_has_room(plan, group, slots))
 				plan->conflict = BPF_CONFLICT_SLOTS_FULL;
 			err = plan_has_slots(plan) ?
@@ -3207,37 +3193,59 @@ void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *su
 	sub->left_at |= kind == BPF_SITE_CALL ? sites_below(env, plan) : BIT(kind);
 }
 
+/* Did bpf_pad_skip_faults() walk @sub, and has no call in or below it got a new callee since? */
+static bool skip_walked(const struct bpf_verifier_env *env, const struct bpf_subprog_info *sub)
+{
+	return sub->skip_gen && sub->skip_gen == env->pad_skip_gen;
+}
+
 /*
- * The site of @plan, at insn @i, has no pad. An access to arena: it is skipped when it faults.
- * What follows the access was verified, and less unwinds than the main pass looked at.
- * Or it is a call, and below it only accesses to arena and may_goto of the program unwind. The
- * accesses are skipped and may_goto jumps where the program says: what came back to the call cannot
- * unwind, nor can what came back to the calls in there. The pass is done again, and they cannot
- * from its start, see check_funcs().
+ * The frame of the call of @plan, at @insn_idx, cannot be cancelled, and the callees that came back
+ * to the call were cancelled only at accesses to arena and at may_gotos of the program. Mark those
+ * callees as stuck, see bpf_pad_must_unwind(), and the callees of their calls in turn. The main
+ * pass does most of this where a call is made, see stuck_frame_calls() in verifier.c. This is for a
+ * state that left its function before that. If a subprog is marked here for the first time, the
+ * pass is repeated, see check_funcs().
  */
-static int skip_faults(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan)
+int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
 {
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
-	int s, c, cnt = env->subprog_cnt;
+	int i, s, c, err = 0, cnt = env->subprog_cnt;
 	struct bpf_subprog_info *sub;
-	unsigned long *todo;
+	unsigned long *todo, *done;
+	bool walked = true;
 
-	if (plan->kind == BPF_SITE_FAULT) {
-		aux[i].fault_skips = true;
+	if (verifier_bug_if(plan->kind != BPF_SITE_CALL, env,
+			    "a site that is no call has a frame that cannot unwind"))
+		return -EFAULT;
+	/*
+	 * Many states can come back to calls of the same subprogs. What was walked is not walked
+	 * again while no call in it got a new callee, see plan_add_callee().
+	 */
+	bpf_pad_for_each_callee(plan, c)
+		walked &= skip_walked(env, &env->subprog_info[c]);
+	if (walked)
 		return 0;
-	}
 	todo = bitmap_zalloc(cnt, BPF_VERIFIER_GFP);
-	if (!todo)
+	done = bitmap_zalloc(cnt, BPF_VERIFIER_GFP);
+	if (!todo || !done) {
+		bitmap_free(todo);
+		bitmap_free(done);
 		return -ENOMEM;
-	env->faults_late = true;
+	}
 	bpf_pad_for_each_callee(plan, c)
 		__set_bit(c, todo);
 	while ((s = find_first_bit(todo, cnt)) < cnt) {
 		__clear_bit(s, todo);
 		sub = &env->subprog_info[s];
-		if (!sub->bail_unwinds)
+		if (skip_walked(env, sub) || __test_and_set_bit(s, done))
 			continue;
-		sub->bail_unwinds = false;
+		/* the search in the bitmap, and each insn of the subprog */
+		err = bpf_add_cost_and_check(env, cnt / BITS_PER_LONG + sub[1].start - sub->start,
+					     BPF_COST_SCAN);
+		if (err)
+			break;
+		env->faults_late |= !sub->stuck;
 		sub->stuck = true;
 		for (i = sub->start; i < sub[1].start; i++) {
 			plan = bpf_pad_plan(&aux[i], BPF_SITE_CALL);
@@ -3246,8 +3254,13 @@ static int skip_faults(struct bpf_verifier_env *env, int i, const struct bpf_pad
 					__set_bit(c, todo);
 		}
 	}
+	/* a walk that got to its end has all that is below what it walked */
+	if (!err)
+		for_each_set_bit(s, done, cnt)
+			env->subprog_info[s].skip_gen = env->pad_skip_gen;
 	bitmap_free(todo);
-	return 0;
+	bitmap_free(done);
+	return err;
 }
 
 /*
@@ -3329,9 +3342,20 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 				print_plan(env, i, plan);
 				return -EINVAL;
 			}
-			err = plan->conflict ? skip_faults(env, i, plan) : 0;
+			if (!plan->conflict)
+				continue;
+			/*
+			 * The frame cannot unwind and the site has another way out. The main pass
+			 * made what came back stuck, and no run that finds a subprog stuck late
+			 * gets here. So the program still has the site, and no pad.
+			 */
+			err = bpf_pad_skip_faults(env, plan);
 			if (err)
 				return err;
+			if (!env->faults_late) {
+				bpf_pad_log(env, i, plan);
+				return -EINVAL;
+			}
 		}
 	}
 	/* all accesses of the program to its stack are known: the hidden words go below them */
@@ -3377,13 +3401,21 @@ static bool jump_leaves_loop(struct bpf_verifier_env *env, int h, int n)
 	       !loop_is_in(env, bpf_loop_at_index(env, n + 1), h);
 }
 
-/* The pass left a frame at the insn of @aux, may_goto of the program */
+/*
+ * Did the pass cancel a frame at the insn of @aux, an access to arena or a may_goto of the program?
+ * An access at which no frame holds anything has no record, see check_arena_site().
+ */
 static bool left_at_insn(const struct bpf_insn_aux_data *aux)
 {
 	const struct bpf_pad_plan *plan;
 
+	if (aux->fault_skips)
+		return false;
+	if (aux->fault_empty)
+		return true;
 	for (plan = aux->pad_plans; plan; plan = plan->next)
-		if (plan->visited && plan->kind == BPF_SITE_MAY_GOTO)
+		if (plan->visited &&
+		    (plan->kind == BPF_SITE_FAULT || plan->kind == BPF_SITE_MAY_GOTO))
 			return true;
 	return false;
 }
@@ -3405,10 +3437,10 @@ static bool left_at_insn(const struct bpf_insn_aux_data *aux)
  * Kept apart, neither call is cancelled. The calls do not say what to keep apart, because their
  * arguments are constants, so the causes are recorded in the callee.
  *
- * may_goto of the program leaves a function as well. The dependencies of the next pass know exit,
- * unwind_exit and bpf_throw() as the ways out of a function, and none of these stands for such an
- * insn. Where only the calls together get to it, the jumps that can skip it are the cause: the insn
- * is noted, and they are what controls it.
+ * An access to arena that faults leaves a function as well, and so does may_goto of the program.
+ * The dependencies of the next pass know exit, unwind_exit and bpf_throw() as the ways out of a
+ * function, and none of these stands for such an insn. Where only the calls together get to it,
+ * the jumps that can skip it are the cause: the insn is noted, and they are what controls it.
  *
  * No pass that keeps more apart gives the frame of the call a place for a pointer that it passed
  * on and kept no copy of, or a way to tell whether the callee has released it. Where that is the
@@ -3522,7 +3554,8 @@ static void note_causes_below(struct bpf_verifier_env *env)
 
 /*
  * The pass is over and has an error. Note the causes of the conflicts that are one: those that a
- * state made an error where it visited, see unwind_frame(), and those that bpf_pads_settle() found.
+ * state made an error where it visited, see unwind_frame() and check_arena_site(), and those that
+ * bpf_pads_settle() found.
  */
 void bpf_pads_note_causes(struct bpf_verifier_env *env)
 {
