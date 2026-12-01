@@ -13,11 +13,6 @@
 #include "intel_display_trace.h"
 #include "intel_uncore.h"
 
-static inline struct intel_uncore *__to_uncore(struct intel_display *display)
-{
-	return display->mmio.uncore;
-}
-
 static int intel_de_wait_for_register(struct intel_display *display,
 				      intel_reg_t reg, u32 mask, u32 value,
 				      unsigned int timeout_us,
@@ -149,6 +144,12 @@ int intel_de_wait_for_clear_ms(struct intel_display *display, intel_reg_t reg,
 	return intel_de_wait_ms(display, reg, mask, 0, timeout_ms, NULL);
 }
 
+static __always_inline void __iomem *
+__intel_de_mmio_for_reg(struct intel_display *display, intel_reg_t reg)
+{
+	return display->mmio.regs + intel_reg_offset(reg);
+}
+
 u8 intel_de_read8(struct intel_display *display, intel_reg_t reg)
 {
 	u8 val;
@@ -156,7 +157,7 @@ u8 intel_de_read8(struct intel_display *display, intel_reg_t reg)
 	/* this is only used on VGA registers (possible on pre-g4x) */
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 5 || display->platform.g4x);
 
-	val = intel_uncore_read8(__to_uncore(display), reg);
+	val = readb(__intel_de_mmio_for_reg(display, reg));
 	trace_intel_reg_rw(false, reg, val, sizeof(val));
 
 	return val;
@@ -167,7 +168,7 @@ void intel_de_write8(struct intel_display *display, intel_reg_t reg, u8 val)
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 5 || display->platform.g4x);
 
 	trace_intel_reg_rw(true, reg, val, sizeof(val));
-	intel_uncore_write8(__to_uncore(display), reg, val);
+	writeb(val, __intel_de_mmio_for_reg(display, reg));
 }
 
 u16 intel_de_read16(struct intel_display *display, intel_reg_t reg)
@@ -177,7 +178,7 @@ u16 intel_de_read16(struct intel_display *display, intel_reg_t reg)
 	/* this is only used on MCHBAR registers on pre-SNB */
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 6);
 
-	val = intel_uncore_read16(__to_uncore(display), reg);
+	val = readw(__intel_de_mmio_for_reg(display, reg));
 	trace_intel_reg_rw(false, reg, val, sizeof(val));
 
 	return val;
@@ -188,7 +189,7 @@ __intel_de_read_fw(struct intel_display *display, intel_reg_t reg)
 {
 	u32 val;
 
-	val = intel_uncore_read_fw(__to_uncore(display), reg);
+	val = readl(__intel_de_mmio_for_reg(display, reg));
 	trace_intel_reg_rw(false, reg, val, sizeof(val));
 
 	return val;
@@ -198,7 +199,7 @@ static __always_inline void
 __intel_de_write_fw(struct intel_display *display, intel_reg_t reg, u32 val)
 {
 	trace_intel_reg_rw(true, reg, val, sizeof(val));
-	intel_uncore_write_fw(__to_uncore(display), reg, val);
+	writel(val, __intel_de_mmio_for_reg(display, reg));
 }
 
 void intel_de_write_fw(struct intel_display *display, intel_reg_t reg, u32 val)
@@ -316,6 +317,7 @@ bool intel_de_arm_unclaimed_mmio_detection(struct intel_display *display)
 #define __MMIO_WAKELOCK		BIT(0)
 #define __MMIO_LOCK		BIT(1)
 #define __MMIO_UNCLAIMED	BIT(2)
+#define __MMIO_READ_AFTER_WRITE_WA	BIT(3)
 
 static __always_inline void
 __mmio_wakelock_pre(struct intel_display *display, intel_reg_t reg,
@@ -375,6 +377,30 @@ __mmio_unclaimed_post(struct intel_display *display, intel_reg_t reg,
 		check_unclaimed_mmio_post(display, reg, write);
 }
 
+static __always_inline void
+__mmio_read_after_write_wa_pre(struct intel_display *display,
+			       const unsigned int mmio_flags)
+{
+#define DUMMY_REG _MMIO(0x130030)
+	if (mmio_flags & __MMIO_READ_AFTER_WRITE_WA) {
+		void __iomem *dummy = __intel_de_mmio_for_reg(display, DUMMY_REG);
+
+		/*
+		 * w/a 15015404425
+		 *
+		 * Non-posted reads may incorrectly overtake posted
+		 * writes in the queue. Flush the real writes out
+		 * from the queue with four dummy writes so that
+		 * the read cannot overtake any real writes.
+		 */
+		writel(0, dummy);
+		writel(0, dummy);
+		writel(0, dummy);
+		writel(0, dummy);
+	}
+#undef DUMMY_REG
+}
+
 static __always_inline u32
 __intel_de_read(struct intel_display *display, intel_reg_t reg,
 		const unsigned int mmio_flags)
@@ -389,6 +415,8 @@ __intel_de_read(struct intel_display *display, intel_reg_t reg,
 	__mmio_lock_pre(display, &irqflags, mmio_flags);
 	__mmio_unclaimed_pre(display, reg, false,
 			     mmio_debug_is_enabled, mmio_flags);
+
+	__mmio_read_after_write_wa_pre(display, mmio_flags);
 
 	val = __intel_de_read_fw(display, reg);
 
@@ -518,7 +546,14 @@ static const struct intel_mmio_funcs tgl_mmio_funcs = {
 	.check_for_unclaimed_mmio = hsw_check_for_unclaimed_mmio,
 };
 
-#define LNL_MMIO_FLAGS __MMIO_WAKELOCK
+#define LNL_MMIO_FLAGS (__MMIO_WAKELOCK | __MMIO_READ_AFTER_WRITE_WA)
+
+static u32 lnl_mmio_read_fw(struct intel_display *display, intel_reg_t reg)
+{
+	__mmio_read_after_write_wa_pre(display, LNL_MMIO_FLAGS);
+
+	return __intel_de_read_fw(display, reg);
+}
 
 static u32 lnl_mmio_read(struct intel_display *display, intel_reg_t reg)
 {
@@ -533,9 +568,29 @@ static void lnl_mmio_write(struct intel_display *display, intel_reg_t reg, u32 v
 #undef LNL_MMIO_FLAGS
 
 static const struct intel_mmio_funcs lnl_mmio_funcs = {
-	.read_fw = i9xx_mmio_read_fw,
+	.read_fw = lnl_mmio_read_fw,
 	.read = lnl_mmio_read,
 	.write = lnl_mmio_write,
+};
+
+#define PTL_MMIO_FLAGS __MMIO_WAKELOCK
+
+static u32 ptl_mmio_read(struct intel_display *display, intel_reg_t reg)
+{
+	return __intel_de_read(display, reg, PTL_MMIO_FLAGS);
+}
+
+static void ptl_mmio_write(struct intel_display *display, intel_reg_t reg, u32 val)
+{
+	__intel_de_write(display, reg, val, PTL_MMIO_FLAGS);
+}
+
+#undef PTL_MMIO_FLAGS
+
+static const struct intel_mmio_funcs ptl_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
+	.read = ptl_mmio_read,
+	.write = ptl_mmio_write,
 };
 
 static bool driver_is_i915(void)
@@ -549,7 +604,11 @@ static bool driver_is_i915(void)
 
 void intel_de_init(struct intel_display *display)
 {
-	display->mmio.uncore = to_intel_uncore(display->drm);
+#ifdef I915
+	display->mmio.regs = to_intel_uncore(display->drm)->regs;
+#else
+	display->mmio.regs = __compat_uncore_to_mmio(to_intel_uncore(display->drm))->regs;
+#endif
 
 	spin_lock_init(&display->mmio.lock);
 
@@ -571,7 +630,9 @@ void intel_de_init(struct intel_display *display)
 		else
 			display->mmio.funcs = &i9xx_mmio_funcs;
 	} else {
-		if (DISPLAY_VER(display) >= 20)
+		if (DISPLAY_VER(display) >= 30)
+			display->mmio.funcs = &ptl_mmio_funcs;
+		else if (DISPLAY_VER(display) >= 20)
 			display->mmio.funcs = &lnl_mmio_funcs;
 		else
 			display->mmio.funcs = &i9xx_mmio_funcs;

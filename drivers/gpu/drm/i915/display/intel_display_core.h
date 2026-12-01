@@ -52,7 +52,6 @@ struct intel_initial_plane_config;
 struct intel_mmio_funcs;
 struct intel_opregion;
 struct intel_overlay;
-struct intel_uncore;
 struct task_struct;
 
 /* Amount of SAGV/QGV points, BSpec precisely defines this */
@@ -542,7 +541,7 @@ struct intel_display {
 		 */
 		spinlock_t lock;
 
-		struct intel_uncore *uncore;
+		void __iomem *regs;
 		const struct intel_mmio_funcs *funcs;
 
 		/*
