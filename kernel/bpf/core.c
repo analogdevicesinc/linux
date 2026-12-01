@@ -3834,6 +3834,16 @@ u64 __weak bpf_unwind_target(u64 ret_addr)
 }
 
 /*
+ * Where the program continues after a fault in an access to arena whose native code ends at @end:
+ * at the target of the unwind_goto after the access, or at @end, which skips the access. A JIT
+ * that cancels the program at a fault overrides this.
+ */
+u64 __weak bpf_fault_unwind_target(u64 end)
+{
+	return end;
+}
+
+/*
  * How this arch places a by-value kfunc argument, or NULL for one that has
  * not opted in and so only takes an argument of a single eightbyte, which
  * every convention places in slot order.
