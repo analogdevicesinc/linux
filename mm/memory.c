@@ -5699,6 +5699,8 @@ static vm_fault_t __do_fault(struct vm_fault *vmf)
 	 *				folio_set_writeback(B)
 	 *				folio_unlock(B)
 	 *				# flush A, B to clear the writeback
+	 *
+	 * Best-effort: the page table can be retracted after this check.
 	 */
 	if (pmd_none(*vmf->pmd) && !vmf->prealloc_pte) {
 		vmf->prealloc_pte = pte_alloc_one(vma->vm_mm);
@@ -5989,10 +5991,14 @@ fallback:
 				return ret;
 		}
 
-		if (vmf->prealloc_pte)
-			pmd_install(vma->vm_mm, vmf->pmd, &vmf->prealloc_pte);
-		else if (unlikely(pte_alloc(vma->vm_mm, vmf->pmd)))
-			return VM_FAULT_OOM;
+		/*
+		 * Page table retraction can happen after we decided there was
+		 * no need to prealloc and the folio is locked, so to avoid
+		 * deadlock against concurrent reclaim, just retry the fault.
+		 */
+		if (!vmf->prealloc_pte)
+			return VM_FAULT_NOPAGE;
+		pmd_install(vma->vm_mm, vmf->pmd, &vmf->prealloc_pte);
 	}
 
 	nr_pages = folio_nr_pages(folio);
