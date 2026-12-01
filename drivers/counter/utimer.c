@@ -805,4 +805,4 @@ module_platform_driver(utimer_driver);
 MODULE_AUTHOR("Harith George <harith.g@alifsemi.com>");
 MODULE_DESCRIPTION("Alif utimer driver");
 MODULE_LICENSE("GPL");
-MODULE_IMPORT_NS(COUNTER);
+MODULE_IMPORT_NS("COUNTER");
