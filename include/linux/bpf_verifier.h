@@ -489,17 +489,19 @@ enum bpf_pad_conflict {
 	BPF_CONFLICT_NO_EXIT,
 	BPF_CONFLICT_NO_PERFMON,
 	BPF_CONFLICT_CALLER_SAVED,
+	BPF_CONFLICT_NO_VALUE,
+	BPF_CONFLICT_NO_ROOM,
 };
 
 /*
  * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument, a test and
- * the call. The 3 are the insns that leave the frame.
+ * the call. The 4 are one insn that saves the value and three that leave the frame.
  */
 #define BPF_PAD_MAX_SECTIONS	8
 #define BPF_PAD_MAX_ENTS	8
 #define BPF_PAD_MAX_ARGS	2
 #define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 2) + \
-				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 3)
+				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 4)
 #define BPF_PAD_MAX_CANDS	6
 /*
  * The most insns that keep hidden slots up to date at one call: nine for each of at most
@@ -1461,9 +1463,13 @@ struct bpf_subprog_info {
 	u16 arena_stack_depth; /* size of the frame in the stack in arena */
 	u32 cycle; /* the first subprog of its cycle of the call graph, 0 if it is on none */
 	/*
+	 * The hidden words of its frame, as offsets from R10. 0: it has none.
+	 * The value word: its landing pads keep the value there over their calls.
+	 */
+	s16 value_off;
+	/*
 	 * The pending word: an argument waits there over the call of a subprog, the address of irq
-	 * flags that the subprog saves or a pointer that it releases, see bpf_pad_note_return().
-	 * An offset from R10, 0: none.
+	 * flags that the subprog saves or a pointer that it releases, see bpf_pad_note_return()
 	 */
 	s16 pend_off;
 	u32 insns_total;
@@ -1819,6 +1825,7 @@ struct bpf_verifier_env {
 	bool bypass_spec_v4;
 	/* a global function is verified for BPF_FUNC_CTX_NO_RCU_LOCK */
 	bool no_rcu_read_lock;
+	bool has_throw;			/* the program has a call of bpf_throw() */
 	bool signature;
 	u8 bug:1;			/* ends the load, see bpf_note_bug() */
 	u8 log_level:7;			/* of the user */
@@ -2268,6 +2275,16 @@ bool bpf_insn_leaves_loop(struct bpf_verifier_env *env, int h, int n);
 int bpf_insert_recursion_checks(struct bpf_verifier_env *env);
 
 /* pads.c */
+
+/*
+ * Is the landing pad of a site of @kind entered with the value that the program is to return?
+ * Only in a program with bpf_throw(), after a call whose callee did not return.
+ */
+static inline bool bpf_site_has_value(const struct bpf_verifier_env *env, enum bpf_site_kind kind)
+{
+	return env->has_throw && kind == BPF_SITE_CALL;
+}
+
 struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_site_kind kind);
 struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx,
 				      enum bpf_site_kind kind);
@@ -2368,6 +2385,20 @@ static inline u32 bpf_frame_insn_idx(const struct bpf_verifier_state *st, u32 fr
 	return frame == st->curframe
 	       ? st->insn_idx
 	       : st->frame[frame + 1]->callsite;
+}
+
+/*
+ * The registers of @frame that are live where @st is. A state whose callee did not return goes to
+ * a landing pad that is not in the program yet and that reads R0, see bpf_site_has_value().
+ */
+static inline u16 bpf_frame_live_regs(const struct bpf_verifier_env *env,
+				      const struct bpf_verifier_state *st, u32 frame)
+{
+	u16 live = env->insn_aux_data[bpf_frame_insn_idx(st, frame)].live_regs_before;
+
+	if (st->unwound && env->has_throw && frame == st->curframe)
+		live |= BIT(BPF_REG_0);
+	return live;
 }
 
 static inline bool bpf_is_spilled_reg(const struct bpf_stack_state *stack)
@@ -2619,7 +2650,7 @@ const char *bpf_subprog_name(const struct bpf_verifier_env *env, int subprog);
 struct bpf_iarray *bpf_insn_successors(struct bpf_verifier_env *env, u32 idx);
 
 bool bpf_subprog_is_global(const struct bpf_verifier_env *env, int subprog);
-int bpf_cancelled_retval(struct bpf_verifier_env *env, int subprog);
+int bpf_cancelled_retval(struct bpf_verifier_env *env);
 bool bpf_prog_may_run_in_nmi(const struct bpf_verifier_env *env);
 bool bpf_obj_free_runs_dtor(const struct btf *btf, u32 btf_id);
 int bpf_iter_slots_valid_init(const struct bpf_func_state *state, int spi, const struct btf *btf,

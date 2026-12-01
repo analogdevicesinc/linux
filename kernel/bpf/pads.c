@@ -99,6 +99,8 @@
  * cancellation on from its unwind label to the unwind_goto after its own call, see bpf_call_cb().
  * The frame that the kernel called leaves with exit, and the program returns the value of the
  * cancellation: bpf_cancelled_retval(), which goes by the program type.
+ * In a program with bpf_throw() the pad after a call passes on the R0 that it is
+ * entered with, and keeps it over its calls in a hidden word, the value word.
  *
  * A frame can be in fewer sections than it was called in. Its pad enters the sections that the
  * frame left, so that the caller is in the sections of its call wherever the callee is cancelled.
@@ -2271,6 +2273,13 @@ static int release_ents(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 	return n;
 }
 
+/* The calls of the pad of @plan clobber the value that it has to pass on */
+static bool plan_saves_value(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+{
+	return bpf_site_has_value(env, plan->kind) &&
+	       (plan->nr_ents || plan->sections[BPF_PAD_RCU] || plan->sections[BPF_PAD_PREEMPT]);
+}
+
 /*
  * Emit the insns of the pad of @plan, a site in @subprog, except the last one, which leaves the
  * frame. The main pass does not see these insns, so the aux data that later passes look up for them
@@ -2279,9 +2288,12 @@ static int release_ents(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan, int subprog,
 		  struct bpf_insn *buf, struct bpf_insn_aux_data *aux)
 {
-	int class, i, n;
+	int value_off = env->subprog_info[subprog].value_off;
+	int class, i, n = 0;
 
-	n = release_ents(env, plan, PAD_TURN_RCU_ITERS, buf, aux);
+	if (plan_saves_value(env, plan))
+		buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, BPF_REG_0, value_off);
+	n += release_ents(env, plan, PAD_TURN_RCU_ITERS, &buf[n], &aux[n]);
 	n += release_ents(env, plan, PAD_TURN_LOCKS, &buf[n], &aux[n]);
 	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++)
 		for (i = 0; i < pad_leaves(plan, class); i++)
@@ -2291,7 +2303,10 @@ int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++)
 		for (i = 0; i < pad_enters(plan, class); i++)
 			buf[n++] = enter_call(class);
-	buf[n++] = BPF_MOV64_IMM(BPF_REG_0, bpf_cancelled_retval(env, subprog));
+	if (plan_saves_value(env, plan))
+		buf[n++] = BPF_LDX_MEM(BPF_DW, BPF_REG_0, BPF_REG_FP, value_off);
+	else if (!bpf_site_has_value(env, plan->kind))
+		buf[n++] = BPF_MOV64_IMM(BPF_REG_0, bpf_cancelled_retval(env));
 	if (bpf_ret_reg_pair(env, subprog))
 		buf[n++] = BPF_MOV64_IMM(BPF_REG_2, 0);
 	return n;
@@ -2685,6 +2700,7 @@ static int settle_slots(struct bpf_verifier_env *env)
 	for (s = 0; s < env->subprog_cnt; s++) {
 		env->subprog_info[s].slots = 0;
 		env->subprog_info[s].hidden_words = 0;
+		env->subprog_info[s].value_off = 0;
 		env->subprog_info[s].pend_off = 0;
 	}
 	for (s = 0; s < env->subprog_cnt; s++) {
@@ -3015,6 +3031,8 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 		[BPF_CONFLICT_NO_EXIT]		= "the function has no exit",
 		[BPF_CONFLICT_NO_PERFMON]	= "the program is loaded without CAP_PERFMON",
 		[BPF_CONFLICT_CALLER_SAVED]	= "a handle is in R0-R5 only",
+		[BPF_CONFLICT_NO_VALUE]		= "the value of unwind_exit is not a number",
+		[BPF_CONFLICT_NO_ROOM]		= "no room in the stack for the value",
 	};
 	int j;
 
@@ -3103,6 +3121,26 @@ static int skip_faults(struct bpf_verifier_env *env, int i, const struct bpf_pad
 }
 
 /*
+ * The pads of @sub keep the value over their calls in a hidden word of the frame, below the
+ * hidden slots. Nothing else writes it. Returns the reason of a conflict.
+ */
+static int take_value_word(struct bpf_verifier_env *env, struct bpf_subprog_info *sub)
+{
+	int err;
+
+	if (sub->value_off)
+		return 0;
+	sub->hidden_words++;
+	err = bpf_hidden_slots_fit(env);
+	if (err <= 0) {
+		sub->hidden_words--;
+		return err ?: BPF_CONFLICT_NO_ROOM;
+	}
+	sub->value_off = -(int)bpf_stack_depth_with_slots(sub);
+	return 0;
+}
+
+/*
  * Mark the records of the sites that the program keeps ('used'). The main pass cancels states at
  * more sites than that: the first pass takes the edge of may_goto in every loop that nothing else
  * stops, and a loop that turns out to have a trip count gets no may_goto. The states that were
@@ -3151,6 +3189,8 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 			if (!plan->used)
 				continue;
 			err = settle_plan(env, plan);
+			if (!err && plan_saves_value(env, plan))
+				err = take_value_word(env, bpf_find_containing_subprog(env, i));
 			if (err < 0)
 				return err;
 			plan->conflict = err;
