@@ -1175,13 +1175,43 @@ long priv_stack_10args(long a, long b, long c, long d, long e, long f, long g, l
 }
 
 /*
- * A frame of 64 bytes in a raw_tp prog goes to the private stack.
- * arm64 and riscv64 pass args 9 and 10 on the kernel stack. On x86-64
- * both frames stay there as well.
+ * A frame of 64 bytes in a raw_tp prog stays on the kernel stack: raw_tp progs
+ * get no private stack, since two tasks can run one on a CPU at once.
  */
 SEC("raw_tp")
-__description("stack_arg: private stack in the caller and in the callee")
+__description("stack_arg: 64-byte frames in the caller and in the callee")
 __success __retval(890)
+__naked void stack_arg_big_frames(void)
+{
+	asm volatile (
+		"r1 = 800;"
+		"*(u64 *)(r10 - 64) = r1;"
+		"r1 = r10;"
+		"r1 += -64;"
+		"*(u64 *)(r11 - 40) = r1;"
+		"*(u64 *)(r11 - 32) = 90;"
+		"*(u64 *)(r11 - 24) = 8;"
+		"*(u64 *)(r11 - 16) = 7;"
+		"*(u64 *)(r11 - 8) = 6;"
+		"r1 = 1;"
+		"r2 = 2;"
+		"r3 = 3;"
+		"r4 = 4;"
+		"r5 = 5;"
+		"call priv_stack_10args;"
+		"exit;"
+		::: __clobber_all
+	);
+}
+
+/*
+ * A frame of 64 bytes in a kprobe.multi prog goes to the private stack.
+ * arm64 and riscv64 pass args 9 and 10 on the kernel stack. On x86-64
+ * both frames stay there as well. kprobe.multi progs can't be test-run.
+ */
+SEC("kprobe.multi")
+__description("stack_arg: private stack in the caller and in the callee")
+__success
 __naked void stack_arg_priv_stack(void)
 {
 	asm volatile (
