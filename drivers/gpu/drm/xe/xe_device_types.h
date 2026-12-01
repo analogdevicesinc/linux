@@ -629,20 +629,6 @@ struct xe_device {
 	/** @g2g_test_count: for testing G2G communications */
 	atomic_t g2g_test_count;
 #endif
-
-	/* private: */
-
-#if IS_ENABLED(CONFIG_DRM_XE_DISPLAY)
-	/*
-	 * Any fields below this point are the ones used by display.
-	 * They are temporarily added here so xe_device can be desguised as
-	 * drm_i915_private during build. After cleanup these should go away,
-	 * migrating to the right sub-structs
-	 */
-
-	struct intel_uncore {
-	} uncore;
-#endif
 };
 
 /**
