@@ -740,10 +740,8 @@ static int pnpid_edid_get_panel_type(struct intel_display *display,
 {
 	struct drm_edid_product_id product_id;
 
-	if (!drm_edid)
+	if (drm_edid_get_product_id(drm_edid, &product_id))
 		return -1;
-
-	drm_edid_get_product_id(drm_edid, &product_id);
 
 	return pnpid_get_panel_type(display, &product_id, "EDID");
 }
