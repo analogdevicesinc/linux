@@ -454,7 +454,7 @@ MODULE_DEVICE_TABLE(of, cmp_of_match);
 
 static struct platform_driver cmp_driver = {
 	.probe = cmp_probe,
-	.remove_new = cmp_remove,
+	.remove = cmp_remove,
 	.driver = {
 		.name = DRIVER_NAME,
 		.of_match_table = cmp_of_match,
