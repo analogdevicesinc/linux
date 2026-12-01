@@ -746,23 +746,6 @@ static void dwc_csi_device_ipi_config(struct dwc_csi_device *csidev)
 	dwc_csi_write(csidev, CSI2RX_IPI_MODE, val);
 }
 
-static void dwc_csi_device_reset(struct dwc_csi_device *csidev)
-{
-	/* Reset mipi csi host, active low */
-	dwc_csi_write(csidev, CSI2RX_HOST_RESETN, 0);
-	dwc_csi_write(csidev, CSI2RX_HOST_RESETN, 1);
-}
-
-static void dwc_csi_device_startup(struct dwc_csi_device *csidev)
-{
-	/* Release DWC_mipi_csi2_host from reset */
-	dwc_csi_device_reset(csidev);
-
-	phy_init(csidev->phy);
-
-	phy_reset(csidev->phy);
-}
-
 static int dwc_csi_get_dphy_configuration(struct dwc_csi_device *csidev,
 					  union phy_configure_opts *opts)
 {
@@ -770,7 +753,7 @@ static int dwc_csi_get_dphy_configuration(struct dwc_csi_device *csidev,
 	struct v4l2_subdev *source = csidev->source_sd;
 	s64 link_freq;
 
-	link_freq = v4l2_get_link_freq(source->ctrl_handler,
+	link_freq = v4l2_get_link_freq(&source->entity.pads[csidev->remote_pad],
 				       csidev->csi_fmt->width,
 				       csidev->bus.num_data_lanes * 2);
 	if (link_freq < 0) {
@@ -785,46 +768,6 @@ static int dwc_csi_get_dphy_configuration(struct dwc_csi_device *csidev,
 	cfg->lanes = csidev->bus.num_data_lanes;
 
 	return 0;
-}
-
-static void dwc_csi_dphy_prep(struct dwc_csi_device *csidev)
-{
-	u32 val;
-
-	/* Release synopsis DPHY test codes from reset */
-	dwc_csi_write(csidev, CSI2RX_DPHY_RSTZ, 0x0);
-	dwc_csi_write(csidev, CSI2RX_DPHY_SHUTDOWNZ, 0x0);
-
-	val = dwc_csi_read(csidev, CSI2RX_DPHY_TEST_CTRL0);
-	val &= ~CSI2RX_DPHY_TEST_CTRL0_TEST_CLR;
-	dwc_csi_write(csidev, CSI2RX_DPHY_TEST_CTRL0, val);
-
-	/*
-	 * ndelay is not necessary have MMIO operation, need dummy read to make
-	 * sure above write reach target.
-	 */
-	dwc_csi_read(csidev, CSI2RX_DPHY_TEST_CTRL0);
-	/* Wait for at least 15ns */
-	ndelay(15);
-
-	val = dwc_csi_read(csidev, CSI2RX_DPHY_TEST_CTRL0);
-	val |= CSI2RX_DPHY_TEST_CTRL0_TEST_CLR;
-	dwc_csi_write(csidev, CSI2RX_DPHY_TEST_CTRL0, val);
-}
-
-static void dwc_csi_dphy_release_reset(struct dwc_csi_device *csidev)
-{
-	/* Release PHY from reset */
-	dwc_csi_write(csidev, CSI2RX_DPHY_SHUTDOWNZ, 0x1);
-	/*
-	 * ndelay is not necessary have MMIO operation, need dummy read to make
-	 * sure above write reach target.
-	 */
-	dwc_csi_read(csidev, CSI2RX_DPHY_SHUTDOWNZ);
-	ndelay(5);
-	dwc_csi_write(csidev, CSI2RX_DPHY_RSTZ, 0x1);
-	dwc_csi_read(csidev, CSI2RX_DPHY_RSTZ);
-	ndelay(5);
 }
 
 static int dwc_csi_device_init(struct dwc_csi_device *csidev)
@@ -1567,8 +1510,8 @@ static int dwc_csi_runtime_resume(struct device *dev)
 }
 
 static const struct dev_pm_ops dwc_csi_device_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(dwc_csi_system_suspend, dwc_csi_system_resume)
-	SET_RUNTIME_PM_OPS(dwc_csi_runtime_suspend, dwc_csi_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(dwc_csi_system_suspend, dwc_csi_system_resume)
+	RUNTIME_PM_OPS(dwc_csi_runtime_suspend, dwc_csi_runtime_resume, NULL)
 };
 
 static irqreturn_t dwc_csi_irq_handler(int irq, void *priv)
@@ -1732,10 +1675,10 @@ static struct platform_driver dwc_csi_device_driver = {
 		.owner          = THIS_MODULE,
 		.name           = "dwc-mipi-csi2",
 		.of_match_table = dwc_csi_device_of_match,
-		.pm             = &dwc_csi_device_pm_ops,
+		.pm             = pm_ptr(&dwc_csi_device_pm_ops),
 	},
 	.probe  = dwc_csi_device_probe,
-	.remove_new = dwc_csi_device_remove,
+	.remove = dwc_csi_device_remove,
 };
 
 module_platform_driver(dwc_csi_device_driver);
