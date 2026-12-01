@@ -2780,14 +2780,21 @@ EXPORT_SYMBOL(drm_edid_read);
  * drm_edid_get_product_id - Get the vendor and product identification
  * @drm_edid: EDID
  * @id: Where to place the product id
+ *
+ * Return: Zero on success, or a negative errno code otherwise.
  */
-void drm_edid_get_product_id(const struct drm_edid *drm_edid,
-			     struct drm_edid_product_id *id)
+int drm_edid_get_product_id(const struct drm_edid *drm_edid,
+			    struct drm_edid_product_id *id)
 {
-	if (drm_edid && drm_edid->edid && drm_edid->size >= EDID_LENGTH)
+	if (drm_edid && drm_edid->edid && drm_edid->size >= EDID_LENGTH) {
 		memcpy(id, &drm_edid->edid->product_id, sizeof(*id));
-	else
-		memset(id, 0, sizeof(*id));
+
+		return 0;
+	}
+
+	memset(id, 0, sizeof(*id));
+
+	return -EINVAL;
 }
 EXPORT_SYMBOL(drm_edid_get_product_id);
 
