@@ -332,7 +332,7 @@ static ssize_t start_store(struct device *dev,
 	struct cmp_device *cmp = dev_get_drvdata(dev);
 
 	cmp_start(cmp);
-	dev_info(dev, "Comparator started %u\n", count);
+	dev_info(dev, "Comparator started %zu\n", count);
 
 	return count;
 }
