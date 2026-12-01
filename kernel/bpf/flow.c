@@ -880,7 +880,7 @@ static struct flow_state *flow_find(struct bpf_verifier_env *env, struct flow_st
 				    s->kind == FLOW_PEELED);
 	/* the arguments are joined, else calls do not share an instance */
 	if (s->kind != FLOW_FUNC_ENTRY && s->kind != FLOW_JOINED_CALLS)
-		hash = bpf_hash_live_types(env, &s->st, hash, env->flow->apart_cost);
+		hash = bpf_hash_live_types(env, &s->st, hash);
 	if (s->kind == FLOW_FUNC_ENTRY && (!e || e->peeled))
 		hash = bpf_hash_args(env, &s->st, hash);
 	if (s->kind == FLOW_AT ? !aux->loop && !aux->callback_loop :
@@ -1729,6 +1729,28 @@ static void flow_end_instance(struct bpf_verifier_env *env, struct flow_instance
 }
 
 /*
+ * bpf_hash_live_types() went over its budget. A state with the old hash would not meet
+ * the state that comes around its loop, and the leftover would start again from there.
+ * The order of the old hashes is random. Older states go first, as they did for one hash.
+ */
+static void flow_rehash(struct bpf_verifier_env *env)
+{
+	struct rb_root_cached *tree = &env->flow->state_tree, by_seq = RB_ROOT_CACHED;
+	struct flow_state *s;
+
+	while ((s = flow_tree_iter_first(tree, 0, U64_MAX))) {
+		flow_tree_remove(s, tree);
+		s->first = s->last = s->seq;
+		flow_tree_insert(s, &by_seq);
+	}
+	while ((s = flow_tree_iter_first(&by_seq, 0, U64_MAX))) {
+		flow_tree_remove(s, &by_seq);
+		flow_find(env, s);
+		flow_tree_insert(s, tree);
+	}
+}
+
+/*
  * Make the next pending state the current one. env->cur_state has to be empty.
  * Returns -ENOENT when nothing is pending.
  */
@@ -1746,6 +1768,8 @@ again:
 		*flow->last_instance->cost += env->cost - flow->charged_cost;
 	if (flow->last_is_apart)
 		flow->apart_cost += env->cost - flow->charged_cost;
+	if (bpf_live_types_go_over(env, flow->apart_cost))
+		flow_rehash(env);
 	flow->charged_cost = env->cost;
 	if (flow->last_instance)
 		flow_end_instance(env, flow->last_instance);

@@ -401,8 +401,9 @@ states with two types or two objects in a live xreg stay apart already in pass
 without checked bytes.
 
 N such xregs can make 2^N states. So this rule has a budget. If a pass is over
-it, the pass joins from there on, and so do the next passes. The rule does not
-apply to the arguments of two calls, see `Instances`_.
+it, the pass joins from there on, and so do the next passes. The states that the
+pass has at that point meet the later ones, see ``flow_rehash()``. The rule does
+not apply to the arguments of two calls, see `Instances`_.
 
 The order
 ---------

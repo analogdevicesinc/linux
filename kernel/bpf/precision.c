@@ -157,10 +157,9 @@ static u64 hash_type(const struct bpf_reg_state *reg, u64 hash)
  *
  * N such xregs can give 1 << N states. If a pass is over the budget, it joins from there on,
  * and so do the next passes. Then an error selects the xregs, see add_deps().
- * @apart_cost: the cost of this pass without the states that were alone.
  */
 u64 bpf_hash_live_types(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
-			u64 hash, u64 apart_cost)
+			u64 hash)
 {
 	struct bpf_precision *prec = env->precision;
 	const struct bpf_insn_aux_data *aux;
@@ -171,8 +170,6 @@ u64 bpf_hash_live_types(struct bpf_verifier_env *env, const struct bpf_verifier_
 
 	if (env->path_sensitive)
 		return hash;
-	prec->live_types_over |= apart_cost > prec->live_types_cost ||
-				 env->mem > prec->start_mem + prec->live_types_mem;
 	for (fr = 0; !prec->live_types_over && fr <= st->curframe; fr++) {
 		aux = &env->insn_aux_data[bpf_frame_insn_idx(st, fr)];
 		bits = bpf_spi_to_xreg(bpf_stack_nr_slots(st->frame[fr]));
@@ -192,6 +189,21 @@ u64 bpf_hash_live_types(struct bpf_verifier_env *env, const struct bpf_verifier_
 		}
 	}
 	return hash;
+}
+
+/*
+ * Does the pass go over the budget now? Then all hashes change.
+ * @apart_cost: the cost of this pass without the states that were alone.
+ */
+bool bpf_live_types_go_over(struct bpf_verifier_env *env, u64 apart_cost)
+{
+	struct bpf_precision *prec = env->precision;
+
+	if (env->path_sensitive || prec->live_types_over)
+		return false;
+	prec->live_types_over = apart_cost > prec->live_types_cost ||
+				env->mem > prec->start_mem + prec->live_types_mem;
+	return prec->live_types_over;
 }
 
 /*
@@ -920,9 +932,9 @@ int bpf_compute_deps(struct bpf_verifier_env *env, unsigned long *masks,
 			s = env->subprog_topo_order[k];
 			bits = prec->func[s].words * BITS_PER_LONG;
 			for (i = sub[s].postorder_start; i <= sub[s + 1].postorder_start; i++) {
-				/* it can be dead code, see push_unwind_exit() */
+				/* it can be dead code, see unwind_frame() */
 				idx = i < sub[s + 1].postorder_start ? env->cfg.insn_postorder[i] :
-				      sub[s].bail_insn;
+				      sub[s].exit_idx;
 				if (idx < 0)
 					break;
 				bitmap_zero(in, bits);
