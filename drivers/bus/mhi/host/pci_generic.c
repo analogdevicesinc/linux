@@ -1565,7 +1565,7 @@ static void mhi_pci_remove(struct pci_dev *pdev)
 	cancel_work_sync(&mhi_pdev->recovery_work);
 
 	if (test_and_clear_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status)) {
-		mhi_power_down(mhi_cntrl, true);
+		mhi_power_down(mhi_cntrl, !pci_dev_is_disconnected(pdev));
 		mhi_unprepare_after_power_down(mhi_cntrl);
 	}
 
