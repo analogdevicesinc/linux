@@ -5,7 +5,9 @@
 #define _BNGE_NETDEV_H_
 
 #include <linux/bnge/hsi.h>
+#include <linux/cpumask.h>
 #include <linux/io-64-nonatomic-lo-hi.h>
+#include <linux/mutex.h>
 #include <linux/refcount.h>
 #include <linux/u64_stats_sync.h>
 #include <net/netdev_queues.h>
@@ -395,6 +397,23 @@ struct bnge_net {
 	 * lock instead.
 	 */
 	spinlock_t		ntp_fltr_lock;
+
+	/* Serialises aRFS cpu_rmap updates (IRQ affinity notifier, NQ0 seed)
+	 * against the creation and teardown of the rmap. Needed because NQ0's
+	 * notifier is persistent (probe to remove) and can fire while the
+	 * interface is down and the rmap is being freed.
+	 */
+	struct mutex		rmap_lock;
+
+	/* The affinity of NQ0 as last reported by its notifier, kept under
+	 * rmap_lock. NQ0's notifier runs from probe on, when there is no rmap
+	 * yet. A move that the IRQ core defers is reported by the notifier but
+	 * is not returned by irq_get_affinity_mask() until the next interrupt,
+	 * so the seed of RX ring 0 at open reads this copy. @nq0_aff_valid
+	 * tells that @nq0_aff holds a reported mask.
+	 */
+	cpumask_t		nq0_aff;
+	bool			nq0_aff_valid;
 };
 
 #define BNGE_DEFAULT_RX_RING_SIZE	511
