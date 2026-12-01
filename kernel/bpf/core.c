@@ -3810,6 +3810,16 @@ bool __weak bpf_jit_supports_hmul(void)
 }
 
 /*
+ * Where unwind_exit returns to: the target of the unwind_goto after the call if the caller has
+ * one, and where exit returns to otherwise. A JIT that supports unwinding overrides this. Without
+ * such a JIT no callback unwinds, so no helper asks.
+ */
+u64 __weak bpf_unwind_target(u64 ret_addr)
+{
+	return ret_addr;
+}
+
+/*
  * How this arch places a by-value kfunc argument, or NULL for one that has
  * not opted in and so only takes an argument of a single eightbyte, which
  * every convention places in slot order.
