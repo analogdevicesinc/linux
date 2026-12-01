@@ -1587,6 +1587,13 @@ properties:
           - const: toradex,osm-imx93
           - const: fsl,imx93
 
+      - description: i.MX937 based Boards
+        items:
+          - enum:
+              - fsl,imx937-frdm           # i.MX937 FRDM Board
+          - const: fsl,imx937
+          - const: fsl,imx952
+
       - description: i.MX94 based Boards
         items:
           - enum:
@@ -1612,6 +1619,12 @@ properties:
               - fsl,imx952-evk            # i.MX952 EVK Board
               - fsl,imx952-frdm           # i.MX952 FRDM Board
           - const: fsl,imx952
+
+      - description: ADLINK LEC-iMX95 SMARC module on I-Pi SMARC Plus carrier board
+        items:
+          - const: adlink,lec-imx95-ipi-smarc # LEC-iMX95 module on I-Pi SMARC Plus
+          - const: adlink,lec-imx95           # LEC-iMX95 SMARC module
+          - const: fsl,imx95
 
       - description: PHYTEC i.MX 95 FPSC based Boards
         items:
