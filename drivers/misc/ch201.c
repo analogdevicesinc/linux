@@ -106,6 +106,7 @@ static long ch201_ioctl(struct file *file,
 	struct i2c_msg msgs[2];
 	int ret;
 	u16 timeout_in_ms;
+	long event_ret;
 
 	switch (cmd) {
 	case CH201_IOC_I2C_XFER: {
@@ -227,8 +228,6 @@ static long ch201_ioctl(struct file *file,
 		return 0;
 
 	case CH201_IOC_WAIT_IRQ:
-		long event_ret;
-
 		if (copy_from_user(&timeout_in_ms,
 				   (void __user *)arg,
 				   sizeof(timeout_in_ms)))
