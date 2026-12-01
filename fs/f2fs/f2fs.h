@@ -327,6 +327,7 @@ enum {
 #define DEF_DISABLE_INTERVAL		5	/* 5 secs */
 #define DEF_DISABLE_QUICK_INTERVAL	1	/* 1 secs */
 #define DEF_UMOUNT_DISCARD_TIMEOUT	5	/* 5 secs */
+#define DEF_RESIZE_DRY_RUN_TIMEOUT	5	/* 5 secs */
 
 enum cp_time {
 	CP_TIME_START,		/* begin */
