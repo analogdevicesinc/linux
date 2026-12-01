@@ -10,8 +10,8 @@
 #include "intel_de.h"
 #include "intel_display_regs.h"
 #include "intel_display_rpm.h"
+#include "intel_display_trace.h"
 #include "intel_uncore.h"
-#include "intel_uncore_trace.h"
 
 static inline struct intel_uncore *__to_uncore(struct intel_display *display)
 {
@@ -151,25 +151,36 @@ int intel_de_wait_for_clear_ms(struct intel_display *display, intel_reg_t reg,
 
 u8 intel_de_read8(struct intel_display *display, intel_reg_t reg)
 {
+	u8 val;
+
 	/* this is only used on VGA registers (possible on pre-g4x) */
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 5 || display->platform.g4x);
 
-	return intel_uncore_read8(__to_uncore(display), reg);
+	val = intel_uncore_read8(__to_uncore(display), reg);
+	trace_intel_reg_rw(false, reg, val, sizeof(val));
+
+	return val;
 }
 
 void intel_de_write8(struct intel_display *display, intel_reg_t reg, u8 val)
 {
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 5 || display->platform.g4x);
 
+	trace_intel_reg_rw(true, reg, val, sizeof(val));
 	intel_uncore_write8(__to_uncore(display), reg, val);
 }
 
 u16 intel_de_read16(struct intel_display *display, intel_reg_t reg)
 {
+	u16 val;
+
 	/* this is only used on MCHBAR registers on pre-SNB */
 	drm_WARN_ON(display->drm, DISPLAY_VER(display) >= 6);
 
-	return intel_uncore_read16(__to_uncore(display), reg);
+	val = intel_uncore_read16(__to_uncore(display), reg);
+	trace_intel_reg_rw(false, reg, val, sizeof(val));
+
+	return val;
 }
 
 static __always_inline u32
@@ -178,7 +189,7 @@ __intel_de_read_fw(struct intel_display *display, intel_reg_t reg)
 	u32 val;
 
 	val = intel_uncore_read_fw(__to_uncore(display), reg);
-	trace_i915_reg_rw(false, reg, val, sizeof(val), true);
+	trace_intel_reg_rw(false, reg, val, sizeof(val));
 
 	return val;
 }
@@ -186,7 +197,7 @@ __intel_de_read_fw(struct intel_display *display, intel_reg_t reg)
 static __always_inline void
 __intel_de_write_fw(struct intel_display *display, intel_reg_t reg, u32 val)
 {
-	trace_i915_reg_rw(true, reg, val, sizeof(val), true);
+	trace_intel_reg_rw(true, reg, val, sizeof(val));
 	intel_uncore_write_fw(__to_uncore(display), reg, val);
 }
 
