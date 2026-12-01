@@ -159,7 +159,6 @@ static struct cpufreq_driver ensemble_cpufreq_driver = {
 	.verify		= ensemble_cpufreq_verify,
 	.target_index	= ensemble_cpufreq_target_index,
 	.get		= ensemble_cpufreq_get,
-	.attr		= cpufreq_generic_attr,
 };
 
 static int ensemble_cpufreq_probe(struct platform_device *pdev)
@@ -212,7 +211,7 @@ MODULE_DEVICE_TABLE(of, ensemble_cpufreq_match);
 
 static struct platform_driver ensemble_cpufreq_platdrv = {
 	.probe	= ensemble_cpufreq_probe,
-	.remove_new = ensemble_cpufreq_remove,
+	.remove = ensemble_cpufreq_remove,
 	.driver	= {
 		.name		= "ensemble-cpufreq",
 		.of_match_table	= ensemble_cpufreq_match,
