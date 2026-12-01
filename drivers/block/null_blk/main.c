@@ -1902,6 +1902,12 @@ static int null_validate_conf(struct nullb_device *dev)
 		return -EINVAL;
 	}
 
+	if (dev->home_node != NUMA_NO_NODE &&
+	    (dev->home_node >= nr_node_ids || !node_online(dev->home_node))) {
+		pr_err("invalid home_node value\n");
+		return -EINVAL;
+	}
+
 	if (dev->queue_mode == NULL_Q_RQ) {
 		pr_err("legacy IO path is no longer available\n");
 		return -EINVAL;
