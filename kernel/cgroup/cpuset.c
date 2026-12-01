@@ -121,6 +121,12 @@ static DEFINE_MUTEX(cpuset_top_mutex);
 static DEFINE_MUTEX(cpuset_mutex);
 
 /*
+ * Scratch mask for task attachment and sched domain generation. Each user
+ * must initialize the mask and hold cpuset_mutex for its entire use.
+ */
+static cpumask_var_t cpuset_scratch_mask;
+
+/*
  * File level internal variables below follow one of the following exclusion
  * rules.
  *
@@ -799,12 +805,21 @@ int validate_change(struct cpuset *cur, struct cpuset *trial)
 	    !cpuset_cpumask_can_shrink(cur->effective_cpus, user_xcpus(trial)))
 		goto out;
 
+	xcpus_changed = !cpumask_equal(cur->exclusive_cpus, trial->exclusive_cpus);
+
+	/*
+	 * On v2 an unchanged, empty exclusive CPU mask cannot conflict with
+	 * a sibling's CPU masks. Only the top cpuset is memory-exclusive.
+	 */
+	if (cpuset_v2() && cs_is_member(cur) && !xcpus_changed &&
+	    cpumask_empty(trial->exclusive_cpus))
+		goto valid;
+
 	/*
 	 * If either I or some sibling (!= me) is exclusive, we can't
 	 * overlap. exclusive_cpus cannot overlap with each other if set.
 	 */
 	ret = -EINVAL;
-	xcpus_changed = !cpumask_equal(cur->exclusive_cpus, trial->exclusive_cpus);
 	cpuset_for_each_child(c, css, par) {
 		if (c == cur)
 			continue;
@@ -814,6 +829,7 @@ int validate_change(struct cpuset *cur, struct cpuset *trial)
 			goto out;
 	}
 
+valid:
 	ret = 0;
 out:
 	rcu_read_unlock();
@@ -866,17 +882,15 @@ static int generate_sched_domains(cpumask_var_t **domains,
 {
 	struct cpuset *cp;	/* top-down scan of cpusets */
 	struct cpuset **csa;	/* array of all cpuset ptrs */
-	int i, j;		/* indices for partition finding loops */
 	cpumask_var_t *doms;	/* resulting partition; i.e. sched domains */
-	struct sched_domain_attr *dattr;  /* attributes for custom domains */
 	int ndoms = 0;		/* number of sched domains in result */
 	struct cgroup_subsys_state *pos_css;
+	int i;
 
 	if (!cpuset_v2())
 		return cpuset1_generate_sched_domains(domains, attributes);
 
 	doms = NULL;
-	dattr = NULL;
 	csa = NULL;
 
 	/* Special case for the 99% of systems with one, full, sched domain */
@@ -910,14 +924,16 @@ static int generate_sched_domains(cpumask_var_t **domains,
 	}
 	rcu_read_unlock();
 
-	for (i = 0; i < ndoms; i++) {
-		for (j = i + 1; j < ndoms; j++) {
-			if (cpusets_overlap(csa[i], csa[j]))
-				/*
-				 * Cgroup v2 shouldn't pass down overlapping
-				 * partition root cpusets.
-				 */
-				WARN_ON_ONCE(1);
+	/* Each CPU can belong to only one load-balancing partition. */
+	if (ndoms > 1) {
+		struct cpumask *seen = cpuset_scratch_mask;
+
+		cpumask_copy(seen, csa[0]->effective_cpus);
+		for (i = 1; i < ndoms; i++) {
+			const struct cpumask *cpus = csa[i]->effective_cpus;
+
+			WARN_ON_ONCE(cpumask_intersects(seen, cpus));
+			cpumask_or(seen, seen, cpus);
 		}
 	}
 
@@ -927,15 +943,8 @@ generate_doms:
 		goto done;
 
 	/*
-	 * The rest of the code, including the scheduler, can deal with
-	 * dattr==NULL case. No need to abort if alloc fails.
-	 */
-	dattr = kmalloc_objs(struct sched_domain_attr, ndoms);
-
-	/*
-	 * Cgroup v2 doesn't support domain attributes, just set all of them
-	 * to SD_ATTR_INIT. Also non-isolating partition root CPUs are a
-	 * subset of HK_TYPE_DOMAIN_BOOT housekeeping CPUs.
+	 * Non-isolating child partition root CPUs are a subset of
+	 * HK_TYPE_DOMAIN_BOOT housekeeping CPUs.
 	 */
 	for (i = 0; i < ndoms; i++) {
 		/*
@@ -947,8 +956,6 @@ generate_doms:
 				    housekeeping_cpumask(HK_TYPE_DOMAIN_BOOT));
 		else
 			cpumask_copy(doms[i], csa[i]->effective_cpus);
-		if (dattr)
-			dattr[i] = SD_ATTR_INIT;
 	}
 
 done:
@@ -961,8 +968,12 @@ done:
 	if (doms == NULL)
 		ndoms = 1;
 
+	/*
+	 * Cgroup v2 uses the default domain attributes. The scheduler treats
+	 * a NULL attribute array as SD_ATTR_INIT for every partition.
+	 */
 	*domains    = doms;
-	*attributes = dattr;
+	*attributes = NULL;
 	return ndoms;
 }
 
@@ -3317,13 +3328,6 @@ static void cpuset_cancel_attach(struct cgroup_taskset *tset)
 	mutex_unlock(&cpuset_mutex);
 }
 
-/*
- * Protected by cpuset_mutex. cpus_attach is used only by cpuset_attach_task()
- * but we can't allocate it dynamically there.  Define it global and
- * allocate from cpuset_init().
- */
-static cpumask_var_t cpus_attach;
-
 static void cpuset_attach_task(struct cpuset *cs, struct task_struct *task)
 {
 	struct mm_struct *mm;
@@ -3331,15 +3335,15 @@ static void cpuset_attach_task(struct cpuset *cs, struct task_struct *task)
 	lockdep_assert_cpuset_lock_held();
 
 	if (cs != &top_cpuset)
-		guarantee_active_cpus(task, cpus_attach);
+		guarantee_active_cpus(task, cpuset_scratch_mask);
 	else
-		cpumask_andnot(cpus_attach, task_cpu_possible_mask(task),
+		cpumask_andnot(cpuset_scratch_mask, task_cpu_possible_mask(task),
 			       subpartitions_cpus);
 	/*
 	 * can_attach beforehand should guarantee that this doesn't
 	 * fail.  TODO: have a better way to handle failure here
 	 */
-	WARN_ON_ONCE(set_cpus_allowed_ptr(task, cpus_attach));
+	WARN_ON_ONCE(set_cpus_allowed_ptr(task, cpuset_scratch_mask));
 
 	if (cpuset_v2() && !attach_ctx.mems_updated)
 		return;
@@ -3934,7 +3938,7 @@ int __init cpuset_init(void)
 
 	cpuset1_init(&top_cpuset);
 
-	BUG_ON(!alloc_cpumask_var(&cpus_attach, GFP_KERNEL));
+	BUG_ON(!alloc_cpumask_var(&cpuset_scratch_mask, GFP_KERNEL));
 
 	if (housekeeping_enabled(HK_TYPE_DOMAIN_BOOT))
 		cpumask_andnot(isolated_cpus, cpu_possible_mask,
