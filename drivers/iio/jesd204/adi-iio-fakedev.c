@@ -52,6 +52,7 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 	struct device *fdev;
 	struct device_driver *drv;
 	struct module *owner = NULL;
+	struct device_link *link;
 	struct device_node *np;
 	const struct of_device_id *id;
 	struct bus_type *bus;
@@ -82,6 +83,18 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 				       fdev);
 	if (ret)
 		return ret;
+
+	/*
+	 * Make sure we get unbound before the faked device's driver goes away,
+	 * so the attribute links never outlive their target. The link must be
+	 * in place before checking for a bound driver below: once it exists, an
+	 * unbind of the faked device waits for this probe to finish and then
+	 * unbinds us first.
+	 */
+	link = device_link_add(&pdev->dev, fdev, DL_FLAG_AUTOREMOVE_CONSUMER);
+	if (!link)
+		return dev_err_probe(&pdev->dev, -EINVAL,
+				     "failed to link to %s\n", dev_name(fdev));
 
 	/* Snapshot the owner, fdev->driver may be gone by cleanup time */
 	device_lock(fdev);
