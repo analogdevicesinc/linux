@@ -4095,8 +4095,11 @@ u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *p)
 		p->timestamp = time;
 		return BPF_MAX_TIMED_LOOPS;
 	}
-	/* Check if we've exhausted our time slice, and zero count. */
-	if (unlikely(time - p->timestamp >= (NSEC_PER_SEC / 4))) {
+	/*
+	 * Check if we've exhausted our time slice, and zero count. An invocation that preempted
+	 * this one after the clock was read could have stored a later timestamp.
+	 */
+	if (unlikely((s64)(time - p->timestamp) >= (s64)(NSEC_PER_SEC / 4))) {
 		bpf_prog_report_may_goto_violation();
 		return 0;
 	}
