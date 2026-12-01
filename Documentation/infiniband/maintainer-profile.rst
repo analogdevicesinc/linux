@@ -37,6 +37,10 @@ Every bug fix must include a ``Fixes:`` tag identifying the commit that
 introduced the bug.  This requirement applies regardless of the target
 branch.
 
+When claiming that a bug causes a kernel panic, include the full kernel
+panic output in the commit message.  A summary, an excerpt or a link to
+the output is not sufficient.
+
 Stable fixes
 ------------
 
