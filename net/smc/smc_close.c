@@ -20,7 +20,12 @@
 #include "smc_cdc.h"
 #include "smc_close.h"
 
-/* release the clcsock that is assigned to the smc_sock */
+/* Release the clcsock.  Call this only after the socket has been
+ * unhashed, and only when no socket file can reach the clcsock: from
+ * smc_release(), from the listener cleanup, and from the abnormal
+ * close paths once the socket has no file left. While a file is open,
+ * the clcsock stays in place until smc_release() runs.
+ */
 void smc_clcsock_release(struct smc_sock *smc)
 {
 	struct socket *tcp;
