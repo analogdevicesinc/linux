@@ -1475,7 +1475,11 @@ struct bpf_subprog_info {
 	bool has_tail_call: 1;
 	bool might_throw: 1;
 	bool throws: 1; /* as the main pass found it, callx included */
-	bool can_unwind: 1; /* has unwind_exit */
+	/*
+	 * It has an unwind_exit, or a landing pad of it leaves with one, see
+	 * bpf_mark_subprogs_that_unwind(). Subprog 0 has the bit for such a site, for freplace.
+	 */
+	bool can_unwind: 1;
 	bool recursive: 1; /* on a cycle of the call graph */
 	bool in_recursion: 1; /* recursive, or a recursive subprog gets to it */
 	bool addr_taken: 1; /* callx calls nothing else */
