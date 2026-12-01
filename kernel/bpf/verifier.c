@@ -1624,13 +1624,23 @@ static int acquire_irq_state(struct bpf_verifier_env *env, int insn_idx)
 
 static void release_reference_state(struct bpf_verifier_state *state, int idx)
 {
-	int last_idx, fr;
+	struct bpf_func_state *frame;
+	int last_idx, fr, i;
 	size_t rem;
 
 	/* the frames that were entered with it don't hold it ever since */
-	for (fr = 0; fr <= state->curframe; fr++)
-		if (idx < state->frame[fr]->entry_refs)
-			state->frame[fr]->entry_refs--;
+	for (fr = 0; fr <= state->curframe; fr++) {
+		frame = state->frame[fr];
+		if (idx < frame->entry_refs)
+			frame->entry_refs--;
+		/* arg_refs[] has 1 + an index of refs[]: clear the released one, shift the rest */
+		for (i = 0; i < MAX_BPF_FUNC_REG_ARGS; i++) {
+			if (frame->arg_refs[i] == idx + 1)
+				frame->arg_refs[i] = 0;
+			else if (frame->arg_refs[i] > idx + 1)
+				frame->arg_refs[i]--;
+		}
+	}
 
 	/* IRQ state requires the relative ordering of elements remaining the
 	 * same, since it relies on the refs array to behave as a stack, so that
@@ -11861,6 +11871,10 @@ static bool func_is_on_its_own(struct bpf_verifier_env *env, struct bpf_verifier
 			return false;
 		if (arg_needs_caller(env, state, sub, &caller->regs[i]))
 			return false;
+		/* A call that hands a reference over is verified in the frames of its caller. */
+		if ((sub->owns_args & BIT(i - BPF_REG_1)) &&
+		    bpf_pad_handed_ref(env, state, caller, subprog, i) >= 0)
+			return false;
 	}
 	/* callx of one function of a set asks before it is checked that the arguments are there */
 	for (i = 0; i < bpf_in_stack_arg_cnt(sub) && i < caller->out_stack_arg_cnt; i++) {
@@ -12075,6 +12089,41 @@ int bpf_flow_return(struct bpf_verifier_env *env, struct bpf_verifier_state *cal
 }
 
 /*
+ * The call that made the current frame of @state has pointers in its argument registers whose
+ * references the caller holds, see bpf_pad_handed_ref(). The frame notes each of them, for
+ * bpf_pad_note_release(). Where the function owns the argument, see hand_over_more(), the call
+ * HANDS the reference OVER, see kernel/bpf/pads.c: its entry goes to the end of refs[], where what
+ * a frame acquires is, and the frame of the callee was entered without it. All that looks at
+ * refs[] takes the reference for one of the callee from here on: its landing pads release it, and
+ * when it returns with the reference the caller holds it again, as it holds what a callee acquired
+ * and returned with. The id stays, so the registers of every frame mean what they meant, and the
+ * locks and irq flags stay in their order.
+ * No store follows a reference from one frame to another: the functions on the stack get no hidden
+ * slots for references.
+ */
+static void hand_over_refs(struct bpf_verifier_env *env, struct bpf_verifier_state *state)
+{
+	const struct bpf_func_state *caller = state->frame[state->curframe - 1];
+	struct bpf_func_state *callee = state->frame[state->curframe];
+	u8 owns = env->subprog_info[callee->subprogno].owns_args;
+	struct bpf_reference_state ref;
+	int i, idx;
+
+	for (i = 0; i < MAX_BPF_FUNC_REG_ARGS; i++) {
+		idx = bpf_pad_handed_ref(env, state, caller, callee->subprogno, BPF_REG_1 + i);
+		if (idx < 0)
+			continue;
+		callee->arg_refs[i] = idx < U8_MAX ? idx + 1 : 0;
+		if (!(owns & BIT(i)))
+			continue;
+		ref = state->refs[idx];
+		release_reference_state(state, idx);
+		state->refs[state->acquired_refs++] = ref;
+		bpf_pad_no_slots(env, BPF_PAD_GROUP_REFS);
+	}
+}
+
+/*
  * Call of a static subprog. Unless the callee is verified on its own it is
  * verified in the context of the caller, hence set up a new frame and
  * continue from the first instruction of the callee.
@@ -12122,6 +12171,7 @@ static int check_static_func_call(struct bpf_verifier_env *env, int subprog,
 	err = setup_func_entry(env, subprog, *insn_idx, set_callee_state, state);
 	if (err)
 		return err;
+	hand_over_refs(env, state);
 
 	bpf_diag_record_scrub(env, &caller->regs[BPF_REG_0], BPF_DIAG_MOD_CALLER_SAVED);
 	clear_caller_saved_regs(env, caller->regs);
@@ -24287,10 +24337,14 @@ static int check_funcs(struct bpf_verifier_env *env, struct bpf_snapshot *initia
 	u32 level = env->log.level;
 	int i, ret;
 
-	/* see settle_late_unwinds() */
-	for (i = 1; i < env->subprog_cnt; i++)
+	for (i = 1; i < env->subprog_cnt; i++) {
+		/* did_unwind and did_cancel of a global subprog go to the next pass. */
 		if (bpf_subprog_is_global(env, i))
 			initial->subprogs[i].did_unwind |= env->subprog_info[i].did_unwind;
+		/* releases_args adds up. asks_args is that of the last pass with an error. */
+		initial->subprogs[i].releases_args |= env->subprog_info[i].releases_args;
+		initial->subprogs[i].asks_args = env->subprog_info[i].asks_args;
+	}
 	restore_snapshot(env, initial);
 	kvfree(env->callx_edges);
 	kvfree(env->callx_index.slots);
@@ -24447,6 +24501,34 @@ static int log_failing_path(struct bpf_verifier_env *env, struct bpf_snapshot *i
 }
 
 /*
+ * No pass is going to keep more apart, and the last one that had an error had a conflict that a
+ * function which releases what its call could hand over asks for: 'asks_args', see note_causes()
+ * in pads.c. From the next pass on the function owns such a reference while the call lasts, see
+ * hand_over_refs(), and its landing pads release what the frame of the call has no place for.
+ * That is no partition. It changes which frame releases, in every pass that follows, and a
+ * program that loads without it could load with other landing pads, or not at all: a callee
+ * that keeps no copy has no place either. So it is tried where the program would be rejected
+ * and nowhere else: what loads without it loads as it did.
+ * A function only ever owns more, so this comes to an end.
+ * Returns true if a function owns more than before.
+ */
+static bool hand_over_more(struct bpf_verifier_env *env, struct bpf_snapshot *initial)
+{
+	bool more = false;
+	u8 args;
+	int s;
+
+	for (s = 1; s < env->subprog_cnt; s++) {
+		args = env->subprog_info[s].asks_args & ~initial->subprogs[s].owns_args;
+		initial->subprogs[s].owns_args |= args;
+		more |= args;
+		if (env->log.level & BPF_LOG_LEVEL2)
+			bpf_pad_log_handed_over(env, s, args);
+	}
+	return more;
+}
+
+/*
  *          pass 0: join all numbers
  *                    |
  *    +---------> run a pass
@@ -24478,6 +24560,10 @@ static int log_failing_path(struct bpf_verifier_env *env, struct bpf_snapshot *i
  * The log has the failing path. If there is none, or if it has a guess and the error of a pass
  * is real, the log has the basic block of an error. Below level 2 the later passes and the
  * path-sensitive runs write no log. The one that gives the log runs once more.
+ *
+ * Where the answer would be REJECT and the last pass with an error had a conflict that a call
+ * which hands a reference to its callee can settle, the callee owns the reference from the next
+ * pass on, see hand_over_more(), and the passes go on with what is kept apart.
  */
 static int do_check_all(struct bpf_verifier_env *env)
 {
@@ -24487,7 +24573,7 @@ static int do_check_all(struct bpf_verifier_env *env)
 	struct bpf_snapshot *initial, *good_pass = NULL;
 	int ret, more, path_err = 0, err = 0;
 	bool guess = false, real;
-	u64 max_cost = 0;
+	u64 max_cost = 0, load_max_cost = env->max_cost;
 
 	initial = save_snapshot(env, NULL);
 	if (!initial || bpf_precision_init(env)) {
@@ -24586,6 +24672,13 @@ static int do_check_all(struct bpf_verifier_env *env)
 		if (!last)
 			continue;
 reject:
+		/* There is more to try: the passes continue, with the limit of the load. */
+		if (!limit && hand_over_more(env, initial)) {
+			path_err = 0;
+			guess = logged = false;
+			env->max_cost = load_max_cost;
+			continue;
+		}
 		if (logged || !quiet || (limit && !env->pass))
 			break;
 		/* Run a pass with an error once more, for the log. It has a limit of its own. */

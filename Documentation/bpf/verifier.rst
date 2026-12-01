@@ -851,8 +851,9 @@ static, in frames   at each call, with the       the state at the exit
 A function that is checked *on its own* has a state without the frames of its
 callers. A static function is checked *in frames* if it can change what its
 callers see: it gets a pointer to the stack, tests a pointer for the caller,
-moves packet data, or releases what the caller holds. A callback is always in
-frames. See ``func_is_on_its_own()``. If only the exit state shows such a
+moves packet data, releases what the caller holds, or owns a reference that its
+call hands over, see `Calls that release for the caller`_. A callback is always
+in frames. See ``func_is_on_its_own()``. If only the exit state shows such a
 change, the call is checked again in frames. An error can ask for frames too,
 see IN_FRAMES in `Partition`_.
 
@@ -979,12 +980,65 @@ things:
   tells. If some do not, the pad tests the location for NULL, as the program
   does. The location has to be 0 in the states that do not hold it.
 
+Where a site has no such location or no such test, the function gets *hidden
+slots*: stack slots that the verifier adds below the stack of the function,
+where no access of the program gets. A store after each call that acquires
+fills a slot, a store at each call that releases clears it, and the landing
+pads of the function release what they find in the slots. These stores are on
+the normal path, so hidden slots are the fallback, and a function gets them
+only for the kind of resource that needs them: RCU sections, preempt sections,
+locks and irq flags, or references. Where no store can follow what happens to a
+resource, the function cannot have slots for that kind.
+
 If the verifier cannot generate one pad for all states at a site, that is an
 error of the pass, like an unproven insn: a later pass that keeps more states
 apart may not have it. If the error stays, the program is rejected, and the log
 says why::
 
   landing pad of may_goto at 7: conflict: the number of sections differs
+
+Calls that release for the caller
+---------------------------------
+
+A static function can release a reference of its caller, and the caller keeps
+no copy of the pointer. When the kernel cancels the program in the callee, the
+landing pad of the call has no location for the pointer. A hidden slot of the
+caller does not help, because no store of the caller follows the release.
+
+The call can *hand* the reference *over*: the callee owns it from its entry, as
+long as the call lasts. The landing pads of the callee release it, and if the
+callee returns with it, the caller holds it again, see ``hand_over_refs()``::
+
+  t = bpf_task_from_pid(pid);           consume:
+  consume(t);                              r6 = r1
+                                        1: ...
+  static void consume(...)                 may_goto pad
+  {                                        if r0 == 0 goto 1b
+          do { ... } while (!p);           r1 = r6
+          bpf_task_release(t);             call bpf_task_release
+  }                                        exit
+                                      pad: r1 = r6
+                                           call bpf_task_release
+                                           r0 = 0
+                                           unwind_exit
+
+The landing pad of the call releases nothing, and nothing is added at run time.
+A call hands over a pointer in one of ``R1`` - ``R5`` that the callee reads and
+that cannot be NULL. It does not hand over an iterator, a dynptr, a reference
+that was made from another one, or one that another one was made from. It hands
+nothing over to a recursive function or to a callback.
+
+The program is still rejected if the callee has no location for the pointer at
+one of its sites, if a landing pad of the callee would release under a lock of
+the caller what the program could not release there, or if the callee leaves
+with ``unwind_exit`` while it owns the reference.
+
+Where a call hands over, the caller and the functions above it get no hidden
+slots for references: a slot of the caller would keep the pointer that the
+callee releases. The callee gets none either.
+
+A hand-over is tried only where the program would be rejected without it, see
+`All passes`_.
 
 After an error
 ==============
@@ -1224,6 +1278,16 @@ The last answer is no in three cases:
 - Nothing made the pass imprecise before its first error. The error is real.
 - No partition adds something.
 - The budget is used up.
+
+One more step comes before the REJECT, see ``hand_over_more()``. If the last
+pass with an error failed at a landing pad because of a reference that a callee
+releases for its caller, the passes continue with the limit of the load, and
+calls hand over what that pass asks for.
+
+`Calls that release for the caller`_ explains the hand-over. This is no
+partition: it changes which function releases a reference. So it comes last,
+and a program that loads without it loads as before, with the same landing
+pads.
 
 A pass that is over the limit of the load ends it too. The next chapter explains
 "pessimized".
@@ -1554,10 +1618,14 @@ gap                 a value of a join that is in neither state
 good pass           a pass without errors
 guess               a choice that can be wrong and cannot accept an unsafe
                     program
+hand over           a call gives a reference of the caller to the callee, which
+                    owns it as long as the call lasts
 header              the insn where each trip of a loop starts
 held                references, locks, dynptrs, iterators, irq flags
 helped              after a partition the first unproven insn of the last pass
                     has no error, and no old error came back
+hidden slot         a stack slot that the verifier adds to a function, it
+                    records what the frame holds for the landing pads
 id                  the name of a set of xregs that hold copies of one pointer
 imprecise           a state of the pass possibly has values that no path has
 in frames           a function is checked with the frames of its callers

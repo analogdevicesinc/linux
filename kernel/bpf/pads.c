@@ -105,6 +105,13 @@
  * A subprog can acquire or release for its caller, as lock() and unlock() functions do. Where the
  * caller has hidden slots, the call stands for what the subprog does, like the call of a kfunc. The
  * stores are in the caller, after the call, see bpf_pad_note_return().
+ *
+ * A call can also HAND a reference OVER: the callee owns it from its entry, as long as the call
+ * lasts, and the pads of the callee release it. This serves a caller that passes a pointer to a
+ * subprog which releases it, and keeps no copy. Take 'consume(t)', where consume() waits in a loop
+ * and then calls bpf_task_release(t): the pad of the loop in consume() releases t, and the pad
+ * after the call of consume() releases nothing. A hand-over is tried only where the program would
+ * be rejected without it, see bpf_pad_handed_ref() and hand_over_more() in verifier.c.
  */
 #include <linux/bpf.h>
 #include <linux/bpf_verifier.h>
@@ -1452,6 +1459,34 @@ void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group)
 }
 
 /*
+ * The current insn releases refs[@idx], a reference that a caller of its frame holds. Record in
+ * 'releases_args' each function, from the callee of that caller down to this frame, that got the
+ * pointer in an argument which its call could hand over, see bpf_pad_handed_ref(). Such a function
+ * can own the argument from the next pass on, see note_causes(). A function that got the pointer in
+ * another way ends the walk.
+ */
+static void released_arg_of_caller(struct bpf_verifier_env *env, int idx)
+{
+	const struct bpf_verifier_state *st = env->cur_state;
+	const struct bpf_func_state *frame;
+	int f, k;
+
+	for (f = st->curframe; f >= 0 && st->frame[f]->entry_refs > idx; f--)
+		;
+	/* the function is verified separately: no frame of the state holds the reference */
+	if (f < 0)
+		return;
+	for (f++; f <= st->curframe; f++) {
+		frame = st->frame[f];
+		for (k = 0; k < MAX_BPF_FUNC_REG_ARGS && frame->arg_refs[k] != idx + 1; k++)
+			;
+		if (k == MAX_BPF_FUNC_REG_ARGS)
+			return;
+		env->subprog_info[frame->subprogno].releases_args |= BIT(k);
+	}
+}
+
+/*
  * The current insn leaves a section of @class that a caller of its frame entered. From here on the
  * function is in one section less than it was called in, which no hidden slot can say, so it gets
  * none for the class. Its callers keep theirs: if the frame is cancelled, its pad enters the
@@ -1645,10 +1680,12 @@ void bpf_pad_note_release(struct bpf_verifier_env *env, int idx)
 	if (env->pad_releases)
 		return;
 	if (idx < frame->entry_refs) {
-		if (group == BPF_PAD_GROUP_LOCKS)
+		if (group == BPF_PAD_GROUP_LOCKS) {
 			took_lock_of_caller(env, idx);
-		else
+		} else {
 			bpf_pad_no_slots(env, group);
+			released_arg_of_caller(env, idx);
+		}
 		return;
 	}
 	obj = find_obj(st, ref, &addr);
@@ -1712,6 +1749,41 @@ void bpf_pad_note_args(struct bpf_func_state *callee, const struct bpf_func_stat
 		arg->frame = reg->frameno;
 		arg->off = reg->var_off.value;
 	}
+}
+
+/*
+ * A call of @subprog out of @caller, a frame of @st, has a pointer in R@regno whose reference
+ * @caller holds: its index in refs[], which is what the call can HAND OVER, see the comment at the
+ * top. -1 if there is none, or if it is not one that changes frames without more:
+ *   - A pointer that can be NULL: nothing is held where it is.
+ *   - An object in the stack, a reference that was made from another one, and one that another
+ *     one was made from: they are released in the order of refs[].
+ *   - @subprog is recursive: the check at its entry takes a frame that holds something for one
+ *     that got there by a jump, see check_recursion_guard() in verifier.c.
+ */
+int bpf_pad_handed_ref(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+		       const struct bpf_func_state *caller, int subprog, int regno)
+{
+	const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+	const struct bpf_reg_state *reg = &caller->regs[regno];
+	u32 i, idx, end = st->acquired_refs;
+	struct bpf_reg_state addr;
+
+	if (!(env->insn_aux_data[sub->start].live_regs_before & BIT(regno)) || sub->recursive ||
+	    !reg->id || reg->type == SCALAR_VALUE || type_may_be_null(reg->type))
+		return -1;
+	/* @caller cannot hand over what a frame below it acquired */
+	if (caller->frameno < st->curframe)
+		end = st->frame[caller->frameno + 1]->entry_refs;
+	for (idx = caller->entry_refs; idx < end; idx++)
+		if (st->refs[idx].type == REF_TYPE_PTR && st->refs[idx].id == reg->id)
+			break;
+	if (idx >= end || st->refs[idx].parent_id || find_obj(st, &st->refs[idx], &addr))
+		return -1;
+	for (i = 0; i < st->acquired_refs; i++)
+		if (ref_is_child(st, i, idx))
+			return -1;
+	return idx;
 }
 
 /* What is known about the lower half of R0 at a return: BPF_RET_ZERO, NONZERO or UNKNOWN */
@@ -2167,6 +2239,32 @@ static u8 plan_needs_slots(struct bpf_verifier_env *env, const struct bpf_pad_pl
 			groups |= BIT(class_group(plan->ents[i].class));
 	}
 	return groups;
+}
+
+/*
+ * Is the pad of @plan impossible because of a reference, BPF_PAD_GROUP_REFS: no location holds the
+ * pointer, or nothing tells whether it is held? 'no_place' is always about a pointer. Otherwise the
+ * reason is that of the first release at which settle_plan() stopped.
+ */
+static bool conflict_of_ref(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+{
+	int i;
+
+	switch (plan->conflict) {
+	case BPF_CONFLICT_NO_PLACE:
+		return plan->no_place;
+	case BPF_CONFLICT_CALLER_SAVED:
+		if (plan->no_place)
+			return true;
+		fallthrough;
+	case BPF_CONFLICT_NOT_ALWAYS_HELD:
+		for (i = 0; i < plan->nr_ents; i++)
+			if (settle_ent(env, plan, &plan->ents[i]) == plan->conflict)
+				return class_group(plan->ents[i].class) == BPF_PAD_GROUP_REFS;
+		return false;
+	default:
+		return false;
+	}
 }
 
 /* The slot of bpf_res_spin_lock_irqsave() has a second word, for the irq flags */
@@ -2672,9 +2770,32 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 			plan->sections[BPF_PAD_PREEMPT]);
 }
 
+/*
+ * Log that @subprog owns the references that its calls hand over in the argument registers @args,
+ * see bpf_pad_handed_ref(). The log of an error about a reference at one of its sites says so,
+ * because no insn of the function acquired what its pad has to release.
+ */
+void bpf_pad_log_handed_over(struct bpf_verifier_env *env, int subprog, u8 args)
+{
+	int k;
+
+	for (k = 0; k < MAX_BPF_FUNC_REG_ARGS; k++)
+		if (args & BIT(k))
+			verbose(env, "func#%d holds the reference that its call hands over in R%d\n",
+				subprog, BPF_REG_1 + k);
+}
+
 /* Log what the pad of the site of @plan at @insn_idx releases, or why it cannot be generated */
 void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pad_plan *plan)
 {
+	const struct bpf_subprog_info *sub = bpf_find_containing_subprog(env, insn_idx);
+
+	if (plan->conflict) {
+		/* a release that the pad may not make is one of a pointer or of an object */
+		if (sub->owns_args && (plan->conflict == BPF_CONFLICT_NO_RELEASE ||
+				       conflict_of_ref(env, plan)))
+			bpf_pad_log_handed_over(env, sub - env->subprog_info, sub->owns_args);
+	}
 	print_plan(env, insn_idx, plan);
 }
 
@@ -2794,12 +2915,22 @@ static bool jump_leaves_loop(struct bpf_verifier_env *env, int h, int n)
  *
  * Kept apart, neither call is cancelled. The calls do not say what to keep apart, because their
  * arguments are constants, so the causes are recorded in the callee.
+ *
+ * No pass that keeps more apart gives the frame of the call a place for a pointer that it passed
+ * on and kept no copy of, or a way to tell whether the callee has released it. Where that is the
+ * conflict, see conflict_of_ref(), and the callee is one that releases what the call could hand
+ * over, the callee asks for it, see hand_over_more() in verifier.c.
+ * @insn_idx: the site of @plan.
  */
-static void note_causes(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+static void note_causes(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pad_plan *plan)
 {
 	struct bpf_subprog_info *sub = env->subprog_info;
 	int s;
 
+	if (plan->kind == BPF_SITE_CALL && conflict_of_ref(env, plan)) {
+		bpf_pad_for_each_callee(plan, s)
+			sub[s].asks_args |= sub[s].releases_args;
+	}
 	if (plan->kind != BPF_SITE_CALL)
 		return;
 	bpf_pad_for_each_callee(plan, s)
@@ -2899,12 +3030,14 @@ void bpf_pads_note_causes(struct bpf_verifier_env *env)
 	const struct bpf_pad_plan *plan;
 	int i, s;
 
-	for (s = 0; s < env->subprog_cnt; s++)
+	for (s = 0; s < env->subprog_cnt; s++) {
 		env->subprog_info[s].below_conflict = false;
+		env->subprog_info[s].asks_args = 0;
+	}
 	for (i = 0; i < env->prog->len; i++)
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next)
 			if (plan->failed || (plan->used && plan->conflict))
-				note_causes(env, plan);
+				note_causes(env, i, plan);
 	note_causes_below(env);
 	/* The caller checks the limits before the next pass. This is for a load that ends here. */
 	bpf_check_limits(env);

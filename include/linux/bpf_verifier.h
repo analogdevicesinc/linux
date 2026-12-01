@@ -747,6 +747,11 @@ struct bpf_func_state {
 	);
 	bool no_stack_arg_load;
 	/*
+	 * Per argument register: 1 + the index in refs[] of a reference of the caller that the
+	 * call can hand over, see bpf_pad_handed_ref(). 0 if none. Not compared between states.
+	 */
+	u8 arg_refs[MAX_BPF_FUNC_REG_ARGS];
+	/*
 	 * Unique diagnostic identity for this function invocation. Frame depth is
 	 * reused after returns, while this ID is preserved across state clones.
 	 */
@@ -1493,6 +1498,16 @@ struct bpf_subprog_info {
 	u8 no_slots: 4;
 	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
 	u8 slots: 4;
+	/*
+	 * Bits by argument register, R1 first, see bpf_pad_handed_ref().
+	 * releases_args: it, or a function below it, released a reference that its caller held and
+	 * passed in the register, in some pass so far.
+	 * asks_args: of those, the arguments that the last pass with an error wants handed over.
+	 * owns_args: its call hands the reference over, in every pass from now on.
+	 */
+	u8 releases_args;
+	u8 asks_args;
+	u8 owns_args;
 	/* its hidden slots and words take that many words of 8 bytes below its stack */
 	u8 hidden_words;
 	u8 code_stack_args;
@@ -2189,6 +2204,8 @@ void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group);
 void bpf_pad_note_acquire(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
 void bpf_pad_note_release(struct bpf_verifier_env *env, int idx);
 void bpf_pad_note_args(struct bpf_func_state *callee, const struct bpf_func_state *caller);
+int bpf_pad_handed_ref(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+		       const struct bpf_func_state *caller, int subprog, int regno);
 size_t bpf_pad_note_free(struct bpf_pad_note *note);
 void bpf_pad_note_section(struct bpf_verifier_env *env, enum bpf_pad_class class, bool enter);
 void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
@@ -2203,6 +2220,7 @@ struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
 int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan, int subprog,
 		  struct bpf_insn *buf, struct bpf_insn_aux_data *aux);
 void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pad_plan *plan);
+void bpf_pad_log_handed_over(struct bpf_verifier_env *env, int subprog, u8 args);
 void bpf_pads_mark_used(struct bpf_verifier_env *env);
 int bpf_pads_settle(struct bpf_verifier_env *env);
 bool bpf_pads_conflict(const struct bpf_insn_aux_data *aux);

@@ -218,6 +218,10 @@ static void join_func(struct join *j, struct bpf_func_state *dst, struct bpf_fun
 			 bpf_stack_arg(dst, src, i) ? bpf_stack_arg(src, dst, i) : NULL);
 	dst->no_stack_arg_load |= src->no_stack_arg_load;
 	dst->callback_depth = min(dst->callback_depth, src->callback_depth);
+	/* an argument keeps its reference only if both states agree on it, see hand_over_refs() */
+	for (i = 0; i < MAX_BPF_FUNC_REG_ARGS; i++)
+		if (dst->arg_refs[i] != src->arg_refs[i])
+			dst->arg_refs[i] = 0;
 }
 
 /*
