@@ -722,6 +722,11 @@ void try_to_unmap_flush(void)
 	tlb_ubc->writable = false;
 }
 
+bool try_to_unmap_flush_pending(void)
+{
+	return current->tlb_ubc.flush_required;
+}
+
 /* Flush iff there are potentially writable TLB entries that can race with IO */
 void try_to_unmap_flush_dirty(void)
 {
