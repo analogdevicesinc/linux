@@ -978,9 +978,10 @@ TRACE_EVENT(intel_reg_rw,
 		__entry->len = len;
 		),
 
-	TP_printk("%s reg=0x%x, len=%d, val=0x%x",
-		__entry->write ? "write" : "read",
-		__entry->reg, __entry->len, __entry->val)
+	TP_printk("%5s reg=0x%x, len=%d, val=0x%0*x",
+		  __entry->write ? "write" : "read",
+		  __entry->reg, __entry->len,
+		  __entry->len * 2, __entry->val)
 );
 
 #endif /* __INTEL_DISPLAY_TRACE_H__ */
