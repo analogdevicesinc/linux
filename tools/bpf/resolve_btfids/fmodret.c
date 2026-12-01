@@ -29,8 +29,8 @@
 /* More than any arch has argument registers */
 #define MAX_PARAMS	16
 
-/* Return the size of the integer which FUNC returns, or 0 */
-static __u32 int_return_size(const struct btf *btf, const struct btf_type *func)
+/* Return the size of the integer or of the pointer which FUNC returns, or 0 */
+static __u32 return_size(const struct btf *btf, const struct btf_type *func)
 {
 	const struct btf_type *t = btf__type_by_id(btf, func->type);
 	int ret = t->type ? btf__resolve_type(btf, t->type) : -1;
@@ -38,6 +38,8 @@ static __u32 int_return_size(const struct btf *btf, const struct btf_type *func)
 	if (ret < 0)
 		return 0;
 	t = btf__type_by_id(btf, ret);
+	if (btf_is_ptr(t))
+		return 8;
 	return btf_is_int(t) || btf_is_any_enum(t) ? t->size : 0;
 }
 
@@ -87,6 +89,30 @@ static bool has_bpf_types(const struct btf *btf, const struct btf_type *func)
 	return false;
 }
 
+/*
+ * seq_file calls ->stop() after ->start() failed. Its ->start() and ->next() take
+ * a seq_file and return void *. A skip of ->start() leaves ->stop() to unlock
+ * what was not locked.
+ */
+static bool is_seq_op(const struct btf *btf, const struct btf_type *func)
+{
+	const struct btf_type *proto = btf__type_by_id(btf, func->type);
+	const struct btf_type *t = btf__type_by_id(btf, proto->type);
+	unsigned int i;
+
+	if (!btf_is_ptr(t) || t->type)
+		return false;
+	for (i = 0; i < btf_vlen(proto); i++) {
+		t = btf__type_by_id(btf, btf_params(proto)[i].type);
+		if (!btf_is_ptr(t))
+			continue;
+		t = btf__type_by_id(btf, t->type);
+		if (btf_is_struct(t) && !strcmp(btf__name_by_offset(btf, t->name_off), "seq_file"))
+			return true;
+	}
+	return false;
+}
+
 static bool excluded_by_name(const char *name)
 {
 	static const char *const names[] = {
@@ -96,6 +122,15 @@ static bool excluded_by_name(const char *name)
 		"aarch64_insn_write",
 		"aarch64_insn_patch_text_nosync",
 		"tracepoint_probe_unregister",
+		/* The error is right, but a skip breaks the caller */
+		"vfs_mkdir",
+		"lock_two_directories",
+		"btrfs_lookup_csum",
+		"ipc_obtain_object_idr",
+		"idle_thread_get",
+		"pidfd_pid",
+		"ksm_get_folio",
+		"__d_obtain_alias",
 	};
 	unsigned int i;
 
@@ -140,9 +175,10 @@ static bool *find_bpf_funcs(const struct btf *btf)
  * wait, not that the function failed. Their numbers are those of the kernel, in
  * asm-generic/errno.h. The errno.h of the build host can have other numbers.
  *
- * ASYNC: the function returns -EINPROGRESS too. Then its -EBUSY is no failure
+ * ASYNC: the function may return -EINPROGRESS too. Then its -EBUSY is no failure
  * either. In the crypto API it says that the request is queued on the backlog:
- * crypto_wait_req() waits after both.
+ * crypto_wait_req() waits after both. scan_func() may leave out an -EINPROGRESS
+ * which the function returns, so any one which it loads counts.
  */
 static bool means_failure(int error, bool async)
 {
@@ -158,20 +194,19 @@ static int cmp_error(const void *va, const void *vb)
 
 /*
  * Write the tag for a function which returns SIZE bytes, and in them one of the
- * NR VALUES of the return value register. In 8 bytes an error is sign extended.
+ * NR VALUES of the return value register. For ASYNC see means_failure(). In 8
+ * bytes an error is sign extended, as in ERR_PTR(). NULL is 0: no program can
+ * return it instead of the function.
  * Return false if there is nothing to tag.
  *
  * The machine code cannot tell the -EPERM of a permission check from the -1 of a
  * comparator or of "no such index": a function whose only error is -1 has none.
  */
-static bool format_tag(char *tag, const int64_t *values, size_t nr, __u32 size)
+static bool format_tag(char *tag, const int64_t *values, size_t nr, __u32 size, bool async)
 {
-	bool async = false;
 	size_t i, n = 0;
 	int errors[nr];
 
-	for (i = 0; i < nr; i++)
-		async |= (int)values[i] == -115;
 	for (i = 0; i < nr; i++) {
 		int error = values[i];
 
@@ -332,17 +367,20 @@ int fmodret_tag(Elf *elf, struct btf *btf, const char *deny_path, int verbose)
 		const struct btf_type *t = btf__type_by_id(btf, id);
 		const struct image_func *func;
 		const int64_t *values;
+		bool async;
 		const char *name;
 		__u32 size;
 
 		if (!btf_is_func(t))
 			continue;
 		nr_funcs++;
-		size = int_return_size(btf, t);
+		size = return_size(btf, t);
 		if ((size != 4 && size != 8) || !fits_trampoline(btf, t))
 			continue;
 		/* Skip functions which take or return BPF objects */
 		if (has_bpf_types(btf, t))
+			continue;
+		if (is_seq_op(btf, t))
 			continue;
 		/* Skip kfuncs and helpers which escaped the previous check */
 		if (bpf_funcs[id])
@@ -360,7 +398,7 @@ int fmodret_tag(Elf *elf, struct btf *btf, const char *deny_path, int verbose)
 		if (denied && denied[func - img.funcs])
 			continue;
 		nr_scanned++;
-		err = scan_func(scan, func, &values);
+		err = scan_func(scan, func, &values, &async);
 		if (err == -EINVAL) {
 			nr_undecodable++;
 			err = 0;
@@ -368,7 +406,7 @@ int fmodret_tag(Elf *elf, struct btf *btf, const char *deny_path, int verbose)
 		if (err > 0) {
 			char tag[sizeof(TAG) + 6 * err];
 
-			if (!format_tag(tag, values, err, size))
+			if (!format_tag(tag, values, err, size, async))
 				continue;
 			if (verbose > 1)
 				fprintf(stderr, "fmodret: %s %s\n", name, tag + strlen(TAG));

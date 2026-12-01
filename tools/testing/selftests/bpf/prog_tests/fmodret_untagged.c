@@ -11,6 +11,8 @@ static const char * const funcs[] = {
 	"sock_map_delete_elem",
 	/* A helper */
 	"sk_skb_adjust_room",
+	/* Takes a seq_file and returns void * */
+	"vmstat_start",
 	/* By name */
 	"copy_from_kernel_nofault",
 	/* By prefix */
