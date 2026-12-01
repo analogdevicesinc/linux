@@ -501,10 +501,10 @@ enum bpf_pad_conflict {
 #define BPF_PAD_MAX_CANDS	6
 /*
  * The most insns that keep hidden slots up to date at one call: nine for each of at most
- * BPF_PAD_MAX_ENTS slots, five that compare and clear it and four that find a free one. And the
- * call.
+ * BPF_PAD_MAX_ENTS slots, five that compare and clear it and four that find a free one. Three per
+ * group after the call of a subprog, a test of R0 and two for the pending word. And the call.
  */
-#define BPF_PAD_MAX_SLOT_INSNS	(BPF_PAD_MAX_ENTS * 9 + 1)
+#define BPF_PAD_MAX_SLOT_INSNS	(BPF_PAD_MAX_ENTS * 9 + 3 * BPF_PAD_NR_GROUPS + 1)
 
 /* The kinds of location */
 enum bpf_place_loc {
@@ -573,6 +573,7 @@ struct bpf_pad_plan {
 	bool no_place_atomic;
 	/* enum bpf_pad_conflict: no location has a pointer. No error if a hidden slot has it. */
 	u8 no_place;
+	u8 no_irq_place;		/* the same for irq flags in the stack of a caller */
 	u8 nr_ents;
 	bool ordered;			/* see order_ents() */
 	struct bpf_pad_ent *ents;	/* oldest first. The pad releases the last one first. */
@@ -584,6 +585,7 @@ struct bpf_pad_plan {
 	u32 nr_callees;
 	/* the pad starts that many insns after the last insn of the subprog, once it is emitted */
 	u32 pad;
+	u32 bytes;			/* its part of env->mem, see charge_plan() */
 };
 
 /* The groups of classes. A function has hidden slots for all of a group or for none of it. */
@@ -595,12 +597,44 @@ enum bpf_pad_group {
 	BPF_PAD_NR_GROUPS,
 };
 
+/* What the lower half of R0 is on a return of a subprog, see bpf_pad_note_return() */
+enum {
+	BPF_RET_ZERO	= BIT(0),
+	BPF_RET_NONZERO	= BIT(1),
+	BPF_RET_UNKNOWN	= BIT(2),
+};
+
+/* When a store after the call of a subprog runs, see bpf_pad_note_return() */
+enum bpf_pad_cond {
+	BPF_PAD_ALWAYS,
+	BPF_PAD_IF_ZERO,	/* the lower half of R0 is 0 */
+	BPF_PAD_IF_NONZERO,
+};
+
 /*
  * What the main pass records at an insn for the hidden slots of its function: what the insn
  * acquires or releases, and which register has the pointer. The stores are emitted from it, so it
  * has to hold for all states that reach the insn, or the function gets no slots for the group.
+ * The call of a subprog acquires what the subprog returns with, see bpf_pad_note_return().
  */
 struct bpf_pad_note {
+	/* the call of a subprog has one note for each group that the subprog returns with */
+	struct bpf_pad_note *next;
+	/*
+	 * The insn calls a subprog that returns with the resource, and the slot is filled after
+	 * the call. For irq flags, 'src' is the argument that had their address at the call.
+	 */
+	bool by_callee;
+	u8 cond;		/* enum bpf_pad_cond for that store, see subprog_take_slots() */
+	/*
+	 * In the first note of the call of a subprog, by group: BPF_RET_* of the returns with and
+	 * without something of the group, and whether the subprog had released what the frame
+	 * held of the group on some return (takes) and had not on some return (keeps).
+	 */
+	u8 hold_r0[BPF_PAD_NR_GROUPS];
+	u8 nohold_r0[BPF_PAD_NR_GROUPS];
+	u8 takes;
+	u8 keeps;
 	/* The insn acquires a resource, or it calls a subprog that returns with one */
 	bool acquires;
 	u8 src;			/* the register that is stored in the slot */
@@ -654,6 +688,13 @@ static inline bool bpf_trip_is_saved(const struct loop_stack_entry *entry)
 /* state of the program:
  * type of all registers and stack info
  */
+/* What an argument register had when a frame was called. All 0 if it is no such pointer. */
+struct bpf_pad_arg {
+	s16 off;
+	u8 frame;
+	bool stack;	/* a pointer to the stack of 'frame', at the constant offset 'off' */
+};
+
 struct bpf_func_state {
 	struct bpf_reg_state regs[MAX_BPF_REG];
 	/* equal in states that have a join, see bpf_same_join_key() */
@@ -691,6 +732,18 @@ struct bpf_func_state {
 	bool in_rcu_callback_fn;
 	/* parent_id of the args that are gone when this frame returns */
 	u32 frame_id;
+	/*
+	 * Bit f: the frame, or a subprog that returned to it, released a lock or irq flags of
+	 * frame f. If the frame returns, a store after its call clears the hidden slot. If not,
+	 * the function of frame f gets no hidden slots for locks, see took_lock_of_caller().
+	 */
+	u32 took_locks;
+	/*
+	 * What R1-R5 had at the call of the frame, see bpf_pad_note_args(). irq_arg() finds here
+	 * which argument had the address of irq flags that the frame returns with. The registers
+	 * are dead by then and would not be compared, so this is in the join key.
+	 */
+	struct bpf_pad_arg call_args[MAX_BPF_FUNC_REG_ARGS];
 	);
 	bool no_stack_arg_load;
 	/*
@@ -1366,6 +1419,11 @@ struct bpf_subprog_info {
 	u16 stack_extra;
 	u16 arena_stack_depth; /* size of the frame in the stack in arena */
 	u32 cycle; /* the first subprog of its cycle of the call graph, 0 if it is on none */
+	/*
+	 * The pending word: the address of irq flags waits there over the call of a subprog that
+	 * saves them, see bpf_pad_note_return(). An offset from R10, 0: none.
+	 */
+	s16 pend_off;
 	u32 insns_total;
 	u32 insns_self;
 	/* offsets in range [stack_depth .. fastcall_stack_off)
@@ -1435,7 +1493,7 @@ struct bpf_subprog_info {
 	u8 no_slots: 4;
 	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
 	u8 slots: 4;
-	/* its hidden slots take that many words of 8 bytes below its stack */
+	/* its hidden slots and words take that many words of 8 bytes below its stack */
 	u8 hidden_words;
 	u8 code_stack_args;
 	u16 stack_arg_cnt; /* incoming + max outgoing */
@@ -1452,7 +1510,7 @@ static inline bool bpf_subprog_unwinds(const struct bpf_subprog_info *sub)
 	return sub->can_unwind || (sub->recursive && sub->bail_unwinds);
 }
 
-/* The stack depth of @sub with its hidden slots */
+/* The stack depth of @sub with its hidden slots and words */
 static inline u32 bpf_stack_depth_with_slots(const struct bpf_subprog_info *sub)
 {
 	return round_up(sub->stack_depth, BPF_REG_SIZE) + sub->hidden_words * BPF_REG_SIZE;
@@ -2130,13 +2188,15 @@ int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee);
 void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group);
 void bpf_pad_note_acquire(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
 void bpf_pad_note_release(struct bpf_verifier_env *env, int idx);
+void bpf_pad_note_args(struct bpf_func_state *callee, const struct bpf_func_state *caller);
+size_t bpf_pad_note_free(struct bpf_pad_note *note);
 void bpf_pad_note_section(struct bpf_verifier_env *env, enum bpf_pad_class class, bool enter);
 void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 			 const struct bpf_func_state *caller, int call_idx, bool plain);
-void bpf_pad_plans_free(struct bpf_insn_aux_data *aux);
+size_t bpf_pad_plans_free(struct bpf_insn_aux_data *aux);
 void bpf_pads_new_round(struct bpf_verifier_env *env);
 void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, bool save);
-void bpf_pads_free_moved(struct bpf_pads_moved *moved, u32 cnt);
+size_t bpf_pads_free_moved(struct bpf_pads_moved *moved, u32 cnt);
 struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
 				   const struct bpf_verifier_state *st, int insn_idx,
 				   enum bpf_site_kind kind);
@@ -2153,8 +2213,8 @@ int bpf_pad_slot_notes(struct bpf_verifier_env *env, int s, const struct bpf_pad
 int bpf_pad_entry_insns(const struct bpf_pad_note **notes, int nr, struct bpf_insn *buf);
 int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
 			 int nr, const struct bpf_pad_note *note, struct bpf_insn *buf);
-int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad_note *note,
-			struct bpf_insn *buf);
+int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
+			int nr, const struct bpf_pad_note *note, struct bpf_insn *buf);
 void bpf_pads_log(struct bpf_verifier_env *env);
 
 int bpf_copy_verifier_state(struct bpf_verifier_env *env, struct bpf_verifier_state *dst_state,
