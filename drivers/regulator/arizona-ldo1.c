@@ -191,9 +191,13 @@ static int arizona_ldo1_of_get_pdata(struct arizona_ldo1_pdata *pdata,
 				     bool *external_dcvdd)
 {
 	struct arizona_ldo1 *ldo1 = config->driver_data;
-	struct device_node *np = config->dev->of_node;
+	struct device_node *np;
 	struct device_node *init_node, *dcvdd_node;
 	struct regulator_init_data *init_data;
+
+	np = dev_of_node(config->dev);
+	if (!np)
+		return 0;
 
 	init_node = of_get_child_by_name(np, "ldo1");
 	dcvdd_node = of_parse_phandle(np, "DCVDD-supply", 0);
@@ -241,15 +245,9 @@ static int arizona_ldo1_common_init(struct platform_device *pdev,
 	config.driver_data = ldo1;
 	config.regmap = ldo1->regmap;
 
-	if (IS_ENABLED(CONFIG_OF)) {
-		if (!dev_get_platdata(parent_dev)) {
-			ret = arizona_ldo1_of_get_pdata(pdata,
-							&config, desc,
-							external_dcvdd);
-			if (ret < 0)
-				return ret;
-		}
-	}
+	ret = arizona_ldo1_of_get_pdata(pdata, &config, desc, external_dcvdd);
+	if (ret < 0)
+		return ret;
 
 	/* We assume that high output = regulator off
 	 * Don't use devm, since we need to get against the parent device

@@ -227,10 +227,14 @@ static int arizona_micsupp_of_get_pdata(struct arizona_micsupp_pdata *pdata,
 					const struct regulator_desc *desc)
 {
 	struct arizona_micsupp *micsupp = config->driver_data;
-	struct device_node *np;
+	struct device_node *parent_np, *np;
 	struct regulator_init_data *init_data;
 
-	np = of_get_child_by_name(config->dev->of_node, "micvdd");
+	parent_np = dev_of_node(config->dev);
+	if (!parent_np)
+		return 0;
+
+	np = of_get_child_by_name(parent_np, "micvdd");
 
 	if (np) {
 		config->of_node = np;
@@ -269,14 +273,9 @@ static int arizona_micsupp_common_init(struct platform_device *pdev,
 	config.driver_data = micsupp;
 	config.regmap = micsupp->regmap;
 
-	if (IS_ENABLED(CONFIG_OF)) {
-		if (!dev_get_platdata(micsupp->dev)) {
-			ret = arizona_micsupp_of_get_pdata(pdata, &config,
-							   desc);
-			if (ret < 0)
-				return ret;
-		}
-	}
+	ret = arizona_micsupp_of_get_pdata(pdata, &config, desc);
+	if (ret < 0)
+		return ret;
 
 	if (pdata->init_data)
 		config.init_data = pdata->init_data;
