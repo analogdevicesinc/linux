@@ -871,11 +871,11 @@ static int fxas21002c_regulators_get(struct fxas21002c_data *data)
 {
 	struct device *dev = regmap_get_device(data->regmap);
 
-	data->vdd = devm_regulator_get(dev->parent, "vdd");
+	data->vdd = devm_regulator_get(dev, "vdd");
 	if (IS_ERR(data->vdd))
 		return PTR_ERR(data->vdd);
 
-	data->vddio = devm_regulator_get(dev->parent, "vddio");
+	data->vddio = devm_regulator_get(dev, "vddio");
 
 	return PTR_ERR_OR_ZERO(data->vddio);
 }
