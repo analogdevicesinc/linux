@@ -439,6 +439,7 @@ struct driver_data {
 
 	struct blk_mq_tag_set tags; /* blk_mq tags */
 	struct mutex ioctl_mutex;
+	struct mutex sr_mutex;
 
 	struct mtip_port *port; /* Pointer to the port data structure. */
 

@@ -2459,7 +2459,10 @@ static bool mtip_queue_cmd(struct request *req, void *data)
 
 static void mtip_handle_surprise_removal(struct driver_data *dd)
 {
-	bool removing = test_bit(MTIP_DDF_REMOVE_PENDING_BIT, &dd->dd_flag);
+	bool removing;
+
+	guard(mutex)(&dd->sr_mutex);
+	removing = test_bit(MTIP_DDF_REMOVE_PENDING_BIT, &dd->dd_flag);
 
 	if (dd->queue) {
 		if (!removing)
@@ -2513,10 +2516,6 @@ static int mtip_service_thread(void *data)
 
 		if (kthread_should_stop() ||
 			test_bit(MTIP_PF_SVC_THD_STOP_BIT, &port->flags))
-			goto st_out;
-
-		if (unlikely(test_bit(MTIP_DDF_REMOVE_PENDING_BIT,
-				&dd->dd_flag)))
 			goto st_out;
 
 		set_bit(MTIP_PF_SVC_THD_ACTIVE_BIT, &port->flags);
@@ -2599,7 +2598,9 @@ restart_eh:
 		}
 
 		if (test_bit(MTIP_PF_REBUILD_BIT, &port->flags)) {
-			if (mtip_ftl_rebuild_poll(dd) == 0)
+			if (test_bit(MTIP_DDF_REMOVE_PENDING_BIT,
+				     &dd->dd_flag) ||
+			    mtip_ftl_rebuild_poll(dd) <= 0)
 				clear_bit(MTIP_PF_REBUILD_BIT, &port->flags);
 		}
 	}
@@ -3769,6 +3770,7 @@ static int mtip_pci_probe(struct pci_dev *pdev,
 	if (!dd)
 		return -ENOMEM;
 	mutex_init(&dd->ioctl_mutex);
+	mutex_init(&dd->sr_mutex);
 
 	/* Attach the private data to this PCI device.  */
 	pci_set_drvdata(pdev, dd);
@@ -3936,6 +3938,18 @@ static void mtip_pci_remove(struct pci_dev *pdev)
 
 	set_bit(MTIP_DDF_REMOVE_PENDING_BIT, &dd->dd_flag);
 	mutex_lock(&dd->ioctl_mutex);
+
+	/*
+	 * Wait for any in-flight mtip_handle_surprise_removal() to complete
+	 * before del_gendisk() tears down the queue, and abort any remaining
+	 * requests if surprise removal was already detected.
+	 */
+	if (test_bit(MTIP_DDF_DEAD_BIT, &dd->dd_flag)) {
+		mtip_handle_surprise_removal(dd);
+	} else {
+		mutex_lock(&dd->sr_mutex);
+		mutex_unlock(&dd->sr_mutex);
+	}
 
 	if (test_bit(MTIP_DDF_INIT_DONE_BIT, &dd->dd_flag))
 		del_gendisk(dd->disk);
