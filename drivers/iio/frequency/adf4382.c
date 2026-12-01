@@ -12,6 +12,7 @@
 #include <linux/clkdev.h>
 #include <linux/clk-provider.h>
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/notifier.h>
@@ -1899,6 +1900,62 @@ static int adf4382_scratchpad_check(struct adf4382_state *st)
 	return 0;
 }
 
+/*
+ * Power up blocks with delay, to workaround an SPI bus lockup observed on
+ * earlier revisions when switching from all powered down (0x02B[7]=1)
+ * to only RFOUT2 off 0x02B='h01
+ */
+static int adf4382_power_up_staged(struct adf4382_state *st, unsigned int target)
+{
+	static const u8 order[] = {
+		ADF4382_PD_ALL_MSK, ADF4382_PD_RDIV_TL_MSK, ADF4382_PD_NDIV_MSK,
+		ADF4382_PD_PFDCP_MSK, ADF4382_PD_LD_MSK, ADF4382_PD_VCO_MSK,
+		ADF4382_PD_CLKOUT1_MSK, ADF4382_PD_CLKOUT2_MSK,
+	};
+	unsigned int cur = 0xFF, i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(order); i++) {
+		if (target & order[i])
+			continue;
+		cur &= ~order[i];
+		ret = regmap_write(st->regmap, 0x2B, cur);
+		if (ret)
+			return ret;
+		fsleep(10000);
+	}
+
+	return cur == target ? 0 : regmap_write(st->regmap, 0x2B, target);
+}
+
+static int adf4382_write_defaults(struct adf4382_state *st,
+				  const struct reg_sequence *seq, unsigned int num)
+{
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < num && seq[i].reg != 0x2B; i++)
+		;
+
+	if (i) {
+		ret = regmap_multi_reg_write(st->regmap, seq, i);
+		if (ret)
+			return ret;
+	}
+
+	if (i == num)
+		return 0;
+
+	ret = adf4382_power_up_staged(st, seq[i].def);
+	if (ret)
+		return ret;
+
+	if (i + 1 == num)
+		return 0;
+
+	return regmap_multi_reg_write(st->regmap, &seq[i + 1], num - i - 1);
+}
+
 static int adf4382_set_defaults(struct adf4382_state *st)
 {
 	unsigned int val;
@@ -1910,16 +1967,16 @@ static int adf4382_set_defaults(struct adf4382_state *st)
 
 	switch (val) {
 	case ADF4382_CHIP_VER_U2:
-		return regmap_multi_reg_write(st->regmap, adf4382_u2_reg_default,
+		return adf4382_write_defaults(st, adf4382_u2_reg_default,
 					      ARRAY_SIZE(adf4382_u2_reg_default));
 	case ADF4382_CHIP_VER_U4:
-		return regmap_multi_reg_write(st->regmap, adf4382_u4_reg_default,
+		return adf4382_write_defaults(st, adf4382_u4_reg_default,
 					      ARRAY_SIZE(adf4382_u4_reg_default));
 	case ADF4382_CHIP_VER_U5_A:
 	case ADF4382_CHIP_VER_U5_B:
 	case ADF4382_CHIP_VER_U5_C:
 	case ADF4382_CHIP_VER_U5_D:
-		return regmap_multi_reg_write(st->regmap, adf4382_u5_reg_default,
+		return adf4382_write_defaults(st, adf4382_u5_reg_default,
 					      ARRAY_SIZE(adf4382_u5_reg_default));
 	default:
 		dev_err(&st->spi->dev, "Unknown chip version.\n");
