@@ -165,7 +165,7 @@ config PINCTRL_AW9523
 
 config PINCTRL_ENSEMBLE
 	bool "Alif Ensemble pin controller driver"
-	depends on ARCH_ENSEMBLE
+	depends on ARCH_ENSEMBLE || COMPILE_TEST
 	depends on OF
 	select PINMUX
 	select PINCONF

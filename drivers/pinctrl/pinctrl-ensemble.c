@@ -352,7 +352,7 @@ static int pinmux_set(struct pinctrl_dev *pctldev, unsigned int selector,
 			unsigned int group)
 {
 	struct ensemble_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
-	struct function_desc *func;
+	const struct function_desc *func;
 	struct group_desc *grp;
 	struct ensemble_pin *pin;
 	unsigned int npins;
@@ -373,7 +373,7 @@ static int pinmux_set(struct pinctrl_dev *pctldev, unsigned int selector,
 	npins = grp->grp.npins;
 
 	dev_dbg(pctl->dev, "enable function %s group %s\n",
-		func->func.name, grp->grp.name);
+		func->func->name, grp->grp.name);
 
 	for (i = 0; i < npins; i++) {
 		pin = &((struct ensemble_pin *)(grp->data))[i];
@@ -658,6 +658,7 @@ static int ensemble_pinctrl_probe_dt(struct platform_device *pdev,
 	struct device_node *child;
 	struct pinctrl_dev *pctl = ipctl->pctl;
 	struct function_desc *func;
+	struct pinfunction *pinfunc;
 	struct group_desc *grp;
 	const char **group_names;
 	u32 i = 0;
@@ -668,6 +669,11 @@ static int ensemble_pinctrl_probe_dt(struct platform_device *pdev,
 	func = devm_kzalloc(&pdev->dev, sizeof(*func), GFP_KERNEL);
 	if (!func)
 		return -ENOMEM;
+
+	pinfunc = devm_kzalloc(&pdev->dev, sizeof(*pinfunc), GFP_KERNEL);
+	if (!pinfunc)
+		return -ENOMEM;
+	func->func = pinfunc;
 
 	mutex_lock(&ipctl->mutex);
 	radix_tree_insert(&pctl->pin_function_tree, i, func);
@@ -682,9 +688,9 @@ static int ensemble_pinctrl_probe_dt(struct platform_device *pdev,
 	}
 
 	/* Initialise function */
-	func->func.name = np->name;
-	func->func.ngroups = pctl->num_groups;
-	group_names = devm_kcalloc(ipctl->dev, func->func.ngroups,
+	pinfunc->name = np->name;
+	pinfunc->ngroups = pctl->num_groups;
+	group_names = devm_kcalloc(ipctl->dev, pinfunc->ngroups,
 					 sizeof(*group_names), GFP_KERNEL);
 	if (!group_names)
 		return -ENOMEM;
@@ -704,7 +710,7 @@ static int ensemble_pinctrl_probe_dt(struct platform_device *pdev,
 
 		ensemble_pinctrl_parse_groups(child, grp, ipctl, i++);
 	}
-	func->func.groups = group_names;
+	pinfunc->groups = group_names;
 	return 0;
 }
 
