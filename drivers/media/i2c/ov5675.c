@@ -1189,7 +1189,13 @@ static int ov5675_get_hwcfg(struct ov5675 *ov5675)
 				     PTR_ERR(ov5675->xvclk));
 
 	xvclk_rate = clk_get_rate(ov5675->xvclk);
-	if (xvclk_rate != OV5675_XVCLK_19_2) {
+
+	/*
+	 * PLL tables are written for 19.2 MHz. Ensemble DevKit extclk is
+	 * syst_aclk / 20 (20 MHz); that rate uses the same table.
+	 */
+	if (xvclk_rate != OV5675_XVCLK_19_2 &&
+	    xvclk_rate != OV5675_XVCLK_20) {
 		dev_err(dev, "external clock rate %u is unsupported",
 			xvclk_rate);
 		return -EINVAL;
