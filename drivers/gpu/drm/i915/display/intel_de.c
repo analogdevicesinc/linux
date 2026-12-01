@@ -11,7 +11,7 @@
 #include "intel_display_regs.h"
 #include "intel_display_rpm.h"
 #include "intel_display_trace.h"
-#include "intel_uncore.h"
+#include "intel_parent.h"
 
 static int intel_de_wait_for_register(struct intel_display *display,
 				      intel_reg_t reg, u32 mask, u32 value,
@@ -604,11 +604,7 @@ static bool driver_is_i915(void)
 
 void intel_de_init(struct intel_display *display)
 {
-#ifdef I915
-	display->mmio.regs = to_intel_uncore(display->drm)->regs;
-#else
-	display->mmio.regs = __compat_uncore_to_mmio(to_intel_uncore(display->drm))->regs;
-#endif
+	display->mmio.regs = intel_parent_mmio_regs(display);
 
 	spin_lock_init(&display->mmio.lock);
 
