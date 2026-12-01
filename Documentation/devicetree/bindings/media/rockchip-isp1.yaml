@@ -209,7 +209,15 @@ allOf:
       required:
         - fsl,blk-ctrl
         - power-domain-names
-    else:
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - rockchip,px30-cif-isp
+              - rockchip,rk3399-cif-isp
+    then:
       properties:
         fsl,blk-ctrl: false
         power-domains:
@@ -231,14 +239,12 @@ allOf:
           minItems: 2
           maxItems: 2
         interrupt-names:
-          maxItems: 2
           items:
             - const: isp
             - const: mi
         clocks:
           maxItems: 1
         clock-names:
-          maxItems: 1
           items:
             - const: isp
         iommus: false
@@ -406,7 +412,7 @@ examples:
     #include <dt-bindings/interrupt-controller/arm-gic.h>
     #include <dt-bindings/media/video-interfaces.h>
 
-    isp: isp@49046000 {
+    isp@49046000 {
         compatible = "alif,ensemble-isp-pico";
         reg = <0x49046000 0x2000>;
         interrupts = <GIC_SPI 356 IRQ_TYPE_LEVEL_HIGH>,
