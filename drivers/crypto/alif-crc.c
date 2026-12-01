@@ -163,7 +163,7 @@ static unsigned int crc32_update_unaligned(u32 crc, const u8 *data, unsigned int
 
 static unsigned int crc32c_update_unaligned(u32 crc, const u8 *data, unsigned int length)
 {
-	return __crc32c_le(crc, data, length) ^ (~0);
+	return crc32c(crc, data, length) ^ (~0);
 }
 
 static int crc_update(struct shash_desc *desc, const u8 *datain,
