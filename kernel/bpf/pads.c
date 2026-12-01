@@ -65,6 +65,8 @@
  *    + pad:  r0 = 0 <-----------'          |     + pad: call bpf_rcu_read_unlock <-'
  *    +       unwind_exit ------------------'     +      r0 = 0; exit
  *
+ * A helper that calls a callback is a C frame between the callback and its caller. It passes a
+ * cancellation on from its unwind label to the unwind_goto after its own call, see bpf_call_cb().
  * The frame that the kernel called leaves with exit, and the program returns the value of the
  * cancellation: bpf_cancelled_retval(), which goes by the program type.
  */

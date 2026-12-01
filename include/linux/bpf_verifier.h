@@ -1361,7 +1361,7 @@ struct bpf_subprog_info {
 	bool on_its_own: 1;
 	/*
 	 * It can leave with unwind_exit: the verifier adds the unwind_goto that its calls lack. Not
-	 * if a helper calls it, see subprog_cannot_unwind().
+	 * if a helper without an unwind label calls it, see subprog_cannot_unwind().
 	 */
 	bool bail_unwinds: 1;
 	/*
