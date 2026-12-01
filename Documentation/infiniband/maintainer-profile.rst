@@ -22,3 +22,12 @@ Its branches represent different stages of patch acceptance:
 Base new development on ``for-next`` and fixes for the current release on
 ``for-rc``.  Indicate the intended target with the ``rdma-next`` or
 ``rdma-rc`` subject prefix, respectively.
+
+Stable fixes
+------------
+
+For RDMA patches, add ``Cc: stable@vger.kernel.org`` only for fixes to
+reproduced bugs that affect the userspace API (UAPI) or have another
+user-visible effect.  In both cases, the bug must be triggerable and have
+been reproduced; a suspected problem found by inspection alone is not
+enough.
