@@ -633,6 +633,9 @@ bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_
 		bpf_pad_for_each_callee(plan, s)
 			if (env->subprog_info[s].can_unwind)
 				return true;
+		return false;
+	case BPF_SITE_FAULT:
+		return !env->insn_aux_data[i].fault_skips;
 	}
 	return false;
 }
@@ -658,7 +661,8 @@ void bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env)
 			if (sub->can_unwind || !sub->bail_unwinds)
 				continue;
 			for (i = sub->start; i < sub[1].start && !sub->can_unwind; i++) {
-				sub->can_unwind = aux[i].loop_guard;
+				sub->can_unwind = aux[i].loop_guard ||
+						  (aux[i].fault_empty && !aux[i].fault_skips);
 				for (plan = aux[i].pad_plans; plan; plan = plan->next)
 					sub->can_unwind |= bpf_site_is_used(env, i, plan);
 			}
@@ -704,6 +708,9 @@ static int collect_pads(struct bpf_verifier_env *env, int s, struct bpf_insn *ne
 	for (i = env->subprog_info[s].start; i <= last; i++) {
 		if (aux[i].loop_guard && !unvisited_plan(env, i, BPF_SITE_GUARD))
 			return -ENOMEM;
+		/* nothing is held there: the same */
+		if (aux[i].fault_empty && !unvisited_plan(env, i, BPF_SITE_FAULT))
+			return -ENOMEM;
 		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
 			if (!plan_has_pad(env, i, plan))
 				continue;
@@ -733,9 +740,20 @@ static int collect_pads(struct bpf_verifier_env *env, int s, struct bpf_insn *ne
 	return cnt;
 }
 
+/* The plan of insn @i if it is a site that has unwind_goto after it: a call, an access to arena */
+static const struct bpf_pad_plan *unwind_goto_plan(struct bpf_verifier_env *env, int i)
+{
+	const struct bpf_insn_aux_data *aux = &env->insn_aux_data[i];
+	const struct bpf_pad_plan *plan;
+
+	plan = bpf_pad_plan(aux, BPF_SITE_CALL) ?: bpf_pad_plan(aux, BPF_SITE_FAULT);
+	return plan && bpf_site_is_used(env, i, plan) ? plan : NULL;
+}
+
 /*
- * Add unwind_goto after the calls that are sites, see check_unwound_arrival(). Nothing stands
- * between a call and its unwind_goto, and jumps to the insn that follows the call go past it.
+ * Add unwind_goto after the calls that are sites, see check_unwound_arrival(), and after the
+ * accesses to arena that are, see check_arena_site(). Nothing stands between such an insn and its
+ * unwind_goto, and jumps to the insn that follows it go past unwind_goto.
  * The pads are in the program: a call that has may_goto before it would need two jumps of one
  * patch, see bpf_patch_list_jump(). @added: how many insns the pads after each subprog have.
  *
@@ -745,7 +763,6 @@ static int collect_pads(struct bpf_verifier_env *env, int s, struct bpf_insn *ne
 static int insert_unwind_gotos(struct bpf_verifier_env *env, const int *added)
 {
 	struct bpf_insn unwind_goto = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_UNWIND_GOTO, 0, 0);
-	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	struct bpf_patch_list *pl = &env->patch_list;
 	const struct bpf_subprog_info *sub;
 	const struct bpf_pad_plan *plan;
@@ -755,13 +772,15 @@ static int insert_unwind_gotos(struct bpf_verifier_env *env, const int *added)
 	for (s = 0; s < env->subprog_cnt; s++) {
 		sub = &env->subprog_info[s];
 		for (i = sub->start; added[s] && i < sub[1].start - added[s]; i++) {
-			plan = bpf_pad_plan(&aux[i], BPF_SITE_CALL);
-			if (!plan || !bpf_site_is_used(env, i, plan))
+			plan = unwind_goto_plan(env, i);
+			if (!plan)
 				continue;
-			/* the insn that follows the call may be dead code, what is appended is not */
+			/* what is appended to the site is not dead code, the next insn may be */
 			err = bpf_patch_list_append(env, i, &unwind_goto, 1);
 			if (err)
 				return err;
+			/* for bpf_check_unwind_gotos() */
+			env->insn_aux_data[i].unwind_goto_follows = true;
 			p = &pl->patches[pl->cnt - 1];
 			bpf_patch_list_jump(pl, &pl->insns[p->start + p->len - 1],
 					    sub[1].start - added[s] + plan->pad, 0);
@@ -831,9 +850,9 @@ static int insert_slot_stores(struct bpf_verifier_env *env, struct bpf_insn *buf
 
 /*
  * Emit what the main pass decided about the sites: may_goto before the insns that it
- * marked, see check_loop_guard(), unwind_goto after calls, the landing pads, and the stores to the
- * hidden slots that the pads read. What a pad does it did to the states that left the frame at the
- * site, see unwind_frame().
+ * marked, see check_loop_guard(), unwind_goto after calls and after accesses to arena, the landing
+ * pads, and the stores to the hidden slots that the pads read. What a pad does it did to the states
+ * that left the frame at the site, see unwind_frame().
  *
  *	may_goto pad		before an insn of a loop, see check_loop_guard(). A may_goto
  *	insn			of the program that is a site jumps to its pad too.
@@ -2264,6 +2283,54 @@ out_cleanup:
 	prog->jit_requested = 0;
 	prog->blinding_requested = 0;
 	return err;
+}
+
+/* Is @insn a load, a store or an atomic insn in arena? The native code of these can fault. */
+static bool is_arena_access(const struct bpf_insn *insn)
+{
+	u8 class = BPF_CLASS(insn->code), mode = BPF_MODE(insn->code);
+
+	if (class == BPF_LDX)
+		return mode == BPF_PROBE_MEM32 || mode == BPF_PROBE_MEM32SX;
+	if (class == BPF_ST)
+		return mode == BPF_PROBE_MEM32;
+	return class == BPF_STX && (mode == BPF_PROBE_MEM32 || mode == BPF_PROBE_ATOMIC);
+}
+
+/* A call or an access to arena: the exception table can have an entry for the end of the insn */
+static bool can_have_unwind_goto(const struct bpf_insn *insn)
+{
+	return insn->code == (BPF_JMP | BPF_CALL) || bpf_is_callx(insn) || is_arena_access(insn);
+}
+
+/*
+ * unwind_goto is no code. It is an entry of the exception table, which a JIT keys at the end of
+ * the insn in front: a call, or an access to arena. No pass may put anything between the two.
+ * After a call that would be a lost unwind_exit, which bpf_unwind_target() warns about when it
+ * happens. After an access nothing would tell: a fault finds no entry, see
+ * bpf_fault_unwind_target(), and the access is skipped as if no pad had been planned for it.
+ * So look at the insns once they are final, from both sides: unwind_goto has such an insn in
+ * front, and such an insn that the verifier gave unwind_goto still has it behind. An insn that a
+ * pass has replaced by other code is no site any more: the inlined bpf_loop() has unwind_goto of
+ * its own, see inline_bpf_loop().
+ */
+int bpf_check_unwind_gotos(struct bpf_verifier_env *env)
+{
+	const struct bpf_insn *insn = env->prog->insnsi;
+	int i, len = env->prog->len;
+
+	for (i = 0; i < len; i++, insn++) {
+		if (bpf_is_unwind_goto(insn) &&
+		    verifier_bug_if(!i || !can_have_unwind_goto(insn - 1), env,
+				    "unwind_goto at insn %d follows no call and no access to arena",
+				    i))
+			return -EFAULT;
+		if (env->insn_aux_data[i].unwind_goto_follows && can_have_unwind_goto(insn) &&
+		    verifier_bug_if(i + 1 == len || !bpf_is_unwind_goto(insn + 1), env,
+				    "insn %d has lost its unwind_goto", i))
+			return -EFAULT;
+	}
+	return 0;
 }
 
 int bpf_fixup_call_args(struct bpf_verifier_env *env)

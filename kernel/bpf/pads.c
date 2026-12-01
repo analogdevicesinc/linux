@@ -6,6 +6,7 @@
  * SITE is an insn at which that can happen:
  *   - a may_goto that the verifier adds, when the time of the program is up (BPF_SITE_GUARD)
  *   - the stack check at the start of a recursive function (BPF_SITE_RECURSION)
+ *   - an access to arena that faults (BPF_SITE_FAULT)
  *   - a call whose callee was cancelled (BPF_SITE_CALL)
  * A LANDING PAD is code that the verifier generates for a site. It releases what the frame holds at
  * the site and leaves the frame. Here the loop gets a may_goto, which jumps to the pad when the
@@ -101,6 +102,18 @@
  *
  * A frame can be in fewer sections than it was called in. Its pad enters the sections that the
  * frame left, so that the caller is in the sections of its call wherever the callee is cancelled.
+ * Here grow() is called with preemption disabled, and its load from arena can fault. The fault
+ * handler finds the pad through the unwind_goto after the load:
+ *
+ *	static void *grow(struct pool *pool)		grow:
+ *	{						   call bpf_preempt_enable
+ *		unlock(pool);				   ...
+ *		p = bpf_arena_alloc_pages(...);		   r1 = *(u64 *)(r0 + 0)
+ *		v = *p;				   +	   unwind_goto pad
+ *		lock(pool);				   call bpf_preempt_disable
+ *		return p;				   exit
+ *	}					   + pad:  call bpf_preempt_disable
+ *						   +	   r0 = 0; unwind_exit
  *
  * A subprog can acquire or release for its caller, as lock() and unlock() functions do. Where the
  * caller has hidden slots, the call stands for what the subprog does, like the call of a kfunc. The
@@ -2355,6 +2368,43 @@ static int settle_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
 }
 
 /*
+ * Is the pad the only way out of the site of @plan? An access to arena that faults can be skipped.
+ * So can all of them below a call, unless a subprog comes back to the call that is left elsewhere.
+ */
+bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+{
+	int s;
+
+	if (plan->kind != BPF_SITE_CALL)
+		return plan->kind != BPF_SITE_FAULT;
+	bpf_pad_for_each_callee(plan, s)
+		if (env->subprog_info[s].must_unwind)
+			return true;
+	return false;
+}
+
+/* What a subprog is left for may be found after its callers were unwound: look at them again */
+void bpf_pads_must_unwind(struct bpf_verifier_env *env)
+{
+	struct bpf_subprog_info *sub;
+	const struct bpf_pad_plan *plan;
+	bool changed;
+	int i, s;
+
+	do {
+		changed = false;
+		for (s = 0; s < env->subprog_cnt; s++) {
+			sub = &env->subprog_info[s];
+			for (i = sub->start; i < sub[1].start && !sub->must_unwind; i++) {
+				plan = bpf_pad_plan(&env->insn_aux_data[i], BPF_SITE_CALL);
+				sub->must_unwind = plan && bpf_pad_must_unwind(env, plan);
+				changed |= sub->must_unwind;
+			}
+		}
+	} while (changed);
+}
+
+/*
  * Does an insn of @sub acquire an iterator or a dynptr? If none does, a reference of its frame that
  * has no location is always a pointer, and the hidden slot of the call that returned it holds it.
  * Otherwise it can stand for an object in the stack that the program has overwritten.
@@ -2373,7 +2423,8 @@ static bool acquires_stack_obj(struct bpf_verifier_env *env, const struct bpf_su
 
 /*
  * The groups of which @plan has something that its pad cannot tell whether it is held, or where.
- * None for a site that the program does not have.
+ * Slots are stores on the normal path: none where there is another way out, and none for a site
+ * that the program does not have.
  * @all_ptrs: no insn of the function acquires an iterator or a dynptr.
  */
 static u8 plan_needs_slots(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
@@ -2382,7 +2433,7 @@ static u8 plan_needs_slots(struct bpf_verifier_env *env, const struct bpf_pad_pl
 	u8 groups = plan->sections_differ;
 	int i, err;
 
-	if (!plan->used || plan->conflict)
+	if (!plan->used || plan->conflict || !bpf_pad_must_unwind(env, plan))
 		return 0;
 	if (plan->no_place && all_ptrs)
 		groups |= BIT(BPF_PAD_GROUP_REFS);
@@ -2432,6 +2483,16 @@ static int slot_words(const struct bpf_pad_note *note)
 static bool plan_has_slots(const struct bpf_pad_plan *plan)
 {
 	return plan->kind != BPF_SITE_RECURSION && !plan->conflict;
+}
+
+/* Does @plan have room for @slots releases instead of those that it has of @group? */
+static bool plan_has_room(const struct bpf_pad_plan *plan, int group, int slots)
+{
+	int i;
+
+	for (i = 0; i < plan->nr_ents; i++)
+		slots += class_group(plan->ents[i].class) != group;
+	return slots <= BPF_PAD_MAX_ENTS;
 }
 
 /*
@@ -2508,7 +2569,7 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	struct bpf_pad_note *head, *note, *notes[BPF_PAD_MAX_ENTS];
 	bool all_ptrs = group == BPF_PAD_GROUP_REFS && !acquires_stack_obj(env, sub);
-	int i, j, k, err, left, nr = 0, slots = 0, words = 0, pend_off = 0;
+	int i, k, err, nr = 0, slots = 0, words = 0, pend_off = 0;
 	struct bpf_pad_plan *plan;
 	u8 hold, nohold;
 
@@ -2577,15 +2638,11 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 	if (pend_off)
 		pend_off = sub->pend_off ?:
 			   -(int)bpf_stack_depth_with_slots(sub) - ++words * BPF_REG_SIZE;
-	for (i = sub->start; i < sub[1].start; i++) {
-		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
-			for (j = 0, left = 0; j < plan->nr_ents; j++)
-				left += class_group(plan->ents[j].class) != group;
+	for (i = sub->start; i < sub[1].start; i++)
+		for (plan = aux[i].pad_plans; plan; plan = plan->next)
 			if (plan->used && plan_has_slots(plan) &&
-			    left + slots > BPF_PAD_MAX_ENTS)
+			    !plan_has_room(plan, group, slots) && bpf_pad_must_unwind(env, plan))
 				return 0;
-		}
-	}
 	sub->hidden_words += words;
 	err = bpf_hidden_slots_fit(env);
 	if (err <= 0) {
@@ -2596,6 +2653,9 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 		sub->pend_off = pend_off;
 	for (i = sub->start; i < sub[1].start; i++) {
 		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
+			/* it has another way out */
+			if (plan_has_slots(plan) && !plan_has_room(plan, group, slots))
+				plan->conflict = BPF_CONFLICT_SLOTS_FULL;
 			err = plan_has_slots(plan) ?
 			      plan_take_slots(plan, group, notes, nr, all_ptrs) : 0;
 			charge_plan(env, plan);
@@ -2939,10 +2999,13 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 		[BPF_SITE_GUARD]		= "may_goto",
 		[BPF_SITE_RECURSION]		= "recursion check",
 		[BPF_SITE_CALL]			= "call",
+		[BPF_SITE_FAULT]		= "arena access",
 	};
 	static const char * const why[] = {
 		[BPF_CONFLICT_SECTIONS_DIFFER]	= "the number of sections differs",
 		[BPF_CONFLICT_TOO_MUCH]		= "too much is held",
+		[BPF_CONFLICT_SLOTS_FULL]	=
+			"the function has more hidden slots than a pad has entries",
 		[BPF_CONFLICT_NO_RELEASE]	= "the program can call nothing that releases a resource",
 		[BPF_CONFLICT_NOT_ALWAYS_HELD]	= "a resource is held on some paths only",
 		[BPF_CONFLICT_NO_PLACE]		= "no place has the handle on all paths",
@@ -2999,6 +3062,47 @@ void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pa
 }
 
 /*
+ * The site of @plan, at insn @i, has no pad. An access to arena: it is skipped when it faults.
+ * What follows the access was verified, and less unwinds than the main pass looked at.
+ * Or it is a call, and only accesses to arena unwind below it. They are skipped: what came back to
+ * the call cannot unwind, nor can what came back to the calls in there. The pass is done again,
+ * and they cannot from its start, see check_funcs().
+ */
+static int skip_faults(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan)
+{
+	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	int s, c, cnt = env->subprog_cnt;
+	struct bpf_subprog_info *sub;
+	unsigned long *todo;
+
+	if (plan->kind == BPF_SITE_FAULT) {
+		aux[i].fault_skips = true;
+		return 0;
+	}
+	todo = bitmap_zalloc(cnt, BPF_VERIFIER_GFP);
+	if (!todo)
+		return -ENOMEM;
+	env->faults_late = true;
+	bpf_pad_for_each_callee(plan, c)
+		__set_bit(c, todo);
+	while ((s = find_first_bit(todo, cnt)) < cnt) {
+		__clear_bit(s, todo);
+		sub = &env->subprog_info[s];
+		if (!sub->bail_unwinds)
+			continue;
+		sub->bail_unwinds = false;
+		for (i = sub->start; i < sub[1].start; i++) {
+			plan = bpf_pad_plan(&aux[i], BPF_SITE_CALL);
+			if (plan)
+				bpf_pad_for_each_callee(plan, c)
+					__set_bit(c, todo);
+		}
+	}
+	bitmap_free(todo);
+	return 0;
+}
+
+/*
  * Mark the records of the sites that the program keeps ('used'). The main pass cancels states at
  * more sites than that: the first pass takes the edge of may_goto in every loop that nothing else
  * stops, and a loop that turns out to have a trip count gets no may_goto. The states that were
@@ -3028,6 +3132,7 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 	struct bpf_pad_plan *plan;
 	int i, s, err;
 
+	bpf_pads_must_unwind(env);
 	/* sort the releases first: hidden slots are inserted into that order */
 	for (i = 0; i < env->prog->len; i++) {
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {
@@ -3049,14 +3154,17 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 			if (err < 0)
 				return err;
 			plan->conflict = err;
-			if (plan->conflict) {
+			if (plan->conflict && bpf_pad_must_unwind(env, plan)) {
 				print_plan(env, i, plan);
 				return -EINVAL;
 			}
+			err = plan->conflict ? skip_faults(env, i, plan) : 0;
+			if (err)
+				return err;
 		}
 	}
 	/* all accesses of the program to its stack are known: the hidden words go below them */
-	for (s = 0; s < env->subprog_cnt; s++) {
+	for (s = 0; !env->faults_late && s < env->subprog_cnt; s++) {
 		sub = &env->subprog_info[s];
 		if (!sub->hidden_words)
 			continue;
@@ -3067,13 +3175,13 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 	return 0;
 }
 
-/* A site at the insn has no landing pad that serves all states, see bpf_pads_settle() */
-bool bpf_pads_conflict(const struct bpf_insn_aux_data *aux)
+/* Does a site at the insn of @aux reject the program, see bpf_pads_settle()? */
+bool bpf_pads_conflict(struct bpf_verifier_env *env, const struct bpf_insn_aux_data *aux)
 {
 	const struct bpf_pad_plan *plan;
 
 	for (plan = aux->pad_plans; plan; plan = plan->next)
-		if (plan->used && plan->conflict)
+		if (plan->used && plan->conflict && bpf_pad_must_unwind(env, plan))
 			return true;
 	return false;
 }
@@ -3239,7 +3347,8 @@ void bpf_pads_note_causes(struct bpf_verifier_env *env)
 	env->ref_conflict = false;
 	for (i = 0; i < env->prog->len; i++)
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next)
-			if (plan->failed || (plan->used && plan->conflict))
+			if (plan->failed || (plan->used && plan->conflict &&
+					     bpf_pad_must_unwind(env, plan)))
 				note_causes(env, i, plan);
 	note_causes_below(env);
 	/* The caller checks the limits before the next pass. This is for a load that ends here. */
