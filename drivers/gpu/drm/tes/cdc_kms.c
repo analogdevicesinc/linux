@@ -69,6 +69,7 @@ cdc_format_info(__u32 drm_fourcc)
 
 static struct drm_framebuffer *cdc_fb_create(struct drm_device *dev,
 					     struct drm_file *file_priv,
+					     const struct drm_format_info *info,
 					     const struct drm_mode_fb_cmd2 *mode_cmd)
 {
 	struct drm_framebuffer *fb;
@@ -91,7 +92,7 @@ static struct drm_framebuffer *cdc_fb_create(struct drm_device *dev,
 		return ERR_PTR(-EINVAL);
 	}
 
-	fb = drm_gem_fb_create(dev, file_priv, mode_cmd);
+	fb = drm_gem_fb_create(dev, file_priv, info, mode_cmd);
 	if (IS_ERR(fb))
 		return fb;
 

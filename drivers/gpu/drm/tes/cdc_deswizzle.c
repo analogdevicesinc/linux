@@ -150,7 +150,7 @@ static int dswz_probe(struct platform_device *pdev)
 	dswz->mmio = devm_ioremap_resource(&pdev->dev, mem);
 	if (IS_ERR(dswz->mmio))
 		return PTR_ERR(dswz->mmio);
-	dev_dbg(&pdev->dev, "Mapped IO from 0x%x to 0x%p\n", mem->start,
+	dev_dbg(&pdev->dev, "Mapped IO from %pR to 0x%p\n", mem,
 		dswz->mmio);
 
 	reg_id = dswz_read_reg(dswz, DSWZ_REG_ID);

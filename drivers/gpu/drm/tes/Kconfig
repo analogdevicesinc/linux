@@ -2,8 +2,8 @@
 config DRM_TES_CDC
 	tristate "DRM Support for TES CDC200"
 	depends on DRM && OF
-	depends on ARM
 	depends on ARCH_ENSEMBLE || COMPILE_TEST
+	select DRM_CLIENT_SELECTION
 	select DRM_KMS_HELPER
 	select DRM_GEM_DMA_HELPER
 	select VIDEOMODE_HELPERS

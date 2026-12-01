@@ -26,6 +26,7 @@
 
 #include <linux/seq_file.h>
 
+#include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_crtc_helper.h>
 #include <drm/drm_debugfs.h>
@@ -282,9 +283,10 @@ static long cdc_ioctl(struct file *file_ptr, unsigned int cmd, unsigned long arg
 			cdc_hw_layer_set_cb_size(cdc, 0, set_cb->width,
 						 set_cb->height, set_cb->pitch);
 			cdc_hw_set_cb_address(cdc, 0,
-					      (unsigned int)set_cb->phy_addr);
+					      (uintptr_t)set_cb->phy_addr);
 			if (cdc->dswz) {
-				dswz_set_fb_addr(cdc->dswz, (u32)set_cb->phy_addr);
+				dswz_set_fb_addr(cdc->dswz,
+						 (uintptr_t)set_cb->phy_addr);
 				dswz_set_mode(cdc->dswz, DSWZ_MODE_DESWIZZLE);
 				dswz_retrigger(cdc->dswz);
 			}
@@ -386,13 +388,13 @@ static const struct file_operations cdc_fops = {
 static const struct drm_driver cdc_driver = {
 	.driver_features = DRIVER_GEM | DRIVER_MODESET | DRIVER_ATOMIC,
 	DRM_GEM_DMA_DRIVER_OPS_WITH_DUMB_CREATE(cdc_gem_dma_dumb_create),
+	DRM_FBDEV_DMA_DRIVER_OPS,
 #ifdef CONFIG_DEBUG_FS
 	.debugfs_init = cdc_debugfs_init,
 #endif
 	.fops = &cdc_fops,
 	.name = "tes-cdc",
 	.desc = "TES CDC Display Controller",
-	.date = "20190902",
 	.major = 1,
 	.minor = 0,
 };
@@ -472,7 +474,7 @@ static void cdc_remove(struct platform_device *pdev)
 	clk_disable_unprepare(cdc->pclk);
 }
 
-static int compare_name_dswz(struct device *dev, void *data)
+static int compare_name_dswz(struct device *dev, const void *data)
 {
 	if (!dev->driver)
 		return 0;
@@ -638,7 +640,7 @@ static int cdc_probe(struct platform_device *pdev)
 		drm_crtc_vblank_get(&cdc->crtc);
 
 	/* Setup framebuffer with 16 bits/pixel */
-	drm_fbdev_dma_setup(ddev, 16);
+	drm_client_setup_with_color_mode(ddev, 16);
 	return 0;
 
 err_kms:
