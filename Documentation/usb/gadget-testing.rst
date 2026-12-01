@@ -841,7 +841,7 @@ the user must provide the following:
 	control header     create in control/header, link from control/class/fs
 			   and/or control/class/ss
 	streaming header   create in streaming/header, link from
-			   streaming/class/fs and/or streaming/class/hs and/or
+			   streaming/class/fs, streaming/class/hs and
 			   streaming/class/ss
 	format description create in streaming/mjpeg and/or
 			   streaming/uncompressed
