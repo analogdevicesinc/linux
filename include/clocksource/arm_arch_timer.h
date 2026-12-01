@@ -110,7 +110,7 @@ static inline bool arch_timer_evtstrm_available(void)
 	return false;
 }
 
-static bool read_sched_clock_is_arch_counter(const struct clock_read_data *crd)
+static inline bool read_sched_clock_is_arch_counter(const struct clock_read_data *crd)
 {
 	return false;
 }
