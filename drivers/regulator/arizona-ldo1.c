@@ -19,14 +19,10 @@
 #include <linux/regulator/of_regulator.h>
 #include <linux/slab.h>
 
-#include <linux/regulator/arizona-ldo1.h>
-
 #include <linux/mfd/arizona/core.h>
-#include <linux/mfd/arizona/pdata.h>
 #include <linux/mfd/arizona/registers.h>
 
 #include <linux/mfd/madera/core.h>
-#include <linux/mfd/madera/pdata.h>
 #include <linux/mfd/madera/registers.h>
 
 struct arizona_ldo1 {
@@ -185,10 +181,9 @@ static const struct regulator_init_data madera_ldo1_default = {
 	.num_consumer_supplies = 1,
 };
 
-static int arizona_ldo1_of_get_pdata(struct arizona_ldo1_pdata *pdata,
-				     struct regulator_config *config,
-				     const struct regulator_desc *desc,
-				     bool *external_dcvdd)
+static void arizona_ldo1_of_get_pdata(struct regulator_config *config,
+				      const struct regulator_desc *desc,
+				      bool *external_dcvdd)
 {
 	struct arizona_ldo1 *ldo1 = config->driver_data;
 	struct device_node *np;
@@ -197,7 +192,7 @@ static int arizona_ldo1_of_get_pdata(struct arizona_ldo1_pdata *pdata,
 
 	np = dev_of_node(config->dev);
 	if (!np)
-		return 0;
+		return;
 
 	init_node = of_get_child_by_name(np, "ldo1");
 	dcvdd_node = of_parse_phandle(np, "DCVDD-supply", 0);
@@ -214,21 +209,18 @@ static int arizona_ldo1_of_get_pdata(struct arizona_ldo1_pdata *pdata,
 			if (dcvdd_node && dcvdd_node != init_node)
 				*external_dcvdd = true;
 
-			pdata->init_data = init_data;
+			config->init_data = init_data;
 		}
 	} else if (dcvdd_node) {
 		*external_dcvdd = true;
 	}
 
 	of_node_put(dcvdd_node);
-
-	return 0;
 }
 
 static int arizona_ldo1_common_init(struct platform_device *pdev,
 				    struct arizona_ldo1 *ldo1,
 				    const struct regulator_desc *desc,
-				    struct arizona_ldo1_pdata *pdata,
 				    bool *external_dcvdd)
 {
 	struct device *parent_dev = pdev->dev.parent;
@@ -244,10 +236,9 @@ static int arizona_ldo1_common_init(struct platform_device *pdev,
 	config.dev = parent_dev;
 	config.driver_data = ldo1;
 	config.regmap = ldo1->regmap;
+	config.init_data = &ldo1->init_data;
 
-	ret = arizona_ldo1_of_get_pdata(pdata, &config, desc, external_dcvdd);
-	if (ret < 0)
-		return ret;
+	arizona_ldo1_of_get_pdata(&config, desc, external_dcvdd);
 
 	/* We assume that high output = regulator off
 	 * Don't use devm, since we need to get against the parent device
@@ -259,18 +250,6 @@ static int arizona_ldo1_common_init(struct platform_device *pdev,
 		of_node_put(config.of_node);
 		return PTR_ERR(config.ena_gpiod);
 	}
-
-	if (pdata->init_data)
-		config.init_data = pdata->init_data;
-	else
-		config.init_data = &ldo1->init_data;
-
-	/*
-	 * LDO1 can only be used to supply DCVDD so if it has no
-	 * consumers then DCVDD is supplied externally.
-	 */
-	if (config.init_data->num_consumer_supplies == 0)
-		*external_dcvdd = true;
 
 	ldo1->regulator = devm_regulator_register(&pdev->dev, desc, &config);
 
@@ -302,8 +281,8 @@ static int arizona_ldo1_probe(struct platform_device *pdev)
 
 	/*
 	 * Since the chip usually supplies itself we provide some
-	 * default init_data for it.  This will be overridden with
-	 * platform data if provided.
+	 * default init_data for it.  This will be overridden from
+	 * Device Tree if provided.
 	 */
 	switch (arizona->type) {
 	case WM5102:
@@ -324,9 +303,7 @@ static int arizona_ldo1_probe(struct platform_device *pdev)
 		break;
 	}
 
-	ret = arizona_ldo1_common_init(pdev, ldo1, desc,
-				       &arizona->pdata.ldo1,
-				       &external_dcvdd);
+	ret = arizona_ldo1_common_init(pdev, ldo1, desc, &external_dcvdd);
 	if (ret == 0)
 		arizona->external_dcvdd = external_dcvdd;
 
@@ -349,7 +326,6 @@ static int madera_ldo1_probe(struct platform_device *pdev)
 	ldo1->init_data = madera_ldo1_default;
 
 	ret = arizona_ldo1_common_init(pdev, ldo1, &madera_ldo1,
-				       &madera->pdata.ldo1,
 				       &external_dcvdd);
 	if (ret)
 		return ret;

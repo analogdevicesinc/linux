@@ -22,14 +22,10 @@
 #include <sound/soc.h>
 
 #include <linux/mfd/arizona/core.h>
-#include <linux/mfd/arizona/pdata.h>
 #include <linux/mfd/arizona/registers.h>
 
 #include <linux/mfd/madera/core.h>
-#include <linux/mfd/madera/pdata.h>
 #include <linux/mfd/madera/registers.h>
-
-#include <linux/regulator/arizona-micsupp.h>
 
 struct arizona_micsupp {
 	struct regulator_dev *regulator;
@@ -222,9 +218,8 @@ static const struct regulator_desc madera_micsupp = {
 	.owner = THIS_MODULE,
 };
 
-static int arizona_micsupp_of_get_pdata(struct arizona_micsupp_pdata *pdata,
-					struct regulator_config *config,
-					const struct regulator_desc *desc)
+static void arizona_micsupp_of_get_pdata(struct regulator_config *config,
+					 const struct regulator_desc *desc)
 {
 	struct arizona_micsupp *micsupp = config->driver_data;
 	struct device_node *parent_np, *np;
@@ -232,7 +227,7 @@ static int arizona_micsupp_of_get_pdata(struct arizona_micsupp_pdata *pdata,
 
 	parent_np = dev_of_node(config->dev);
 	if (!parent_np)
-		return 0;
+		return;
 
 	np = of_get_child_by_name(parent_np, "micvdd");
 
@@ -245,17 +240,14 @@ static int arizona_micsupp_of_get_pdata(struct arizona_micsupp_pdata *pdata,
 			init_data->consumer_supplies = &micsupp->supply;
 			init_data->num_consumer_supplies = 1;
 
-			pdata->init_data = init_data;
+			config->init_data = init_data;
 		}
 	}
-
-	return 0;
 }
 
 static int arizona_micsupp_common_init(struct platform_device *pdev,
 				       struct arizona_micsupp *micsupp,
-				       const struct regulator_desc *desc,
-				       struct arizona_micsupp_pdata *pdata)
+				       const struct regulator_desc *desc)
 {
 	struct regulator_config config = { };
 	int ret;
@@ -272,15 +264,9 @@ static int arizona_micsupp_common_init(struct platform_device *pdev,
 	config.dev = micsupp->dev;
 	config.driver_data = micsupp;
 	config.regmap = micsupp->regmap;
+	config.init_data = &micsupp->init_data;
 
-	ret = arizona_micsupp_of_get_pdata(pdata, &config, desc);
-	if (ret < 0)
-		return ret;
-
-	if (pdata->init_data)
-		config.init_data = pdata->init_data;
-	else
-		config.init_data = &micsupp->init_data;
+	arizona_micsupp_of_get_pdata(&config, desc);
 
 	/* Default to regulated mode */
 	regmap_update_bits(micsupp->regmap, desc->enable_reg, desc->bypass_mask, 0);
@@ -321,8 +307,8 @@ static int arizona_micsupp_probe(struct platform_device *pdev)
 
 	/*
 	 * Since the chip usually supplies itself we provide some
-	 * default init_data for it.  This will be overridden with
-	 * platform data if provided.
+	 * default init_data for it.  This will be overridden from
+	 * Device Tree if provided.
 	 */
 	switch (arizona->type) {
 	case WM5110:
@@ -336,8 +322,7 @@ static int arizona_micsupp_probe(struct platform_device *pdev)
 		break;
 	}
 
-	return arizona_micsupp_common_init(pdev, micsupp, desc,
-					   &arizona->pdata.micvdd);
+	return arizona_micsupp_common_init(pdev, micsupp, desc);
 }
 
 static int madera_micsupp_probe(struct platform_device *pdev)
@@ -356,8 +341,7 @@ static int madera_micsupp_probe(struct platform_device *pdev)
 
 	micsupp->supply.supply = "MICVDD";
 
-	return arizona_micsupp_common_init(pdev, micsupp, &madera_micsupp,
-					   &madera->pdata.micvdd);
+	return arizona_micsupp_common_init(pdev, micsupp, &madera_micsupp);
 }
 
 static struct platform_driver arizona_micsupp_driver = {
