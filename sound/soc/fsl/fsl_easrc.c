@@ -564,6 +564,8 @@ static int fsl_easrc_prefilter_config(struct fsl_asrc *easrc,
 
 	ctx_priv->st1_num_taps = 0;
 	ctx_priv->st2_num_taps = 0;
+	ctx_priv->st1_addexp = 0;
+	ctx_priv->st2_addexp = 0;
 
 	regmap_write(easrc->regmap, REG_EASRC_CCE1(ctx_id), 0);
 	regmap_write(easrc->regmap, REG_EASRC_CCE2(ctx_id), 0);
