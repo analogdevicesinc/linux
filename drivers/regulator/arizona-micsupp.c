@@ -222,26 +222,21 @@ static void arizona_micsupp_of_get_pdata(struct regulator_config *config,
 					 const struct regulator_desc *desc)
 {
 	struct arizona_micsupp *micsupp = config->driver_data;
-	struct device_node *parent_np, *np;
+	struct device_node *np;
 	struct regulator_init_data *init_data;
 
-	parent_np = dev_of_node(config->dev);
-	if (!parent_np)
+	np = dev_of_node(config->dev);
+	if (!np)
 		return;
 
-	np = of_get_child_by_name(parent_np, "micvdd");
+	config->of_node = of_get_child_by_name(np, "micvdd");
 
-	if (np) {
-		config->of_node = np;
-
-		init_data = of_get_regulator_init_data(config->dev, np, desc);
-
-		if (init_data) {
-			init_data->consumer_supplies = &micsupp->supply;
-			init_data->num_consumer_supplies = 1;
-
-			config->init_data = init_data;
-		}
+	init_data = of_get_regulator_init_data(config->dev, config->of_node,
+					       desc);
+	if (init_data) {
+		init_data->consumer_supplies = &micsupp->supply;
+		init_data->num_consumer_supplies = 1;
+		config->init_data = init_data;
 	}
 }
 

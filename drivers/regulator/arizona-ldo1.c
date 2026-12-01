@@ -186,36 +186,26 @@ static void arizona_ldo1_of_get_pdata(struct regulator_config *config,
 				      bool *external_dcvdd)
 {
 	struct arizona_ldo1 *ldo1 = config->driver_data;
-	struct device_node *np;
-	struct device_node *init_node, *dcvdd_node;
+	struct device_node *np, *dcvdd_node;
 	struct regulator_init_data *init_data;
 
 	np = dev_of_node(config->dev);
 	if (!np)
 		return;
 
-	init_node = of_get_child_by_name(np, "ldo1");
+	config->of_node = of_get_child_by_name(np, "ldo1");
+
 	dcvdd_node = of_parse_phandle(np, "DCVDD-supply", 0);
-
-	if (init_node) {
-		config->of_node = init_node;
-
-		init_data = of_get_regulator_init_data(config->dev, init_node,
-						       desc);
-		if (init_data) {
-			init_data->consumer_supplies = &ldo1->supply;
-			init_data->num_consumer_supplies = 1;
-
-			if (dcvdd_node && dcvdd_node != init_node)
-				*external_dcvdd = true;
-
-			config->init_data = init_data;
-		}
-	} else if (dcvdd_node) {
-		*external_dcvdd = true;
-	}
-
+	*external_dcvdd = dcvdd_node && dcvdd_node != config->of_node;
 	of_node_put(dcvdd_node);
+
+	init_data = of_get_regulator_init_data(config->dev, config->of_node,
+					       desc);
+	if (init_data) {
+		init_data->consumer_supplies = &ldo1->supply;
+		init_data->num_consumer_supplies = 1;
+		config->init_data = init_data;
+	}
 }
 
 static int arizona_ldo1_common_init(struct platform_device *pdev,
