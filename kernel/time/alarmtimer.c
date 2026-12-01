@@ -218,28 +218,14 @@ static bool alarmtimer_keep_awake(struct device *dev, ktime_t delta)
 	return true;
 }
 
-/**
- * alarmtimer_suspend - Suspend time callback
- * @dev:	The underlying device of the alarmtimer platform device
- *
- * When we are going into suspend, we look through the bases
- * to see which is the soonest timer to expire. We then
- * set an rtc timer to fire that far into the future, which
- * will wake us from suspend.
+/*
+ * Return the delta to the soonest queued alarm, or KTIME_MAX if none is queued.
+ * expires and type are written only when returning a value < KTIME_MAX.
  */
-static int alarmtimer_suspend(struct device *dev)
+static ktime_t alarmtimer_get_next_delta(ktime_t *expires, int *type)
 {
-	ktime_t min = KTIME_MAX, expires = 0, now;
-	struct rtc_device *rtc;
-	struct rtc_time tm;
-	int ret, type = 0;
+	ktime_t min_delta = KTIME_MAX;
 
-	rtc = READ_ONCE(wakeup_ctl.rtc);
-	/* If we have no rtcdev, just return */
-	if (!rtc)
-		return 0;
-
-	/* Find the soonest timer to expire, frozen clock_nanosleep() included */
 	for (int i = 0; i < ALARM_NUMTYPE; i++) {
 		struct alarm_base *base = &alarm_bases[i];
 		ktime_t next_expires = KTIME_MAX;
@@ -263,17 +249,41 @@ static int alarmtimer_suspend(struct device *dev)
 			continue;
 
 		delta = ktime_sub(next_expires, base->get_ktime());
-		if (delta < min) {
-			expires = next_expires;
-			min = delta;
-			type = next_type;
+		if (delta < min_delta) {
+			min_delta = delta;
+			*expires = next_expires;
+			*type = next_type;
 		}
 	}
+	return min_delta;
+}
 
-	if (min == KTIME_MAX)
+/**
+ * alarmtimer_suspend - Suspend time callback
+ * @dev: unused
+ *
+ * When we are going into suspend, we look through the bases
+ * to see which is the soonest timer to expire. We then
+ * set an rtc timer to fire that far into the future, which
+ * will wake us from suspend.
+ */
+static int alarmtimer_suspend(struct device *dev)
+{
+	ktime_t delta, expires, now;
+	struct rtc_device *rtc;
+	struct rtc_time tm;
+	int ret, type;
+
+	rtc = READ_ONCE(wakeup_ctl.rtc);
+	/* If we have no rtcdev, just return */
+	if (!rtc)
 		return 0;
 
-	if (alarmtimer_keep_awake(dev, min))
+	delta = alarmtimer_get_next_delta(&expires, &type);
+	if (delta == KTIME_MAX)
+		return 0;
+
+	if (alarmtimer_keep_awake(dev, delta))
 		return -EBUSY;
 
 	trace_alarmtimer_suspend(expires, type);
@@ -291,12 +301,12 @@ static int alarmtimer_suspend(struct device *dev)
 	 * the alarmtimer exceeds the time that the rtc device can be programmed
 	 * for.
 	 */
-	min = rtc_bound_alarmtime(rtc, min);
+	delta = rtc_bound_alarmtime(rtc, delta);
 
-	now = ktime_add(now, min);
+	expires = ktime_add(now, delta);
 
 	/* Set alarm, if in the past reject suspend briefly to handle */
-	ret = rtc_timer_start(rtc, &wakeup_ctl.timer, now, 0);
+	ret = rtc_timer_start(rtc, &wakeup_ctl.timer, expires, 0);
 	if (ret < 0)
 		pm_wakeup_event(dev, MSEC_PER_SEC);
 	return ret;
