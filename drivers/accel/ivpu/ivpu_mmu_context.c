@@ -552,27 +552,23 @@ ivpu_mmu_context_insert_node(struct ivpu_mmu_context *ctx, const struct ivpu_add
 
 	WARN_ON(!range);
 
-	mutex_lock(&ctx->lock);
+	guard(spinlock)(&ctx->mm_lock);
 	if (!ivpu_disable_mmu_cont_pages && size >= IVPU_MMU_CONT_PAGES_SIZE) {
 		ret = drm_mm_insert_node_in_range(&ctx->mm, node, size, IVPU_MMU_CONT_PAGES_SIZE, 0,
 						  range->start, range->end, DRM_MM_INSERT_BEST);
 		if (!ret)
-			goto unlock;
+			return 0;
 	}
 
-	ret = drm_mm_insert_node_in_range(&ctx->mm, node, size, IVPU_MMU_PAGE_SIZE, 0,
-					  range->start, range->end, DRM_MM_INSERT_BEST);
-unlock:
-	mutex_unlock(&ctx->lock);
-	return ret;
+	return drm_mm_insert_node_in_range(&ctx->mm, node, size, IVPU_MMU_PAGE_SIZE, 0,
+					   range->start, range->end, DRM_MM_INSERT_BEST);
 }
 
 void
 ivpu_mmu_context_remove_node(struct ivpu_mmu_context *ctx, struct drm_mm_node *node)
 {
-	mutex_lock(&ctx->lock);
+	guard(spinlock)(&ctx->mm_lock);
 	drm_mm_remove_node(node);
-	mutex_unlock(&ctx->lock);
 }
 
 void ivpu_mmu_context_init(struct ivpu_device *vdev, struct ivpu_mmu_context *ctx, u32 context_id)
@@ -580,6 +576,7 @@ void ivpu_mmu_context_init(struct ivpu_device *vdev, struct ivpu_mmu_context *ct
 	u64 start, end;
 
 	mutex_init(&ctx->lock);
+	spin_lock_init(&ctx->mm_lock);
 
 	if (!context_id) {
 		start = vdev->hw->ranges.runtime.start;
