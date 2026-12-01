@@ -449,20 +449,22 @@ int __init pamu_domain_init(void)
 		return ret;
 
 	ret = iommu_device_sysfs_add(&pamu_iommu, NULL, NULL, "iommu0");
-	if (ret) {
-		kmem_cache_destroy(iommu_devinfo_cache);
-		kmem_cache_destroy(fsl_pamu_domain_cache);
-		return ret;
-	}
+	if (ret)
+		goto out_destroy_caches;
 
 	ret = iommu_device_register(&pamu_iommu, &fsl_pamu_ops, NULL);
 	if (ret) {
-		iommu_device_sysfs_remove(&pamu_iommu);
-		kmem_cache_destroy(iommu_devinfo_cache);
-		kmem_cache_destroy(fsl_pamu_domain_cache);
 		pr_err("Can't register iommu device\n");
+		goto out_remove_sysfs;
 	}
 
+	return 0;
+
+out_remove_sysfs:
+	iommu_device_sysfs_remove(&pamu_iommu);
+out_destroy_caches:
+	kmem_cache_destroy(iommu_devinfo_cache);
+	kmem_cache_destroy(fsl_pamu_domain_cache);
 	return ret;
 }
 
