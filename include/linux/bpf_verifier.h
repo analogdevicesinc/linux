@@ -1288,6 +1288,7 @@ struct bpf_insn_aux_data {
 	/* An access to arena, see check_arena_site() */
 	u64 fault_skips:1; /* a fault is skipped: no pad, or the frame cannot be cancelled */
 	u64 fault_empty:1; /* in this pass a state that holds nothing passed without a record */
+	u64 fault_unwinds:1; /* in the final program a fault goes to 'fault_pad' of the subprog */
 	u64 unwind_goto_follows:1; /* the verifier added an unwind_goto after the insn */
 	);
 
@@ -1559,6 +1560,8 @@ struct bpf_subprog_info {
 	/* its hidden slots and words take that many words of 8 bytes below its stack */
 	u8 hidden_words;
 	u8 code_stack_args;
+	/* the pad that releases nothing, for all accesses to arena with 'fault_unwinds'. 0: none */
+	u32 fault_pad;
 	u16 stack_arg_cnt; /* incoming + max outgoing */
 	u16 max_out_stack_arg_cnt;
 };
