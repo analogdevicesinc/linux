@@ -453,6 +453,26 @@ static int bpf_qdisc_validate(void *kdata)
 	return 0;
 }
 
+/* What a program returns when the kernel cancels it, which ends the program
+ * early, for example at a loop that runs out of time:
+ *
+ * ->enqueue()	NET_XMIT_DROP. The program may not have queued the packet, and
+ *		the kernel has freed the packet if the program still held it.
+ * ->init()	-ECANCELED, so that qdisc_create() calls ->destroy() and frees
+ *		the qdisc, as for any ->init() that fails.
+ * ->dequeue() returns NULL. ->reset() and ->destroy() return nothing.
+ */
+static int bpf_qdisc_cancelled_retval(const struct bpf_prog *prog)
+{
+	u32 moff = prog->aux->attach_st_ops_member_off;
+
+	if (moff == offsetof(struct Qdisc_ops, enqueue))
+		return NET_XMIT_DROP;
+	if (moff == offsetof(struct Qdisc_ops, init))
+		return -ECANCELED;
+	return 0;
+}
+
 static int Qdisc_ops__enqueue(struct sk_buff *skb__ref, struct Qdisc *sch,
 			      struct sk_buff **to_free)
 {
@@ -492,6 +512,7 @@ static struct bpf_struct_ops bpf_Qdisc_ops = {
 	.unreg = bpf_qdisc_unreg,
 	.validate = bpf_qdisc_validate,
 	.check_member = bpf_qdisc_check_member,
+	.cancelled_retval = bpf_qdisc_cancelled_retval,
 	.init_member = bpf_qdisc_init_member,
 	.init = bpf_qdisc_init,
 	.name = "Qdisc_ops",

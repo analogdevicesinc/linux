@@ -22118,13 +22118,31 @@ int bpf_flow_loop_enter(struct bpf_verifier_env *env, struct bpf_loop **backedge
 }
 
 /*
+ * The value that a cancelled struct_ops program returns. The struct_ops chooses it for the member
+ * that @prog is attached to, see bpf_struct_ops.cancelled_retval. It is asked only about a member
+ * that returns an integer, for which check_return_code() accepts every value. A member that
+ * returns void or a pointer keeps 0.
+ */
+static int struct_ops_cancelled_retval(const struct bpf_prog *prog)
+{
+	const struct bpf_struct_ops *st_ops = prog->aux->st_ops;
+	const struct btf_type *proto = prog->aux->attach_func_proto;
+
+	if (!st_ops->cancelled_retval || !proto->type ||
+	    btf_type_resolve_ptr(prog->aux->attach_btf, proto->type, NULL))
+		return 0;
+	return st_ops->cancelled_retval(prog);
+}
+
+/*
  * The value that a cancelled program returns to the kernel. No code of the program chose it, so it
  * is the value that refuses, drops or changes nothing. That is 0, except for:
  *
  *	tc					TC_ACT_SHOT, 0 is TC_ACT_OK
  *	lwt, flow dissector			BPF_DROP, 0 is BPF_OK
  *	syscall					-ECANCELED, 0 tells user space that all was done
- *	lsm, the hook returns an errno		-EPERM, 0 lets the operation go on
+ *	struct_ops				what the struct_ops chooses for the member, or 0
+ *	lsm, the hook returns an errno		-EPERM, 0 allows the operation
  *	the range is [1, 1]			1, hooks that cannot refuse
  *
  * Each is a value that check_return_code() accepts. It has to be, because no state is checked with
@@ -22164,6 +22182,8 @@ int bpf_cancelled_retval(struct bpf_verifier_env *env)
 	default:
 		break;
 	}
+	if (prog->type == BPF_PROG_TYPE_STRUCT_OPS)
+		return struct_ops_cancelled_retval(prog);
 	if (get_func_retval_range(prog, &range) && range.minval < 0)
 		return -EPERM;
 	if (!program_returns_void(env) && return_retval_range(env, &range) && range.minval > 0)
