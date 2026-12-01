@@ -3852,6 +3852,15 @@ u64 __weak bpf_unwind_target(u64 ret_addr)
 }
 
 /*
+ * The same for cancel_exit and the cancel_goto after the call. Without a JIT that overrides this
+ * the verifier emits no cancel_exit.
+ */
+u64 __weak bpf_cancel_target(u64 ret_addr)
+{
+	return ret_addr;
+}
+
+/*
  * Where the program continues after a fault in an access to arena whose native code ends at @end:
  * at the target of the unwind_goto after the access, or at @end, which skips the access. A JIT
  * that cancels the program at a fault overrides this.
