@@ -23,6 +23,7 @@ ACPI Support
    apei/einj
    gpio-properties
    i2c/i2c-muxes
+   i2c/silabs,cp2112
    acpi-lid
    lpit
    video_extension
