@@ -709,6 +709,8 @@ static void pic32_uart_release_port(struct uart_port *port)
 		return;
 	res_size = resource_size(res_mem);
 
+	devm_iounmap(port->dev, port->membase);
+	port->membase = NULL;
 	release_mem_region(port->mapbase, res_size);
 }
 
