@@ -280,6 +280,7 @@ TC_INDIRECT_SCOPE int tcf_police_act(struct sk_buff *skb,
 
 		now = ktime_get_ns();
 		spin_lock_bh(&police->tcfp_lock);
+		now = max_t(s64, now, police->tcfp_t_c);
 		toks = min_t(s64, now - police->tcfp_t_c, p->tcfp_burst);
 		if (p->peak_present) {
 			ptoks = toks + police->tcfp_ptoks;
