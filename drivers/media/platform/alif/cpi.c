@@ -21,8 +21,7 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/of.h>
-#include <linux/of_fdt.h>
-#include <linux/libfdt.h>
+#include <linux/of_graph.h>
 #include <linux/property.h>
 #include <linux/videodev2.h>
 #include <media/media-entity.h>
@@ -2185,28 +2184,6 @@ static irqreturn_t cpi_isr_thread(int irq, void *dev)
 	return IRQ_HANDLED;
 }
 
-static bool cpi_graph_container(const char *name)
-{
-	if (!name)
-		return false;
-	if (!strcmp(name, "ports") || !strcmp(name, "port"))
-		return true;
-
-	return !strncmp(name, "port@", 5);
-}
-
-static bool cpi_fdt_node_available(const void *blob, int offset)
-{
-	const char *status;
-	int len;
-
-	status = fdt_getprop(blob, offset, "status", &len);
-	if (!status || len <= 0)
-		return true;
-
-	return !strcmp(status, "okay") || !strcmp(status, "ok");
-}
-
 /*
  * Climb from the remote endpoint to the device that owns it. port and
  * ports are skipped. The first other node is that device; its status
@@ -2214,28 +2191,17 @@ static bool cpi_fdt_node_available(const void *blob, int offset)
  */
 static bool cpi_remote_device_enabled(struct device_node *endpoint)
 {
-	const void *blob = initial_boot_params;
-	int offset, parent;
-	const char *name;
+	struct device_node *np;
+	bool enabled;
 
-	if (!blob || !endpoint || !endpoint->phandle)
+	np = of_graph_get_port_parent(endpoint);
+	if (!np)
 		return false;
 
-	offset = fdt_node_offset_by_phandle(blob, endpoint->phandle);
-	if (offset < 0)
-		return false;
+	enabled = of_device_is_available(np);
+	of_node_put(np);
 
-	for (;;) {
-		parent = fdt_parent_offset(blob, offset);
-		if (parent < 0)
-			return false;
-
-		name = fdt_get_name(blob, parent, NULL);
-		if (!cpi_graph_container(name))
-			return cpi_fdt_node_available(blob, parent);
-
-		offset = parent;
-	}
+	return enabled;
 }
 
 static int cpi_isp_present(struct cpi_dev *cpi)
