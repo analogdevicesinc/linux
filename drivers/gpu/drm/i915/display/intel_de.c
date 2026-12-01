@@ -201,11 +201,6 @@ __intel_de_write_fw(struct intel_display *display, intel_reg_t reg, u32 val)
 	intel_uncore_write_fw(__to_uncore(display), reg, val);
 }
 
-u32 intel_de_read_fw(struct intel_display *display, intel_reg_t reg)
-{
-	return __intel_de_read_fw(display, reg);
-}
-
 void intel_de_write_fw(struct intel_display *display, intel_reg_t reg, u32 val)
 {
 	__intel_de_write_fw(display, reg, val);
@@ -429,6 +424,11 @@ __intel_de_write(struct intel_display *display, intel_reg_t reg, u32 val,
 
 #define I9XX_MMIO_FLAGS 0
 
+static u32 i9xx_mmio_read_fw(struct intel_display *display, intel_reg_t reg)
+{
+	return __intel_de_read_fw(display, reg);
+}
+
 static u32 i9xx_mmio_read(struct intel_display *display, intel_reg_t reg)
 {
 	return __intel_de_read(display, reg, I9XX_MMIO_FLAGS);
@@ -442,6 +442,7 @@ static void i9xx_mmio_write(struct intel_display *display, intel_reg_t reg, u32 
 #undef I9XX_MMIO_FLAGS
 
 static const struct intel_mmio_funcs i9xx_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
 	.read = i9xx_mmio_read,
 	.write = i9xx_mmio_write,
 };
@@ -461,6 +462,7 @@ static void snb_mmio_write(struct intel_display *display, intel_reg_t reg, u32 v
 #undef SNB_MMIO_FLAGS
 
 static const struct intel_mmio_funcs snb_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
 	.read = snb_mmio_read,
 	.write = snb_mmio_write,
 };
@@ -480,6 +482,7 @@ static void hsw_mmio_write(struct intel_display *display, intel_reg_t reg, u32 v
 #undef HSW_MMIO_FLAGS
 
 static const struct intel_mmio_funcs hsw_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
 	.read = hsw_mmio_read,
 	.write = hsw_mmio_write,
 	.check_for_unclaimed_mmio = hsw_check_for_unclaimed_mmio,
@@ -487,6 +490,7 @@ static const struct intel_mmio_funcs hsw_mmio_funcs = {
 };
 
 static const struct intel_mmio_funcs vlv_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
 	.read = hsw_mmio_read,
 	.write = hsw_mmio_write,
 	.check_for_unclaimed_mmio = vlv_check_for_unclaimed_mmio,
@@ -508,6 +512,7 @@ static void tgl_mmio_write(struct intel_display *display, intel_reg_t reg, u32 v
 #undef TGL_MMIO_FLAGS
 
 static const struct intel_mmio_funcs tgl_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
 	.read = tgl_mmio_read,
 	.write = tgl_mmio_write,
 	.check_for_unclaimed_mmio = hsw_check_for_unclaimed_mmio,
@@ -528,6 +533,7 @@ static void lnl_mmio_write(struct intel_display *display, intel_reg_t reg, u32 v
 #undef LNL_MMIO_FLAGS
 
 static const struct intel_mmio_funcs lnl_mmio_funcs = {
+	.read_fw = i9xx_mmio_read_fw,
 	.read = lnl_mmio_read,
 	.write = lnl_mmio_write,
 };

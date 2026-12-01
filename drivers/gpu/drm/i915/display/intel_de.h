@@ -10,6 +10,7 @@
 #include "intel_dsb.h"
 
 struct intel_mmio_funcs {
+	u32 (*read_fw)(struct intel_display *display, intel_reg_t reg);
 	u32 (*read)(struct intel_display *display, intel_reg_t reg);
 	void (*write)(struct intel_display *display, intel_reg_t reg, u32 val);
 	bool (*check_for_unclaimed_mmio)(struct intel_display *display);
@@ -102,7 +103,10 @@ int intel_de_wait_for_clear_ms(struct intel_display *display, intel_reg_t reg,
  *
  * These will also skip the mmio_debug unclaimed register detection.
  */
-u32 intel_de_read_fw(struct intel_display *display, intel_reg_t reg);
+static inline u32 intel_de_read_fw(struct intel_display *display, intel_reg_t reg)
+{
+	return display->mmio.funcs->read_fw(display, reg);
+}
 void intel_de_write_fw(struct intel_display *display, intel_reg_t reg, u32 val);
 
 static inline u32
