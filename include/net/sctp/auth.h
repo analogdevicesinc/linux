@@ -37,7 +37,7 @@ struct sctp_hmac {
 struct sctp_auth_bytes {
 	refcount_t refcnt;
 	__u32 len;
-	__u8  data[];
+	__u8  data[] __counted_by(len);
 };
 
 /* Definition for a shared key, weather endpoint or association */

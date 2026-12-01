@@ -65,7 +65,7 @@ static struct sctp_auth_bytes *sctp_auth_create_key(__u32 key_len, gfp_t gfp)
 		return NULL;
 
 	/* Allocate the shared key */
-	key = kmalloc(sizeof(struct sctp_auth_bytes) + key_len, gfp);
+	key = kmalloc_flex(*key, data, key_len, gfp);
 	if (!key)
 		return NULL;
 
@@ -82,7 +82,7 @@ struct sctp_shared_key *sctp_auth_shkey_create(__u16 key_id, gfp_t gfp)
 	struct sctp_shared_key *new;
 
 	/* Allocate the shared key container */
-	new = kzalloc_obj(struct sctp_shared_key, gfp);
+	new = kzalloc_obj(*new, gfp);
 	if (!new)
 		return NULL;
 
@@ -1027,8 +1027,8 @@ int sctp_auth_init(struct sctp_endpoint *ep, gfp_t gfp)
 	if (!ep->auth_chunk_list) {
 		struct sctp_chunks_param *auth_chunks;
 
-		auth_chunks = kzalloc(sizeof(*auth_chunks) +
-				      SCTP_NUM_CHUNK_TYPES, gfp);
+		auth_chunks = kzalloc_flex(*auth_chunks, chunks,
+					   SCTP_NUM_CHUNK_TYPES, gfp);
 		if (!auth_chunks)
 			goto nomem;
 		/* Initialize the CHUNKS parameter */
