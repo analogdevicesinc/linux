@@ -558,8 +558,20 @@ struct bpf_pad_plan {
 	bool visited;
 	bool used;			/* the program keeps the site, see bpf_pads_mark_used() */
 	bool failed;			/* a state made the conflict an error of the pass */
-	u8 sections[BPF_PAD_NR_SECTIONS]; /* how many of each class the frame has entered */
+	/*
+	 * How many sections of each class the frame has entered since its call. Less than 0: it
+	 * has left that many sections of its callers, and the pad enters them again.
+	 */
+	s8 sections[BPF_PAD_NR_SECTIONS];
 	u8 sections_differ;		/* bit per class: the states differ in the number */
+	/*
+	 * A release of the pad may sleep while the frame is in that many sections of its callers.
+	 * The pad leaves them too before it releases pointers, and enters them again afterwards.
+	 */
+	u8 outside[BPF_PAD_NR_SECTIONS];
+	/* a state that set 'no_place' was where the pad cannot sleep, see pad_can_sleep() */
+	bool no_place_atomic;
+	/* enum bpf_pad_conflict: no location has a pointer. No error if a hidden slot has it. */
 	u8 no_place;
 	u8 nr_ents;
 	bool ordered;			/* see order_ents() */
@@ -665,6 +677,9 @@ struct bpf_func_state {
 	u32 entry_refs;
 	u32 entry_rcu_locks;
 	u32 entry_preempt_locks;
+	/* the sections of the state when the frame was called. A landing pad restores them. */
+	u32 call_rcu_locks;
+	u32 call_preempt_locks;
 	struct bpf_retval_range callback_ret_range;
 	bool in_callback_fn;
 	bool in_async_callback_fn;

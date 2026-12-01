@@ -98,6 +98,9 @@
  * cancellation on from its unwind label to the unwind_goto after its own call, see bpf_call_cb().
  * The frame that the kernel called leaves with exit, and the program returns the value of the
  * cancellation: bpf_cancelled_retval(), which goes by the program type.
+ *
+ * A frame can be in fewer sections than it was called in. Its pad enters the sections that the
+ * frame left, so that the caller is in the sections of its call wherever the callee is cancelled.
  */
 #include <linux/bpf.h>
 #include <linux/bpf_verifier.h>
@@ -113,6 +116,11 @@ BTF_ID(func, bpf_preempt_enable)
 BTF_ID(func, bpf_local_irq_restore)
 BTF_ID(func, bpf_res_spin_unlock)
 BTF_ID(func, bpf_res_spin_unlock_irqrestore)
+
+/* The kfuncs that enter a section, indexed by enum bpf_pad_class */
+BTF_ID_LIST(pad_enter_kfuncs)
+BTF_ID(func, bpf_rcu_read_lock)
+BTF_ID(func, bpf_preempt_disable)
 
 BTF_ID_LIST(pad_obj_drop)
 BTF_ID(func, bpf_obj_drop)
@@ -132,6 +140,11 @@ static struct bpf_insn release_call(enum bpf_pad_class class)
 	if (class == BPF_PAD_SPIN_LOCK)
 		return helper_call(BPF_FUNC_spin_unlock);
 	return BPF_CALL_KFUNC(0, pad_kfuncs[class]);
+}
+
+static struct bpf_insn enter_call(enum bpf_pad_class class)
+{
+	return BPF_CALL_KFUNC(0, pad_enter_kfuncs[class]);
 }
 
 static bool is_obj_drop(const struct bpf_insn *insn)
@@ -306,6 +319,17 @@ static int get_release(struct bpf_verifier_env *env, const struct bpf_insn *insn
 	return err ? BPF_CONFLICT_NO_RELEASE : 0;
 }
 
+static bool call_sleeps(struct bpf_verifier_env *env, const struct bpf_insn *insn)
+{
+	const struct bpf_func_proto *fn;
+	struct bpf_call_arg_meta meta;
+
+	if (bpf_helper_call(insn))
+		return !bpf_get_helper_proto(env, insn->imm, &fn) && fn->might_sleep;
+	return !bpf_fetch_kfunc_arg_meta(env, insn->imm, insn->off, &meta) &&
+	       bpf_is_kfunc_sleepable(&meta);
+}
+
 struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_site_kind kind)
 {
 	struct bpf_pad_plan *plan;
@@ -447,14 +471,53 @@ void bpf_pads_free_moved(struct bpf_pads_moved *moved, u32 cnt)
 	}
 }
 
-/* How many sections of @class the current frame of @st has entered and not left */
-static u32 frame_sections(const struct bpf_verifier_state *st, enum bpf_pad_class class)
+/*
+ * Returns how many sections of @class the current frame of @st is in beyond those of its call. The
+ * number is negative if the frame has left sections of its callers.
+ */
+static int frame_sections(const struct bpf_verifier_state *st, enum bpf_pad_class class)
 {
 	const struct bpf_func_state *frame = st->frame[st->curframe];
 
 	if (class == BPF_PAD_RCU)
-		return st->active_rcu_locks - frame->entry_rcu_locks;
-	return st->active_preempt_locks - frame->entry_preempt_locks;
+		return st->active_rcu_locks - frame->call_rcu_locks;
+	return st->active_preempt_locks - frame->call_preempt_locks;
+}
+
+/*
+ * Returns how many sections of @class of its callers the current frame of @st is still in. Its pad
+ * is in that many when it releases pointers.
+ */
+static int caller_sections(const struct bpf_verifier_state *st, enum bpf_pad_class class)
+{
+	const struct bpf_func_state *frame = st->frame[st->curframe];
+
+	if (class == BPF_PAD_RCU)
+		return min(st->active_rcu_locks, frame->call_rcu_locks);
+	return min(st->active_preempt_locks, frame->call_preempt_locks);
+}
+
+/*
+ * Can the pad of the current frame of @st call a function that may sleep, when it releases
+ * pointers? It has released the locks of the frame and left its sections by then. So the program
+ * has to be sleepable, and the callers must hold no lock or irq flags and be in no section. With
+ * @leaves the pad leaves the sections of the callers too, see bpf_pad_visit(). It may do that only
+ * if the frame has left each of them since its call: entry_rcu_locks and entry_preempt_locks are 0.
+ */
+static bool pad_can_sleep(const struct bpf_verifier_state *st, bool leaves)
+{
+	const struct bpf_func_state *frame = st->frame[st->curframe];
+	int i;
+
+	if (!st->in_sleepable || frame->entry_rcu_locks || frame->entry_preempt_locks)
+		return false;
+	for (i = 0; i <= st->curframe; i++)
+		if (st->frame[i]->in_rcu_callback_fn)
+			return false;
+	for (i = 0; i < frame->entry_refs; i++)
+		if (st->refs[i].type != REF_TYPE_PTR)
+			return false;
+	return leaves || (!caller_sections(st, BPF_PAD_RCU) && !caller_sections(st, BPF_PAD_PREEMPT));
 }
 
 static int ref_class(const struct bpf_reference_state *ref)
@@ -1102,6 +1165,8 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
 			if (ref->type == REF_TYPE_PTR &&
 			    (err == BPF_CONFLICT_NO_PLACE || err == BPF_CONFLICT_CALLER_SAVED)) {
 				plan->no_place = err;
+				/* nothing here says what releases it: see settle_plan() */
+				plan->no_place_atomic |= !pad_can_sleep(st, false);
 				continue;
 			}
 			if (err)
@@ -1156,18 +1221,21 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
  * holds to the record of the site, also if it holds nothing. Returns the record, whose 'conflict'
  * says why the pad cannot be generated, or an ERR_PTR().
  *
- * Sections: the pad leaves as many as the frame has entered. That is a number of calls in the
- * code of the pad, so it has to be the same on all visits, or the function gets hidden slots.
- *
- * Returns the plan. It tells whether there is a conflict.
+ * The pad leaves as many sections as the frame has entered and enters as many as the frame has left
+ * of its callers, see frame_sections(). These calls are code of the pad, so the number has to be
+ * the same in all states, or the function needs hidden slots. If a release may sleep while the
+ * frame is back in a section of a caller, the pad leaves the sections of the callers too before it
+ * releases pointers, and enters them again afterwards ('outside' of the record). pad_can_sleep()
+ * says whether it may.
  */
 struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
 				   const struct bpf_verifier_state *st, int insn_idx,
 				   enum bpf_site_kind kind)
 {
+	const struct bpf_pad_ent *ent;
 	struct bpf_pad_plan *plan;
-	u32 class, nr;
-	int err;
+	int i, class, nr, out, err;
+	bool sleeps = false;
 
 	plan = bpf_pad_plan_get(env, insn_idx, kind);
 	if (!plan)
@@ -1178,13 +1246,27 @@ struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
 	if (err < 0)
 		return ERR_PTR(err);
 	plan->conflict = err;
+	for (i = 0; !err && i < plan->nr_ents; i++) {
+		ent = &plan->ents[i];
+		if (ent->ref < 0 || ent->class < BPF_PAD_REF || !call_sleeps(env, &ent->release))
+			continue;
+		sleeps = true;
+		/* an iterator that RCU protects is destroyed first, where the pad cannot sleep */
+		if (ent->rcu || !pad_can_sleep(st, true))
+			plan->conflict = BPF_CONFLICT_NO_RELEASE;
+	}
 	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++) {
 		nr = frame_sections(st, class);
-		if (nr > BPF_PAD_MAX_SECTIONS)
+		out = sleeps ? caller_sections(st, class) : 0;
+		if (abs(nr) + 2 * out > BPF_PAD_MAX_SECTIONS)
 			plan->conflict = BPF_CONFLICT_TOO_MUCH;
 		else if (plan->visited && plan->sections[class] != nr)
 			plan->sections_differ |= BIT(class);
+		/* no hidden slot tells how many sections of its callers a frame is in */
+		if (plan->visited && plan->outside[class] != out && !plan->conflict)
+			plan->conflict = BPF_CONFLICT_SECTIONS_DIFFER;
 		plan->sections[class] = nr;
+		plan->outside[class] = out;
 	}
 	plan->visited = true;
 	return plan;
@@ -1416,8 +1498,8 @@ void bpf_pad_note_section(struct bpf_verifier_env *env, enum bpf_pad_class class
 	};
 
 	if (enter)
-		note_acquire(env, sub, env->insn_idx, &ent, 0, frame_sections(st, class));
-	else if (frame_sections(st, class))
+		note_acquire(env, sub, env->insn_idx, &ent, 0, max(frame_sections(st, class), 0));
+	else if (frame_sections(st, class) > 0)
 		note_release(env, sub, class, 0, 0);
 	else
 		bpf_pad_no_slots(env, class_group(class));
@@ -1517,6 +1599,7 @@ static int load_handle(struct bpf_verifier_env *env, struct bpf_insn *buf,
  * frame: a section or irq flags may be all that protects it, see in_rcu_cs().
  */
 enum pad_turn {
+	/* the sections of the callers that the frame left are entered after all three */
 	PAD_TURN_RCU_ITERS,
 	PAD_TURN_LOCKS,
 	PAD_TURN_POINTERS,
@@ -1527,6 +1610,24 @@ static enum pad_turn release_turn(const struct bpf_pad_ent *ent)
 	if (ent->rcu)
 		return PAD_TURN_RCU_ITERS;
 	return ent->class < BPF_PAD_REF ? PAD_TURN_LOCKS : PAD_TURN_POINTERS;
+}
+
+/*
+ * Returns how many sections of @class the pad of @plan leaves before it releases pointers: those
+ * that the frame entered, and those of its callers if a release may sleep
+ */
+static int pad_leaves(const struct bpf_pad_plan *plan, enum bpf_pad_class class)
+{
+	return max(plan->sections[class], 0) + plan->outside[class];
+}
+
+/*
+ * Returns how many sections of @class the pad of @plan enters after the pointers: those of its
+ * callers that the frame left, and those that the pad left for a release that may sleep
+ */
+static int pad_enters(const struct bpf_pad_plan *plan, enum bpf_pad_class class)
+{
+	return max(-plan->sections[class], 0) + plan->outside[class];
 }
 
 /* Emit the releases of @plan whose turn it is, the last one first. Returns the number of insns. */
@@ -1567,9 +1668,13 @@ int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 	n = release_ents(env, plan, PAD_TURN_RCU_ITERS, buf, aux);
 	n += release_ents(env, plan, PAD_TURN_LOCKS, &buf[n], &aux[n]);
 	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++)
-		for (i = 0; i < plan->sections[class]; i++)
+		for (i = 0; i < pad_leaves(plan, class); i++)
 			buf[n++] = release_call(class);
 	n += release_ents(env, plan, PAD_TURN_POINTERS, &buf[n], &aux[n]);
+	/* the sections of the callers: last, a release of a pointer may sleep */
+	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++)
+		for (i = 0; i < pad_enters(plan, class); i++)
+			buf[n++] = enter_call(class);
 	buf[n++] = BPF_MOV64_IMM(BPF_REG_0, bpf_cancelled_retval(env, subprog));
 	if (bpf_ret_reg_pair(env, subprog))
 		buf[n++] = BPF_MOV64_IMM(BPF_REG_2, 0);
@@ -1588,8 +1693,9 @@ static bool released_first(const struct bpf_pad_plan *plan, const struct bpf_pad
 		    (release_turn(other) == release_turn(ent) && other > ent))
 			return false;
 	}
+	/* the pad leaves sections before it releases pointers, and enters sections after them */
 	return release_turn(ent) != PAD_TURN_POINTERS ||
-	       (!plan->sections[BPF_PAD_RCU] && !plan->sections[BPF_PAD_PREEMPT]);
+	       (!pad_leaves(plan, BPF_PAD_RCU) && !pad_leaves(plan, BPF_PAD_PREEMPT));
 }
 
 /*
@@ -1626,9 +1732,19 @@ static int settle_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
 	err = err ?: plan->no_place;
 	for (i = 0; !err && i < plan->nr_ents; i++)
 		err = settle_ent(env, plan, &plan->ents[i]);
+	/*
+	 * A pointer that had no location is released through its hidden slot. In a state that had
+	 * such a pointer the pad could not sleep, so no release of the pad may sleep.
+	 */
+	for (i = 0; !err && plan->no_place_atomic && i < plan->nr_ents; i++)
+		if (plan->ents[i].class >= BPF_PAD_REF && call_sleeps(env, &plan->ents[i].release))
+			err = BPF_CONFLICT_NO_RELEASE;
 	for (class = 0; !err && class < BPF_PAD_NR_SECTIONS; class++) {
 		release = release_call(class);
-		if (plan->sections[class])
+		if (pad_leaves(plan, class))
+			err = get_release(env, &release);
+		release = enter_call(class);
+		if (!err && pad_enters(plan, class))
 			err = get_release(env, &release);
 	}
 	return err;
@@ -2060,6 +2176,10 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 		print_ent(env, &plan->ents[j]);
 	if (plan->conflict)
 		verbose(env, "conflict: %s\n", why[plan->conflict]);
+	else if (plan->outside[BPF_PAD_RCU] || plan->outside[BPF_PAD_PREEMPT])
+		verbose(env, "rcu=%d preempt=%d sleeps outside rcu=%d preempt=%d\n",
+			plan->sections[BPF_PAD_RCU], plan->sections[BPF_PAD_PREEMPT],
+			plan->outside[BPF_PAD_RCU], plan->outside[BPF_PAD_PREEMPT]);
 	else
 		verbose(env, "rcu=%d preempt=%d\n", plan->sections[BPF_PAD_RCU],
 			plan->sections[BPF_PAD_PREEMPT]);
