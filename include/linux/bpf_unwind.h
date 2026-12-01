@@ -209,7 +209,9 @@ do {										\
 
 /*
  * See x86-64 above. The return address is the second word of the frame record. A missing target
- * is a bug: the helper would return as if the callback had returned.
+ * is a bug: the helper would return as if the callback had returned. It shows as a target that
+ * is the return address itself, which no unwind_goto gives here, because after the call of a
+ * helper the JIT emits a landing for it.
  *
  * With pointer authentication the return address is signed with the stack pointer at entry, so
  * the new one is signed the same way. pacia1716 is a hint, a nop without pointer authentication,
