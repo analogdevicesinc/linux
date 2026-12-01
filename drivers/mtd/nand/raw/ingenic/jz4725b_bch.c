@@ -277,7 +277,7 @@ static const struct ingenic_ecc_ops jz4725b_bch_ops = {
 
 static const struct of_device_id jz4725b_bch_dt_match[] = {
 	{ .compatible = "ingenic,jz4725b-bch", .data = &jz4725b_bch_ops },
-	{},
+	{ }
 };
 MODULE_DEVICE_TABLE(of, jz4725b_bch_dt_match);
 

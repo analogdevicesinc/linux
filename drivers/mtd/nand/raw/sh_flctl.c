@@ -1082,7 +1082,7 @@ static struct flctl_soc_config flctl_sh7372_config = {
 static const struct of_device_id of_flctl_match[] = {
 	{ .compatible = "renesas,shmobile-flctl-sh7372",
 				.data = &flctl_sh7372_config },
-	{},
+	{ }
 };
 MODULE_DEVICE_TABLE(of, of_flctl_match);
 

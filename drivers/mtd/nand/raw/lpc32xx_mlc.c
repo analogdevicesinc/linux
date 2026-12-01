@@ -873,7 +873,7 @@ static int lpc32xx_nand_suspend(struct platform_device *pdev, pm_message_t pm)
 
 static const struct of_device_id lpc32xx_nand_match[] = {
 	{ .compatible = "nxp,lpc3220-mlc" },
-	{ /* sentinel */ },
+	{ }
 };
 MODULE_DEVICE_TABLE(of, lpc32xx_nand_match);
 

@@ -846,7 +846,7 @@ static DEFINE_SIMPLE_DEV_PM_OPS(hisi_nfc_pm_ops, hisi_nfc_suspend, hisi_nfc_resu
 
 static const struct of_device_id nfc_id_table[] = {
 	{ .compatible = "hisilicon,504-nfc" },
-	{}
+	{ }
 };
 MODULE_DEVICE_TABLE(of, nfc_id_table);
 

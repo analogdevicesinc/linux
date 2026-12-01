@@ -1002,7 +1002,7 @@ static const struct of_device_id loongson_nand_match[] = {
 		.compatible = "loongson,ls2k1000-nand-controller",
 		.data = &ls2k1000_nand_data,
 	},
-	{ /* sentinel */ }
+	{ }
 };
 MODULE_DEVICE_TABLE(of, loongson_nand_match);
 

@@ -723,7 +723,7 @@ static void ebu_nand_remove(struct platform_device *pdev)
 
 static const struct of_device_id ebu_nand_match[] = {
 	{ .compatible = "intel,lgm-ebunand" },
-	{}
+	{ }
 };
 MODULE_DEVICE_TABLE(of, ebu_nand_match);
 
