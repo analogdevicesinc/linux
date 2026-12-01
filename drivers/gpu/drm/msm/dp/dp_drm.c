@@ -249,11 +249,6 @@ static enum drm_mode_status msm_edp_bridge_mode_valid(struct drm_bridge *bridge,
 
 	dp = to_dp_bridge(bridge)->msm_dp_display;
 
-	if (!dp || !mode_pclk_khz || !dp->connector) {
-		DRM_ERROR("invalid params\n");
-		return -EINVAL;
-	}
-
 	if (msm_dp_wide_bus_available(dp))
 		mode_pclk_khz /= 2;
 
