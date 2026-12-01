@@ -488,13 +488,13 @@ enum bpf_pad_conflict {
 };
 
 /*
- * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument and the
- * call. The 3 are the insns that leave the frame.
+ * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument, a test and
+ * the call. The 3 are the insns that leave the frame.
  */
 #define BPF_PAD_MAX_SECTIONS	8
 #define BPF_PAD_MAX_ENTS	8
 #define BPF_PAD_MAX_ARGS	2
-#define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 1) + \
+#define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 2) + \
 				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 3)
 #define BPF_PAD_MAX_CANDS	6
 
@@ -509,8 +509,16 @@ enum bpf_place_loc {
 /* A location: where a landing pad finds the pointer that a release takes */
 struct bpf_pad_place {
 	u8 loc;			/* enum bpf_place_loc */
+	bool maybe_null:1;	/* a state that holds the resource has not tested the pointer yet */
+	bool null:1;		/* it is 0 in all states that do not hold the resource */
 	s16 at;			/* number of the register | offset from R10 | index in used_maps */
 	s32 delta;		/* the location has the pointer plus 'delta' */
+};
+
+/* The registers and the stack slots of a frame that are 0 */
+struct bpf_pad_nulls {
+	u16 regs;
+	DECLARE_BITMAP(slots, MAX_BPF_STACK_SLOTS);
 };
 
 /* One release of a landing pad: a resource of the frame, the call and where its arguments are */
@@ -521,6 +529,7 @@ struct bpf_pad_ent {
 	u32 obj_type;		/* the BTF id of the type, if it is an object of the program */
 	u8 class;		/* enum bpf_pad_class */
 	bool rcu;		/* an iterator that RCU protects: it is destroyed first */
+	bool always;		/* all states hold it */
 	/* per argument of the call: the locations that all states share. The pad uses the first. */
 	u8 nr_cands[BPF_PAD_MAX_ARGS];
 	struct bpf_pad_place cand[BPF_PAD_MAX_ARGS][BPF_PAD_MAX_CANDS];
@@ -541,7 +550,11 @@ struct bpf_pad_plan {
 	bool visited;
 	u8 sections[BPF_PAD_NR_SECTIONS]; /* how many of each class the frame has entered */
 	u8 nr_ents;
+	bool ordered;			/* see order_ents() */
 	struct bpf_pad_ent *ents;	/* oldest first. The pad releases the last one first. */
+	/* before[i]: bits of the entries that entry i must stand before, see put_before() */
+	u8 before[BPF_PAD_MAX_ENTS];
+	struct bpf_pad_nulls nulls;	/* in all states so far */
 	/* the subprogs that came back to the call with unwind_exit, in ascending order */
 	u32 *callee;
 	u32 nr_callees;
@@ -1158,6 +1171,8 @@ struct bpf_insn_aux_data {
 	u8 iv_operand;		/* the operand of the jump that tests the iv, + 1 */
 	/* registers alive before this instruction. */
 	u16 live_regs_before;
+	/* those of them whose upper half is alive */
+	u16 live_hi32_before;
 	/*
 	 * Registers that it reads and writes. The arguments of a static function and of callx
 	 * are not in @use_regs. The bits above r10 are not valid.
