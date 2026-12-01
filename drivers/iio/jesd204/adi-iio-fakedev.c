@@ -30,12 +30,14 @@ static int adi_iio_fakedev_attach_client(struct device *dev, void *data)
 	return 0;
 }
 
-static void adi_iio_fakedev_cleanup(void *data)
+static void adi_iio_fakedev_put_device(void *dev)
 {
-	struct device *dev = data;
-
 	put_device(dev);
-	module_put(dev->driver->owner);
+}
+
+static void adi_iio_fakedev_module_put(void *owner)
+{
+	module_put(owner);
 }
 
 static void adi_iio_fakedev_cleanup_links(void *data)
@@ -65,6 +67,8 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 {
 	struct iio_dev *indio_dev;
 	struct adi_iio_fakedev fdev;
+	struct device_driver *drv;
+	struct module *owner = NULL;
 	const struct of_device_id *id;
 	struct bus_type *bus;
 	struct property *prop;
@@ -90,12 +94,26 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 	if (ret == 0)
 		return -EPROBE_DEFER;
 
-	if (!try_module_get(fdev.dev->driver->owner))
-		return -ENODEV;
-
 	get_device(fdev.dev);
 
-	ret = devm_add_action_or_reset(&pdev->dev, adi_iio_fakedev_cleanup, fdev.dev);
+	ret = devm_add_action_or_reset(&pdev->dev, adi_iio_fakedev_put_device,
+				       fdev.dev);
+	if (ret)
+		return ret;
+
+	/* Snapshot the owner, fdev->driver may be gone by cleanup time */
+	device_lock(fdev.dev);
+	drv = fdev.dev->driver;
+	if (drv)
+		owner = drv->owner;
+	ret = drv && try_module_get(owner);
+	device_unlock(fdev.dev);
+	/* Defer driver probe until matching driver is bound */
+	if (!ret)
+		return -EPROBE_DEFER;
+
+	ret = devm_add_action_or_reset(&pdev->dev, adi_iio_fakedev_module_put,
+				       owner);
 	if (ret)
 		return ret;
 
