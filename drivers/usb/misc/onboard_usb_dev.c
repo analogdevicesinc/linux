@@ -311,6 +311,18 @@ static void onboard_dev_attach_usb_driver(struct work_struct *work)
 }
 
 #if IS_ENABLED(CONFIG_USB_ONBOARD_DEV_USB5744)
+static int onboard_dev_5744_i2c_xfer(struct i2c_client *client,
+				     struct i2c_msg *msg, int num)
+{
+	int ret;
+
+	ret = i2c_transfer(client->adapter, msg, num);
+	if (ret < 0)
+		return ret;
+
+	return ret == num ? 0 : -EIO;
+}
+
 static int onboard_dev_5744_i2c_read_byte(struct i2c_client *client, u16 addr, u8 *data)
 {
 	struct i2c_msg msg[2];
@@ -326,8 +338,8 @@ static int onboard_dev_5744_i2c_read_byte(struct i2c_client *client, u16 addr, u
 	msg[0].len = sizeof(wr_buf);
 	msg[0].buf = wr_buf;
 
-	ret = i2c_transfer(client->adapter, msg, 1);
-	if (ret < 0)
+	ret = onboard_dev_5744_i2c_xfer(client, msg, 1);
+	if (ret)
 		return ret;
 
 	wr_buf[0] = USB5744_CMD_CREG_ACCESS;
@@ -335,8 +347,8 @@ static int onboard_dev_5744_i2c_read_byte(struct i2c_client *client, u16 addr, u
 	wr_buf[2] = 0;
 	msg[0].len = 3;
 
-	ret = i2c_transfer(client->adapter, msg, 1);
-	if (ret < 0)
+	ret = onboard_dev_5744_i2c_xfer(client, msg, 1);
+	if (ret)
 		return ret;
 
 	wr_buf[0] = 0;
@@ -348,9 +360,10 @@ static int onboard_dev_5744_i2c_read_byte(struct i2c_client *client, u16 addr, u
 	msg[1].len = 2;
 	msg[1].buf = rd_buf;
 
-	ret = i2c_transfer(client->adapter, msg, 2);
-	if (ret < 0)
+	ret = onboard_dev_5744_i2c_xfer(client, msg, 2);
+	if (ret)
 		return ret;
+
 	*data = rd_buf[1];
 
 	return 0;
@@ -371,8 +384,8 @@ static int onboard_dev_5744_i2c_write_byte(struct i2c_client *client, u16 addr, 
 	msg[0].len = sizeof(wr_buf);
 	msg[0].buf = wr_buf;
 
-	ret = i2c_transfer(client->adapter, msg, 1);
-	if (ret < 0)
+	ret = onboard_dev_5744_i2c_xfer(client, msg, 1);
+	if (ret)
 		return ret;
 
 	msg[0].len = 3;
@@ -380,8 +393,8 @@ static int onboard_dev_5744_i2c_write_byte(struct i2c_client *client, u16 addr, 
 	wr_buf[1] = USB5744_CMD_CREG_ACCESS_LSB;
 	wr_buf[2] = 0;
 
-	ret = i2c_transfer(client->adapter, msg, 1);
-	if (ret < 0)
+	ret = onboard_dev_5744_i2c_xfer(client, msg, 1);
+	if (ret)
 		return ret;
 
 	return 0;
