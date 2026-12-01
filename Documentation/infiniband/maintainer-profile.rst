@@ -1,0 +1,24 @@
+.. SPDX-License-Identifier: GPL-2.0
+
+RDMA maintainer entry profile
+=============================
+
+Development branches
+--------------------
+
+The RDMA tree is available at
+git://git.kernel.org/pub/scm/linux/kernel/git/rdma/rdma.git.
+Its branches represent different stages of patch acceptance:
+
+* ``wip/*`` branches are the maintainers' work-in-progress queues.  Patches
+  there are pending 0-day build validation, and may be amended, reordered,
+  rebased or dropped.  Inclusion in a ``wip/*`` branch does not mean that a
+  patch has been accepted for upstream submission.  Do not depend on these
+  branches as a stable base unless agreed with the maintainers.
+* ``for-next`` contains accepted changes for the next merge window,
+  including new features and cleanups.
+* ``for-rc`` contains accepted fixes for the current release cycle.
+
+Base new development on ``for-next`` and fixes for the current release on
+``for-rc``.  Indicate the intended target with the ``rdma-next`` or
+``rdma-rc`` subject prefix, respectively.
