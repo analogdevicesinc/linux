@@ -224,7 +224,7 @@ static struct platform_driver hwsem_driver = {
 		.of_match_table = of_match_ptr(hwsem_match),
 	},
 	.probe = hwsem_probe,
-	.remove_new = hwsem_remove,
+	.remove = hwsem_remove,
 };
 
 module_platform_driver(hwsem_driver)
