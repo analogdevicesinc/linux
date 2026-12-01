@@ -3,12 +3,16 @@
  * Accelerated CRC64 (NVMe) using ARM NEON C intrinsics
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <asm/neon-intrinsics.h>
 
 #include "crc64-neon.h"
 
 u64 crc64_nvme_neon(u64 crc, const u8 *p, size_t len);
+#ifdef CONFIG_ARM64
+u64 crc64_nvme_neon_pmull_eor3(u64 crc, const u8 *p, size_t len);
+#endif
 
 /* x^575 mod G, x^511 mod G */
 static const uint64_t fold_consts_4x_val[2] = { 0x0c32cdb31e18a84aULL,
@@ -23,14 +27,27 @@ static const uint64_t fold_consts_val[2] = { 0xeadc41fd2ba3d420ULL,
 static const uint64_t bconsts_val[2] = { 0x27ecfa329aef9f77ULL,
 					 0x34d926535897936aULL };
 
+static __always_inline uint64x2_t xor3(uint64x2_t t1,
+				       uint64x2_t t2,
+				       uint64x2_t t3,
+				       __maybe_unused bool use_eor3)
+{
+#ifdef CONFIG_ARM64
+	if (use_eor3)
+		return eor3(t1, t2, t3);
+#endif
+	return t1 ^ t2 ^ t3;
+}
+
 static __always_inline uint64x2_t fold_single_round(uint64x2_t fold,
 						    uint64x2_t temp,
-						    uint64x2_t consts)
+						    uint64x2_t consts,
+						    bool use_eor3)
 {
 	uint64x2_t temp1 = pmull64(consts, fold);
 	uint64x2_t temp2 = pmull64_high(consts, fold);
 
-	return temp ^ temp1 ^ temp2;
+	return xor3(temp, temp1, temp2, use_eor3);
 }
 
 /*
@@ -45,7 +62,8 @@ static __always_inline uint64x2_t fold_single_round(uint64x2_t fold,
 static __always_inline uint64x2_t fold_partial_block(uint64x2_t fold,
 						     uint64x2_t consts,
 						     const u8 *p,
-						     size_t len)
+						     size_t len,
+						     bool use_eor3)
 {
 	static const u8 crc_neon_shift_tab[32] = {
 		0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8,
@@ -68,10 +86,11 @@ static __always_inline uint64x2_t fold_partial_block(uint64x2_t fold,
 
 	return fold_single_round(vreinterpretq_u64_u8(a),
 				 vreinterpretq_u64_u8(b),
-				 consts);
+				 consts, use_eor3);
 }
 
-u64 crc64_nvme_neon(u64 crc, const u8 *p, size_t len)
+static __always_inline u64 crc64_nvme_neon_body(u64 crc, const u8 *p,
+						size_t len, bool use_eor3)
 {
 	/* Assumes len >= 128. */
 	uint64x2_t fold_consts = vld1q_u64(fold_consts_val);
@@ -94,39 +113,39 @@ u64 crc64_nvme_neon(u64 crc, const u8 *p, size_t len)
 		uint64x2_t t2 = vreinterpretq_u64_u8(vld1q_u8(p + 32));
 		uint64x2_t t3 = vreinterpretq_u64_u8(vld1q_u8(p + 48));
 
-		v0 = fold_single_round(v0, t0, fold_consts_4x);
-		v1 = fold_single_round(v1, t1, fold_consts_4x);
-		v2 = fold_single_round(v2, t2, fold_consts_4x);
-		v3 = fold_single_round(v3, t3, fold_consts_4x);
+		v0 = fold_single_round(v0, t0, fold_consts_4x, use_eor3);
+		v1 = fold_single_round(v1, t1, fold_consts_4x, use_eor3);
+		v2 = fold_single_round(v2, t2, fold_consts_4x, use_eor3);
+		v3 = fold_single_round(v3, t3, fold_consts_4x, use_eor3);
 		p += 64;
 		len -= 64;
 	} while (len >= 64);
 
-	v0 = fold_single_round(v0, v2, fold_consts_2x);
-	v1 = fold_single_round(v1, v3, fold_consts_2x);
+	v0 = fold_single_round(v0, v2, fold_consts_2x, use_eor3);
+	v1 = fold_single_round(v1, v3, fold_consts_2x, use_eor3);
 
 	if (len >= 32) {
 		uint64x2_t t0 = vreinterpretq_u64_u8(vld1q_u8(p +  0));
 		uint64x2_t t1 = vreinterpretq_u64_u8(vld1q_u8(p + 16));
 
-		v0 = fold_single_round(v0, t0, fold_consts_2x);
-		v1 = fold_single_round(v1, t1, fold_consts_2x);
+		v0 = fold_single_round(v0, t0, fold_consts_2x, use_eor3);
+		v1 = fold_single_round(v1, t1, fold_consts_2x, use_eor3);
 		p += 32;
 		len -= 32;
 	}
 
-	v0 = fold_single_round(v0, v1, fold_consts);
+	v0 = fold_single_round(v0, v1, fold_consts, use_eor3);
 
 	if (len >= 16) {
 		uint64x2_t t0 = vreinterpretq_u64_u8(vld1q_u8(p));
 
-		v0 = fold_single_round(v0, t0, fold_consts);
+		v0 = fold_single_round(v0, t0, fold_consts, use_eor3);
 		p += 16;
 		len -= 16;
 	}
 
 	if (len)
-		v0 = fold_partial_block(v0, fold_consts, p, len);
+		v0 = fold_partial_block(v0, fold_consts, p, len, use_eor3);
 
 	/* Multiply the 128-bit value by x^64 and reduce it back to 128 bits. */
 	v0 = vextq_u64(v0, zero, 1) ^ pmull64_hi_lo(fold_consts, v0);
@@ -135,7 +154,20 @@ u64 crc64_nvme_neon(u64 crc, const u8 *p, size_t len)
 	uint64x2_t bconsts = vld1q_u64(bconsts_val);
 	uint64x2_t final = pmull64(bconsts, v0);
 
-	v0 ^= vextq_u64(zero, final, 1) ^ pmull64_hi_lo(bconsts, final);
+	v0 = xor3(v0, vextq_u64(zero, final, 1),
+		  pmull64_hi_lo(bconsts, final), use_eor3);
 
 	return vgetq_lane_u64(v0, 1);
 }
+
+u64 crc64_nvme_neon(u64 crc, const u8 *p, size_t len)
+{
+	return crc64_nvme_neon_body(crc, p, len, false);
+}
+
+#ifdef CONFIG_ARM64
+u64 crc64_nvme_neon_pmull_eor3(u64 crc, const u8 *p, size_t len)
+{
+	return crc64_nvme_neon_body(crc, p, len, true);
+}
+#endif

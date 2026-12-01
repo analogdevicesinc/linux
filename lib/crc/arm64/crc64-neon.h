@@ -32,3 +32,25 @@ static inline uint64x2_t pmull64_hi_lo(uint64x2_t a, uint64x2_t b)
 {
 	return pmull64(vextq_u64(a, a, 1), b);
 }
+
+/*
+ * Use inline asm instead of veor3q_u64() intrinsic: GCC 8.1 doesn't provide
+ * that, and the target("+sha3") attribute it needs prevents some GCC versions
+ * from inlining the PMULL helpers. This follows lib/raid/xor/arm64/xor-eor3.c.
+ *
+ * Use ARM64_ASM_PREAMBLE since binutils 2.40 and earlier accept EOR3 only
+ * with an Armv8.2-A or later base architecture.
+ * .arch directive resets the enabled extensions for the rest of the file
+ * with GNU as, so re-enable crypto for the PMULL instructions that follow.
+ */
+static inline uint64x2_t eor3(uint64x2_t p, uint64x2_t q, uint64x2_t r)
+{
+	uint64x2_t res;
+
+	asm(ARM64_ASM_PREAMBLE
+	    ".arch_extension crypto\n"
+	    ".arch_extension sha3\n"
+	    "eor3 %0.16b, %1.16b, %2.16b, %3.16b"
+	    : "=w"(res) : "w"(p), "w"(q), "w"(r));
+	return res;
+}
