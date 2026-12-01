@@ -911,20 +911,20 @@ A recursion in frames is not joined. It has to end in ``MAX_CALL_FRAMES``.
 
 An async callback, for example of a timer, runs later. It starts as a new state
 with an empty stack. ``callx`` is checked as a call of each function that the
-register can hold. ``bpf_throw()`` ends the program from any frame, so nothing
-can be held there.
+register can hold. ``bpf_throw()`` cancels the program from any frame, see
+`Cancellation`_.
 
 Cancellation
 ============
 
 The kernel *cancels* a program when it has to end the program before the
-program returns by itself: a ``may_goto`` of the verifier is taken, or the
-stack check of a recursive function fails. Each frame of the program then
-releases what it holds, and the program returns a value that the kernel
-chooses.
+program returns by itself: a ``may_goto`` of the verifier is taken, the stack
+check of a recursive function fails, an access to arena faults, or the program
+calls ``bpf_throw()``. Each frame of the program then releases what it holds,
+and the program returns a value that the kernel chooses.
 
 An insn at which the kernel can cancel the program is a *site*: one of these
-two insns, or a call whose callee can be cancelled. For each site the verifier
+four insns, or a call whose callee can be cancelled. For each site the verifier
 generates a landing pad after the last insn of the function. The pad releases
 what the frame holds at the site and leaves the frame::
 
@@ -946,7 +946,9 @@ The pad of a function that the kernel called ends in ``exit``. The main
 function returns the value that the kernel chooses for the program type, see
 ``bpf_cancelled_retval()``: the one that refuses, drops or changes nothing,
 such as ``TC_ACT_SHOT`` for tc or ``-EPERM`` for an LSM hook that returns an
-errno. It is 0 in the listings here.
+errno. It is 0 in the listings here. After ``bpf_throw()`` it is the argument
+of ``bpf_throw()``. If the program has an exception callback, the pad of the
+main function calls it with the value and returns what the callback returns.
 
 The pad of a function that the program called ends in ``unwind_exit``. That
 insn returns to the ``unwind_goto`` after the call, which jumps to the landing
@@ -959,7 +961,10 @@ A function *cannot be cancelled* if it has neither ``exit`` nor a call of
 function that the program calls cannot be cancelled either if the JIT lacks
 ``unwind_exit``, which only the JITs of x86-64 and arm64 have, or if its caller
 is a helper that cannot pass a cancellation on. In such a function a loop that
-needs a ``may_goto`` of the verifier and a recursion reject the program.
+needs a ``may_goto`` of the verifier, a recursion and ``bpf_throw()`` reject
+the program. An access to arena that faults is skipped there, in every function
+on a JIT without ``unwind_exit``, and where the verifier cannot generate a
+landing pad for it.
 
 Landing pads
 ------------
@@ -1447,9 +1452,9 @@ only speculative states.
 
 A landing pad has no barrier, and no speculative state is checked on the way to
 one. So only a program that is loaded with ``CAP_PERFMON`` gets landing pads
-and can have ``unwind_exit`` and ``unwind_goto``. Without it no function can be
-cancelled, see `Cancellation`_: a loop that needs a ``may_goto`` of the
-verifier and a recursion are rejected.
+and can have ``unwind_exit``, ``unwind_goto`` and ``bpf_throw()``. Without it
+no function can be cancelled, see `Cancellation`_: a loop that needs a
+``may_goto`` of the verifier and a recursion are rejected.
 
 Some mechanisms depend on a capability. The last line is there because the cpu
 can go past the jump that a proof needs:

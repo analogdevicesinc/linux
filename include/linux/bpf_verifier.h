@@ -461,6 +461,7 @@ enum bpf_site_kind {
 	/* a call without unwind_goto whose callee left with unwind_exit */
 	BPF_SITE_CALL,
 	BPF_SITE_FAULT,		/* an access to arena that faults */
+	BPF_SITE_THROW,		/* a call of bpf_throw() */
 };
 
 /* The classes of resources that a landing pad releases */
@@ -500,13 +501,13 @@ enum bpf_pad_conflict {
 
 /*
  * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument, a test and
- * the call. The 4 are one insn that saves the value and three that leave the frame.
+ * the call. The 5 are one insn that saves the value and four that leave the frame.
  */
 #define BPF_PAD_MAX_SECTIONS	8
 #define BPF_PAD_MAX_ENTS	8
 #define BPF_PAD_MAX_ARGS	2
 #define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 2) + \
-				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 4)
+				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 5)
 #define BPF_PAD_MAX_CANDS	6
 /*
  * The most insns that keep hidden slots up to date at one call: nine for each of at most
@@ -1484,8 +1485,7 @@ struct bpf_subprog_info {
 	 */
 	s16 fastcall_stack_off;
 	bool has_tail_call: 1;
-	bool might_throw: 1;
-	bool throws: 1; /* as the main pass found it, callx included */
+	bool might_throw: 1; /* it calls bpf_throw(), or what it calls does, see may_not_return() */
 	/*
 	 * It has an unwind_exit, or a landing pad of it leaves with one, see
 	 * bpf_mark_subprogs_that_unwind(). Subprog 0 has the bit for such a site, for freplace.
@@ -1500,6 +1500,7 @@ struct bpf_subprog_info {
 	bool is_cb: 1;
 	bool is_async_cb: 1;
 	bool is_exception_cb: 1;
+	bool in_exception_cb: 1; /* it is the exception callback, or the callback can reach it */
 	/* bpf_loop() or bpf_for_each_map_elem() call it in a loop */
 	bool is_loop_cb: 1;
 	/* another helper or a kfunc calls it */
@@ -1799,7 +1800,6 @@ struct bpf_verifier_env {
 	bool seen_direct_write;
 	/* a register may point to the stack and is not PTR_TO_STACK, see bpf_reg_state::buf */
 	bool seen_stack_slice;
-	bool seen_exception;
 	bool sleepable_async_cb;
 	u32 id_gen;			/* used to generate unique reg IDs */
 	u32 max_stack_depth;		/* maximum combined stack depth */
@@ -1817,7 +1817,6 @@ struct bpf_verifier_env {
 	u32 used_map_cnt;		/* number of used maps */
 	u32 used_btf_cnt;		/* number of used BTF objects */
 	u32 insn_array_map_cnt;		/* number of used maps of type BPF_MAP_TYPE_INSN_ARRAY */
-	u32 hidden_subprog_cnt;		/* number of hidden subprogs */
 	int exception_callback_subprog;
 	bool allow_ptr_leaks;
 	/* Allow access to uninitialized stack memory. Writes with fixed offset are
@@ -2283,11 +2282,18 @@ int bpf_insert_recursion_checks(struct bpf_verifier_env *env);
 
 /*
  * Is the landing pad of a site of @kind entered with the value that the program is to return?
- * Only in a program with bpf_throw(), after a call whose callee did not return.
+ * Only in a program with bpf_throw(): at the call of bpf_throw(), and after a call whose callee
+ * did not return.
  */
 static inline bool bpf_site_has_value(const struct bpf_verifier_env *env, enum bpf_site_kind kind)
 {
-	return env->has_throw && kind == BPF_SITE_CALL;
+	return env->has_throw && (kind == BPF_SITE_CALL || kind == BPF_SITE_THROW);
+}
+
+/* The register that has the value when the landing pad of a site of @kind is entered */
+static inline int bpf_site_value_reg(enum bpf_site_kind kind)
+{
+	return kind == BPF_SITE_THROW ? BPF_REG_1 : BPF_REG_0;
 }
 
 struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_site_kind kind);
@@ -2940,7 +2946,6 @@ static inline void bpf_free_kfunc_tab(struct bpf_kfunc_desc_tab *tab)
 }
 
 /* Functions exported from verifier.c, used by fixups.c */
-void bpf_mark_subprog_exc_cb(struct bpf_verifier_env *env, int subprog);
 bool bpf_allow_tail_call_in_subprogs(struct bpf_verifier_env *env);
 bool bpf_verifier_inlines_helper_call(struct bpf_verifier_env *env, s32 imm);
 int bpf_add_kfunc_call(struct bpf_verifier_env *env, u32 func_id, u16 offset);
