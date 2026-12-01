@@ -498,7 +498,7 @@ struct qmp_debugfs_entry {
 
 static const struct qmp_debugfs_entry qmp_debugfs_entries[QMP_DEBUGFS_FILES] = {
 	{ "ddr_frequency_mhz", "{class: ddr, res: fixed, val: %u}", false },
-	{ "prevent_aoss_sleep", "{class: aoss_slp, res: sleep: %s}", true, "enable", "disable" },
+	{ "prevent_aoss_sleep", "{class: aoss_slp, res: sleep, val: %s}", true, "disable", "enable" },
 	{ "prevent_cx_collapse", "{class: cx_mol, res: cx, val: %s}", true, "mol", "off" },
 	{ "prevent_ddr_collapse", "{class: ddr_mol, res: ddr, val: %s}", true, "mol", "off" },
 };
