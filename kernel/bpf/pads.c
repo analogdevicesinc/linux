@@ -1236,12 +1236,21 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
 	const struct bpf_reference_state *ref;
 	struct bpf_pad_ent new, *ent, *prev;
 	struct bpf_pad_nulls nulls;
-	int i, j, arg, pass, err;
+	int i, j, arg, pass, pos, err;
 
 	/* the pad of a call runs after it: its locations are what is live at the next insn */
 	insn_idx += plan->kind == BPF_SITE_CALL;
 	for (i = 0; i < plan->nr_ents; i++)
 		plan->ents[i].ref = -1;
+	/*
+	 * Each reference needs a release of its own, also a pointer without a location, which takes
+	 * a hidden slot. A loop that acquires in each trip and has no exit but this site is
+	 * rejected here: no state of it reaches an exit, where a leak is found.
+	 */
+	for (i = st->frame[st->curframe]->entry_refs, pos = 0; i < st->acquired_refs; i++)
+		pos += !i || st->refs[i - 1].type != REF_TYPE_RES_LOCK_IRQ;
+	if (pos > BPF_PAD_MAX_ENTS)
+		return BPF_CONFLICT_TOO_MUCH;
 	for (pass = 0; pass < 2; pass++) {
 		for (i = st->frame[st->curframe]->entry_refs; i < st->acquired_refs; i++) {
 			ref = &st->refs[i];
@@ -1269,8 +1278,9 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
 			ent = match_ent(plan, &new, !pass);
 			if (!ent && !pass)
 				continue;
+			/* the states together need more releases than a pad has */
 			if (!ent && plan->nr_ents == BPF_PAD_MAX_ENTS)
-				return BPF_CONFLICT_TOO_MUCH;
+				return BPF_CONFLICT_PLAN_FULL;
 			if (!ent)
 				ent = add_ent(plan, &new, plan->nr_ents);
 			if (!ent)
@@ -3028,6 +3038,8 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 	static const char * const why[] = {
 		[BPF_CONFLICT_SECTIONS_DIFFER]	= "the number of sections differs",
 		[BPF_CONFLICT_TOO_MUCH]		= "too much is held",
+		[BPF_CONFLICT_PLAN_FULL]	=
+			"the paths to the site hold more different things than a pad releases",
 		[BPF_CONFLICT_SLOTS_FULL]	=
 			"the function has more hidden slots than a pad has entries",
 		[BPF_CONFLICT_NO_RELEASE]	= "the program can call nothing that releases a resource",
