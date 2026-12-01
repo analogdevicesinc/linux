@@ -839,6 +839,12 @@ static inline bool bdev_read_only(struct block_device *bdev)
 	return bdev_test_flag(bdev, BD_READ_ONLY) || get_disk_ro(bdev->bd_disk);
 }
 
+/*
+ * Largest supported disk capacity in sectors: the capacity in bytes must fit
+ * in a loff_t.
+ */
+#define	BLK_DEV_MAX_SECTORS	(LLONG_MAX >> SECTOR_SHIFT)
+
 bool set_capacity_and_notify(struct gendisk *disk, sector_t size);
 void disk_force_media_change(struct gendisk *disk);
 void bdev_mark_dead(struct block_device *bdev, bool surprise);
