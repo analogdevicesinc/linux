@@ -348,6 +348,11 @@ static int vmemmap_optimize_folio(const struct folio *folio,
 
 	rwsem_assert_held(&vmemmap_remap_rwsem);
 
+	/*
+	 * The refcount must remain zero to prevent concurrent users from
+	 * acquiring a reference and writing to the head struct page while it
+	 * is copied during remapping.
+	 */
 	VM_WARN_ON_ONCE_FOLIO(folio_ref_count(folio), folio);
 
 	if (!vmemmap_optimizable_order(folio_order(folio)))
@@ -408,7 +413,6 @@ static int __hugetlb_vmemmap_restore_folio(struct folio *folio, unsigned long fl
 	int ret;
 
 	VM_WARN_ON_ONCE_FOLIO(!folio_test_hugetlb(folio), folio);
-	VM_WARN_ON_ONCE_FOLIO(folio_ref_count(folio), folio);
 
 	if (!folio_test_hugetlb_vmemmap_optimized(folio))
 		return 0;
