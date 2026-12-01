@@ -135,3 +135,4 @@ module_i3c_driver(bmi323_driver);
 MODULE_DESCRIPTION("Bosch BMI323 IMU I3C driver");
 MODULE_AUTHOR("Aravind Krishnan <aravind.krishnan@alifsemi.com>");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("IIO_BMI323");
