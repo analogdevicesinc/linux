@@ -200,6 +200,24 @@ ktime_t alarm_expires_remaining(const struct alarm *alarm)
 EXPORT_SYMBOL_GPL(alarm_expires_remaining);
 
 #ifdef CONFIG_RTC_CLASS
+
+#define ALARMTIMER_MIN_SUSPEND_DELTA_NS		(2 * NSEC_PER_SEC)
+#define ALARMTIMER_WAKEUP_MARGIN_MS		100U
+
+static bool alarmtimer_keep_awake(struct device *dev, ktime_t delta)
+{
+	unsigned int timeout_ms = ALARMTIMER_WAKEUP_MARGIN_MS;
+
+	if (ktime_to_ns(delta) >= ALARMTIMER_MIN_SUSPEND_DELTA_NS)
+		return false;
+
+	if (delta > 0)
+		timeout_ms += ktime_to_ms(delta);
+
+	pm_wakeup_event(dev, timeout_ms);
+	return true;
+}
+
 /**
  * alarmtimer_suspend - Suspend time callback
  * @dev:	The underlying device of the alarmtimer platform device
@@ -255,10 +273,8 @@ static int alarmtimer_suspend(struct device *dev)
 	if (min == KTIME_MAX)
 		return 0;
 
-	if (ktime_to_ns(min) < 2 * NSEC_PER_SEC) {
-		pm_wakeup_event(dev, 2 * MSEC_PER_SEC);
+	if (alarmtimer_keep_awake(dev, min))
 		return -EBUSY;
-	}
 
 	trace_alarmtimer_suspend(expires, type);
 
