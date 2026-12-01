@@ -13,23 +13,6 @@
 #include <linux/slab.h>
 #include <linux/iio/iio.h>
 
-struct adi_iio_fakedev {
-	struct device_node *np;
-	struct device *dev;
-};
-
-static int adi_iio_fakedev_attach_client(struct device *dev, void *data)
-{
-	struct adi_iio_fakedev *fdev = data;
-
-	if ((fdev->np == dev->of_node) && dev->driver) {
-		fdev->dev = dev;
-		return 1;
-	}
-
-	return 0;
-}
-
 static void adi_iio_fakedev_put_device(void *dev)
 {
 	put_device(dev);
@@ -66,9 +49,10 @@ MODULE_DEVICE_TABLE(of, adi_iio_fakedev_of_match);
 static int adi_iio_fakedev_probe(struct platform_device *pdev)
 {
 	struct iio_dev *indio_dev;
-	struct adi_iio_fakedev fdev;
+	struct device *fdev;
 	struct device_driver *drv;
 	struct module *owner = NULL;
+	struct device_node *np;
 	const struct of_device_id *id;
 	struct bus_type *bus;
 	struct property *prop;
@@ -81,33 +65,31 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 
 	bus = (struct bus_type *) id->data;
 
-	/* Defer driver probe until matching driver is registered */
-	fdev.np = of_parse_phandle(pdev->dev.of_node,
-						 "adi,faked-dev", 0);
-	if (!fdev.np) {
+	np = of_parse_phandle(pdev->dev.of_node, "adi,faked-dev", 0);
+	if (!np) {
 		dev_err(&pdev->dev, "could not find spi node\n");
 		return -ENODEV;
 	}
 
-	ret = bus_for_each_dev(bus, NULL, &fdev, adi_iio_fakedev_attach_client);
-	of_node_put(fdev.np);
-	if (ret == 0)
+	/* Returns with a reference held on the device */
+	fdev = bus_find_device_by_of_node(bus, np);
+	of_node_put(np);
+	/* Defer driver probe until the faked device shows up */
+	if (!fdev)
 		return -EPROBE_DEFER;
 
-	get_device(fdev.dev);
-
 	ret = devm_add_action_or_reset(&pdev->dev, adi_iio_fakedev_put_device,
-				       fdev.dev);
+				       fdev);
 	if (ret)
 		return ret;
 
 	/* Snapshot the owner, fdev->driver may be gone by cleanup time */
-	device_lock(fdev.dev);
-	drv = fdev.dev->driver;
+	device_lock(fdev);
+	drv = fdev->driver;
 	if (drv)
 		owner = drv->owner;
 	ret = drv && try_module_get(owner);
-	device_unlock(fdev.dev);
+	device_unlock(fdev);
 	/* Defer driver probe until matching driver is bound */
 	if (!ret)
 		return -EPROBE_DEFER;
@@ -132,7 +114,7 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 
 	of_property_for_each_string(pdev->dev.of_node, "adi,attribute-names", prop, name) {
 		ret = compat_only_sysfs_link_entry_to_kobj(&indio_dev->dev.kobj,
-			&fdev.dev->kobj, name, NULL);
+			&fdev->kobj, name, NULL);
 		if (!ret)
 			cnt++;
 	}
@@ -142,7 +124,7 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	dev_info(&pdev->dev, "Faking %d attributes from %s", cnt, dev_name(fdev.dev));
+	dev_info(&pdev->dev, "Faking %d attributes from %s", cnt, dev_name(fdev));
 
 	return 0;
 }
