@@ -4177,7 +4177,12 @@ static int f2fs_ioc_reserve_dev_alias(struct file *filp)
 	inode_unlock(inode);
 	mnt_drop_write_file(filp);
 
-	return f2fs_write_checkpoint(sbi, &cpc);
+	/* Hold gc_lock for the checkpoint, as the other callers do. */
+	f2fs_down_write_trace(&sbi->gc_lock, &glc);
+	err = f2fs_write_checkpoint(sbi, &cpc);
+	f2fs_up_write_trace(&sbi->gc_lock, &glc);
+
+	return err;
 
 out_gc_unlock:
 	spin_lock(&sbi->stat_lock);
@@ -4267,7 +4272,12 @@ static int f2fs_ioc_release_dev_alias(struct file *filp)
 	inode_unlock(inode);
 	mnt_drop_write_file(filp);
 
-	return f2fs_write_checkpoint(sbi, &cpc);
+	/* Hold gc_lock for the checkpoint, as the other callers do. */
+	f2fs_down_write_trace(&sbi->gc_lock, &glc);
+	err = f2fs_write_checkpoint(sbi, &cpc);
+	f2fs_up_write_trace(&sbi->gc_lock, &glc);
+
+	return err;
 
 out_inode_unlock:
 	inode_unlock(inode);
