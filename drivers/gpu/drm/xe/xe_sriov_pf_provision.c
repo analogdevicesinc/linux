@@ -154,6 +154,20 @@ int xe_sriov_pf_reprovision_default(struct xe_device *xe)
 	return pf_reprovision_default(xe);
 }
 
+static int pf_reset_provisioning(struct xe_device *xe)
+{
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+
+	if (xe_sriov_pf_num_vfs(xe)) {
+		xe_sriov_dbg(xe, "can't reset provisioning: VFs must be disabled!\n");
+		return -EBUSY;
+	}
+	pf_unprovision_all_vfs(xe);
+
+	/* custom PF EQ/PT/sched_if_idle would block fair VF scheduling */
+	return pf_reprovision_default(xe);
+}
+
 static int pf_change_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode mode, void *who)
 {
 	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
@@ -164,15 +178,7 @@ static int pf_change_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode 
 	if (mode == XE_SRIOV_PROVISIONING_MODE_AUTO) {
 		int err;
 
-		if (xe_sriov_pf_num_vfs(xe)) {
-			xe_sriov_dbg(xe, "can't restore %s: VFs must be disabled!\n",
-				     mode_to_string(mode));
-			return -EBUSY;
-		}
-		pf_unprovision_all_vfs(xe);
-
-		/* custom PF EQ/PT/sched_if_idle would block fair VF scheduling */
-		err = pf_reprovision_default(xe);
+		err = pf_reset_provisioning(xe);
 		if (err)
 			return err;
 	}
