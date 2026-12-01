@@ -31,3 +31,19 @@ reproduced bugs that affect the userspace API (UAPI) or have another
 user-visible effect.  In both cases, the bug must be triggerable and have
 been reproduced; a suspected problem found by inspection alone is not
 enough.
+
+SIW and RXE
+-----------
+
+Soft iWARP (SIW) and Soft RoCE (RXE) provide virtual RDMA devices for
+development and testing without RDMA hardware.  The RDMA subsystem
+maintains these drivers as testing devices.
+
+Do not target SIW or RXE for reports to security@kernel.org or for
+backports through stable@vger.kernel.org.  Report bugs specific to these
+drivers, and submit their fixes, through the normal RDMA mailing list and
+review process without copying either address.
+
+This policy applies to the SIW and RXE drivers themselves.  Bugs in shared
+RDMA core code discovered using these devices must be assessed for their
+impact on other RDMA devices under the usual stable and security rules.
