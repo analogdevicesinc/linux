@@ -635,6 +635,7 @@ static void ipc_imem_run_state_worker(struct work_struct *instance)
 
 err_ipc_mux_deinit:
 	ipc_mux_deinit(ipc_imem->mux);
+	ipc_imem->mux = NULL;
 err_out:
 	ipc_uevent_send(ipc_imem->dev, UEVENT_CD_READY_LINK_DOWN);
 }
@@ -1245,6 +1246,7 @@ void ipc_imem_cleanup(struct iosm_imem *ipc_imem)
 
 	if (test_and_clear_bit(FULLY_FUNCTIONAL, &ipc_imem->flag)) {
 		ipc_mux_deinit(ipc_imem->mux);
+		ipc_imem->mux = NULL;
 		ipc_debugfs_deinit(ipc_imem);
 		ipc_wwan_deinit(ipc_imem->wwan);
 		ipc_port_deinit(ipc_imem->ipc_port);
