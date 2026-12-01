@@ -405,7 +405,7 @@ MODULE_DEVICE_TABLE(of, snps_dphy_of_match);
 
 static struct platform_driver snps_dphy_plat_driver = {
 	.probe = snps_dphy_probe,
-	.remove_new = snps_dphy_remove,
+	.remove = snps_dphy_remove,
 	.driver = {
 		.name = "snps-mipi-dphy",
 		.of_match_table = snps_dphy_of_match,

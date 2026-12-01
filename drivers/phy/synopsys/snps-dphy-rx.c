@@ -7,6 +7,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/phy/phy.h>
 #include "snps-dphy-priv.h"
@@ -93,3 +94,8 @@ const struct snps_dphy_freq_range *dphy_configuration(struct phy *phy, u64 mbps)
 
 	return &frequency_range[i];
 }
+
+EXPORT_SYMBOL_GPL(dphy_configuration);
+
+MODULE_DESCRIPTION("Synopsys D-PHY RX frequency table");
+MODULE_LICENSE("GPL");
