@@ -3875,24 +3875,28 @@ int __evsel__parse_sample(struct evsel *evsel, union perf_event *event,
 
 	data->phys_addr = 0;
 	if (type & PERF_SAMPLE_PHYS_ADDR) {
+		OVERFLOW_CHECK_u64(array);
 		data->phys_addr = *array;
 		array++;
 	}
 
 	data->cgroup = 0;
 	if (type & PERF_SAMPLE_CGROUP) {
+		OVERFLOW_CHECK_u64(array);
 		data->cgroup = *array;
 		array++;
 	}
 
 	data->data_page_size = 0;
 	if (type & PERF_SAMPLE_DATA_PAGE_SIZE) {
+		OVERFLOW_CHECK_u64(array);
 		data->data_page_size = *array;
 		array++;
 	}
 
 	data->code_page_size = 0;
 	if (type & PERF_SAMPLE_CODE_PAGE_SIZE) {
+		OVERFLOW_CHECK_u64(array);
 		data->code_page_size = *array;
 		array++;
 	}
