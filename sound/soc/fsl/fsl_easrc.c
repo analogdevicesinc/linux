@@ -2376,7 +2376,6 @@ static int fsl_easrc_runtime_resume(struct device *dev)
 	scoped_guard(spinlock_irqsave, &easrc->lock) {
 		if (easrc_priv->firmware_loaded)
 			return 0;
-		easrc_priv->firmware_loaded = 1;
 	}
 
 	ret = fsl_easrc_get_firmware(easrc);
@@ -2424,6 +2423,9 @@ static int fsl_easrc_runtime_resume(struct device *dev)
 		if (ret)
 			goto disable_mem_clk;
 	}
+
+	scoped_guard(spinlock_irqsave, &easrc->lock)
+		easrc_priv->firmware_loaded = 1;
 
 	return 0;
 disable_mem_clk:
