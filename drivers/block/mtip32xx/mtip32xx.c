@@ -2726,6 +2726,8 @@ static int mtip_hw_init(struct driver_data *dd)
 	if (!dd->port)
 		return -ENOMEM;
 
+	init_waitqueue_head(&dd->port->svc_wait);
+
 	/* Continue workqueue setup */
 	for (i = 0; i < MTIP_MAX_SLOT_GROUPS; i++)
 		dd->work[i].port = dd->port;
@@ -2814,8 +2816,6 @@ static int mtip_hw_init(struct driver_data *dd)
 	/* Enable interrupts on the HBA. */
 	writel(readl(dd->mmio + HOST_CTL) | HOST_IRQ_EN,
 					dd->mmio + HOST_CTL);
-
-	init_waitqueue_head(&dd->port->svc_wait);
 
 	if (test_bit(MTIP_DDF_REMOVE_PENDING_BIT, &dd->dd_flag)) {
 		rv = -EFAULT;
