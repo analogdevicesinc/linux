@@ -228,6 +228,7 @@
 
 /* List of quirks */
 #define AMD_I3C_OD_PP_TIMING		BIT(1)
+#define I3C_OD_SLOW_SPEED_THIGH_MIN_NS	200
 
 struct dw_i3c_cmd {
 	u32 cmd_lo;
