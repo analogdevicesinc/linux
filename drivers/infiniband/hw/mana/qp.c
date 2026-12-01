@@ -656,7 +656,7 @@ static int mana_ib_create_rc_qp(struct ib_qp *ibqp, struct ib_pd *ibpd,
 		qp->rc_qp.wqe_size_in_bu = wqe_size / GDMA_WQE_BU_SIZE;
 	}
 
-	err = mana_ib_gd_create_rc_qp(mdev, qp, attr, doorbell, flags);
+	err = mana_ib_gd_create_rc_qp(mdev, qp, attr, doorbell, flags, &resp.ece_options);
 	if (err) {
 		ibdev_err(&mdev->ib_dev, "Failed to create rc qp  %d\n", err);
 		goto destroy_queues;
@@ -720,7 +720,7 @@ static int mana_ib_create_uc_qp(struct ib_qp *ibqp, struct ib_pd *ibpd,
 			goto destroy_queues;
 	}
 
-	err = mana_ib_gd_create_uc_qp(mdev, qp, attr, doorbell, flags);
+	err = mana_ib_gd_create_uc_qp(mdev, qp, attr, doorbell, flags, &resp.ece_options);
 	if (err)
 		goto destroy_queues;
 
@@ -920,7 +920,7 @@ static int mana_ib_create_rc_qp_kernel(struct ib_qp *ibqp, struct ib_pd *ibpd,
 	if (err)
 		goto destroy_queues;
 
-	err = mana_ib_gd_create_rc_qp(mdev, qp, attr, doorbell, flags);
+	err = mana_ib_gd_create_rc_qp(mdev, qp, attr, doorbell, flags, NULL);
 	if (err)
 		goto deinit_queues;
 
@@ -996,18 +996,35 @@ static int mana_ib_gd_modify_qp(struct ib_qp *ibqp, struct ib_qp_attr *attr,
 	struct mana_ib_qp *qp = container_of(ibqp, struct mana_ib_qp, ibqp);
 	struct mana_rnic_set_qp_state_resp resp = {};
 	struct mana_rnic_set_qp_state_req req = {};
+	struct mana_ib_modify_qp_resp uresp = {};
+	struct mana_ib_modify_qp ucmd = {};
 	struct gdma_context *gc = mdev_to_gc(mdev);
 	struct mana_port_context *mpc;
 	struct net_device *ndev;
+	bool ece = mana_ib_ece_supported(mdev);
+	bool has_ece_udata = udata &&
+		udata->inlen >= offsetofend(typeof(ucmd), ece_options);
 	int err;
 
-	err = ib_no_udata_io(udata);
-	if (err)
-		return err;
+	if (has_ece_udata) {
+		err = ib_copy_validate_udata_in_cm(udata, ucmd, ece_options, 0);
+		if (err)
+			return err;
+	} else {
+		err = ib_no_udata_io(udata);
+		if (err)
+			return err;
+	}
 
-	mana_gd_init_req_hdr(&req.hdr, MANA_IB_SET_QP_STATE, sizeof(req), sizeof(resp));
+	/* ece_options 0 means no ECE update; only firmware with ECE gets V4. */
+	req.ece_options = ucmd.ece_options;
+	mana_gd_init_req_hdr(&req.hdr, MANA_IB_SET_QP_STATE,
+			     ece ? sizeof(req) : offsetofend(typeof(req), mana_attr_mask),
+			     ece ? sizeof(resp) : sizeof(resp.hdr));
 
-	req.hdr.req.msg_version = GDMA_MESSAGE_V3;
+	req.hdr.req.msg_version = ece ? GDMA_MESSAGE_V4 : GDMA_MESSAGE_V3;
+	if (ece)
+		req.hdr.resp.msg_version = GDMA_MESSAGE_V2;
 	req.hdr.dev_id = mdev->gdma_dev->dev_id;
 	req.adapter = mdev->adapter_handle;
 	req.qp_handle = qp->qp_handle;
@@ -1056,11 +1073,14 @@ static int mana_ib_gd_modify_qp(struct ib_qp *ibqp, struct ib_qp_attr *attr,
 		req.ah_attr.flow_label = attr->ah_attr.grh.flow_label;
 	}
 
-	err = mana_gd_send_request(gc, sizeof(req), &req, sizeof(resp), &resp);
+	err = mana_gd_send_request(gc, req.hdr.req.msg_size, &req, req.hdr.resp.msg_size, &resp);
 	if (err)
 		return err;
 
-	return 0;
+	if (!has_ece_udata)
+		return 0;
+	uresp.ece_options = resp.ece_options;
+	return ib_respond_udata(udata, uresp);
 }
 
 static bool mana_ib_modify_qp_state(struct ib_qp *ibqp, struct ib_qp_attr *attr,

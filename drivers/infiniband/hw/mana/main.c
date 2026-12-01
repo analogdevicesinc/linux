@@ -250,6 +250,8 @@ int mana_ib_alloc_ucontext(struct ib_ucontext *ibcontext,
 	ucmd_resp.comp_mask |= MANA_IB_UCNTX_RC_EXT_SUPPORT;
 	if (mdev->adapter_caps.feature_flags & MANA_IB_FEATURE_RC_QP_SQ_POW2_SUPPORT)
 		ucmd_resp.comp_mask |= MANA_IB_UCNTX_RC_SQ_POW2_SUPPORT;
+	if (mana_ib_ece_supported(mdev))
+		ucmd_resp.comp_mask |= MANA_IB_UCNTX_ECE_SUPPORT;
 	ret = ib_respond_udata(udata, ucmd_resp);
 	if (ret)
 		return ret;
@@ -1054,7 +1056,8 @@ int mana_ib_gd_destroy_cq(struct mana_ib_dev *mdev, struct mana_ib_cq *cq)
 }
 
 int mana_ib_gd_create_rc_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
-			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags)
+			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags,
+			    u32 *ece_options)
 {
 	struct mana_ib_cq *send_cq = container_of(qp->ibqp.send_cq, struct mana_ib_cq, ibcq);
 	struct mana_ib_cq *recv_cq = container_of(qp->ibqp.recv_cq, struct mana_ib_cq, ibcq);
@@ -1092,11 +1095,14 @@ int mana_ib_gd_create_rc_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
 		/* The GDMA regions are now owned by the RNIC QP handle */
 		qp->rc_qp.queues[i].gdma_region = GDMA_INVALID_DMA_REGION;
 	}
+	if (ece_options && mana_ib_ece_supported(mdev))
+		*ece_options = resp.ece_options;
 	return 0;
 }
 
 int mana_ib_gd_create_uc_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
-			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags)
+			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags,
+			    u32 *ece_options)
 {
 	struct mana_ib_cq *send_cq = container_of(qp->ibqp.send_cq, struct mana_ib_cq, ibcq);
 	struct mana_ib_cq *recv_cq = container_of(qp->ibqp.recv_cq, struct mana_ib_cq, ibcq);
@@ -1131,6 +1137,8 @@ int mana_ib_gd_create_uc_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
 		/* The GDMA regions are now owned by the RNIC QP handle */
 		qp->uc_qp.queues[i].gdma_region = GDMA_INVALID_DMA_REGION;
 	}
+	if (mana_ib_ece_supported(mdev))
+		*ece_options = resp.ece_options;
 	return 0;
 }
 

@@ -339,6 +339,7 @@ enum mana_ib_adapter_features {
 	MANA_IB_FEATURE_EXTENDED_WQE_FORMAT = BIT(9),
 	MANA_IB_FEATURE_RC_QP_SQ_POW2_SUPPORT = BIT(14),
 	MANA_IB_FEATURE_MULTI_PORT_GSI_SUPPORT = BIT(15),
+	MANA_IB_FEATURE_ECE_SUPPORT = BIT(19),
 };
 
 struct mana_ib_query_adapter_caps_resp {
@@ -476,7 +477,7 @@ struct mana_rnic_create_qp_resp {
 	struct gdma_resp_hdr hdr;
 	mana_handle_t rc_qp_handle;
 	u32 queue_ids[MANA_RC_QUEUE_TYPE_MAX];
-	u32 reserved;
+	u32 ece_options;
 }; /* HW Data*/
 
 struct mana_rnic_destroy_rnic_qp_req {
@@ -509,7 +510,7 @@ struct mana_rnic_create_uc_qp_resp {
 	struct gdma_resp_hdr hdr;
 	mana_handle_t qp_handle;
 	u32 queue_ids[MANA_UC_QUEUE_TYPE_MAX];
-	u32 reserved;
+	u32 ece_options;
 }; /* HW Data*/
 
 struct mana_rnic_create_udqp_req {
@@ -585,11 +586,15 @@ struct mana_rnic_set_qp_state_req {
 	u8 local_ack_timeout;
 	u8 max_rd_atomic;
 	u16 reserved2;
+	u32 mana_attr_mask;
+	u32 ece_options;
 	u32 reserved3;
 }; /* HW Data */
 
 struct mana_rnic_set_qp_state_resp {
 	struct gdma_resp_hdr hdr;
+	u32 ece_options;
+	u32 reserved;
 }; /* HW Data */
 
 enum WQE_OPCODE_TYPES {
@@ -913,6 +918,11 @@ static inline bool mana_ib_is_rnic(struct mana_ib_dev *mdev)
 	return mdev->gdma_dev->dev_id.type == GDMA_DEVICE_MANA_IB;
 }
 
+static inline bool mana_ib_ece_supported(struct mana_ib_dev *mdev)
+{
+	return mdev->adapter_caps.feature_flags & MANA_IB_FEATURE_ECE_SUPPORT;
+}
+
 static inline struct net_device *mana_ib_get_netdev(struct ib_device *ibdev, u32 port)
 {
 	struct mana_ib_dev *mdev = container_of(ibdev, struct mana_ib_dev, ib_dev);
@@ -1046,10 +1056,12 @@ int mana_ib_gd_create_cq(struct mana_ib_dev *mdev, struct mana_ib_cq *cq, u32 do
 int mana_ib_gd_destroy_cq(struct mana_ib_dev *mdev, struct mana_ib_cq *cq);
 
 int mana_ib_gd_create_rc_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
-			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags);
+			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags,
+			    u32 *ece_options);
 int mana_ib_gd_destroy_rnic_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp);
 int mana_ib_gd_create_uc_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
-			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags);
+			    struct ib_qp_init_attr *attr, u32 doorbell, u64 flags,
+			    u32 *ece_options);
 int mana_ib_gd_create_ud_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp,
 			    struct ib_qp_init_attr *attr, u32 doorbell, u32 type);
 int mana_ib_gd_destroy_ud_qp(struct mana_ib_dev *mdev, struct mana_ib_qp *qp);
