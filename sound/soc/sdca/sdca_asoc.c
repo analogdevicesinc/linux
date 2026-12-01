@@ -1625,7 +1625,17 @@ int sdca_asoc_set_constraints(struct device *dev, struct sdw_slave *sdw,
 
 	constraints->channels.count = ARRAY_SIZE(channel_list);
 	constraints->channels.list = channel_list;
-	constraints->channels.mask = cluster_ch_mask & port_ch_mask;
+	/*
+	 * FIXME: OT paths may re-channelize downstream of the port (e.g. a
+	 * DSP between the port and the FE PCM), so only narrow with
+	 * port_ch_mask for Input Terminals. The proper fix is in DPCM,
+	 * which aliases be_substream->runtime to fe_substream->runtime and
+	 * lands this per-substream rule on the FE's hw_refine().
+	 */
+	if (entity->type == SDCA_ENTITY_TYPE_IT)
+		constraints->channels.mask = cluster_ch_mask & port_ch_mask;
+	else
+		constraints->channels.mask = cluster_ch_mask;
 
 	if (!constraints->channels.mask || !constraints->width) {
 		dev_err(dev, "%s: no valid constraint masks channel: %#x,%#x width: %#llx\n",
