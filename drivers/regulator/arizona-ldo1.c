@@ -34,7 +34,7 @@ struct arizona_ldo1 {
 };
 
 static int arizona_ldo1_hc_set_voltage_sel(struct regulator_dev *rdev,
-					   unsigned sel)
+					   unsigned int sel)
 {
 	struct regmap *regmap = rdev_get_regmap(rdev);
 	unsigned int val;
@@ -235,7 +235,7 @@ static int arizona_ldo1_common_init(struct platform_device *pdev,
 	 * so clean up would happen at the wrong time
 	 */
 	config.ena_gpiod = gpiod_get_optional(parent_dev, "wlf,ldoena",
-				GPIOD_OUT_LOW | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
+					      GPIOD_OUT_LOW | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
 	if (IS_ERR(config.ena_gpiod)) {
 		of_node_put(config.of_node);
 		return PTR_ERR(config.ena_gpiod);
@@ -247,8 +247,7 @@ static int arizona_ldo1_common_init(struct platform_device *pdev,
 
 	if (IS_ERR(ldo1->regulator)) {
 		ret = PTR_ERR(ldo1->regulator);
-		dev_err(&pdev->dev, "Failed to register LDO1 supply: %d\n",
-			ret);
+		dev_err(&pdev->dev, "Failed to register LDO1 supply: %d\n", ret);
 		return ret;
 	}
 
