@@ -453,8 +453,8 @@ out:
 	if (ret) {
 		amdxdna_io_stats_job_done(job->hwctx->client);
 		dma_fence_put(job->fence);
+		mmput_async(job->mm);
 		aie2_job_put(job);
-		mmput(job->mm);
 		fence = ERR_PTR(ret);
 	} else {
 		/*
