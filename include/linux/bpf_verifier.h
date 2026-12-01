@@ -462,6 +462,7 @@ enum bpf_site_kind {
 	BPF_SITE_CALL,
 	BPF_SITE_FAULT,		/* an access to arena that faults */
 	BPF_SITE_THROW,		/* a call of bpf_throw() */
+	BPF_SITE_MAY_GOTO,	/* a may_goto of the program, see check_may_goto_site() */
 };
 
 /* The classes of resources that a landing pad releases */
@@ -1310,6 +1311,8 @@ struct bpf_insn_aux_data {
 	/* below flags are initialized once */
 	u32 bb_end:1; /* last instruction of a basic block */
 	u32 guard_place:1; /* it is the place for may_goto if the loop needs one */
+	/* a may_goto that jumps over nothing but may_gotos: bpf_opt_remove_nops() removes it */
+	u32 may_goto_nop:1;
 	/* true if instruction is a call to a helper function that
 	 * accepts callback function as a parameter.
 	 */
@@ -1548,11 +1551,27 @@ struct bpf_subprog_info {
 	bool did_unwind: 1;
 	/*
 	 * It did so at a site with no other way out, see bpf_pads_must_unwind(). A fault in arena
-	 * has one: the access is skipped.
+	 * has one: the access is skipped. So has a may_goto of the program: in a stuck subprog it
+	 * jumps.
 	 */
 	bool must_unwind: 1;
-	/* it did so at a site that the program keeps for sure, see site_is_certain() */
+	/*
+	 * It did so at a site that the program keeps for sure, see site_is_certain(), and that is
+	 * no access to arena.
+	 */
 	bool unwinds_for_sure: 1;
+	/*
+	 * may_goto_unwinds: in this pass a frame of it was cancelled at a may_goto of the program.
+	 * stuck: it cannot be cancelled. In all its frames, in this pass and in every later one, a
+	 * may_goto of the program jumps, see stuck_frame_calls().
+	 */
+	bool may_goto_unwinds: 1;
+	bool stuck: 1;
+	/*
+	 * In this pass a frame of it made a call that did not mark the callee stuck. If the subprog
+	 * is marked stuck later, the pass is repeated, see stuck_frame_calls().
+	 */
+	bool made_calls: 1;
 	/* scratch of bpf_pads_note_causes(): its insns are searched for causes of the error */
 	bool below_conflict: 1;
 	/*
@@ -1560,6 +1579,8 @@ struct bpf_subprog_info {
 	 * references the arguments of the call had, see bpf_pad_states_meet()
 	 */
 	bool arg_refs_differ: 1;
+	/* where it is cancelled or unwinds, callees included: bits by enum bpf_site_kind */
+	u8 left_at;
 	/* in this pass it cannot have hidden slots for these groups, bits by enum bpf_pad_group */
 	u8 no_slots: 4;
 	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
@@ -2263,6 +2284,7 @@ void bpf_flow_new_pass(struct bpf_verifier_env *env);
 void bpf_flow_drop_guards(struct bpf_verifier_env *env);
 bool bpf_flow_guard_is_guess(struct bpf_verifier_env *env, int idx);
 int bpf_flow_place_guards(struct bpf_verifier_env *env);
+void bpf_mark_may_goto_nops(struct bpf_verifier_env *env);
 /* verifier.c, for flow.c */
 int bpf_flow_loop_enter(struct bpf_verifier_env *env, struct bpf_loop **backedge_loop,
 			bool *starts_leftover);
@@ -2327,6 +2349,8 @@ int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 		  struct bpf_insn *buf, struct bpf_insn_aux_data *aux);
 void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pad_plan *plan);
 void bpf_pad_log_handed_over(struct bpf_verifier_env *env, int subprog, u8 args);
+void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *sub,
+		       const struct bpf_pad_plan *plan, enum bpf_site_kind kind);
 bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
 void bpf_pads_must_unwind(struct bpf_verifier_env *env);
 void bpf_pads_mark_used(struct bpf_verifier_env *env);

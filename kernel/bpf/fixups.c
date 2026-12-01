@@ -655,6 +655,8 @@ bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_
 		return false;
 	case BPF_SITE_FAULT:
 		return !env->insn_aux_data[i].fault_skips;
+	case BPF_SITE_MAY_GOTO:
+		return plan->visited && !bpf_find_containing_subprog(env, i)->stuck;
 	}
 	return false;
 }
@@ -818,6 +820,38 @@ static int insert_unwind_gotos(struct bpf_verifier_env *env, const int *added)
 }
 
 /*
+ * Make each may_goto of the program that is a site jump to its landing pad, see
+ * check_may_goto_site(). This has to run before dead code is hard wired. No state takes the jump
+ * of such a may_goto, so its old target can be dead code, and the insn would become 'goto +0',
+ * which stops no loop. @added is the number of insns that were appended to each subprog.
+ */
+static int retarget_may_gotos(struct bpf_verifier_env *env, const int *added)
+{
+	struct bpf_patch_list *pl = &env->patch_list;
+	const struct bpf_subprog_info *sub;
+	const struct bpf_pad_plan *plan;
+	struct bpf_insn *insn;
+	int i, s;
+
+	for (s = 0; s < env->subprog_cnt; s++) {
+		sub = &env->subprog_info[s];
+		for (i = sub->start; added[s] && i < sub[1].start - added[s]; i++) {
+			plan = bpf_pad_plan(&env->insn_aux_data[i], BPF_SITE_MAY_GOTO);
+			if (!plan || !bpf_site_is_used(env, i, plan))
+				continue;
+			if (bpf_must_abort())
+				return -EINTR;
+			/* queue the insn as its own patch: the list sets the offset, however far */
+			insn = __bpf_patch_list_add(pl, env->prog, i, &env->prog->insnsi[i], 1);
+			if (IS_ERR(insn))
+				return PTR_ERR(insn);
+			bpf_patch_list_jump(pl, insn, sub[1].start - added[s] + plan->pad, 0);
+		}
+	}
+	return bpf_patch_list_commit(env);
+}
+
+/*
  * Add the stores that keep the hidden slots up to date, see kernel/bpf/pads.c. @buf has room for
  * BPF_PAD_MAX_SLOT_INSNS. @added is the number of insns that were appended to each subprog.
  *
@@ -877,10 +911,9 @@ static int insert_slot_stores(struct bpf_verifier_env *env, struct bpf_insn *buf
 }
 
 /*
- * Emit what the main pass decided about the sites: may_goto before the insns that it
- * marked, see check_loop_guard(), unwind_goto after calls and after accesses to arena, a jump in
- * place of a call of bpf_throw(), the landing pads, and the stores to the hidden slots that the pads
- * read. What a pad does it did to the states that left the frame at the site, see unwind_frame().
+ * Emit the code for the sites that the main pass recorded. The landing pads of a subprog go after
+ * its last insn. They are not verified: unwind_frame() did to each state that left its frame at a
+ * site what the pad of the site does.
  *
  *	may_goto pad		before an insn of a loop, see check_loop_guard(). A may_goto
  *	insn			of the program that is a site jumps to its pad too.
@@ -979,6 +1012,7 @@ int bpf_insert_sites(struct bpf_verifier_env *env)
 	}
 	err = insert_slot_stores(env, new, added);
 	err = err ?: insert_unwind_gotos(env, added);
+	err = err ?: retarget_may_gotos(env, added);
 out:
 	kvfree(added);
 	kvfree(new);
@@ -1254,6 +1288,39 @@ static bool insn_is_nop(struct bpf_verifier_env *env, int i, int next)
 
 	return !memcmp(&insn, &NOP, sizeof(NOP)) ||
 	       !memcmp(&insn, &MAY_GOTO_0, sizeof(MAY_GOTO_0));
+}
+
+/* Is @insn an addr_space_cast of a register into itself? bpf_lower_cast_mov() may remove it. */
+static bool cast_may_be_nop(const struct bpf_insn *insn)
+{
+	return insn->code == (BPF_ALU64 | BPF_MOV | BPF_X) &&
+	       insn->off == BPF_ADDR_SPACE_CAST && insn->dst_reg == insn->src_reg;
+}
+
+/*
+ * Mark each may_goto that jumps over nothing, or over nothing but insns like itself. clang emits
+ * them when it unrolls a loop with can_loop. bpf_opt_remove_nops() removes such an insn, so the
+ * main pass does not make it a site, see check_may_goto_site().
+ *
+ * A cast that may be removed counts as nothing too. If the cast stays, so does the may_goto that
+ * jumps over it. It then jumps where the program says, and the main pass has verified that jump.
+ */
+void bpf_mark_may_goto_nops(struct bpf_verifier_env *env)
+{
+	struct bpf_insn *insns = env->prog->insnsi, insn;
+	int i, next;
+
+	for (i = env->prog->len - 1, next = env->prog->len; i >= 0; i--) {
+		if (cast_may_be_nop(&insns[i]))
+			continue;
+		insn = insns[i];
+		insn.off = 0;
+		if (insns[i].off < 0 || i + 1 + insns[i].off > next ||
+		    (memcmp(&insn, &NOP, sizeof(NOP)) && memcmp(&insn, &MAY_GOTO_0, sizeof(insn))))
+			next = i;
+		else
+			env->insn_aux_data[i].may_goto_nop = bpf_is_may_goto_insn(&insn);
+	}
 }
 
 /* addr_space_cast of a pointer that is not in arena is a move, see is_cast_mov() */
@@ -3516,6 +3583,14 @@ next_insn:
 				 * The time is up, but the helper would call the function again and
 				 * again. End its loop. The verifier has seen that: the loop can end
 				 * after each call.
+				 *
+				 * This check is not a site, unlike a may_goto of the program, see
+				 * check_may_goto_site(). When it ends the loop, the helper returns
+				 * the number of calls that it made, and the program continues
+				 * until its next may_goto. The main pass cannot make the check a
+				 * site: no insn of the program stands for it, and only after the
+				 * pass is it known that only loop helpers call the function and
+				 * that the program has a timed may_goto.
 				 */
 				insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_0, BPF_REG_0,
 							      count_off);
