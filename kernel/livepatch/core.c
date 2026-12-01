@@ -977,6 +977,7 @@ static void klp_init_func_early(struct klp_object *obj,
 	kobject_get(&obj->kobj);
 	list_add_tail(&func->node, &obj->func_list);
 	func->obj = obj;
+	func->nop = false;
 }
 
 static void klp_init_object_early(struct klp_patch *patch,
@@ -987,6 +988,7 @@ static void klp_init_object_early(struct klp_patch *patch,
 	kobject_get(&patch->kobj);
 	list_add_tail(&obj->node, &patch->obj_list);
 	obj->patch = patch;
+	obj->dynamic = false;
 }
 
 static void klp_init_patch_early(struct klp_patch *patch)
