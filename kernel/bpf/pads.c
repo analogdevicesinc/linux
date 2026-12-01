@@ -111,7 +111,7 @@
  * subprog which releases it, and keeps no copy. Take 'consume(t)', where consume() waits in a loop
  * and then calls bpf_task_release(t): the pad of the loop in consume() releases t, and the pad
  * after the call of consume() releases nothing. A hand-over is tried only where the program would
- * be rejected without it, see bpf_pad_handed_ref() and hand_over_more() in verifier.c.
+ * be rejected without it, see bpf_pad_handed_ref() and try_more() in verifier.c.
  */
 #include <linux/bpf.h>
 #include <linux/bpf_verifier.h>
@@ -1315,6 +1315,34 @@ static void took_locks_no_slots(struct bpf_verifier_env *env, const struct bpf_v
 }
 
 /*
+ * The verifier is about to let one of @a and @b stand for both. It does not compare what their
+ * frames recorded about the arguments of their calls and about the references that they released
+ * for their callers, and the stores after a call rely on both, see took_ref_of_caller(). Where
+ * 'took_arg' differs, the function of the caller gets no hidden slots for references. Where the
+ * arguments differ, no call of that function can clear a slot for what its callee releases
+ * ('arg_refs_differ'). bpf_state_subsumes() also calls this where no state is dropped, which only
+ * costs slots.
+ */
+void bpf_pad_states_meet(struct bpf_verifier_env *env, const struct bpf_verifier_state *a,
+			 const struct bpf_verifier_state *b)
+{
+	const struct bpf_func_state *fa, *fb;
+	struct bpf_subprog_info *sub;
+	int j;
+
+	for (j = 1; j <= a->curframe; j++) {
+		fa = a->frame[j];
+		fb = b->frame[j];
+		sub = &env->subprog_info[a->frame[j - 1]->subprogno];
+		if (fa->took_arg != fb->took_arg)
+			sub_no_slots(sub, a, BIT(BPF_PAD_GROUP_REFS));
+		if (fa->args_off != fb->args_off ||
+		    memcmp(fa->arg_refs, fb->arg_refs, sizeof(fa->arg_refs)))
+			sub->arg_refs_differ = true;
+	}
+}
+
+/*
  * The current frame of @st is about to be cancelled at the site of @kind at @insn_idx. Add what it
  * holds to the record of the site, also if it holds nothing. Returns the record, whose 'conflict'
  * says why the pad cannot be generated, or an ERR_PTR().
@@ -1523,6 +1551,57 @@ static void took_lock_of_caller(struct bpf_verifier_env *env, int idx)
 		st->frame[j]->took_locks |= BIT(f);
 }
 
+/* Does @reg hold the pointer of @ref at offset 0, as a hidden slot does? See add_ref_cand(). */
+bool bpf_pad_reg_is_handle(const struct bpf_reg_state *reg, const struct bpf_reference_state *ref)
+{
+	struct bpf_pad_place place;
+	int nr = 0;
+
+	add_ref_cand(&place, &nr, reg, ref, BPF_PLACE_REG, 0);
+	return nr && !place.delta;
+}
+
+/*
+ * The current insn releases refs[@idx], a pointer that a caller of its frame holds. If the call
+ * that this caller made had the pointer in an argument register, see hand_over_refs() in
+ * verifier.c, the call is what clears the hidden slot of the caller when the callee returns, as
+ * it is for a lock, see took_lock_of_caller(): the callee notes the register, 'took_arg'. Nothing
+ * else tells the slot at run time: the register waits in the pending word of the caller, and the
+ * store behind the call looks for the slot that has the same, see bpf_pad_note_return().
+ * The callee can be left before it returns, by itself or because a frame below it is unwound.
+ * Then the slot is not cleared and the reference is gone: see bpf_pad_note_return().
+ * False if the call cannot do that: no frame of this state holds the reference, no argument had
+ * the pointer at offset 0, the call took another reference before, or a callback is on the way,
+ * which returns to a helper.
+ * And false until the program would be rejected without it: these are stores on the normal path,
+ * and a call that hands the reference over needs none, see try_more() in verifier.c.
+ */
+static bool took_ref_of_caller(struct bpf_verifier_env *env, int idx)
+{
+	struct bpf_verifier_state *st = env->cur_state;
+	struct bpf_func_state *callee;
+	int f, j, k;
+
+	for (f = st->curframe - 1; f > 0 && st->frame[f]->entry_refs > idx; f--)
+		;
+	if (f < 0 || st->frame[f]->entry_refs > idx)
+		return false;
+	callee = st->frame[f + 1];
+	for (k = 0; k < MAX_BPF_FUNC_REG_ARGS && callee->arg_refs[k] != idx + 1; k++)
+		;
+	if (k == MAX_BPF_FUNC_REG_ARGS || (callee->args_off & BIT(k)) || callee->took_arg)
+		return false;
+	for (j = f + 1; j <= st->curframe; j++)
+		if (st->frame[j]->in_callback_fn)
+			return false;
+	/* try_more() has something to turn on, if a landing pad turns out to need it */
+	env->could_take_refs = true;
+	if (!env->takes_refs)
+		return false;
+	callee->took_arg = BPF_REG_1 + k;
+	return true;
+}
+
 /*
  * Fill @ent with the release of @ref, one of refs[] of @st, through a hidden slot. The slot gets
  * what is in @reg: the pointer that the release takes, plus a constant. @by_type: no insn of the
@@ -1657,14 +1736,20 @@ static void note_release(struct bpf_verifier_env *env, struct bpf_subprog_info *
 		note->reg = reg;
 		note->delta = delta;
 	}
-	if (note->group != group || note->reg != reg || note->delta != delta)
+	/* the search for the slot is code: it would run for the reference of a caller too */
+	if (note->group != group || note->reg != reg || note->delta != delta || note->for_caller)
 		sub->no_slots |= BIT(group) | BIT(note->group);
 }
 
 /*
- * The current insn releases refs[@idx] of the current state. The slot that has the handle is found
- * at run time, by the register among R1-R5 that has it too. A register that the insn does not
- * read may have anything in a state that was not looked at.
+ * The current insn releases refs[@idx] of the current state. Record for the hidden slots which of
+ * R1-R5 holds the pointer, so that the insns before the call can find the slot at run time. Only a
+ * register that the insn reads counts: a dead one can hold anything in a state that was pruned.
+ *
+ * A resource of a caller is in no slot of this frame. The call of that caller clears the slot, see
+ * took_lock_of_caller() and took_ref_of_caller(), or no function on the stack gets slots for the
+ * group. That includes a function that is verified separately, see call_func_on_its_own() in
+ * verifier.c: what it releases for its caller belongs to no frame.
  */
 void bpf_pad_note_release(struct bpf_verifier_env *env, int idx)
 {
@@ -1675,17 +1760,27 @@ void bpf_pad_note_release(struct bpf_verifier_env *env, int idx)
 	int r, nr = 0, group = class_group(ref_class(ref));
 	const struct bpf_stack_state *obj;
 	struct bpf_pad_place place = {};
+	struct bpf_pad_note *note;
 	struct bpf_reg_state addr;
 
 	if (env->pad_releases)
 		return;
+	if (idx < frame->entry_refs && group == BPF_PAD_GROUP_LOCKS) {
+		took_lock_of_caller(env, idx);
+		return;
+	}
 	if (idx < frame->entry_refs) {
-		if (group == BPF_PAD_GROUP_LOCKS) {
-			took_lock_of_caller(env, idx);
+		if (took_ref_of_caller(env, idx)) {
+			/* no slot of this frame is cleared: it may hold the same object itself */
+			note = pad_note_get(env, env->insn_idx);
+			if (!note || note->releases)
+				sub->no_slots |= BIT(group);
+			if (note)
+				note->for_caller = true;
 		} else {
 			bpf_pad_no_slots(env, group);
-			released_arg_of_caller(env, idx);
 		}
+		released_arg_of_caller(env, idx);
 		return;
 	}
 	obj = find_obj(st, ref, &addr);
@@ -1867,25 +1962,11 @@ static int irq_arg(const struct bpf_verifier_state *st, const struct bpf_func_st
  * argument register is dead after the call, so what it had waits over the call in a hidden word of
  * the function, the PENDING WORD.
  *
- * What a call can stand for:
- *   - One pointer that is in R0 is what a kfunc returns. What releases it follows from its type:
- *     states with the same pointer from different insns are the same to the main pass. The store
- *     takes R0 as it is, so it has to be 0 when nothing comes with it.
- *   - One section more of a class.
- *   - Irq flags that the subprog saved where an argument of the call points, see irq_arg(). The
- *     argument is gone behind the call: it waits in a hidden word of the function, the PENDING
- *     WORD, which the store behind the call reads.
- *   - One section less of a class, of those that the frame itself is in. The first slot of the
- *     class that is not 0 is cleared.
- *   - The lock or the irq flags that the frame holds are released: a frame with slots for them
- *     holds one at a time, see note_acquire(), so all of those slots are cleared.
- * A subprog that returns with something on some returns only is like bpf_res_spin_lock(): R0 has
- * to tell, 0 or not 0 in its lower half on all returns of the one kind and the opposite on all
- * others. Each return is noted, and subprog_take_slots() decides when all have been here. One
- * that has released on some returns only cannot be told: no slots for the group.
- * Anything else that comes back has no store either, and the function gets no slots for its
- * group: two pointers, an iterator, a lock, a section that the frame is not in, more than one
- * section.
+ * A subprog that returns with something, or releases a pointer, on some returns only has to tell by
+ * R0: its lower half is 0 on all returns of one kind and not 0 on all others. Each return is
+ * recorded here, and subprog_take_slots() decides when all are known. What a call cannot stand for
+ * costs the function its slots for the group: two pointers, an iterator, a lock, or a lock or a
+ * section that is released on some returns only.
  */
 void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 			 const struct bpf_func_state *caller, int call_idx, bool plain)
@@ -1918,6 +1999,9 @@ void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier
 		for (i = 0; i < nr; i++)
 			sub_no_slots(sub, st, BIT(class_group(ref_class(&ref[i]))));
 		took_locks_no_slots(env, st, callee->took_locks & BIT(caller->frameno));
+		/* the same for a reference that the frame has released for the caller */
+		if (callee->took_arg)
+			sub_no_slots(sub, st, BIT(BPF_PAD_GROUP_REFS));
 		goto out;
 	}
 	for (i = 0; i < nr; i++) {
@@ -1964,6 +2048,15 @@ void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier
 		takes |= BIT(BPF_PAD_GROUP_LOCKS);
 	else
 		keeps |= BIT(BPF_PAD_GROUP_LOCKS);
+	if (callee->took_arg) {
+		takes |= BIT(BPF_PAD_GROUP_REFS);
+		/* one register goes to the pending word */
+		if (head->take_arg && head->take_arg != callee->took_arg)
+			sub->no_slots |= BIT(BPF_PAD_GROUP_REFS);
+		head->take_arg = callee->took_arg;
+	} else {
+		keeps |= BIT(BPF_PAD_GROUP_REFS);
+	}
 
 	if (nr_refs == 1 && ptr->type == REF_TYPE_PTR && !ptr->parent_id)
 		add_ref_cand(&place, &in_r0, r0, ptr, BPF_PLACE_REG, BPF_REG_0);
@@ -1985,6 +2078,13 @@ void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier
 		else
 			head->nohold_r0[i] |= cls;
 	}
+	/* two bits: one that is not known is both */
+	if (cls == BPF_RET_UNKNOWN)
+		cls = BPF_RET_ZERO | BPF_RET_NONZERO;
+	if (takes & BIT(BPF_PAD_GROUP_REFS))
+		head->take_r0 |= cls;
+	else
+		head->keep_r0 |= cls;
 	head->takes |= takes;
 	head->keeps |= keeps;
 out:
@@ -2360,8 +2460,26 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 	for (i = sub->start; i < sub[1].start; i++) {
 		head = aux[i].pad_note;
 		/* a lock or section was released on some returns only: no store fits all returns */
-		if (head && (head->takes & head->keeps & BIT(group)))
+		if (head && (head->takes & head->keeps & BIT(group)) && group != BPF_PAD_GROUP_REFS)
 			return 0;
+		/* a pointer that the call had in a register: R0 has to tell */
+		if (head && (head->takes & BIT(group)) && group == BPF_PAD_GROUP_REFS) {
+			if (sub->arg_refs_differ)
+				return 0;
+			if (!(head->keeps & BIT(group)))
+				head->take_cond = BPF_PAD_ALWAYS;
+			else if (head->take_r0 == BPF_RET_ZERO && head->keep_r0 == BPF_RET_NONZERO)
+				head->take_cond = BPF_PAD_IF_ZERO;
+			else if (head->take_r0 == BPF_RET_NONZERO && head->keep_r0 == BPF_RET_ZERO)
+				head->take_cond = BPF_PAD_IF_NONZERO;
+			else
+				return 0;
+			/* the pending word has the address of the irq flags over this call */
+			for (note = head; note; note = note->next)
+				if (note->by_callee && note->ent.class == BPF_PAD_IRQ)
+					return 0;
+			pend_off = -1;
+		}
 		for (note = head; note; note = note->next) {
 			if (!note->acquires || class_group(note->ent.class) != group)
 				continue;
@@ -2400,8 +2518,10 @@ static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
 	}
 	if (!nr)
 		return 0;
+	/* one pending word per function: it is written before a call and read after it */
 	if (pend_off)
-		pend_off = -(int)bpf_stack_depth_with_slots(sub) - ++words * BPF_REG_SIZE;
+		pend_off = sub->pend_off ?:
+			   -(int)bpf_stack_depth_with_slots(sub) - ++words * BPF_REG_SIZE;
 	for (i = sub->start; i < sub[1].start; i++) {
 		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
 			for (j = 0, left = 0; j < plan->nr_ents; j++)
@@ -2555,13 +2675,14 @@ static int set_insns(const struct bpf_pad_note *note, int src, struct bpf_insn *
 }
 
 /*
- * The call of @rel releases: the slot of the group that has the handle is cleared, whichever call
- * filled it in this run. The first match ends the search: two references to one object are the
- * same handle in two slots, and one of them is released. No match: the call was given NULL.
- * Sections are all alike: the first slot that is not 0.
+ * Emit the insns that clear the hidden slot of what the call of @rel releases: the slot of the
+ * group that holds the same pointer, whichever call filled it. The search stops at the first match:
+ * two references to one object are the same pointer in two slots, and one of them is released.
+ * Without a match the call was given NULL. For a section the first slot that is not 0 is cleared.
+ * @scratch is a register that is dead here.
  */
 static int clear_insns(const struct bpf_pad_note **notes, int nr, const struct bpf_pad_note *rel,
-		       struct bpf_insn *buf)
+		       int scratch, struct bpf_insn *buf)
 {
 	int i, k, n = 0, off, delta, reg;
 
@@ -2570,11 +2691,10 @@ static int clear_insns(const struct bpf_pad_note **notes, int nr, const struct b
 			continue;
 		delta = rel->delta - notes[i]->ent.cand[0][0].delta;
 		/*
-		 * The delta is made of constants that the program chose, the offsets of a node in
-		 * its object. It is added in R0, which a call is about to clobber: there the JIT
+		 * The offset is a constant of the program. It is added in @scratch, where a JIT
 		 * blinds it like any other constant of the program. An insn on AX is not blinded.
 		 */
-		reg = delta ? BPF_REG_0 : BPF_REG_AX;
+		reg = delta ? scratch : BPF_REG_AX;
 		for (k = 0; k < notes[i]->nr_slots; k++) {
 			off = notes[i]->off - k * BPF_REG_SIZE;
 			buf[n++] = BPF_LDX_MEM(BPF_DW, reg, BPF_REG_FP, off);
@@ -2605,8 +2725,12 @@ int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pa
 {
 	int n = 0;
 
+	/* a call is about to clobber R0 */
 	if (note && note->releases && (sub->slots & BIT(note->group)))
-		n = clear_insns(notes, nr, note, buf);
+		n = clear_insns(notes, nr, note, BPF_REG_0, buf);
+	/* the pointer that the callee may release waits in the pending word */
+	if (note && (note->takes & sub->slots & BIT(BPF_PAD_GROUP_REFS)))
+		buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, note->take_arg, sub->pend_off);
 	for (; note; note = note->next) {
 		if (!note_has_slots(sub, note))
 			continue;
@@ -2624,11 +2748,11 @@ int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pa
 }
 
 /*
- * The insns that go after the insn of @note, the first note of the insn, which is in @sub. @notes:
- * the @nr calls with slots.
- * Behind a call of a subprog, see bpf_pad_note_return(): the slots of what the subprog has
- * released are cleared, then the slots of what it returned with are filled, if R0 says that it
- * returned with it. R1-R5 are dead there: R1 takes the address from the pending word.
+ * Emit the insns that go after the insn of @note, the first note of an insn in @sub. @notes are the
+ * @nr calls that have slots. After the call of a subprog, see bpf_pad_note_return(), the slots of
+ * what the subprog released are cleared, and then the slots of what it returned with are filled,
+ * under a test of R0 where needed. R1 and R3-R5 are dead there, and R1 takes what waited in the
+ * pending word. R2 can be the second half of what the subprog returns.
  */
 int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
 			int nr, const struct bpf_pad_note *note, struct bpf_insn *buf)
@@ -2644,7 +2768,20 @@ int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad
 		if (!(takes & BIT(g)))
 			continue;
 		rel.group = g;
-		n += clear_insns(notes, nr, &rel, &buf[n]);
+		n += clear_insns(notes, nr, &rel, BPF_REG_3, &buf[n]);
+	}
+	if (takes & BIT(BPF_PAD_GROUP_REFS)) {
+		first = n;
+		/* the upper half of an int is not defined */
+		if (note->take_cond != BPF_PAD_ALWAYS)
+			buf[n++] = BPF_JMP32_IMM(note->take_cond == BPF_PAD_IF_ZERO ?
+						 BPF_JNE : BPF_JEQ, BPF_REG_0, 0, 0);
+		buf[n++] = BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_FP, sub->pend_off);
+		rel.group = BPF_PAD_GROUP_REFS;
+		rel.reg = BPF_REG_1;
+		n += clear_insns(notes, nr, &rel, BPF_REG_3, &buf[n]);
+		if (note->take_cond != BPF_PAD_ALWAYS)
+			buf[first].off = n - first - 1;
 	}
 	/* the frame holds one lock or set of irq flags at a time: whichever slot had it */
 	for (i = 0; (takes & BIT(BPF_PAD_GROUP_LOCKS)) && i < nr; i++) {
@@ -2927,6 +3064,9 @@ static void note_causes(struct bpf_verifier_env *env, int insn_idx, const struct
 	struct bpf_subprog_info *sub = env->subprog_info;
 	int s;
 
+	/* what try_more() in verifier.c is for, see 'ref_conflict' */
+	env->ref_conflict |= conflict_of_ref(env, plan) ||
+			     plan->conflict == BPF_CONFLICT_NO_RELEASE;
 	if (plan->kind == BPF_SITE_CALL && conflict_of_ref(env, plan)) {
 		bpf_pad_for_each_callee(plan, s)
 			sub[s].asks_args |= sub[s].releases_args;
@@ -3034,6 +3174,7 @@ void bpf_pads_note_causes(struct bpf_verifier_env *env)
 		env->subprog_info[s].below_conflict = false;
 		env->subprog_info[s].asks_args = 0;
 	}
+	env->ref_conflict = false;
 	for (i = 0; i < env->prog->len; i++)
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next)
 			if (plan->failed || (plan->used && plan->conflict))

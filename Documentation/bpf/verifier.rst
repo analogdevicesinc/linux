@@ -1037,7 +1037,39 @@ Where a call hands over, the caller and the functions above it get no hidden
 slots for references: a slot of the caller would keep the pointer that the
 callee releases. The callee gets none either.
 
-A hand-over is tried only where the program would be rejected without it, see
+A hand-over does not help where the caller needs a hidden slot at a site of its
+own. There the call clears the slot for the callee::
+
+  t = bpf_task_from_pid(pid);           *(u64 *)(r10 - 16) = r1
+  put = put_if(t, x);                   call put_if
+  do { ... } while (!p);                if w0 == 0 goto 1f
+  if (!put)                             r1 = *(u64 *)(r10 - 16)
+          bpf_task_release(t);          ax = *(u64 *)(r10 - 8)
+                                        if ax != r1 goto 1f
+                                        *(u64 *)(r10 - 8) = 0
+                                     1: ...
+
+At the loop only ``put`` says whether the frame still holds ``t``. The argument
+register waits in a hidden word of the caller over the call. After the call the
+slot that has the same pointer is cleared, if ``R0`` says that the callee
+released. A callee that releases on some returns only has to tell by ``R0``:
+its lower half is 0 on all returns of one kind and not 0 on all others.
+
+The caller gets no slots for references, and the program is rejected where a
+landing pad needs them, in these cases:
+
+- The callee does not return to the stores after the call: it is cancelled
+  after the release, by itself or in a function that it calls, it leaves with
+  ``unwind_exit``, or a callback is between the caller and the release.
+- The pointer was not in one of ``R1`` - ``R5`` at offset 0, or the call would
+  not hand the reference over either.
+- ``R0`` does not tell whether the callee released, or the returns of the
+  callee release what was in different registers.
+- One call releases two references, or also saves irq flags for its caller.
+- The verifier merged two states of the callee that differ in what they
+  released or in what the arguments held.
+
+Both are tried only after a pass failed at such a landing pad, see
 `All passes`_.
 
 After an error
@@ -1279,15 +1311,24 @@ The last answer is no in three cases:
 - No partition adds something.
 - The budget is used up.
 
-One more step comes before the REJECT, see ``hand_over_more()``. If the last
-pass with an error failed at a landing pad because of a reference that a callee
-releases for its caller, the passes continue with the limit of the load, and
-calls hand over what that pass asks for.
+A pass can fail at a landing pad because of a reference that a callee releases
+for its caller. There are three steps for that, each when the one before it has
+nothing more to give:
 
-`Calls that release for the caller`_ explains the hand-over. This is no
-partition: it changes which function releases a reference. So it comes last,
-and a program that loads without it loads as before, with the same landing
-pads.
+1. Calls hand over what the last pass with an error asks for.
+2. Calls clear hidden slots. These are stores on the normal path, so they come
+   after the hand-over.
+3. What was handed over is taken back, once: a callee that owns a reference can
+   be what stands in the way. Calls then hand over again what the passes ask
+   for.
+
+`Calls that release for the caller`_ explains the hand-over and the slots. This
+is no partition: it changes which function releases a reference. Steps 1 and 2
+come before the partition, because no precision gives a landing pad a location
+that the caller does not have, and the passes could use up the limit of the load
+to find that out. Step 3 comes before the REJECT, see ``try_more()``. The passes
+then continue with the limit of the load, and calls hand over again only before
+the next REJECT.
 
 A pass that is over the limit of the load ends it too. The next chapter explains
 "pessimized".

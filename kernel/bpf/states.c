@@ -667,5 +667,9 @@ bool bpf_state_subsumes(struct bpf_verifier_env *env, const struct bpf_verifier_
 				       bpf_frame_insn_idx(old, i)))
 			return false;
 
-	return bpf_equations_subsume(env, old, cur);
+	if (!bpf_equations_subsume(env, old, cur))
+		return false;
+	/* @old may stand for @cur from here on, see bpf_pad_states_meet() */
+	bpf_pad_states_meet(env, old, cur);
+	return true;
 }

@@ -647,6 +647,17 @@ struct bpf_pad_note {
 	u8 group;		/* enum bpf_pad_group */
 	u8 reg;			/* the register that has the pointer plus 'delta' */
 	s16 delta;
+	/*
+	 * In the first note of the call of a subprog that released a reference of the frame: the
+	 * register that had the pointer at the call, and BPF_RET_ZERO and BPF_RET_NONZERO of the
+	 * returns on which it had released (take_r0) and had not (keep_r0).
+	 */
+	u8 take_arg: 3;
+	u8 take_cond: 2;	/* enum bpf_pad_cond, see subprog_take_slots() */
+	u8 take_r0: 2;
+	u8 keep_r0: 2;
+	/* The insn releases a reference of a caller of the frame, see took_ref_of_caller() */
+	u8 for_caller: 1;
 };
 
 /* The plans and the notes of an insn in the snapshot of a pass, see bpf_pads_move() */
@@ -751,6 +762,13 @@ struct bpf_func_state {
 	 * call can hand over, see bpf_pad_handed_ref(). 0 if none. Not compared between states.
 	 */
 	u8 arg_refs[MAX_BPF_FUNC_REG_ARGS];
+	/* bit per argument register: its pointer was not at offset 0, as a hidden slot has it */
+	u8 args_off: 5;
+	/*
+	 * The argument register whose reference the frame, or a subprog that returned to it,
+	 * released for its caller, 0 if none. Not compared either, see bpf_pad_states_meet().
+	 */
+	u8 took_arg: 3;
 	/*
 	 * Unique diagnostic identity for this function invocation. Frame depth is
 	 * reused after returns, while this ID is preserved across state clones.
@@ -1425,8 +1443,9 @@ struct bpf_subprog_info {
 	u16 arena_stack_depth; /* size of the frame in the stack in arena */
 	u32 cycle; /* the first subprog of its cycle of the call graph, 0 if it is on none */
 	/*
-	 * The pending word: the address of irq flags waits there over the call of a subprog that
-	 * saves them, see bpf_pad_note_return(). An offset from R10, 0: none.
+	 * The pending word: an argument waits there over the call of a subprog, the address of irq
+	 * flags that the subprog saves or a pointer that it releases, see bpf_pad_note_return().
+	 * An offset from R10, 0: none.
 	 */
 	s16 pend_off;
 	u32 insns_total;
@@ -1494,6 +1513,11 @@ struct bpf_subprog_info {
 	bool unwinds_for_sure: 1;
 	/* scratch of bpf_pads_note_causes(): its insns are searched for causes of the error */
 	bool below_conflict: 1;
+	/*
+	 * In this pass the verifier merged states in a callee of it that differ in which
+	 * references the arguments of the call had, see bpf_pad_states_meet()
+	 */
+	bool arg_refs_differ: 1;
 	/* in this pass it cannot have hidden slots for these groups, bits by enum bpf_pad_group */
 	u8 no_slots: 4;
 	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
@@ -1684,6 +1708,21 @@ struct bpf_verifier_env {
 	bool replay;			/* the good pass, once more for the driver */
 	bool path_sensitive;		/* no joins, see run_path_sensitive() */
 	bool for_log;			/* the verdict is known, see do_check_all() */
+	/*
+	 * A call clears the hidden slot of a reference that its callee releases, see
+	 * took_ref_of_caller(). try_more() turns it on when a hand-over does not make the program
+	 * load.
+	 */
+	bool takes_refs;
+	/* with takes_refs off, a callee released a reference that its call had in a register */
+	bool could_take_refs;
+	/*
+	 * The last pass with an error had a landing pad that has no location for a reference,
+	 * cannot tell whether it is held, or can call nothing that releases what the frame holds,
+	 * see bpf_pads_note_causes(). Only then has try_more() more to try than a hand-over.
+	 */
+	bool ref_conflict;
+	bool handed_back;		/* what was handed over was taken back, see try_more() */
 	bool fallthrough_first;		/* see find_failing_path() */
 	bool run_has_guess;		/* see run_path_sensitive() */
 	u32 failing_path_budget_shift;	/* see func_failing_path_budget() */
@@ -2203,6 +2242,9 @@ int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee);
 void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group);
 void bpf_pad_note_acquire(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
 void bpf_pad_note_release(struct bpf_verifier_env *env, int idx);
+bool bpf_pad_reg_is_handle(const struct bpf_reg_state *reg, const struct bpf_reference_state *ref);
+void bpf_pad_states_meet(struct bpf_verifier_env *env, const struct bpf_verifier_state *a,
+			 const struct bpf_verifier_state *b);
 void bpf_pad_note_args(struct bpf_func_state *callee, const struct bpf_func_state *caller);
 int bpf_pad_handed_ref(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 		       const struct bpf_func_state *caller, int subprog, int regno);

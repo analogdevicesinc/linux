@@ -222,6 +222,8 @@ static void join_func(struct join *j, struct bpf_func_state *dst, struct bpf_fun
 	for (i = 0; i < MAX_BPF_FUNC_REG_ARGS; i++)
 		if (dst->arg_refs[i] != src->arg_refs[i])
 			dst->arg_refs[i] = 0;
+	dst->args_off |= src->args_off;
+	dst->took_arg = dst->took_arg ?: src->took_arg;
 }
 
 /*
@@ -239,6 +241,7 @@ int bpf_states_join(struct bpf_verifier_env *env, struct bpf_verifier_state *dst
 	env->pkt_pair_cnt = 0;
 	env->imprecise |= !env->err;
 	dst->suspect_loops |= src->suspect_loops;
+	bpf_pad_states_meet(env, dst, src);
 	bpf_equations_pre_join(env, dst, src, leftover_loop, leftover_loop && widen);
 	for (j.fr = 0; j.fr <= dst->curframe; j.fr++)
 		join_func(&j, dst->frame[j.fr], src->frame[j.fr],
