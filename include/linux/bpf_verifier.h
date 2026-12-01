@@ -501,6 +501,16 @@ enum bpf_pad_conflict {
 	BPF_CONFLICT_NO_ROOM,
 };
 
+/* How a subprog was found to be one that cannot be cancelled, see 'stuck' of bpf_subprog_info */
+enum bpf_stuck_by {
+	BPF_STUCK_NO_PAD = 1,	/* a call passes it to a helper that has no unwind label for it */
+	BPF_STUCK_CALLED,	/* a frame that cannot be cancelled calls it */
+	/* a frame of it that cannot be cancelled reached its own may_goto or access to arena */
+	BPF_STUCK_AT_SITE,
+	/* a cancelled state came back from it to a call in a frame that cannot be cancelled */
+	BPF_STUCK_CAME_BACK,
+};
+
 /*
  * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument, a test and
  * the call. The 5 are one insn that saves the value and four that leave the frame.
@@ -1565,6 +1575,9 @@ struct bpf_subprog_info {
 	 */
 	bool soft_unwinds: 1;
 	bool stuck: 1;
+	/* how it was found to be stuck, enum bpf_stuck_by, and at which insn. For the log. */
+	u8 stuck_by;
+	u32 stuck_insn;
 	/*
 	 * 'pad_skip_gen' of the env when bpf_pad_skip_faults() walked the subprog and the subprogs
 	 * that were cancelled below it. While the two are equal, all of them are marked stuck.
@@ -1615,6 +1628,17 @@ struct bpf_subprog_info {
 static inline bool bpf_subprog_unwinds(const struct bpf_subprog_info *sub)
 {
 	return sub->can_unwind || (sub->recursive && sub->bail_unwinds);
+}
+
+/* Mark @sub as stuck. The log names the first insn that marked it, see bpf_pads_log(). */
+static inline void bpf_subprog_set_stuck(struct bpf_subprog_info *sub, enum bpf_stuck_by by,
+					 u32 insn_idx)
+{
+	if (sub->stuck)
+		return;
+	sub->stuck = true;
+	sub->stuck_by = by;
+	sub->stuck_insn = insn_idx;
 }
 
 /* The stack depth of @sub with its hidden slots and words */
@@ -2358,7 +2382,8 @@ void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *su
 bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
 void bpf_pads_must_unwind(struct bpf_verifier_env *env);
 void bpf_pads_mark_used(struct bpf_verifier_env *env);
-int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
+int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
+			int insn_idx);
 int bpf_pads_settle(struct bpf_verifier_env *env);
 bool bpf_pads_conflict(struct bpf_verifier_env *env, const struct bpf_insn_aux_data *aux);
 void bpf_pads_note_causes(struct bpf_verifier_env *env);
