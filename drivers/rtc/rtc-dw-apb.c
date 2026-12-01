@@ -204,7 +204,7 @@ static int ensemble_rtc_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static void __exit ensemble_rtc_remove(struct platform_device *pdev)
+static void ensemble_rtc_remove(struct platform_device *pdev)
 {
 	struct ensemble_rtc_dev *pdata = platform_get_drvdata(pdev);
 
@@ -223,7 +223,7 @@ MODULE_DEVICE_TABLE(of, ensemble_rtc_of_match);
 
 static struct platform_driver ensemble_rtc_driver = {
 	.probe		= ensemble_rtc_probe,
-	.remove_new     = __exit_p(ensemble_rtc_remove),
+	.remove     = ensemble_rtc_remove,
 	.driver		= {
 		.name	= "dw-apb-rtc",
 		.of_match_table	= of_match_ptr(ensemble_rtc_of_match),
