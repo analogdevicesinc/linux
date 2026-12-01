@@ -47,7 +47,8 @@ static int ensemble_sd_reset_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id ensemble_sd_reset_of_match[] = {
-	{ .compatible = "alif,sd-reset" }
+	{ .compatible = "alif,sd-reset" },
+	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, ensemble_sd_reset_of_match);
 
