@@ -174,7 +174,7 @@ MODULE_DEVICE_TABLE(of, ensemble_dac_match);
 
 static struct platform_driver ensemble_dac_driver = {
 	.probe	= ensemble_dac_probe,
-	.remove_new = ensemble_dac_remove,
+	.remove = ensemble_dac_remove,
 	.driver	= {
 		.name = "ensemble-dac",
 		.of_match_table = ensemble_dac_match,
