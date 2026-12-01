@@ -4654,6 +4654,8 @@ static void wm8994_component_remove(struct snd_soc_component *component)
 		else
 			wm8994_free_irq(wm8994->wm8994, WM8994_IRQ_MIC1_DET,
 					wm8994);
+		wm8994_free_irq(wm8994->wm8994, WM8994_IRQ_MIC2_SHRT,
+				wm8994);
 		wm8994_free_irq(wm8994->wm8994, WM8994_IRQ_MIC2_DET,
 				wm8994);
 		wm8994_free_irq(wm8994->wm8994, WM8994_IRQ_MIC1_SHRT,
