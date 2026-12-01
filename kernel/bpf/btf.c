@@ -10226,6 +10226,49 @@ int btf_kfunc_check_flag(const struct btf *btf, u32 kfunc_btf_id, u32 flag)
 	return res;
 }
 
+/* Does @func_id of @btf have the prototype void (*)(struct T *), where T is @btf_id? */
+static bool btf_kfunc_takes_only(const struct btf *btf, u32 func_id, u32 btf_id)
+{
+	const struct btf_type *proto, *t;
+	u32 arg_id;
+
+	proto = btf_type_by_id(btf, btf_type_by_id(btf, func_id)->type);
+	if (btf_type_vlen(proto) != 1 || !btf_type_is_void(btf_type_by_id(btf, proto->type)))
+		return false;
+	t = btf_type_skip_modifiers(btf, btf_params(proto)[0].type, NULL);
+	if (!btf_type_is_ptr(t))
+		return false;
+	t = btf_type_skip_modifiers(btf, t->type, &arg_id);
+	return __btf_type_is_struct(t) && arg_id == btf_id;
+}
+
+/*
+ * Find a kfunc of @btf that @prog may call to release a reference to struct @btf_id. A program may
+ * release a reference with any KF_RELEASE kfunc that takes the type, whichever kfunc acquired it,
+ * so the first one that takes nothing else will do. A kfunc with a flag other than KF_SLEEPABLE or
+ * KF_SPINLOCK_SAFE is skipped: such a flag asks for what the caller may not have, like a
+ * capability or an RCU section. Returns the BTF id of the kfunc, or -ENOENT.
+ */
+s32 btf_find_release_kfunc(const struct btf *btf, u32 btf_id, const struct bpf_prog *prog)
+{
+	enum btf_kfunc_hook hooks[] = { BTF_KFUNC_HOOK_COMMON,
+					bpf_prog_type_to_kfunc_hook(resolve_prog_type(prog)) };
+	const struct btf_id_set8 *set;
+	u32 i, h, id;
+
+	for (h = 0; btf->kfunc_set_tab && h < ARRAY_SIZE(hooks); h++) {
+		set = hooks[h] < BTF_KFUNC_HOOK_MAX ? btf->kfunc_set_tab->sets[hooks[h]] : NULL;
+		for (i = 0; set && i < set->cnt; i++) {
+			id = set->pairs[i].id;
+			if ((set->pairs[i].flags & ~(KF_SLEEPABLE | KF_SPINLOCK_SAFE)) == KF_RELEASE &&
+			    btf_kfunc_takes_only(btf, id, btf_id) &&
+			    __btf_kfunc_is_allowed(btf, hooks[h], id, prog))
+				return id;
+		}
+	}
+	return -ENOENT;
+}
+
 u32 *btf_kfunc_is_modify_return(const struct btf *btf, u32 kfunc_btf_id,
 				const struct bpf_prog *prog)
 {
