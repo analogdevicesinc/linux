@@ -14,13 +14,13 @@ concurrency:
 
 jobs:
   checks:
-    uses: analogdevicesinc/linux/.github/workflows/checks.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/checks.yml@cicd/philip/xip-kernel
     if: (github.event_name != 'push' || github.repository_owner == 'analogdevicesinc')
     secrets: inherit
     permissions:
       contents: read
   build_gcc_aarch64:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     if: (github.event_name != 'push' || github.repository_owner == 'analogdevicesinc')
     secrets: inherit
     permissions:
@@ -30,7 +30,7 @@ jobs:
       arch: "arm64"
       defconfig: "adi_ci_defconfig"
   build_gcc_arm:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     needs: [checks]
     if: (github.event_name != 'push' || github.repository_owner == 'analogdevicesinc')
     secrets: inherit
@@ -64,7 +64,7 @@ jobs:
   deploy_cloudsmith_checks:
     needs: [assert_checks]
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push' }}
-    uses: analogdevicesinc/linux/.github/workflows/upload-to-cloudsmith.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/upload-to-cloudsmith.yml@cicd/philip/xip-kernel
     secrets:
         CLOUDSMITH_SERVICE_SLUG: ${{ secrets.CLOUDSMITH_SERVICE_SLUG }}
         CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
@@ -78,7 +78,7 @@ jobs:
 
   build_gcc_arm_sc573-ezlite_defconfig:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -89,7 +89,7 @@ jobs:
       auto_from_range: false
   build_gcc_arm_sc589-mini_defconfig:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -100,7 +100,7 @@ jobs:
       auto_from_range: false
   build_gcc_arm_sc594-som-ezkit_defconfig:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -111,7 +111,7 @@ jobs:
       auto_from_range: false
   build_gcc_arm_sc594-som-ezlite_defconfig:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -121,7 +121,7 @@ jobs:
       defconfig: "sc594-som-ezlite_defconfig"
       auto_from_range: false
   build_gcc_aarch64_sc598-som-ezkit_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -133,7 +133,7 @@ jobs:
       checks: true
   build_gcc_aarch64_sc598-som-ezlite_defconfig:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -144,7 +144,7 @@ jobs:
       auto_from_range: false
   build_gcc_aarch64_sc846-som-ezkit_defconfig:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -154,7 +154,7 @@ jobs:
       defconfig: "sc846-som-ezkit_defconfig"
       auto_from_range: false
   build_gcc_arm_devkit_e6_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -164,7 +164,7 @@ jobs:
       defconfig: "devkit_e6_defconfig"
       auto_from_range: false
   build_gcc_arm_devkit_e8_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -174,7 +174,7 @@ jobs:
       defconfig: "devkit_e8_defconfig"
       auto_from_range: false
   build_gcc_arm_devkit_e8_unicore_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -184,7 +184,7 @@ jobs:
       defconfig: "devkit_e8_unicore_defconfig"
       auto_from_range: false
   build_gcc_arm_appkit_e6_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -194,7 +194,7 @@ jobs:
       defconfig: "appkit_e6_defconfig"
       auto_from_range: false
   build_gcc_arm_appkit_e8_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -204,7 +204,7 @@ jobs:
       defconfig: "appkit_e8_defconfig"
       auto_from_range: false
   build_gcc_arm_appkit_e8_unicore_defconfig:
-    uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/build.yml@cicd/philip/xip-kernel
     secrets: inherit
     permissions:
       contents: read
@@ -256,7 +256,7 @@ jobs:
   deploy_cloudsmith_build:
     needs: [assert_build]
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push' }}
-    uses: analogdevicesinc/linux/.github/workflows/upload-to-cloudsmith.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/upload-to-cloudsmith.yml@cicd/philip/xip-kernel
     secrets:
         CLOUDSMITH_SERVICE_SLUG: ${{ secrets.CLOUDSMITH_SERVICE_SLUG }}
         CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
@@ -276,7 +276,7 @@ jobs:
 
   compile_devicetrees:
     needs: [assert_checks]
-    uses: analogdevicesinc/linux/.github/workflows/compile-devicetrees.yml@ci
+    uses: analogdevicesinc/linux/.github/workflows/compile-devicetrees.yml@cicd/philip/xip-kernel
     secrets: inherit
     with:
       compiler: "gcc"
