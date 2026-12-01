@@ -303,7 +303,8 @@ static void ivpu_mmu_context_unmap_page(struct ivpu_mmu_context *ctx, u64 vpu_ad
 	int pte_idx = FIELD_GET(IVPU_MMU_PTE_INDEX_MASK, vpu_addr);
 
 	/* Update PTE with dummy physical address and clear flags */
-	ctx->pgtable.pte_ptrs[pgd_idx][pud_idx][pmd_idx][pte_idx] = IVPU_MMU_ENTRY_INVALID;
+	WRITE_ONCE(ctx->pgtable.pte_ptrs[pgd_idx][pud_idx][pmd_idx][pte_idx],
+		   IVPU_MMU_ENTRY_INVALID);
 }
 
 static int
@@ -523,8 +524,6 @@ ivpu_mmu_context_unmap_sgt(struct ivpu_device *vdev, struct ivpu_mmu_context *ct
 	if (drm_WARN_ON(&vdev->drm, !ctx))
 		return;
 
-	mutex_lock(&ctx->lock);
-
 	for_each_sgtable_dma_sg(sgt, sg, i) {
 		dma_addr_t dma_addr = sg_dma_address(sg) - sg->offset;
 		size_t size = sg_dma_len(sg) + sg->offset;
@@ -538,8 +537,6 @@ ivpu_mmu_context_unmap_sgt(struct ivpu_device *vdev, struct ivpu_mmu_context *ct
 
 	/* Ensure page table modifications are flushed from wc buffers to memory */
 	wmb();
-
-	mutex_unlock(&ctx->lock);
 
 	ret = ivpu_mmu_invalidate_tlb(vdev, ctx->id);
 	if (ret)
