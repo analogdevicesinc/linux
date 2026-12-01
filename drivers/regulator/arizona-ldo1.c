@@ -257,8 +257,10 @@ static int arizona_ldo1_common_init(struct platform_device *pdev,
 	 */
 	config.ena_gpiod = gpiod_get_optional(parent_dev, "wlf,ldoena",
 				GPIOD_OUT_LOW | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
-	if (IS_ERR(config.ena_gpiod))
+	if (IS_ERR(config.ena_gpiod)) {
+		of_node_put(config.of_node);
 		return PTR_ERR(config.ena_gpiod);
+	}
 
 	if (pdata->init_data)
 		config.init_data = pdata->init_data;
