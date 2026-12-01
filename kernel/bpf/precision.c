@@ -680,6 +680,37 @@ static void note_unproven_after_pass(struct bpf_verifier_env *env, u32 idx)
 	suspect_loops_of_insn(env, idx);
 }
 
+/*
+ * Record the insn at @idx as a cause of an error that shows at another insn, so that the next pass
+ * keeps apart what it reads. The insn keeps its own error mark only if a state failed there
+ * before. The caller makes sure that the pass is over.
+ */
+void bpf_note_unproven_cause(struct bpf_verifier_env *env, u32 idx)
+{
+	bool failed = test_bit(idx, env->precision->err_insns);
+
+	note_unproven_after_pass(env, idx);
+	if (failed)
+		__set_bit(idx, env->precision->err_insns);
+}
+
+/*
+ * Record the insn at @idx as a cause of an error that shows at another insn, where what the insn
+ * reads does not matter: a call whose callee is cancelled, an access that faults. Only the jumps
+ * that can skip the insn matter. The next pass keeps apart what they read, in the function and in
+ * its callers, as for a call on the way to an unproven insn, see find_calls_to_unproven().
+ */
+void bpf_note_controlled_cause(struct bpf_verifier_env *env, u32 idx)
+{
+	struct bpf_subprog_info *sub = bpf_find_containing_subprog(env, idx);
+
+	if (!sub)
+		return;
+	__set_bit(idx, env->precision->this_pass.call_insns);
+	__set_bit(sub - env->subprog_info, env->precision->this_pass.unproven_funcs);
+	suspect_loops_of_insn(env, idx);
+}
+
 /* check_after_pass() or bpf_pads_settle() found an error. Which insns caused it? */
 void bpf_find_unproven_after_pass(struct bpf_verifier_env *env)
 {
