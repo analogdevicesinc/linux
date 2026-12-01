@@ -92,7 +92,8 @@ err:
 
 
 static const struct of_device_id ensemble_adc_dac6_of_match[] = {
-		{ .compatible = "alif,adc-dac6" }
+		{ .compatible = "alif,adc-dac6" },
+		{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, ensemble_adc_dac6_of_match);
 
