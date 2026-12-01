@@ -86,6 +86,7 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 	}
 
 	ret = bus_for_each_dev(bus, NULL, &fdev, adi_iio_fakedev_attach_client);
+	of_node_put(fdev.np);
 	if (ret == 0)
 		return -EPROBE_DEFER;
 
