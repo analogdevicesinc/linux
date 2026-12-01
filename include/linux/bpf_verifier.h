@@ -454,7 +454,11 @@ static inline u64 bpf_xreg(u32 frameno, u32 xregno)
  */
 /* Landing pads that the verifier generates, see the head comment of kernel/bpf/pads.c */
 
-/* The kinds of site. An insn has at most one site of a kind. */
+/*
+ * The kinds of site. An insn has at most one site of a kind. At BPF_SITE_CALL the frame is on the
+ * way of the program's own unwinding. At every other kind the kernel cancels the frame, see
+ * bpf_site_is_cancel(). A call can be a site of both kinds, with a landing pad for each.
+ */
 enum bpf_site_kind {
 	BPF_SITE_GUARD,		/* a may_goto that the verifier adds before the insn */
 	BPF_SITE_RECURSION,	/* the stack check at the first insn of a recursive subprog */
@@ -463,7 +467,21 @@ enum bpf_site_kind {
 	BPF_SITE_FAULT,		/* an access to arena that faults */
 	BPF_SITE_THROW,		/* a call of bpf_throw() */
 	BPF_SITE_MAY_GOTO,	/* a may_goto of the program, see check_may_goto_site() */
+	/* a call whose callee was cancelled, with or without an unwind_goto of the program */
+	BPF_SITE_CANCEL_CALL,
 };
+
+/* The site is a call whose callee did not return: it left with unwind_exit or was cancelled */
+static inline bool bpf_site_is_call(enum bpf_site_kind kind)
+{
+	return kind == BPF_SITE_CALL || kind == BPF_SITE_CANCEL_CALL;
+}
+
+/* The kernel cancels the frame at a site of @kind */
+static inline bool bpf_site_is_cancel(enum bpf_site_kind kind)
+{
+	return kind != BPF_SITE_CALL;
+}
 
 /* The classes of resources that a landing pad releases */
 enum bpf_pad_class {
@@ -513,7 +531,8 @@ enum bpf_stuck_by {
 
 /*
  * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument, a test and
- * the call. The 5 are one insn that saves the value and four that leave the frame.
+ * the call. The 5 are two insns that save the value, two that load the value, and 'r2 = 0'.
+ * emit_pad() adds the insn that leaves the frame, or the call of the exception callback.
  */
 #define BPF_PAD_MAX_SECTIONS	8
 #define BPF_PAD_MAX_ENTS	8
@@ -602,7 +621,7 @@ struct bpf_pad_plan {
 	/* before[i]: bits of the entries that entry i must stand before, see put_before() */
 	u8 before[BPF_PAD_MAX_ENTS];
 	struct bpf_pad_nulls nulls;	/* in all states so far */
-	/* the subprogs that came back to the call with unwind_exit, in ascending order */
+	/* the subprogs that came back to the call in the way of 'kind', in ascending order */
 	u32 *callee;
 	u32 nr_callees;
 	/* the pad starts that many insns after the last insn of the subprog, once it is emitted */
@@ -875,7 +894,31 @@ enum {
 	BPF_UNWOUND = 1,
 	/* The same out of a callback. The next insn is the call of its helper once more. */
 	BPF_UNWOUND_CB,
+	/*
+	 * It was cancelled and left with cancel_exit. The state takes no unwind_goto of the
+	 * program: the verifier adds a cancel_goto, see check_unwound_arrival().
+	 */
+	BPF_CANCELLED,
+	BPF_CANCELLED_CB,	/* the same out of a callback */
 };
+
+static inline bool bpf_unwound_cancelled(u8 unwound)
+{
+	return unwound == BPF_CANCELLED || unwound == BPF_CANCELLED_CB;
+}
+
+static inline bool bpf_unwound_cb(u8 unwound)
+{
+	return unwound == BPF_UNWOUND_CB || unwound == BPF_CANCELLED_CB;
+}
+
+/* The mark of a state whose callee was cancelled (@kernel) or left with unwind_exit */
+static inline u8 bpf_unwound_mark(bool kernel, bool cb)
+{
+	if (kernel)
+		return cb ? BPF_CANCELLED_CB : BPF_CANCELLED;
+	return cb ? BPF_UNWOUND_CB : BPF_UNWOUND;
+}
 
 struct bpf_verifier_state {
 	struct bpf_equations equations;
@@ -909,7 +952,7 @@ struct bpf_verifier_state {
 	);
 	u32 curframe;
 	bool in_sleepable;
-	u8 unwound;	/* BPF_UNWOUND or BPF_UNWOUND_CB: the callee did not return */
+	u8 unwound;	/* BPF_UNWOUND, BPF_CANCELLED or a _CB form: the callee did not return */
 	/*
 	 * A function that is verified on its own changed packet data. Its callers
 	 * and their packet pointers are not in the state, see bpf_flow_return().
@@ -1310,6 +1353,7 @@ struct bpf_insn_aux_data {
 	u64 fault_empty:1; /* in this pass a state that holds nothing passed without a record */
 	u64 fault_unwinds:1; /* in the final program a fault goes to 'fault_pad' of the subprog */
 	u64 unwind_goto_follows:1; /* the verifier added an unwind_goto after the insn */
+	u64 cancel_goto_follows:1; /* the verifier added a cancel_goto after the insn */
 	);
 
 	/* what one pass gives to the next pass, see bpf_flow_new_pass() */
@@ -1505,6 +1549,8 @@ struct bpf_subprog_info {
 	 * bpf_mark_subprogs_that_unwind(). Subprog 0 has the bit for such a site, for freplace.
 	 */
 	bool can_unwind: 1;
+	/* the same for cancel_exit: it has a site at which the kernel cancels it */
+	bool can_cancel: 1;
 	bool recursive: 1; /* on a cycle of the call graph */
 	bool in_recursion: 1; /* recursive, or a recursive subprog gets to it */
 	bool addr_taken: 1; /* callx calls nothing else */
@@ -1548,8 +1594,8 @@ struct bpf_subprog_info {
 	/* a call of it was verified on its own: its insns are not in insns_total of the caller */
 	bool on_its_own: 1;
 	/*
-	 * It can leave with unwind_exit: the verifier adds the unwind_goto that its calls lack. Not
-	 * if a helper without an unwind label calls it, see subprog_cannot_unwind().
+	 * It can leave with unwind_exit and cancel_exit: the verifier adds the gotos that its calls
+	 * lack. Not if a helper without an unwind label calls it, see subprog_cannot_unwind().
 	 */
 	bool bail_unwinds: 1;
 	/* bail_unwinds as it was before the first pass, see check_funcs() */
@@ -1559,14 +1605,18 @@ struct bpf_subprog_info {
 	 * to, see mark_unwind_above(). For a global subprog the bit goes to the next pass.
 	 */
 	bool did_unwind: 1;
+	/* the same for a cancellation of one of its frames, in this pass or expected */
+	bool did_cancel: 1;
 	/*
 	 * It did so at a site with no other way out, see bpf_pads_must_unwind(). A fault in arena
 	 * and a may_goto of the program have one: in a stuck subprog the fault is skipped and the
 	 * may_goto jumps.
 	 */
 	bool must_unwind: 1;
+	bool must_cancel: 1;
 	/* it did so at a site that the program keeps for sure, see site_is_certain() */
 	bool unwinds_for_sure: 1;
+	bool cancels_for_sure: 1;
 	/*
 	 * soft_unwinds: in this pass a frame of it was cancelled at a may_goto of the program or at
 	 * an access to arena.
@@ -1596,7 +1646,7 @@ struct bpf_subprog_info {
 	 */
 	bool arg_refs_differ: 1;
 	/* where it is cancelled or unwinds, callees included: bits by enum bpf_site_kind */
-	u8 left_at;
+	u16 left_at;
 	/* in this pass it cannot have hidden slots for these groups, bits by enum bpf_pad_group */
 	u8 no_slots: 4;
 	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
@@ -1621,13 +1671,22 @@ struct bpf_subprog_info {
 };
 
 /*
- * The subprog can leave with unwind_exit, so a helper that calls it needs an unwind label, see
- * check_cb_unwind(). A recursive subprog counts before it has the insn: its stack check gets one
- * after the main pass.
+ * The subprog can leave with cancel_exit: at a landing pad, or at the stack check that a recursive
+ * subprog gets, see bpf_insert_recursion_checks(). Each call of it needs a cancel_goto.
+ */
+static inline bool bpf_subprog_cancels(const struct bpf_subprog_info *sub)
+{
+	return sub->can_cancel || (sub->recursive && sub->bail_unwinds);
+}
+
+/*
+ * The subprog can leave with unwind_exit or with cancel_exit, so a helper that calls it needs an
+ * unwind label, see check_cb_unwind(). A recursive subprog counts before it has such an insn: its
+ * stack check gets one after the main pass.
  */
 static inline bool bpf_subprog_unwinds(const struct bpf_subprog_info *sub)
 {
-	return sub->can_unwind || (sub->recursive && sub->bail_unwinds);
+	return sub->can_unwind || bpf_subprog_cancels(sub);
 }
 
 /* Mark @sub as stuck. The log names the first insn that marked it, see bpf_pads_log(). */
@@ -1726,6 +1785,8 @@ struct bpf_insn_patch {
 	u32 jmp_back;		/* or to that many insns in front of the patch of it */
 	u32 jmp2;		/* 1 + one more insn of the patch, which goes to 'jmp2_to' */
 	u32 jmp2_to;
+	u32 jmp3;		/* and a third one */
+	u32 jmp3_to;
 	struct bpf_insn orig;	/* the replaced insn when the patch was queued */
 };
 
@@ -2323,7 +2384,7 @@ int bpf_flow_edge_unproven(struct bpf_verifier_env *env, struct bpf_verifier_sta
 int bpf_flow_return(struct bpf_verifier_env *env, struct bpf_verifier_state *caller,
 		    const struct bpf_verifier_state *exit, int call_idx);
 int bpf_insert_sites(struct bpf_verifier_env *env);
-void bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env);
+int bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env, bool in_pass);
 bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan);
 bool bpf_insn_is_iter_next(struct bpf_verifier_env *env, struct bpf_insn *insn);
 bool bpf_insn_leaves_loop(struct bpf_verifier_env *env, int h, int n);
@@ -2331,14 +2392,53 @@ int bpf_insert_recursion_checks(struct bpf_verifier_env *env);
 
 /* pads.c */
 
+bool bpf_subprog_is_global(const struct bpf_verifier_env *env, int subprog);
+
 /*
- * Is the landing pad of a site of @kind entered with the value that the program is to return?
- * Only in a program with bpf_throw(): at the call of bpf_throw(), and after a call whose callee
- * did not return.
+ * The landing pad of a site of @kind in @subprog continues the program's own unwinding and leaves
+ * with unwind_exit. In a function that only the kernel calls, it ends the program with exit.
  */
-static inline bool bpf_site_has_value(const struct bpf_verifier_env *env, enum bpf_site_kind kind)
+static inline bool bpf_pad_rethrows(const struct bpf_verifier_env *env, int subprog,
+				    enum bpf_site_kind kind)
 {
-	return env->has_throw && (kind == BPF_SITE_CALL || kind == BPF_SITE_THROW);
+	const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+
+	return kind == BPF_SITE_CALL && subprog && !sub->is_exception_cb && sub->bail_unwinds;
+}
+
+/*
+ * Such a pad passes on the R0 that the callee left with, a pointer as well as a number, for a
+ * landing pad of the program in a caller. A global subprog is different: its callers only see a
+ * scalar return value, so its pad leaves with bpf_cancelled_retval().
+ */
+static inline bool bpf_pad_passes_on(const struct bpf_verifier_env *env, int subprog,
+				     enum bpf_site_kind kind)
+{
+	return bpf_pad_rethrows(env, subprog, kind) && !bpf_subprog_is_global(env, subprog);
+}
+
+/*
+ * Is the landing pad of a site of @kind in @subprog entered with the value that the program is to
+ * return? Only in a program with bpf_throw(): at the call of bpf_throw(), and after a call whose
+ * callee did not return. A pad that continues the program's own unwinding has none, see
+ * bpf_pad_passes_on().
+ */
+static inline bool bpf_site_has_value(const struct bpf_verifier_env *env, int subprog,
+				      enum bpf_site_kind kind)
+{
+	if (bpf_pad_rethrows(env, subprog, kind))
+		return false;
+	return env->has_throw && (bpf_site_is_call(kind) || kind == BPF_SITE_THROW);
+}
+
+/*
+ * The landing pad of a site of @kind in @subprog leaves with cancel_exit. In a function that only
+ * the kernel calls, such as the main program, it leaves with exit.
+ */
+static inline bool bpf_pad_cancel_exits(const struct bpf_verifier_env *env, int subprog,
+					enum bpf_site_kind kind)
+{
+	return bpf_site_is_cancel(kind) && subprog && env->subprog_info[subprog].bail_unwinds;
 }
 
 /* The register that has the value when the landing pad of a site of @kind is entered */
@@ -2350,7 +2450,9 @@ static inline int bpf_site_value_reg(enum bpf_site_kind kind)
 struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_site_kind kind);
 struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx,
 				      enum bpf_site_kind kind);
-int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee);
+int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee,
+			enum bpf_site_kind kind);
+bool bpf_pad_passes_r2(struct bpf_verifier_env *env, int subprog, enum bpf_site_kind kind);
 void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group);
 void bpf_pad_note_acquire(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
 void bpf_pad_note_release(struct bpf_verifier_env *env, int idx);
@@ -2380,7 +2482,7 @@ void bpf_pad_log_handed_over(struct bpf_verifier_env *env, int subprog, u8 args)
 void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *sub,
 		       const struct bpf_pad_plan *plan, enum bpf_site_kind kind);
 bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
-void bpf_pads_must_unwind(struct bpf_verifier_env *env);
+int bpf_pads_must_unwind(struct bpf_verifier_env *env);
 void bpf_pads_mark_used(struct bpf_verifier_env *env);
 int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 			int insn_idx);
@@ -2455,15 +2557,20 @@ static inline u32 bpf_frame_insn_idx(const struct bpf_verifier_state *st, u32 fr
 
 /*
  * The registers of @frame that are live where @st is. A state whose callee did not return goes to
- * a landing pad that is not in the program yet and that reads R0, see bpf_site_has_value().
+ * a landing pad that is not in the program yet and that reads R0, or R0 and R2: see
+ * bpf_site_has_value() and bpf_pad_passes_on().
  */
 static inline u16 bpf_frame_live_regs(const struct bpf_verifier_env *env,
 				      const struct bpf_verifier_state *st, u32 frame)
 {
 	u16 live = env->insn_aux_data[bpf_frame_insn_idx(st, frame)].live_regs_before;
 
-	if (st->unwound && env->has_throw && frame == st->curframe)
+	if (!st->unwound || frame != st->curframe)
+		return live;
+	if (env->has_throw)
 		live |= BIT(BPF_REG_0);
+	if (!bpf_unwound_cancelled(st->unwound))
+		live |= BIT(BPF_REG_0) | BIT(BPF_REG_2);
 	return live;
 }
 

@@ -9,7 +9,7 @@
  *   - the stack check at the start of a recursive function (BPF_SITE_RECURSION)
  *   - an access to arena that faults (BPF_SITE_FAULT)
  *   - a call of bpf_throw() (BPF_SITE_THROW)
- *   - a call whose callee was cancelled (BPF_SITE_CALL)
+ *   - a call whose callee was cancelled (BPF_SITE_CANCEL_CALL)
  * A LANDING PAD is code that the verifier generates for a site. It releases what the frame holds at
  * the site and leaves the frame. Here the loop gets a may_goto, which jumps to the pad when the
  * time is up, and the program ends without reading '*p'. '+' marks what the verifier adds:
@@ -65,7 +65,7 @@
  *	if (!t)					   +	   *(u64 *)(r10 - 8) = r0
  *		t = bpf_get_current_task_btf();		   ...
  *	v = wait(t);					   call wait
- *	if (own)				   +	   unwind_goto pad
+ *	if (own)				   +	   cancel_goto pad
  *		bpf_task_release(t);			   ...
  *						   +	   ax = *(u64 *)(r10 - 8)
  *						   +	   if ax != r1 goto +1
@@ -85,24 +85,30 @@
  * pads then release that group through the slots alone.
  *
  * The frames of a program are cancelled one at a time. The pad of a function that the program calls
- * ends in unwind_exit. That returns to the unwind_goto after the call, which leads to the pad of
- * the caller. The verifier adds the unwind_goto, which is an exception table entry and no code:
+ * ends in cancel_exit. That returns to the cancel_goto after the call, which leads to the pad of
+ * the caller. Like unwind_goto, cancel_goto is an exception table entry and no code:
  *
  *       wait:                                   main:
  *         1: ...                                        call bpf_rcu_read_lock
  *    +       may_goto pad ------.                       call wait
- *            if r0 == 0 goto 1b |          .---> +      unwind_goto pad -----------.
+ *            if r0 == 0 goto 1b |          .---> +      cancel_goto pad -----------.
  *            ...                |          |            ...                        |
  *            exit               |          |            exit                       |
- *    + pad:  r0 = 0 <-----------'          |     + pad: call bpf_rcu_read_unlock <-'
- *    +       unwind_exit ------------------'     +      r0 = 0; exit
+ *    + pad:  r0 = 0; r2 = 0 <---'          |     + pad: call bpf_rcu_read_unlock <-'
+ *    +       cancel_exit ------------------'     +      r0 = 0; exit
  *
  * A helper that calls a callback is a C frame between the callback and its caller. It passes a
- * cancellation on from its unwind label to the unwind_goto after its own call, see bpf_call_cb().
+ * cancellation on from its unwind label to the cancel_goto after its own call, see bpf_call_cb().
  * The frame that the kernel called leaves with exit, and the program returns the value of the
  * cancellation: bpf_cancelled_retval(), which goes by the program type, or the argument of
  * bpf_throw(). In a program with bpf_throw() the pad after a call passes on the R0 that it is
  * entered with, and keeps it over its calls in a hidden word, the value word.
+ *
+ * A program has its own insns for unwinding, in C++ or Rust: unwind_exit returns to the unwind_goto
+ * after the call, where the program has a landing pad of its own. cancel_exit never returns to an
+ * unwind_goto, so no landing pad of the program can catch a cancellation and continue running.
+ * Where a callee leaves with unwind_exit and the call has no unwind_goto (BPF_SITE_CALL), the
+ * verifier adds one, with a pad that leaves with unwind_exit in turn.
  *
  * A frame can be in fewer sections than it was called in. Its pad enters the sections that the
  * frame left, so that the caller is in the sections of its call wherever the callee is cancelled.
@@ -117,7 +123,7 @@
  *		lock(pool);				   call bpf_preempt_disable
  *		return p;				   exit
  *	}					   + pad:  call bpf_preempt_disable
- *						   +	   r0 = 0; unwind_exit
+ *						   +	   r0 = 0; r2 = 0; cancel_exit
  *
  * A subprog can acquire or release for its caller, as lock() and unlock() functions do. Where the
  * caller has hidden slots, the call stands for what the subprog does, like the call of a kfunc. The
@@ -436,10 +442,11 @@ struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx
 	return plan;
 }
 
-/* @callee was left with unwind_exit and comes back to the call at @call_idx, which is a site */
-int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee)
+/* Record that @callee came back to the call at @call_idx, a site of @kind, without returning */
+int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee,
+			enum bpf_site_kind kind)
 {
-	struct bpf_pad_plan *plan = bpf_pad_plan_get(env, call_idx, BPF_SITE_CALL);
+	struct bpf_pad_plan *plan = bpf_pad_plan_get(env, call_idx, kind);
 
 	if (!plan)
 		return -ENOMEM;
@@ -1246,7 +1253,7 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
 	int i, j, arg, pass, pos, err;
 
 	/* the pad of a call runs after it: its locations are what is live at the next insn */
-	insn_idx += plan->kind == BPF_SITE_CALL;
+	insn_idx += bpf_site_is_call(plan->kind);
 	for (i = 0; i < plan->nr_ents; i++)
 		plan->ents[i].ref = -1;
 	/*
@@ -2291,12 +2298,24 @@ static int release_ents(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 	return n;
 }
 
-/* The calls of the pad of @plan clobber the value that it has to pass on */
-static bool plan_saves_value(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+/*
+ * Does the pad of a site of @kind in @subprog pass R2 on with R0, see bpf_pad_passes_on()? Only in
+ * a subprog that returns two registers. Its other pads leave with 0 in R2.
+ */
+bool bpf_pad_passes_r2(struct bpf_verifier_env *env, int subprog, enum bpf_site_kind kind)
 {
-	return bpf_site_has_value(env, plan->kind) &&
+	return bpf_pad_passes_on(env, subprog, kind) && bpf_ret_reg_pair(env, subprog);
+}
+
+/* Does the pad of @plan keep the value in the value word, because its calls clobber R0? */
+static bool plan_saves_value(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
+			     int subprog)
+{
+	return (bpf_site_has_value(env, subprog, plan->kind) ||
+		bpf_pad_passes_on(env, subprog, plan->kind)) &&
 	       (plan->nr_ents || plan->sections[BPF_PAD_RCU] || plan->sections[BPF_PAD_PREEMPT]);
 }
+
 
 /*
  * Emit the insns of the pad of @plan, a site in @subprog, except the last one, which leaves the
@@ -2308,13 +2327,19 @@ int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 {
 	int value_off = env->subprog_info[subprog].value_off;
 	int src = bpf_site_value_reg(plan->kind), dst = BPF_REG_0;
+	bool passes_on = bpf_pad_passes_on(env, subprog, plan->kind);
+	bool pair = bpf_pad_passes_r2(env, subprog, plan->kind);
 	int class, i, n = 0;
 
 	/* the main program hands the value to the exception callback */
 	if (!subprog && env->exception_callback_subprog)
 		dst = BPF_REG_1;
-	if (plan_saves_value(env, plan))
+	if (plan_saves_value(env, plan, subprog)) {
 		buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, src, value_off);
+		if (pair)
+			buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, BPF_REG_2,
+					       value_off + BPF_REG_SIZE);
+	}
 	n += release_ents(env, plan, PAD_TURN_RCU_ITERS, &buf[n], &aux[n]);
 	n += release_ents(env, plan, PAD_TURN_LOCKS, &buf[n], &aux[n]);
 	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++)
@@ -2325,13 +2350,25 @@ int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 	for (class = 0; class < BPF_PAD_NR_SECTIONS; class++)
 		for (i = 0; i < pad_enters(plan, class); i++)
 			buf[n++] = enter_call(class);
-	if (plan_saves_value(env, plan))
+	if (plan_saves_value(env, plan, subprog)) {
 		buf[n++] = BPF_LDX_MEM(BPF_DW, dst, BPF_REG_FP, value_off);
-	else if (!bpf_site_has_value(env, plan->kind))
+		if (pair)
+			buf[n++] = BPF_LDX_MEM(BPF_DW, BPF_REG_2, BPF_REG_FP,
+					       value_off + BPF_REG_SIZE);
+	} else if (passes_on) {
+		/* no call: R0 and R2 are what unwind_exit left */
+	} else if (!bpf_site_has_value(env, subprog, plan->kind)) {
 		buf[n++] = BPF_MOV64_IMM(dst, bpf_cancelled_retval(env));
-	else if (src != dst)
+	} else if (src != dst) {
 		buf[n++] = BPF_MOV64_REG(dst, src);
-	if (bpf_ret_reg_pair(env, subprog))
+	}
+	/*
+	 * R2 is 0 at every cancel_exit, so that the code after a cancel_goto reads nothing of the
+	 * cancelled frame. Every other pad of a subprog that returns two registers also clears R2,
+	 * unless it passes R2 on.
+	 */
+	if (bpf_pad_cancel_exits(env, subprog, plan->kind) ||
+	    (!pair && bpf_ret_reg_pair(env, subprog)))
 		buf[n++] = BPF_MOV64_IMM(BPF_REG_2, 0);
 	return n;
 }
@@ -2415,35 +2452,58 @@ static int settle_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
  */
 bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
 {
+	const struct bpf_subprog_info *sub;
 	int s;
 
-	if (plan->kind != BPF_SITE_CALL)
+	if (!bpf_site_is_call(plan->kind))
 		return plan->kind != BPF_SITE_FAULT && plan->kind != BPF_SITE_MAY_GOTO;
-	bpf_pad_for_each_callee(plan, s)
-		if (env->subprog_info[s].must_unwind)
+	/* the callees came back cancelled or with unwind_exit, by the kind of the site */
+	bpf_pad_for_each_callee(plan, s) {
+		sub = &env->subprog_info[s];
+		if (bpf_site_is_cancel(plan->kind) ? sub->must_cancel : sub->must_unwind)
 			return true;
+	}
 	return false;
 }
 
-/* What a subprog is left for may be found after its callers were unwound: look at them again */
-void bpf_pads_must_unwind(struct bpf_verifier_env *env)
+/*
+ * Compute 'must_unwind' and 'must_cancel' of the subprogs again from the records of their calls:
+ * the main pass can find a site in a callee after it has cancelled the callers. Callees come first,
+ * and callx and a cycle of calls need more rounds.
+ */
+int bpf_pads_must_unwind(struct bpf_verifier_env *env)
 {
 	struct bpf_subprog_info *sub;
 	const struct bpf_pad_plan *plan;
-	bool changed;
-	int i, s;
+	bool changed, must, must_cancel;
+	int i, k, err;
 
 	do {
 		changed = false;
-		for (s = 0; s < env->subprog_cnt; s++) {
-			sub = &env->subprog_info[s];
-			for (i = sub->start; i < sub[1].start && !sub->must_unwind; i++) {
-				plan = bpf_pad_plan(&env->insn_aux_data[i], BPF_SITE_CALL);
-				sub->must_unwind = plan && bpf_pad_must_unwind(env, plan);
-				changed |= sub->must_unwind;
+		err = bpf_add_cost_and_check(env, env->prog->len, BPF_COST_SCAN);
+		if (err)
+			return err;
+		for (k = 0; k < env->subprog_cnt; k++) {
+			sub = &env->subprog_info[env->subprog_topo_order[k]];
+			must = sub->must_unwind;
+			must_cancel = sub->must_cancel;
+			for (i = sub->start; i < sub[1].start && !(must && must_cancel); i++) {
+				for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {
+					if (!bpf_site_is_call(plan->kind) ||
+					    !bpf_pad_must_unwind(env, plan))
+						continue;
+					if (bpf_site_is_cancel(plan->kind))
+						must_cancel = true;
+					else
+						must = true;
+				}
 			}
+			changed |= must != sub->must_unwind || must_cancel != sub->must_cancel;
+			sub->must_unwind = must;
+			sub->must_cancel = must_cancel;
 		}
 	} while (changed);
+	return 0;
 }
 
 static const char * const site_kind[] = {
@@ -2453,24 +2513,36 @@ static const char * const site_kind[] = {
 	[BPF_SITE_FAULT]		= "arena access",
 	[BPF_SITE_THROW]		= "bpf_throw",
 	[BPF_SITE_MAY_GOTO]		= "may_goto of the program",
+	[BPF_SITE_CANCEL_CALL]		= "call",
 };
 
-/* The program has unwind_exit in the subprog. No site: a bit that follows those of the kinds. */
-#define LEFT_AT_UNWIND_EXIT	BIT(BPF_SITE_MAY_GOTO + 1)
+/* A bit of 'left_at' that is no kind of site: the subprog has an unwind_exit of the program */
+#define LEFT_AT_UNWIND_EXIT	BIT(15)
 
 /*
- * At which kinds of site does the program leave each subprog? At its own, and at those of what
- * comes back to its calls. Bits by enum bpf_site_kind in 'left_at'. The main pass notes them as
- * the states leave, see bpf_pad_note_left(). This is what is left of that when the pass is over.
+ * Returns the bits of @kinds, 'left_at' of a callee, that count at the call of @plan: the sites of
+ * a cancellation, or LEFT_AT_UNWIND_EXIT if the record is for the program's own unwinding
  */
-static void sites_of_subprogs(struct bpf_verifier_env *env)
+static u16 kinds_of_plan(const struct bpf_pad_plan *plan, u16 kinds)
+{
+	return plan->kind == BPF_SITE_CANCEL_CALL ? kinds & ~LEFT_AT_UNWIND_EXIT
+						  : kinds & LEFT_AT_UNWIND_EXIT;
+}
+
+/*
+ * Compute 'left_at' of each subprog: the kinds of site at which the program leaves it, in the
+ * subprog itself and in the callees that come back to its calls, as bits by enum bpf_site_kind. The
+ * main pass records them as states leave, see bpf_pad_note_left(). This computes them again from
+ * the sites that the program keeps. Callees come first, as in bpf_pads_must_unwind().
+ */
+static int sites_of_subprogs(struct bpf_verifier_env *env)
 {
 	const struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	const struct bpf_pad_plan *plan;
 	struct bpf_subprog_info *sub;
+	int i, k, s, c, err;
 	bool changed;
-	int i, s, c;
-	u8 kinds;
+	u16 kinds;
 
 	for (s = 0; s < env->subprog_cnt; s++) {
 		sub = &env->subprog_info[s];
@@ -2478,8 +2550,11 @@ static void sites_of_subprogs(struct bpf_verifier_env *env)
 	}
 	do {
 		changed = false;
-		for (s = 0; s < env->subprog_cnt; s++) {
-			sub = &env->subprog_info[s];
+		err = bpf_add_cost_and_check(env, env->prog->len, BPF_COST_SCAN);
+		if (err)
+			return err;
+		for (k = 0; k < env->subprog_cnt; k++) {
+			sub = &env->subprog_info[env->subprog_topo_order[k]];
 			kinds = sub->left_at;
 			for (i = sub->start; i < sub[1].start; i++) {
 				if (aux[i].loop_guard)
@@ -2489,27 +2564,29 @@ static void sites_of_subprogs(struct bpf_verifier_env *env)
 				for (plan = aux[i].pad_plans; plan; plan = plan->next) {
 					if (!plan->used)
 						continue;
-					if (plan->kind != BPF_SITE_CALL) {
+					if (!bpf_site_is_call(plan->kind)) {
 						kinds |= BIT(plan->kind);
 						continue;
 					}
 					bpf_pad_for_each_callee(plan, c)
-						kinds |= env->subprog_info[c].left_at;
+						kinds |= kinds_of_plan(plan,
+								       env->subprog_info[c].left_at);
 				}
 			}
 			changed |= kinds != sub->left_at;
 			sub->left_at = kinds;
 		}
 	} while (changed);
+	return 0;
 }
 
 /*
  * Returns the kinds of site at which the callees that came back to the call of @plan leave. The
  * main pass asks before sites_of_subprogs() has run, so the program's unwind_exit is added here.
  */
-static u8 sites_below(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+static u16 sites_below(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
 {
-	u8 kinds = 0;
+	u16 kinds = 0;
 	int s;
 
 	bpf_pad_for_each_callee(plan, s) {
@@ -2517,7 +2594,7 @@ static u8 sites_below(struct bpf_verifier_env *env, const struct bpf_pad_plan *p
 		if (env->subprog_info[s].can_unwind)
 			kinds |= LEFT_AT_UNWIND_EXIT;
 	}
-	return kinds;
+	return kinds_of_plan(plan, kinds);
 }
 
 /*
@@ -2526,10 +2603,10 @@ static u8 sites_below(struct bpf_verifier_env *env, const struct bpf_pad_plan *p
  */
 static void print_sites_below(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan)
 {
-	u8 kinds;
+	u16 kinds;
 	int k;
 
-	if (plan->kind != BPF_SITE_CALL)
+	if (!bpf_site_is_call(plan->kind))
 		return;
 	kinds = sites_below(env, plan);
 	verbose(env, "what the call at %d calls is left at:", i);
@@ -3171,7 +3248,9 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 	};
 	int j;
 
-	verbose(env, "landing pad of %s at %d: ", site_kind[plan->kind], i);
+	/* a call has one for what the kernel unwinds, and one for unwind_exit of the program */
+	verbose(env, "landing pad of %s at %d%s: ", site_kind[plan->kind], i,
+		plan->kind == BPF_SITE_CALL ? " for unwind_exit" : "");
 	for (j = plan->nr_ents - 1; !plan->conflict && j >= 0; j--)
 		print_ent(env, &plan->ents[j]);
 	if (plan->conflict)
@@ -3222,7 +3301,7 @@ void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pa
 void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *sub,
 		       const struct bpf_pad_plan *plan, enum bpf_site_kind kind)
 {
-	sub->left_at |= kind == BPF_SITE_CALL ? sites_below(env, plan) : BIT(kind);
+	sub->left_at |= bpf_site_is_call(kind) ? sites_below(env, plan) : BIT(kind);
 }
 
 /* Did bpf_pad_skip_faults() walk @sub, and has no call in or below it got a new callee since? */
@@ -3248,7 +3327,7 @@ int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 	unsigned long *todo, *done;
 	bool walked = true;
 
-	if (verifier_bug_if(plan->kind != BPF_SITE_CALL, env,
+	if (verifier_bug_if(!bpf_site_is_call(plan->kind), env,
 			    "a site that is no call has a frame that cannot unwind"))
 		return -EFAULT;
 	/*
@@ -3281,12 +3360,11 @@ int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 		env->faults_late |= !sub->stuck;
 		/* the log names the call at @insn_idx also for a subprog further down */
 		bpf_subprog_set_stuck(sub, BPF_STUCK_CAME_BACK, insn_idx);
-		for (i = sub->start; i < sub[1].start; i++) {
-			plan = bpf_pad_plan(&aux[i], BPF_SITE_CALL);
-			if (plan)
-				bpf_pad_for_each_callee(plan, c)
-					__set_bit(c, todo);
-		}
+		for (i = sub->start; i < sub[1].start; i++)
+			for (plan = aux[i].pad_plans; plan; plan = plan->next)
+				if (bpf_site_is_call(plan->kind))
+					bpf_pad_for_each_callee(plan, c)
+						__set_bit(c, todo);
 	}
 	/* a walk that got to its end has all that is below what it walked */
 	if (!err)
@@ -3299,18 +3377,20 @@ int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 
 /*
  * The pads of @sub keep the value over their calls in a hidden word of the frame, below the
- * hidden slots. Nothing else writes it. Returns the reason of a conflict.
+ * hidden slots. Nothing else writes it. A subprog whose pads pass on R2 has a second word above
+ * it, see bpf_pad_passes_r2(). Returns the reason of a conflict.
  */
 static int take_value_word(struct bpf_verifier_env *env, struct bpf_subprog_info *sub)
 {
+	int words = 1 + bpf_pad_passes_r2(env, sub - env->subprog_info, BPF_SITE_CALL);
 	int err;
 
 	if (sub->value_off)
 		return 0;
-	sub->hidden_words++;
+	sub->hidden_words += words;
 	err = bpf_hidden_slots_fit(env);
 	if (err <= 0) {
-		sub->hidden_words--;
+		sub->hidden_words -= words;
 		return err ?: BPF_CONFLICT_NO_ROOM;
 	}
 	sub->value_off = -(int)bpf_stack_depth_with_slots(sub);
@@ -3347,8 +3427,9 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 	struct bpf_pad_plan *plan;
 	int i, s, err;
 
-	bpf_pads_must_unwind(env);
-	sites_of_subprogs(env);
+	err = bpf_pads_must_unwind(env) ?: sites_of_subprogs(env);
+	if (err)
+		return err;
 	/* sort the releases first: hidden slots are inserted into that order */
 	for (i = 0; i < env->prog->len; i++) {
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {
@@ -3367,8 +3448,9 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 			if (!plan->used)
 				continue;
 			err = settle_plan(env, plan);
-			if (!err && plan_saves_value(env, plan))
-				err = take_value_word(env, bpf_find_containing_subprog(env, i));
+			sub = bpf_find_containing_subprog(env, i);
+			if (!err && plan_saves_value(env, plan, sub - env->subprog_info))
+				err = take_value_word(env, sub);
 			if (err < 0)
 				return err;
 			plan->conflict = err;
@@ -3455,11 +3537,13 @@ static bool left_at_insn(const struct bpf_insn_aux_data *aux)
 }
 
 /*
- * The landing pad of the call of @plan has a conflict, and that is an error: what the call calls
- * is unwound. Where that is at may_goto that the verifier adds, it depends on the
- * values that got to the loop: may_goto is there because a state went around without a trip
- * count. A function is verified for its calls together, and two calls of which each has a trip
- * count can make such a state between them:
+ * The pad of @plan, the record of a site at @insn_idx, cannot be generated, and that is an error of
+ * the pass. Mark what can make the next pass succeed.
+ *
+ * The callees that were cancelled at the call are marked for note_causes_below(). A function is
+ * verified once for several of its calls, and two calls that each give a loop a trip count can be
+ * joined into a state that gives it none. The loop then gets a may_goto, and the calls become
+ * sites:
  *
  *	static long count(long step, long end)		count(1, 1000000);
  *	{						count(-1, -999993);
@@ -3490,11 +3574,12 @@ static void note_causes(struct bpf_verifier_env *env, int insn_idx, const struct
 	/* what try_more() in verifier.c is for, see 'ref_conflict' */
 	env->ref_conflict |= conflict_of_ref(env, plan) ||
 			     plan->conflict == BPF_CONFLICT_NO_RELEASE;
-	if (plan->kind == BPF_SITE_CALL && conflict_of_ref(env, plan)) {
+	if ((plan->kind == BPF_SITE_CALL || plan->kind == BPF_SITE_CANCEL_CALL) &&
+	    conflict_of_ref(env, plan)) {
 		bpf_pad_for_each_callee(plan, s)
 			sub[s].asks_args |= sub[s].releases_args;
 	}
-	if (plan->kind != BPF_SITE_CALL)
+	if (plan->kind != BPF_SITE_CANCEL_CALL)
 		return;
 	bpf_pad_for_each_callee(plan, s)
 		sub[s].below_conflict = true;
@@ -3540,7 +3625,7 @@ static void note_causes_below(struct bpf_verifier_env *env)
 			break;
 		for (i = sub[s].start; i < sub[s + 1].start; i++) {
 			for (below = aux[i].pad_plans; below; below = below->next) {
-				if (below->kind != BPF_SITE_CALL || !below->visited)
+				if (below->kind != BPF_SITE_CANCEL_CALL || !below->visited)
 					continue;
 				/*
 				 * The frame is left at this call, whatever what it calls

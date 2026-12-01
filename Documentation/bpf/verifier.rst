@@ -750,7 +750,7 @@ if                                     the loop ends because
 =====================================  =========================================
 k of s is at most 2^32                 k grows in each trip and has a bound;
                                        the largest k + 1 is the *trip count*
-each trip runs ``may_goto``            it leaves the loop after some time or
+each trip runs ``may_goto``            it stops the loop after some time or
                                        some number of trips
 each trip takes from an iterator       an iterator has an end
 none of these holds                    the verifier adds ``may_goto``
@@ -918,10 +918,10 @@ Cancellation
 ============
 
 The kernel *cancels* a program when it has to end the program before the
-program returns by itself: a ``may_goto`` of the verifier is taken, the stack
-check of a recursive function fails, an access to arena faults, or the program
-calls ``bpf_throw()``. Each frame of the program then releases what it holds,
-and the program returns a value that the kernel chooses.
+program returns by itself: a ``may_goto`` is taken, the stack check of a
+recursive function fails, an access to arena faults, or the program calls
+``bpf_throw()``. Each frame of the program then releases what it holds, and the
+program returns a value that the kernel chooses.
 
 An insn at which the kernel can cancel the program is a *site*: one of these
 four insns, or a call whose callee can be cancelled. For each site the verifier
@@ -940,7 +940,9 @@ what the frame holds at the site and leaves the frame::
                                              exit
 
 When the time is up, ``may_goto`` jumps to the pad, and the program ends without
-getting to ``*p``.
+getting to ``*p``. A ``may_goto`` of the program is a site too, where a JIT
+gives it a time limit: when the time is up, the code at its target does not
+run. Where it counts trips, it stays a plain jump.
 
 The pad of a function that the kernel called ends in ``exit``. The main
 function returns the value that the kernel chooses for the program type, see
@@ -950,21 +952,22 @@ errno. It is 0 in the listings here. After ``bpf_throw()`` it is the argument
 of ``bpf_throw()``. If the program has an exception callback, the pad of the
 main function calls it with the value and returns what the callback returns.
 
-The pad of a function that the program called ends in ``unwind_exit``. That
-insn returns to the ``unwind_goto`` after the call, which jumps to the landing
+The pad of a function that the program called ends in ``cancel_exit``. That
+insn returns to the ``cancel_goto`` after the call, which jumps to the landing
 pad of the call in the caller. So the frames are cancelled one by one. When a
-callback is cancelled, its helper returns to the ``unwind_goto`` after its own
-call. The verifier adds the ``unwind_goto`` where the program has none.
+callback is cancelled, its helper returns to the ``cancel_goto`` after its own
+call. Only the verifier emits these two insns. ``cancel_goto`` is an entry of
+the exception table and no code, so a call that returns pays nothing for it.
 
 A function *cannot be cancelled* if it has neither ``exit`` nor a call of
 ``bpf_throw()``, or if the program is loaded without ``CAP_PERFMON``. A
-function that the program calls cannot be cancelled either if the JIT lacks
-``unwind_exit``, which only the JITs of x86-64 and arm64 have, or if its caller
-is a helper that cannot pass a cancellation on. In such a function a loop that
-needs a ``may_goto`` of the verifier, a recursion and ``bpf_throw()`` reject
-the program. An access to arena that faults is skipped there, in every function
-on a JIT without ``unwind_exit``, and where the verifier cannot generate a
-landing pad for it.
+function that the program calls cannot be cancelled either if the JIT lacks the
+two insns, which only the JITs of x86-64 and arm64 have, if its caller is a
+helper that cannot pass a cancellation on, or if its caller cannot be
+cancelled. In such a function a loop that needs a ``may_goto`` of the verifier,
+a recursion and ``bpf_throw()`` reject the program, and a ``may_goto`` of the
+program is a plain jump. An access to arena that faults is skipped there, and
+in every function on a JIT without the two insns.
 
 Landing pads
 ------------
@@ -1025,7 +1028,8 @@ callee returns with it, the caller holds it again, see ``hand_over_refs()``::
                                       pad: r1 = r6
                                            call bpf_task_release
                                            r0 = 0
-                                           unwind_exit
+                                           r2 = 0
+                                           cancel_exit
 
 The landing pad of the call releases nothing, and nothing is added at run time.
 A call hands over a pointer in one of ``R1`` - ``R5`` that the callee reads and
@@ -1080,6 +1084,55 @@ landing pad needs them, in these cases:
 
 Both are tried only after a pass failed at such a landing pad, see
 `All passes`_.
+
+The program's own unwinding
+---------------------------
+
+A program can unwind by itself, as C++ and Rust do. ``unwind_exit`` leaves a
+function, and the ``unwind_goto`` after the call jumps to a landing pad that
+the program has. "Landing pad" alone is always one that the verifier generates.
+The program's landing pad is code like any other: it can catch and continue
+running. A cancelled program must not continue. So ``cancel_exit`` returns to a
+``cancel_goto`` only, and ``unwind_exit`` to an ``unwind_goto`` only. Where the
+program has an ``unwind_goto`` after a call, the ``cancel_goto`` follows it::
+
+  try {                       call wait
+          v = wait();         unwind_goto catch  <- wait() threw on its own
+  } catch (...) {             cancel_goto pad    <- wait() was cancelled
+          v = 0;              ...
+  }                    catch: ...
+                              exit
+                         pad: r0 = 0
+                              exit
+
+A cancellation enters no landing pad of the program, so the program cannot
+catch it.
+
+Where a callee leaves with ``unwind_exit`` and the caller has no
+``unwind_goto`` after the call, the verifier adds one, with a landing pad that
+releases what the frame holds and leaves with ``unwind_exit`` in turn. What a
+landing pad of the program further up reads depends on the functions in
+between:
+
+=====================================  =========================================
+the function in between                what gets through it
+=====================================  =========================================
+a static function                      ``R0`` as ``unwind_exit`` left it, a
+                                       pointer as well as a number, and ``R2``
+                                       if the function returns two registers
+a global function that has a landing   what that pad leaves at its
+pad of its own at the call             ``unwind_exit``: a number, or a pointer
+                                       to arena
+a global function without one          nothing: ``R0`` is the value that the
+                                       kernel chooses, see
+                                       ``bpf_cancelled_retval()``, and ``R2``
+                                       is 0 if the function returns two
+                                       registers
+=====================================  =========================================
+
+A global function is different because its callers are checked without it and
+only see a number as its return value. A compiler that wants an object to get
+through a global function gives the call there a landing pad of its own.
 
 After an error
 ==============
@@ -1454,7 +1507,8 @@ A landing pad has no barrier, and no speculative state is checked on the way to
 one. So only a program that is loaded with ``CAP_PERFMON`` gets landing pads
 and can have ``unwind_exit``, ``unwind_goto`` and ``bpf_throw()``. Without it
 no function can be cancelled, see `Cancellation`_: a loop that needs a
-``may_goto`` of the verifier and a recursion are rejected.
+``may_goto`` of the verifier and a recursion are rejected, and a ``may_goto``
+of the program is a plain jump.
 
 Some mechanisms depend on a capability. The last line is there because the cpu
 can go past the jump that a proof needs:

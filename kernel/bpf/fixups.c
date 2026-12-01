@@ -576,13 +576,22 @@ out:
 	return err;
 }
 
-/* The insn that subprog @s leaves with when it has to stop: unwind_exit if it can do that */
-static struct bpf_insn unwind_exit_insn(struct bpf_verifier_env *env, int s)
+/*
+ * The insn that ends a landing pad of subprog @s at a site of @kind. A cancelled frame leaves with
+ * cancel_exit. A frame that the program's own unwinding passes through (BPF_SITE_CALL) leaves with
+ * unwind_exit. A function that cannot leave that way leaves with exit: the kernel called it.
+ */
+static struct bpf_insn unwind_exit_insn(struct bpf_verifier_env *env, int s,
+					enum bpf_site_kind kind)
 {
 	struct bpf_subprog_info *sub = &env->subprog_info[s];
 	struct bpf_insn insn = BPF_EXIT_INSN();
 
-	if (sub->bail_unwinds) {
+	if (bpf_pad_cancel_exits(env, s, kind)) {
+		insn.src_reg = BPF_CANCEL_EXIT;
+		sub->can_cancel = true;
+		env->prog->jit_required = 1;
+	} else if (!bpf_site_is_cancel(kind) && sub->bail_unwinds) {
 		insn.src_reg = BPF_UNWIND_EXIT;
 		sub->can_unwind = true;
 		env->prog->jit_required = 1;
@@ -590,15 +599,16 @@ static struct bpf_insn unwind_exit_insn(struct bpf_verifier_env *env, int s)
 	return insn;
 }
 
-/* How subprog @s leaves when it has to stop, see unwind_frame(). Returns the length. */
+/* Emit how subprog @s leaves when its recursion check fails. Returns the number of insns. */
 static int emit_unwind_exit(struct bpf_verifier_env *env, int s, struct bpf_insn *buf)
 {
 	int n = 0;
 
 	buf[n++] = BPF_MOV64_IMM(BPF_REG_0, bpf_cancelled_retval(env));
-	if (bpf_ret_reg_pair(env, s))
+	/* R2 is 0 as at the end of a landing pad, see bpf_pad_insns() */
+	if (bpf_pad_cancel_exits(env, s, BPF_SITE_RECURSION) || bpf_ret_reg_pair(env, s))
 		buf[n++] = BPF_MOV64_IMM(BPF_REG_2, 0);
-	buf[n++] = unwind_exit_insn(env, s);
+	buf[n++] = unwind_exit_insn(env, s, BPF_SITE_RECURSION);
 	return n;
 }
 
@@ -608,11 +618,12 @@ static int emit_unwind_exit(struct bpf_verifier_env *env, int s, struct bpf_insn
  * gets one, see frame_cannot_unwind().
  * The main program returns what the exception callback makes of the value. The pad has no index
  * yet: bpf_insert_sites() sets the offset of the call. The callback is not called a second time:
- * its unwind_exit gets to the exit of the pad like its exit does. unwind_goto says so, to
- * bpf_unwind_target(): a return address in a program without an entry is a lost unwind_exit.
- * Only a callback that can leave with unwind_exit gets it, and such a program needs a JIT that
- * knows both insns already. A pad of any other program is plain BPF: the interpreter and the other
- * JITs run it. bpf_mark_subprogs_that_unwind() ran, so it is known which callback that is.
+ * its unwind_exit gets to the exit of the pad like its exit does, and so does its cancel_exit.
+ * unwind_goto and cancel_goto say so, to bpf_unwind_target() and bpf_cancel_target(): a return
+ * address in a program without an entry is a lost unwind_exit or cancel_exit. Only a callback that
+ * can leave that way gets the insn, and such a program needs a JIT that knows it already. A pad of
+ * any other program is plain BPF: the interpreter and the other JITs run it.
+ * bpf_mark_subprogs_that_unwind() ran, so it is known which callback that is.
  * Returns the number of insns, BPF_PAD_MAX_INSNS + 2 at most.
  */
 static int emit_pad(struct bpf_verifier_env *env, int s, const struct bpf_pad_plan *plan,
@@ -623,11 +634,20 @@ static int emit_pad(struct bpf_verifier_env *env, int s, const struct bpf_pad_pl
 
 	n += bpf_pad_insns(env, plan, s, buf + n, aux + n);
 	if (!s && cb) {
+		bool cancels = bpf_subprog_cancels(&env->subprog_info[cb]);
+
 		buf[n++] = BPF_CALL_REL(0);
-		if (bpf_subprog_unwinds(&env->subprog_info[cb]))
-			buf[n++] = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_UNWIND_GOTO, 0, 0);
+		/*
+		 * Both lead to the exit, so the callback is not called a second time. No jump may
+		 * lead to a cancel_goto after an unwind_goto, so the unwind_goto skips it.
+		 */
+		if (env->subprog_info[cb].can_unwind)
+			buf[n++] = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_UNWIND_GOTO, 0,
+						cancels);
+		if (cancels)
+			buf[n++] = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_CANCEL_GOTO, 0, 0);
 	}
-	buf[n++] = unwind_exit_insn(env, s);
+	buf[n++] = unwind_exit_insn(env, s, plan->kind);
 	return n;
 }
 
@@ -653,6 +673,13 @@ bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_
 			if (env->subprog_info[s].can_unwind)
 				return true;
 		return false;
+	case BPF_SITE_CANCEL_CALL:
+		if (!plan->visited)
+			return false;
+		bpf_pad_for_each_callee(plan, s)
+			if (env->subprog_info[s].can_cancel)
+				return true;
+		return false;
 	case BPF_SITE_FAULT:
 		return !env->insn_aux_data[i].fault_skips;
 	case BPF_SITE_MAY_GOTO:
@@ -663,34 +690,53 @@ bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_
 
 /*
  * The main pass looked at more ways to unwind than the program has in the end: a loop that has a
- * trip count after all has no may_goto. Find the subprogs that get unwind_exit: those that are
- * left at a site. A call is a site if it calls one of them. The main pass asks the same when a
- * global subprog unwinds, see settle_late_unwinds(). The main program leaves with exit: it is
- * marked for bpf_check_attach_target(), see bpf_insert_sites().
+ * trip count after all has no may_goto. Find the subprogs that get cancel_exit: those that are left
+ * at a site where the kernel unwinds. And those that get unwind_exit: they have a call with no
+ * unwind_goto, to which unwind_exit of the program comes back. A call is a site if it calls one of
+ * them: of one kind, of the other, or of both. The main pass asks the same when a global subprog
+ * unwinds, see settle_late_unwinds(). The main program leaves with exit: it is marked for
+ * bpf_check_attach_target(), see bpf_insert_sites().
  */
-void bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env)
+int bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env, bool in_pass)
 {
 	const struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	const struct bpf_pad_plan *plan;
 	struct bpf_subprog_info *sub;
-	bool changed;
-	int i, s;
+	bool changed, unwinds, cancels;
+	int i, k, s, err;
 
 	do {
 		changed = false;
-		for (s = 0; s < env->subprog_cnt; s++) {
+		/* callees come first: only callx and a cycle of calls take more than one round */
+		err = in_pass ? bpf_add_cost_and_check(env, env->prog->len, BPF_COST_SCAN) :
+		      bpf_must_abort() ? -EINTR : 0;
+		if (err)
+			return err;
+		for (k = 0; k < env->subprog_cnt; k++) {
+			s = env->subprog_topo_order[k];
 			sub = &env->subprog_info[s];
-			if (sub->can_unwind || (s && !sub->bail_unwinds))
+			if ((sub->can_unwind && sub->can_cancel) || (s && !sub->bail_unwinds))
 				continue;
-			for (i = sub->start; i < sub[1].start && !sub->can_unwind; i++) {
-				sub->can_unwind = aux[i].loop_guard ||
-						  (aux[i].fault_empty && !aux[i].fault_skips);
-				for (plan = aux[i].pad_plans; plan; plan = plan->next)
-					sub->can_unwind |= bpf_site_is_used(env, i, plan);
+			unwinds = sub->can_unwind;
+			cancels = sub->can_cancel;
+			for (i = sub->start; i < sub[1].start && !(unwinds && cancels); i++) {
+				cancels |= aux[i].loop_guard ||
+					   (aux[i].fault_empty && !aux[i].fault_skips);
+				for (plan = aux[i].pad_plans; plan; plan = plan->next) {
+					if (!bpf_site_is_used(env, i, plan))
+						continue;
+					if (bpf_site_is_cancel(plan->kind))
+						cancels = true;
+					else
+						unwinds = true;
+				}
 			}
-			changed |= sub->can_unwind;
+			changed |= unwinds != sub->can_unwind || cancels != sub->can_cancel;
+			sub->can_unwind = unwinds;
+			sub->can_cancel = cancels;
 		}
 	} while (changed);
+	return 0;
 }
 
 /* Does the site of @plan at insn @i get a landing pad after its subprog? */
@@ -770,50 +816,93 @@ static int collect_pads(struct bpf_verifier_env *env, int s, struct bpf_insn *ne
 	return cnt;
 }
 
-/* The plan of insn @i if it is a site that has unwind_goto after it: a call, an access to arena */
-static const struct bpf_pad_plan *unwind_goto_plan(struct bpf_verifier_env *env, int i)
+/* The plan of the site of @kind at insn @i if it has unwind_goto or cancel_goto after it */
+static const struct bpf_pad_plan *goto_plan(struct bpf_verifier_env *env, int i,
+					    enum bpf_site_kind kind)
 {
 	const struct bpf_insn_aux_data *aux = &env->insn_aux_data[i];
-	const struct bpf_pad_plan *plan;
+	const struct bpf_pad_plan *plan = bpf_pad_plan(aux, kind);
 
-	plan = bpf_pad_plan(aux, BPF_SITE_CALL) ?: bpf_pad_plan(aux, BPF_SITE_FAULT);
 	return plan && bpf_site_is_used(env, i, plan) && !aux->fault_unwinds ? plan : NULL;
 }
 
 /*
- * Add unwind_goto after the calls that are sites, see check_unwound_arrival(), and after the
- * accesses to arena that are, see check_arena_site(). Nothing stands between such an insn and its
- * unwind_goto, and jumps to the insn that follows it go past unwind_goto.
- * The pads are in the program: a call that has may_goto before it would need two jumps of one
- * patch, see bpf_patch_list_jump(). @added: how many insns the pads after each subprog have.
+ * Add unwind_goto and cancel_goto after the sites, now that the pads are in the program. @added is
+ * the number of insns appended to each subprog, @stubbed the number of its unwind_gotos with a
+ * stub. An access to arena that is a site gets an unwind_goto, and so does a call without one to
+ * which unwind_exit of a callee comes back. A call whose callee can be cancelled gets a
+ * cancel_goto, after its unwind_goto:
  *
- * unwind_goto is no code, the jumps that take a conditional jump to a target that is too far for
- * 16 bits would be, see patch_image_relax(). So it has 32 bits for the offset.
+ *	call foo		call foo		call foo
+ *	cancel_goto cancel_pad	unwind_goto pad		unwind_goto P	of the program
+ *				cancel_goto cancel_pad	cancel_goto cancel_pad
+ *
+ * unwind_goto of the program takes the form that has 32 bits there: a jump that is taken around
+ * its target would put two insns between it and cancel_goto. Where no state got to that unwind_goto
+ * it is dead code, and a trap is going to stand in its place, or nothing at all: cancel_goto goes
+ * in front of it, behind the call.
  */
 static int insert_unwind_gotos(struct bpf_verifier_env *env, const int *added)
 {
 	struct bpf_insn unwind_goto = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_UNWIND_GOTO, 0, 0);
+	struct bpf_insn cancel_goto = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_CANCEL_GOTO, 0, 0);
 	struct bpf_patch_list *pl = &env->patch_list;
+	const struct bpf_pad_plan *plan, *cancel_plan;
 	const struct bpf_subprog_info *sub;
-	const struct bpf_pad_plan *plan;
 	const struct bpf_insn_patch *p;
-	int i, s, err;
+	struct bpf_insn *insn;
+	int i, s, pads, err;
 
 	for (s = 0; s < env->subprog_cnt; s++) {
 		sub = &env->subprog_info[s];
-		for (i = sub->start; added[s] && i < sub[1].start - added[s]; i++) {
-			plan = unwind_goto_plan(env, i);
-			if (!plan)
+		pads = sub[1].start - added[s];
+		for (i = sub->start; added[s] && i < pads; i++) {
+			plan = goto_plan(env, i, BPF_SITE_CALL) ?: goto_plan(env, i, BPF_SITE_FAULT);
+			cancel_plan = goto_plan(env, i, BPF_SITE_CANCEL_CALL);
+			if (!plan && !cancel_plan)
 				continue;
+			if (bpf_must_abort())
+				return -EINTR;
+			insn = &env->prog->insnsi[i + 1];
+			if (cancel_plan && bpf_is_unwind_goto(insn) &&
+			    env->insn_aux_data[i + 1].seen) {
+				/* the program has unwind_goto there: no plan for unwind_exit */
+				unwind_goto.imm = 0;
+				insn = __bpf_patch_list_add(pl, env->prog, i + 1, &unwind_goto, 1);
+				if (IS_ERR(insn))
+					return PTR_ERR(insn);
+				bpf_patch_list_jump(pl, insn,
+						    i + 2 + bpf_jmp_offset(&env->prog->insnsi[i + 1]),
+						    0);
+				err = bpf_patch_list_append(env, i + 1, &cancel_goto, 1);
+				if (err)
+					return err;
+				p = &pl->patches[pl->cnt - 1];
+				bpf_patch_list_jump(pl, &pl->insns[p->start + p->len - 1],
+						    pads + cancel_plan->pad, 0);
+				env->insn_aux_data[i].cancel_goto_follows = true;
+				continue;
+			}
 			/* what is appended to the site is not dead code, the next insn may be */
-			err = bpf_patch_list_append(env, i, &unwind_goto, 1);
-			if (err)
-				return err;
-			/* for bpf_check_unwind_gotos() */
-			env->insn_aux_data[i].unwind_goto_follows = true;
-			p = &pl->patches[pl->cnt - 1];
-			bpf_patch_list_jump(pl, &pl->insns[p->start + p->len - 1],
-					    sub[1].start - added[s] + plan->pad, 0);
+			if (plan) {
+				err = bpf_patch_list_append(env, i, &unwind_goto, 1);
+				if (err)
+					return err;
+				/* for bpf_check_unwind_gotos() */
+				env->insn_aux_data[i].unwind_goto_follows = true;
+				p = &pl->patches[pl->cnt - 1];
+				bpf_patch_list_jump(pl, &pl->insns[p->start + p->len - 1],
+						    pads + plan->pad, 0);
+			}
+			if (cancel_plan) {
+				err = bpf_patch_list_append(env, i, &cancel_goto, 1);
+				if (err)
+					return err;
+				env->insn_aux_data[i].cancel_goto_follows = true;
+				p = &pl->patches[pl->cnt - 1];
+				bpf_patch_list_jump(pl, &pl->insns[p->start + p->len - 1],
+						    pads + cancel_plan->pad, 0);
+			}
 		}
 	}
 	return bpf_patch_list_commit(env);
@@ -949,8 +1038,11 @@ int bpf_insert_sites(struct bpf_verifier_env *env)
 		err = -ENOMEM;
 		goto out;
 	}
-	bpf_mark_subprogs_that_unwind(env);
-	env->prog->aux->can_unwind = env->subprog_info[0].can_unwind;
+	err = bpf_mark_subprogs_that_unwind(env, false);
+	if (err)
+		goto out;
+	env->prog->aux->can_unwind = env->subprog_info[0].can_unwind ||
+				     env->subprog_info[0].can_cancel;
 	for (s = 0; s < env->subprog_cnt && !err; s++) {
 		sub = &env->subprog_info[s];
 		cnt = collect_pads(env, s, new, pad_aux, &pads);
@@ -1455,7 +1547,7 @@ int bpf_insert_arena_stack(struct bpf_verifier_env *env)
 	struct bpf_insn *insn_buf = env->insn_buf, *patch, *insn;
 	struct bpf_prog_aux *aux = env->prog->aux;
 	struct bpf_insn ld_aux[2] = { BPF_LD_IMM64(BPF_REG_1, (long)aux) };
-	int i, cur = 0, err;
+	int i, cur = 0, err, reg;
 
 	if (!env->uses_arena_sp)
 		return 0;
@@ -1486,11 +1578,15 @@ int bpf_insert_arena_stack(struct bpf_verifier_env *env)
 				*patch++ = BPF_ALU32_IMM(BPF_ADD, BPF_REG_ARENA_SP,
 							 -(int)subprogs[cur].arena_stack_depth);
 			if (!cur || subprogs[cur].arena_stack_entry) {
-				/* r1-r5 are free */
+				/*
+				 * r1-r5 are free, except R2 before cancel_exit: it is 0 there, see
+				 * bpf_pad_insns(), and stays 0 on both paths.
+				 */
+				reg = bpf_is_cancel_exit(insn) ? BPF_REG_1 : BPF_REG_2;
 				*patch++ = BPF_JMP32_IMM(BPF_JSET, BPF_REG_ARENA_SP,
 							 BPF_ARENA_STACK_SLOW, 5);
-				patch = emit_arena_stack_percpu(env, patch, BPF_REG_2);
-				*patch++ = BPF_ST_MEM(BPF_DW, BPF_REG_2, CPU_STACK_OFF(busy), 0);
+				patch = emit_arena_stack_percpu(env, patch, reg);
+				*patch++ = BPF_ST_MEM(BPF_DW, reg, CPU_STACK_OFF(busy), 0);
 				*patch++ = *insn;
 				*patch++ = BPF_MOV64_REG(BPF_REG_6, BPF_REG_0);
 				*patch++ = ld_aux[0];
@@ -1498,6 +1594,8 @@ int bpf_insert_arena_stack(struct bpf_verifier_env *env)
 				*patch++ = BPF_MOV64_REG(BPF_REG_2, BPF_REG_ARENA_SP);
 				*patch++ = BPF_EMIT_KERNEL_CALL(bpf_arena_stack_put);
 				*patch++ = BPF_MOV64_REG(BPF_REG_0, BPF_REG_6);
+				if (bpf_is_cancel_exit(insn))
+					*patch++ = BPF_MOV64_IMM(BPF_REG_2, 0);
 			}
 			if (patch != insn_buf)
 				*patch++ = *insn;
@@ -2215,7 +2313,9 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 		func[i]->aux->tail_call_reachable = env->subprog_info[i].tail_call_reachable;
 		func[i]->aux->changes_pkt_data = env->subprog_info[i].changes_pkt_data;
 		func[i]->aux->might_sleep = env->subprog_info[i].might_sleep;
-		func[i]->aux->can_unwind = env->subprog_info[i].can_unwind;
+		/* bpf_check_attach_target() asks whether it can unwind, not with which insn */
+		func[i]->aux->can_unwind = env->subprog_info[i].can_unwind ||
+					   env->subprog_info[i].can_cancel;
 		func[i]->aux->in_recursion = env->subprog_info[i].in_recursion;
 		func[i]->aux->token = prog->aux->token;
 		func[i] = bpf_int_jit_compile(env, func[i]);
@@ -2416,25 +2516,53 @@ static bool can_have_unwind_goto(const struct bpf_insn *insn)
 }
 
 /*
- * unwind_goto is no code. It is an entry of the exception table, which a JIT keys at the end of
- * the insn in front: a call, or an access to arena. No pass may put anything between the two.
- * After a call that would be a lost unwind_exit, which bpf_unwind_target() warns about when it
- * happens. After an access nothing would tell: a fault finds no entry, see
- * bpf_fault_unwind_target(), and the access is skipped as if no pad had been planned for it.
- * So look at the insns once they are final, from both sides: unwind_goto has such an insn in
- * front, and such an insn that the verifier gave unwind_goto still has it behind. An insn that a
- * pass has replaced by other code is no site any more: the inlined bpf_loop() has unwind_goto of
- * its own, see inline_bpf_loop().
- * cancel_goto is the same for cancel_exit. It stands behind a call, or behind unwind_goto of a
- * call. Not behind an access to arena: the handler of a fault looks for unwind_goto there.
- * cancel_exit is in no frame that the kernel calls: the main program leaves with exit.
+ * Is @insn a jump with an offset, see bpf_jmp_offset()? That includes may_goto, unwind_goto and
+ * cancel_goto, but not gotox and the tail call insn of bpf_do_misc_fixups(), which have none.
+ */
+static bool insn_goes_to(const struct bpf_insn *insn)
+{
+	u8 class = BPF_CLASS(insn->code), op = BPF_OP(insn->code);
+
+	if (class != BPF_JMP && class != BPF_JMP32)
+		return false;
+	return op != BPF_CALL && op != BPF_EXIT && op != BPF_TAIL_CALL &&
+	       !(op == BPF_JA && BPF_SRC(insn->code) == BPF_X);
+}
+
+/*
+ * Check unwind_goto and cancel_goto once the insns are final. A JIT makes each an exception table
+ * entry that is keyed at the end of the insn before it. If a pass put an insn between the two,
+ * unwind_exit or cancel_exit of a callee would find no entry, and a fault in an access to arena
+ * would be skipped without a warning. So it is a verifier bug unless:
+ *   - unwind_goto follows a call or an access to arena, and cancel_goto follows a call or the
+ *     unwind_goto of a call.
+ *   - A call or an access that the verifier gave one of the two still has it. An insn that a pass
+ *     replaced is not checked: the inlined bpf_loop() has gotos of its own.
+ *   - cancel_exit is not in the main program, which the kernel calls.
+ *   - No unwind_goto or cancel_goto jumps to one of the two, and no jump leads to a cancel_goto
+ *     after an unwind_goto. A JIT may emit a landing where the insn is, which redoes the code
+ *     after the native call, and a jump to it would run that code twice.
  */
 int bpf_check_unwind_gotos(struct bpf_verifier_env *env)
 {
-	const struct bpf_insn *insn = env->prog->insnsi;
-	int i, len = env->prog->len;
+	const struct bpf_insn *insns = env->prog->insnsi, *insn = insns;
+	int i, to, len = env->prog->len;
+	bool bad;
 
 	for (i = 0; i < len; i++, insn++) {
+		if (insn_goes_to(insn)) {
+			to = i + 1 + bpf_jmp_offset(insn);
+			bad = to < 0 || to >= len;
+			if (!bad && bpf_is_pad_goto(insn))
+				bad = bpf_is_pad_goto(&insns[to]);
+			else if (!bad)
+				bad = to && bpf_is_cancel_goto(&insns[to]) &&
+				      bpf_is_unwind_goto(&insns[to - 1]);
+			if (verifier_bug_if(bad, env,
+					    "insn %d goes to unwind_goto or cancel_goto at insn %d",
+					    i, to))
+				return -EFAULT;
+		}
 		if (bpf_is_unwind_goto(insn) &&
 		    verifier_bug_if(!i || !can_have_unwind_goto(insn - 1), env,
 				    "unwind_goto at insn %d follows no call and no access to arena",
@@ -2453,6 +2581,13 @@ int bpf_check_unwind_gotos(struct bpf_verifier_env *env)
 		if (env->insn_aux_data[i].unwind_goto_follows && can_have_unwind_goto(insn) &&
 		    verifier_bug_if(i + 1 == len || !bpf_is_unwind_goto(insn + 1), env,
 				    "insn %d has lost its unwind_goto", i))
+			return -EFAULT;
+		if (env->insn_aux_data[i].cancel_goto_follows && is_call(insn) &&
+		    verifier_bug_if(i + 1 == len ||
+				    !(bpf_is_cancel_goto(insn + 1) ||
+				      (bpf_is_unwind_goto(insn + 1) && i + 2 < len &&
+				       bpf_is_cancel_goto(insn + 2))), env,
+				    "insn %d has lost its cancel_goto", i))
 			return -EFAULT;
 	}
 	return 0;
@@ -3659,39 +3794,58 @@ next_insn:
 }
 
 /*
- * When the callback can unwind and unwind_goto follows the call of bpf_loop,
- * unwind_goto follows the call of the callback, and the pad restores r6-r8 and
- * jumps to the pad after the call of bpf_loop with the r0 of the callback, which
- * the verifier has checked with the state of that r0. The callback may have no
- * unwind_exit yet: bpf_insert_recursion_checks() adds the one of the check of a
- * recursive callback when the loop is inlined already. That pad has to be one the
- * verifier saw: a loop of no rounds never runs its callback, and an unwind_exit
- * may sit on a path never taken, so the pad can be dead, and dead code is
- * removed after the inlining, which sends a jump into it to whatever follows.
- * The unwind_goto that followed the call of bpf_loop doesn't follow a call
- * anymore and becomes a no-op jump either way. A loop of no rounds may have no
- * unwind_goto at all, since the verifier asked for none, and then the insn after
- * the call is some other insn.
+ * Inline the call of bpf_loop() at @position. The inlined loop has no helper that passes on a
+ * callback that unwinds or is cancelled, so it does that itself. '+' marks what unwind_exit needs:
+ *
+ *		if r1 <= BPF_MAX_LOOPS goto 1f
+ *		r0 = -E2BIG
+ *		goto end
+ * +	pad:	fill r6 - r8
+ * +		gotol <target of the unwind_goto after the call of bpf_loop>
+ *	1:	spill r6 - r8
+ *		...
+ *		call cb
+ * +		unwind_goto pad
+ *		...
+ *		fill r6 - r8
+ *	end:
+ *
+ * The pad restores R6-R8, which hold the variables of the loop, and keeps R0 as the callback left
+ * it. A cancel_goto after the call of bpf_loop() gives a second pad and a cancel_goto after the
+ * call of the callback. The pad for unwind_goto is added only if a state reached its target: a
+ * target that is dead code is removed after the inlining. bpf_subprog_cancels() is asked because
+ * a recursive callback gets its cancel_exit later, in bpf_insert_recursion_checks().
  */
 static int inline_bpf_loop(struct bpf_verifier_env *env, int position,
 			   s32 stack_base, u32 callback_subprogno)
 {
+	const struct bpf_subprog_info *cb = &env->subprog_info[callback_subprogno];
 	s32 r6_offset = stack_base + 0 * BPF_REG_SIZE;
 	s32 r7_offset = stack_base + 1 * BPF_REG_SIZE;
 	s32 r8_offset = stack_base + 2 * BPF_REG_SIZE;
 	int reg_loop_max = BPF_REG_6;
 	int reg_loop_cnt = BPF_REG_7;
 	int reg_loop_ctx = BPF_REG_8;
-	struct bpf_insn *unwind_goto = &env->prog->insnsi[position + 1];
+	struct bpf_insn *unwind_goto = &env->prog->insnsi[position + 1], *cancel_goto;
 	bool has_unwind_goto = bpf_is_unwind_goto(unwind_goto);
 	int pad_off = bpf_jmp_offset(unwind_goto);
-	bool pad = has_unwind_goto &&
-		   bpf_subprog_unwinds(&env->subprog_info[callback_subprogno]) &&
+	bool pad = has_unwind_goto && cb->can_unwind &&
 		   env->insn_aux_data[position + 2 + pad_off].seen;
+	bool has_cancel_goto, cancel_pad;
+	/* the target of each pad, an insn of the old image */
+	int to[2], npads = 0, i, off;
 
 	struct bpf_insn *insn_buf = env->insn_buf;
 	struct bpf_insn *last;
 	u32 cnt = 0, call;
+
+	cancel_goto = unwind_goto + has_unwind_goto;
+	has_cancel_goto = bpf_is_cancel_goto(cancel_goto);
+	cancel_pad = has_cancel_goto && bpf_subprog_cancels(cb);
+	if (pad)
+		to[npads++] = position + 2 + pad_off;
+	if (cancel_pad)
+		to[npads++] = cancel_goto - env->prog->insnsi + 1 + bpf_jmp_offset(cancel_goto);
 
 	/* This represents an inlined version of bpf_iter.c:bpf_loop,
 	 * be careful to modify this code in sync.
@@ -3700,14 +3854,11 @@ static int inline_bpf_loop(struct bpf_verifier_env *env, int position,
 	/* Return error and jump to the end of the patch if
 	 * expected number of iterations is too big.
 	 */
-	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JLE, BPF_REG_1, BPF_MAX_LOOPS, pad ? 6 : 2);
+	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JLE, BPF_REG_1, BPF_MAX_LOOPS, 2 + 4 * npads);
 	insn_buf[cnt++] = BPF_MOV64_IMM(BPF_REG_0, -E2BIG);
-	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JA, 0, 0, pad ? 21 : 16);
-	if (pad) {
-		/*
-		 * The pad: r0 is what the callback unwound with. Nothing falls through to this
-		 * place, so no jump around the pad is needed.
-		 */
+	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JA, 0, 0, 16 + 5 * npads);
+	for (i = 0; i < npads; i++) {
+		/* A pad keeps R0 as the callback left it. No insn falls through to a pad. */
 		insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_6, BPF_REG_10, r6_offset);
 		insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_7, BPF_REG_10, r7_offset);
 		insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_8, BPF_REG_10, r8_offset);
@@ -3725,19 +3876,25 @@ static int inline_bpf_loop(struct bpf_verifier_env *env, int position,
 	/* loop header,
 	 * if reg_loop_cnt >= reg_loop_max skip the loop body
 	 */
-	insn_buf[cnt++] = BPF_JMP_REG(BPF_JGE, reg_loop_cnt, reg_loop_max, pad ? 6 : 5);
+	insn_buf[cnt++] = BPF_JMP_REG(BPF_JGE, reg_loop_cnt, reg_loop_max, 5 + npads);
 	/* callback call, the offset is set below */
 	insn_buf[cnt++] = BPF_MOV64_REG(BPF_REG_1, reg_loop_cnt);
 	insn_buf[cnt++] = BPF_MOV64_REG(BPF_REG_2, reg_loop_ctx);
 	call = cnt;
 	insn_buf[cnt++] = BPF_CALL_REL(0);
-	if (pad)
-		/* to the pad above when the callback left with unwind_exit */
-		insn_buf[cnt++] = BPF_RAW_INSN(BPF_JMP | BPF_JCOND, 0, BPF_UNWIND_GOTO, -15, 0);
+	/* The gotos to the pads above: the first pad is insn 3 of the patch, each has 4 insns */
+	if (pad) {
+		off = 3 - (int)cnt - 1;
+		insn_buf[cnt++] = BPF_RAW_INSN(BPF_JMP | BPF_JCOND, 0, BPF_UNWIND_GOTO, off, 0);
+	}
+	if (cancel_pad) {
+		off = 3 + 4 * (npads - 1) - (int)cnt - 1;
+		insn_buf[cnt++] = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_CANCEL_GOTO, 0, off);
+	}
 	/* increment loop counter */
 	insn_buf[cnt++] = BPF_ALU64_IMM(BPF_ADD, reg_loop_cnt, 1);
 	/* jump to loop header if callback returned 0 */
-	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, pad ? -7 : -6);
+	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, -6 - npads);
 	/* return value of bpf_loop,
 	 * set R0 to the number of iterations
 	 */
@@ -3754,15 +3911,16 @@ static int inline_bpf_loop(struct bpf_verifier_env *env, int position,
 	bpf_patch_list_jump(&env->patch_list, last - (cnt - 1 - call),
 			    env->subprog_info[callback_subprogno].start, 0);
 	/*
-	 * insn_buf[6] goes where the unwind_goto after the call of bpf_loop goes, whichever side
-	 * of the call that is. A long jump, since an unwind_goto may jump as far as a jump can.
+	 * The last insn of each pad jumps where the unwind_goto or the cancel_goto after the call
+	 * of bpf_loop() jumps. It is a gotol, because that target can be far.
 	 */
-	if (pad)
-		bpf_patch_list_jump(&env->patch_list, last - (cnt - 1 - 6),
-				    position + 2 + pad_off, 0);
-	/* The unwind_goto after the call of bpf_loop follows no call anymore. */
+	for (i = 0; i < npads; i++)
+		bpf_patch_list_jump(&env->patch_list, last - (cnt - 1 - (6 + 4 * i)), to[i], 0);
+	/* The unwind_goto and the cancel_goto after the call of bpf_loop follow no call anymore. */
 	if (has_unwind_goto)
 		*unwind_goto = BPF_JMP_A(0);
+	if (has_cancel_goto)
+		*cancel_goto = BPF_JMP_A(0);
 	return 0;
 }
 
