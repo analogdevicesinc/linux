@@ -911,7 +911,7 @@ int dw_spi_add_host(struct device *dev, struct dw_spi *dws)
 		return -EINVAL;
 
 	if (device_property_read_bool(dev, "spi-slave"))
-		host = spi_alloc_slave(dev, 0);
+		host = spi_alloc_target(dev, 0);
 	else
 		host = spi_alloc_host(dev, 0);
 
