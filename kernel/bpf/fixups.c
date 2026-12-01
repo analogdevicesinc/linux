@@ -591,8 +591,6 @@ static int emit_unwind_exit(struct bpf_verifier_env *env, int s, struct bpf_insn
 {
 	int n = 0;
 
-	if (!env->bypass_spec_v1)
-		buf[n++] = BPF_ST_NOSPEC();
 	buf[n++] = BPF_MOV64_IMM(BPF_REG_0, bpf_cancelled_retval(env, s));
 	if (bpf_ret_reg_pair(env, s))
 		buf[n++] = BPF_MOV64_IMM(BPF_REG_2, 0);
@@ -603,7 +601,7 @@ static int emit_unwind_exit(struct bpf_verifier_env *env, int s, struct bpf_insn
 /*
  * The landing pad of a site in subprog @s. The only exit of a pad is its last insn. Nothing in a
  * pad is hardened against a cpu that mispredicts: only a program that is loaded with CAP_PERFMON
- * gets one, see frame_can_unwind().
+ * gets one, see frame_cannot_unwind().
  * Returns the number of insns, BPF_PAD_MAX_INSNS + 1 at most.
  */
 static int emit_pad(struct bpf_verifier_env *env, int s, const struct bpf_pad_plan *plan,
@@ -616,23 +614,21 @@ static int emit_pad(struct bpf_verifier_env *env, int s, const struct bpf_pad_pl
 	return n;
 }
 
-static bool guard_leaves_subprog(const struct bpf_insn_aux_data *aux)
-{
-	return aux->loop_guard && aux->guard_unwinds;
-}
-
-/* Does the program leave the frame at the site of @plan, which is at insn @i? */
-static bool site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan)
+/*
+ * Does the program keep the site of @plan at insn @i? The main pass records more sites than that:
+ * a loop that turns out to have a trip count gets no may_goto, for example.
+ */
+bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan)
 {
 	int s;
 
 	switch (plan->kind) {
 	case BPF_SITE_GUARD:
-		return guard_leaves_subprog(&env->insn_aux_data[i]);
+		return env->insn_aux_data[i].loop_guard;
 	case BPF_SITE_RECURSION:
 		return bpf_find_containing_subprog(env, i)->recursive;
 	case BPF_SITE_CALL:
-		if (!plan->visited || plan->conflict)
+		if (!plan->visited)
 			return false;
 		bpf_pad_for_each_callee(plan, s)
 			if (env->subprog_info[s].can_unwind)
@@ -662,9 +658,9 @@ void bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env)
 			if (sub->can_unwind || !sub->bail_unwinds)
 				continue;
 			for (i = sub->start; i < sub[1].start && !sub->can_unwind; i++) {
-				sub->can_unwind = guard_leaves_subprog(&aux[i]);
+				sub->can_unwind = aux[i].loop_guard;
 				for (plan = aux[i].pad_plans; plan; plan = plan->next)
-					sub->can_unwind |= site_is_used(env, i, plan);
+					sub->can_unwind |= bpf_site_is_used(env, i, plan);
 			}
 			changed |= sub->can_unwind;
 		}
@@ -675,7 +671,21 @@ void bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env)
 static bool plan_has_pad(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan)
 {
 	/* bpf_insert_recursion_checks() emits the pad of the check */
-	return plan->kind != BPF_SITE_RECURSION && site_is_used(env, i, plan);
+	return plan->kind != BPF_SITE_RECURSION && bpf_site_is_used(env, i, plan);
+}
+
+/* The record of the site of @kind at insn @i. An empty one is made if no state reached the site. */
+static struct bpf_pad_plan *unvisited_plan(struct bpf_verifier_env *env, int i,
+					   enum bpf_site_kind kind)
+{
+	struct bpf_pad_plan *plan = bpf_pad_plan(&env->insn_aux_data[i], kind);
+
+	if (plan)
+		return plan;
+	plan = bpf_pad_plan_get(env, i, kind);
+	if (plan)
+		plan->used = true;
+	return plan;
 }
 
 /*
@@ -692,12 +702,15 @@ static int collect_pads(struct bpf_verifier_env *env, int s, struct bpf_insn *ne
 	struct bpf_pad_plan *plan;
 
 	for (i = env->subprog_info[s].start; i <= last; i++) {
-		/* no state got there in the pass: the empty plan will do */
-		if (guard_leaves_subprog(&aux[i]) && !bpf_pad_plan_get(env, i, BPF_SITE_GUARD))
+		if (aux[i].loop_guard && !unvisited_plan(env, i, BPF_SITE_GUARD))
 			return -ENOMEM;
 		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
 			if (!plan_has_pad(env, i, plan))
 				continue;
+			/* bpf_pads_settle() settled every site that the program keeps */
+			if (verifier_bug_if(!plan->used || plan->conflict, env,
+					    "the landing pad of insn %d was not settled", i))
+				return -EFAULT;
 			n = emit_pad(env, s, plan, new, new_aux);
 			for (pad = bpf_pad_can_be_shared(plan) ? 0 : cnt; pad < cnt; pad += len) {
 				for (len = 1; buf[pad + len - 1].code != (BPF_JMP | BPF_EXIT);
@@ -740,7 +753,7 @@ static int insert_unwind_gotos(struct bpf_verifier_env *env, const int *added)
 		sub = &env->subprog_info[s];
 		for (i = sub->start; added[s] && i < sub[1].start - added[s]; i++) {
 			plan = bpf_pad_plan(&aux[i], BPF_SITE_CALL);
-			if (!plan || !site_is_used(env, i, plan))
+			if (!plan || !bpf_site_is_used(env, i, plan))
 				continue;
 			/* the insn that follows the call may be dead code, what is appended is not */
 			err = bpf_patch_list_append(env, i, &unwind_goto, 1);
@@ -756,25 +769,23 @@ static int insert_unwind_gotos(struct bpf_verifier_env *env, const int *added)
 
 /*
  * Emit what the main pass decided about the sites: may_goto before the insns that it
- * marked, see check_loop_guard(), unwind_goto after calls, and the landing pads. It verified the
- * edge from the insn to where may_goto goes. What a pad does it did to the states that left the
- * frame at the site, see unwind_frame().
+ * marked, see check_loop_guard(), unwind_goto after calls, and the landing pads. What a pad does it
+ * did to the states that left the frame at the site, see unwind_frame().
  *
- *	may_goto to		or	may_goto pad
- *	insn				insn
- *					...
- *					last insn of the subprog
- *				pad:	the releases
- *					r0 = bpf_cancelled_retval()
- *					exit
+ *	may_goto pad		before an insn of a loop, see check_loop_guard(). A may_goto
+ *	insn			of the program that is a site jumps to its pad too.
+ *	call foo		or an access to arena
+ *	unwind_goto pad		or cancel_goto, or both, see insert_unwind_gotos()
+ *	gotol pad		in place of a call of bpf_throw()
+ *	...
+ *	last insn of the subprog
+ * pad:	the releases		each site has its own pad, see collect_pads()
+ *	r0 = bpf_cancelled_retval()
+ *	cancel_exit		or exit, see unwind_exit_insn()
  *
  * bpf_do_misc_fixups() keeps the address of the count of may_goto in a register that is
  * dead at the may_goto. What is live in front of the insn is live in front of its guard.
- * Nothing else is:
- *  - The guard of a jump goes where the jump goes.
- *  - What is live where the guard at the head of a loop goes is live at the head,
- *    see bpf_head_guard_target().
- *  - A landing pad reads places, which are live before the insn.
+ * Nothing else is: a landing pad reads only locations that are live before the insn.
  */
 int bpf_insert_sites(struct bpf_verifier_env *env)
 {
@@ -818,10 +829,6 @@ int bpf_insert_sites(struct bpf_verifier_env *env)
 			if (IS_ERR(insn)) {
 				err = PTR_ERR(insn);
 				goto out;
-			}
-			if (!aux[i].guard_unwinds) {
-				bpf_patch_list_jump(&env->patch_list, insn - 1, aux[i].guard_to, 0);
-				continue;
 			}
 			/* however far the pad is, see bpf_patch_list_jump() */
 			plan = bpf_pad_plan(&aux[i], BPF_SITE_GUARD);

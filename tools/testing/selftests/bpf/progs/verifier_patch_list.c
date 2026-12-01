@@ -248,7 +248,7 @@ __naked void name(void)					\
 
 char far_data[8] SEC(".data.far") = { [7] = 9 };
 
-FAR_GUARD(patch_list_far_guard, 7, __success __retval(9))
+FAR_GUARD(patch_list_far_guard, 7, __arch_x86_64 __arch_arm64 __success __retval(9))
 FAR_GUARD(patch_list_far_guard_bad, 8, __failure __msg("invalid access to map value"))
 #endif
 

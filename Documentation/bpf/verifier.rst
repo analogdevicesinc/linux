@@ -757,27 +757,18 @@ none of these holds                    the verifier adds ``may_goto``
 =====================================  =========================================
 
 *may_goto* is a jump that is taken when the program has looped too long. The
-verifier puts it before a jump that leaves the loop, or at the header. It
-checks the new edge like any other edge::
+verifier puts it before a jump that leaves the loop, or at the header. The new
+edge goes to a *landing pad* that the verifier generates after the last insn of
+the function::
 
   do {                          do {
           p = lookup();                 p = lookup();
-  } while (!p);                         may_goto leave;
+  } while (!p);                         may_goto pad;
   use(p);                       } while (!p);
                                 use(p);
-                                ...
-                                leave: return 0;
 
-Where does the edge go? The verifier takes the first line that is possible:
-
-- In the main function: ``return 0``, if nothing has to be released and 0 is a
-  valid result.
-- In another function: *unwind*, if nothing has to be released and each call has
-  an ``unwind_goto`` after it. The function leaves with ``unwind_exit``, and
-  ``unwind_goto`` jumps to the code of the caller that cleans up.
-- The exit of the loop. The code there has to be safe. From a header the edge
-  leaves the outer loops too. If the code there reads a register that is not
-  set, the function returns 0.
+When the jump is taken, the kernel cancels the program: the pad releases what
+the function holds, and ``use(p)`` does not run. See `Cancellation`_.
 
 A loop without an exit is an error.
 
@@ -789,7 +780,9 @@ start which loops get it:
 
 - Pass 0 does not know the trip counts. It checks the new edge in all loops.
   After a good pass the verifier drops each ``may_goto`` that no state needed.
-- A later pass checks the edge only in the loops that needed it before.
+- A later pass checks the edge in the loops that needed it before. In the other
+  loops it checks the edge only where no check can fail on it: the kernel
+  called the function, and the state holds nothing.
 - An iterator is assumed to stop its loop. It does not stop a loop that creates
   it in each trip, or a loop that goes on when no element is left.
 
@@ -912,13 +905,86 @@ recursion           the start of the function     a check at run time
 ==================  ============================  ==============================
 
 A recursive function starts with ``may_goto`` and a test of the free stack. If
-there is no room, it returns 0 or unwinds. The verifier checks that edge too.
+there is no room, the program is cancelled. The verifier checks that edge too.
 A recursion in frames is not joined. It has to end in ``MAX_CALL_FRAMES``.
 
 An async callback, for example of a timer, runs later. It starts as a new state
 with an empty stack. ``callx`` is checked as a call of each function that the
 register can hold. ``bpf_throw()`` ends the program from any frame, so nothing
 can be held there.
+
+Cancellation
+============
+
+The kernel *cancels* a program when it has to end the program before the
+program returns by itself: a ``may_goto`` of the verifier is taken, or the
+stack check of a recursive function fails. Each frame of the program then
+releases what it holds, and the program returns a value that the kernel
+chooses.
+
+An insn at which the kernel can cancel the program is a *site*: one of these
+two insns, or a call whose callee can be cancelled. For each site the verifier
+generates a landing pad after the last insn of the function. The pad releases
+what the frame holds at the site and leaves the frame::
+
+  bpf_rcu_read_lock();                       call bpf_rcu_read_lock
+  do {                                    1: ...
+          p = bpf_map_lookup_elem(...);      call bpf_map_lookup_elem
+  } while (!p);                              may_goto pad
+  v = *p;                                    if r0 == 0 goto 1b
+  bpf_rcu_read_unlock();                     ...
+  return v;                                  exit
+                                        pad: call bpf_rcu_read_unlock
+                                             r0 = 0
+                                             exit
+
+When the time is up, ``may_goto`` jumps to the pad, and the program ends without
+getting to ``*p``.
+
+The pad of a function that the kernel called ends in ``exit``. The main
+function returns the value that the kernel chooses for the program type, see
+``bpf_cancelled_retval()``: the one that refuses, drops or changes nothing,
+such as ``TC_ACT_SHOT`` for tc or ``-EPERM`` for an LSM hook that returns an
+errno. It is 0 in the listings here.
+
+The pad of a function that the program called ends in ``unwind_exit``. That
+insn returns to the ``unwind_goto`` after the call, which jumps to the landing
+pad of the call in the caller. So the frames are cancelled one by one. When a
+callback is cancelled, its helper returns to the ``unwind_goto`` after its own
+call. The verifier adds the ``unwind_goto`` where the program has none.
+
+A function *cannot be cancelled* if it has neither ``exit`` nor a call of
+``bpf_throw()``, or if the program is loaded without ``CAP_PERFMON``. A
+function that the program calls cannot be cancelled either if the JIT lacks
+``unwind_exit``, which only the JITs of x86-64 and arm64 have, or if its caller
+is a helper that cannot pass a cancellation on. In such a function a loop that
+needs a ``may_goto`` of the verifier and a recursion reject the program.
+
+Landing pads
+------------
+
+A state that gets to a site leaves its frame there, see ``unwind_frame()``. The
+verifier does not check the insns of the landing pad. The pad is a fixed list
+of calls, so it has to be right for all states at its site. It makes at most 8
+releases, and it calls only what the program could call at the site, for
+example under a lock of a caller. For each release the pad has to know two
+things:
+
+- Where the pointer is that the release takes. The pad loads it from a
+  *location*: a register or a stack slot of the program that is live at the
+  site and holds the pointer in all states. For a task that the program keeps
+  in ``R6`` the pad is ``r1 = r6; call bpf_task_release``. After a call only
+  ``R6`` - ``R9`` and the stack are locations.
+- Whether the frame holds it. If all states at the site hold it, the site
+  tells. If some do not, the pad tests the location for NULL, as the program
+  does. The location has to be 0 in the states that do not hold it.
+
+If the verifier cannot generate one pad for all states at a site, that is an
+error of the pass, like an unproven insn: a later pass that keeps more states
+apart may not have it. If the error stays, the program is rejected, and the log
+says why::
+
+  landing pad of may_goto at 7: conflict: the number of sections differs
 
 After an error
 ==============
@@ -1072,7 +1138,7 @@ The run has the same checks as a pass, and other rules:
   insn.
 - If only the jump on the iv depends on the xregs that moved in a trip, and all
   other live xregs are the same, the path skips trips.
-- If a loop does not end, the path continues where ``may_goto`` leaves it.
+- If a loop does not end, the frame is cancelled at its ``may_goto``.
 
 The path can end only at an unproven insn of the last pass. This includes an
 insn that was unproven because of another one. An error at any other insn drops
@@ -1083,7 +1149,7 @@ is something new: after ADD_DEPS, after a partition helped, after the budget
 grew, and before the final reject. It does not start again when there is a
 failing path.
 
-Three guesses of the run can make a path that the program cannot take. If such
+Two guesses of the run can make a path that the program cannot take. If such
 a path cuts the budget, a valid program can be rejected. So a path of such a
 run, a *path with a guess*, goes to the log, but the budget is not cut. If a
 pass has a real error, the log has that error.
@@ -1124,19 +1190,6 @@ also for a ring index. The same function finds it::
 
 The next runs keep this answer. So it is also a guess if the run made a guess
 before it.
-
-The third guess is the target of ``may_goto``. All states have the same one::
-
-  large = x > 7;
-  while (...) {
-          if (large && x <= 7) lock();        only a join gets here
-          do { p = lookup(); } while (!p);    gets may_goto
-          *p
-  }
-
-With no lock the target is ``return 0``. The joined state gets to ``lock()``, so
-the pass selects the code after the loop. A path with no lock goes there too,
-and ``*p`` fails.
 
 The run accepts nothing: it drops states and skips trips. It is not the verdict
 either: a path has ranges too, and it can fail at an insn that a pass proves.
@@ -1277,12 +1330,17 @@ A barrier has to stop each edge that leads to the insn::
 
   fall-through, jump, call, return     barrier before the insn
   exit of a callback --> helper        barrier at the exit
-  may_goto --> r0 = 0; exit            barrier before r0 = 0
   call --> recursion in frames         barrier at the call
   return --> dead code                 goto -1 replaces the code
 
 A speculative state is joined only with speculative states, and it subsumes
 only speculative states.
+
+A landing pad has no barrier, and no speculative state is checked on the way to
+one. So only a program that is loaded with ``CAP_PERFMON`` gets landing pads
+and can have ``unwind_exit`` and ``unwind_goto``. Without it no function can be
+cancelled, see `Cancellation`_: a loop that needs a ``may_goto`` of the
+verifier and a recursion are rejected.
 
 Some mechanisms depend on a capability. The last line is there because the cpu
 can go past the jump that a proof needs:
@@ -1293,14 +1351,15 @@ can go past the jump that a proof needs:
                                    full `Limits`_
 ``CAP_PERFMON``                    trip count, reads of stack that is not
                                    written, pointers as numbers, access to BTF
-                                   objects, arena, recursion
+                                   objects, arena, recursion, landing pads
 ``CAP_PERFMON`` or no mitigations  equations of pointers, equations that a join
                                    makes from constants, the end of infeasible
                                    states, skipped first trips, stack access
                                    with many offsets, pointers out of the object
 =================================  =============================================
 
-Without a trip count a loop gets ``may_goto``, or it is peeled.
+Without a trip count a loop gets ``may_goto``, which needs ``CAP_PERFMON`` as
+well, or it is peeled.
 
 Limits
 ======
@@ -1460,6 +1519,10 @@ Common errors
 ``loop at insn 2 never exits``
   The loop has no edge that leaves it.
 
+``landing pad of may_goto at 7: conflict: the number of sections differs``
+  The verifier cannot generate one landing pad for all states that get to the
+  site. The text after "conflict:" says why, see `Landing pads`_.
+
 ``BPF program is too complex``, ``the limit on cost or memory ended pass 6``
   The load is over a limit. If a pass had an error before, the log has that
   error, or a path with a guess. That path can be false.
@@ -1471,6 +1534,8 @@ Words
 barrier             the ``nospec`` insn, it stops speculative execution
 basic block         a run of insns without a jump into it or out of it
 budget              a limit on the cost of one step
+cancel              the kernel ends the program before it returns by itself, and
+                    each frame releases what it holds
 checked             the bytes of a packet that are known to be before its end
 control_deps        xregs whose value flows to a jump that can skip an unproven
                     insn
@@ -1503,8 +1568,11 @@ iv                  induction variable: each trip adds a constant to it
 join                two states become one that has the values of both
 join point          an insn where states can meet
 join_key            what has no join: states with two join_keys never meet
+landing pad         code that the verifier generates for a site: it releases
+                    what the frame holds and leaves the frame
 leftover            all trips that are not peeled
 live                read later, before it is written
+location            a register or a stack slot that holds a pointer at a site
 may_goto            a jump that is taken when the program has looped too long
 on its own          a function is checked without the frames of its callers
 partition           keep more states apart in the next pass
@@ -1518,6 +1586,7 @@ proven              an insn whose check did not fail in a state of the pass
 prune               drop a state that another state subsumes
 refine              remove values that a jump excludes
 seed                an insn whose reads start the backward slice
+site                an insn at which the kernel can cancel the program
 snapshot            a copy of the fixups and bounds that a pass writes
 speculative         the cpu can have the state only after a wrong prediction
 spill               a store of a register to a stack slot

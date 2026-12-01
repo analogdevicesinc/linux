@@ -26,8 +26,8 @@
  *      its frame holds to the record of the site (struct bpf_pad_plan). unwind_frame() in
  *      verifier.c does to the state what the pad will do, and the state continues in the caller,
  *      whose call is a site in turn.
- *   2. When a pass ends without an error, bpf_pads_settle() decides for each site whether one
- *      landing pad serves all states that reached it. If none does, that is an error of
+ *   2. When a pass ends without an error, bpf_pads_settle() decides for each site that the program
+ *      keeps whether one pad serves all states that reached it. If none does, that is an error of
  *      the pass, like an insn that the pass could not prove: a later pass that keeps more states
  *      apart may not have it, and if it stays, the program is rejected.
  *   3. After the main pass, bpf_insert_sites() in fixups.c emits the pads after the last insn of
@@ -1380,7 +1380,10 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 		[BPF_CONFLICT_NOT_ALWAYS_HELD]	= "a resource is held on some paths only",
 		[BPF_CONFLICT_NO_PLACE]		= "no place has the handle on all paths",
 		[BPF_CONFLICT_ORDER_DIFFERS]	= "the order of the releases differs",
-		[BPF_CONFLICT_CANNOT_UNWIND]	= "the frame cannot unwind",
+		[BPF_CONFLICT_CANNOT_UNWIND]	=
+			"the JIT or the helper that calls the function cannot unwind it",
+		[BPF_CONFLICT_NO_EXIT]		= "the function has no exit",
+		[BPF_CONFLICT_NO_PERFMON]	= "the program is loaded without CAP_PERFMON",
 		[BPF_CONFLICT_CALLER_SAVED]	= "a handle is in R0-R5 only",
 	};
 	int j;
@@ -1402,9 +1405,27 @@ void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pa
 }
 
 /*
+ * Mark the records of the sites that the program keeps ('used'). The main pass cancels states at
+ * more sites than that: the first pass takes the edge of may_goto in every loop that nothing else
+ * stops, and a loop that turns out to have a trip count gets no may_goto. The states that were
+ * cancelled there went on to the callers and were recorded at the calls. Only the records that are
+ * marked here are settled, and what a state found at any other site does not count.
+ */
+void bpf_pads_mark_used(struct bpf_verifier_env *env)
+{
+	struct bpf_pad_plan *plan;
+	int i;
+
+	for (i = 0; i < env->prog->len; i++)
+		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next)
+			plan->used = bpf_site_is_used(env, i, plan);
+}
+
+/*
  * A pass that counts is over: all states have visited the plans. A state whose visit made a
- * conflict was unproven at the site, see unwind_frame(). A conflict that shows only now is an
- * error of the pass as well, and its site is an unproven insn for the next one, see
+ * conflict ended at the site, see unwind_frame(): as an unproven insn if the program has the site
+ * for sure. A conflict that shows only now, at a site that the program has, is an error of the
+ * pass as well, and its site is an unproven insn for the next one, see
  * bpf_find_unproven_after_pass().
  */
 int bpf_pads_settle(struct bpf_verifier_env *env)
@@ -1424,6 +1445,8 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 		if (env->insn_aux_data[i].pad_plans && bpf_must_abort())
 			return -EINTR;
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {
+			if (!plan->used)
+				continue;
 			err = settle_plan(env, plan);
 			if (err < 0)
 				return err;
@@ -1443,12 +1466,12 @@ bool bpf_pads_conflict(const struct bpf_insn_aux_data *aux)
 	const struct bpf_pad_plan *plan;
 
 	for (plan = aux->pad_plans; plan; plan = plan->next)
-		if (plan->conflict)
+		if (plan->used && plan->conflict)
 			return true;
 	return false;
 }
 
-/* The plans of the program */
+/* The plans of the sites that the program has */
 void bpf_pads_log(struct bpf_verifier_env *env)
 {
 	const struct bpf_pad_plan *plan;
@@ -1458,5 +1481,6 @@ void bpf_pads_log(struct bpf_verifier_env *env)
 		return;
 	for (i = 0; i < env->prog->len; i++)
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next)
-			print_plan(env, i, plan);
+			if (plan->used)
+				print_plan(env, i, plan);
 }

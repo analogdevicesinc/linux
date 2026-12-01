@@ -67,10 +67,10 @@ static int compute_hops(struct bpf_verifier_env *env)
 				succ = bpf_insn_successors(env, n);
 				iarray_for_each(t, succ)
 					changed |= shorter_via(prec, n, t);
-				/* see check_loop_guard() and check_recursion_guard() */
-				if (aux->guard_place)
-					changed |= shorter_via(prec, n, aux->guard_to);
-				/* the function is left there, see unwind_frame() */
+				/*
+				 * A frame can leave its function here, see check_loop_guard(),
+				 * check_recursion_guard() and unwind_frame().
+				 */
 				if ((aux->guard_place || (sub[s].cycle && n == sub[s].start)) &&
 				    sub[s].exit_idx != U32_MAX)
 					changed |= shorter(&prec->hops_to_exit[n], 0);
