@@ -473,6 +473,7 @@ static inline void adc_set_diff_and_comp(struct alif_adc_state *st,
 
 	default:
 		pr_err("ADC instances not found for %s\n", __func__);
+		return;
 	}
 
 	data_diff = readl(analog_base_adc120);
@@ -985,7 +986,7 @@ MODULE_DEVICE_TABLE(of, alif_adc_match);
 
 static struct platform_driver alif_adc_driver = {
 		.probe  = alif_adc_probe,
-		.remove_new = alif_adc_remove,
+		.remove = alif_adc_remove,
 		.driver = {
 			.name = ALIF_NAME,
 			.of_match_table = alif_adc_match,
