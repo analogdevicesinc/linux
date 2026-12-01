@@ -669,7 +669,7 @@ static int snd_acp63_probe(struct pci_dev *pci,
 	ret = acp63_machine_register(&pci->dev);
 	if (ret) {
 		dev_err(&pci->dev, "ACP machine register failed\n");
-		goto de_init;
+		goto unregister_platform_devs;
 	}
 skip_pdev_creation:
 	device_set_wakeup_enable(&pci->dev, true);
@@ -678,6 +678,13 @@ skip_pdev_creation:
 	pm_runtime_put_noidle(&pci->dev);
 	pm_runtime_allow(&pci->dev);
 	return 0;
+unregister_platform_devs:
+	acp_hw_disable_interrupts(adata);
+	devm_free_irq(&pci->dev, pci->irq, adata);
+	amd_sdw_exit(adata);
+	platform_device_unregister(adata->sdw_dma_dev);
+	platform_device_unregister(adata->dmic_codec_dev);
+	platform_device_unregister(adata->pdm_dev);
 de_init:
 	if (acp_hw_deinit(adata, &pci->dev))
 		dev_err(&pci->dev, "ACP de-init failed\n");
