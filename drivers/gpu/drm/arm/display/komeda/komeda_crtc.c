@@ -616,7 +616,6 @@ static int komeda_attach_bridge(struct device *dev,
 				struct komeda_pipeline *pipe,
 				struct drm_encoder *encoder)
 {
-	struct drm_device *drm = encoder->dev;
 	struct drm_bridge *bridge;
 	int err;
 
@@ -628,10 +627,10 @@ static int komeda_attach_bridge(struct device *dev,
 
 	err = drm_bridge_attach(encoder, bridge, NULL, 0);
 	if (err)
-		drm_err(drm, "bridge_attach() failed for pipe: %s\n",
-			of_node_full_name(pipe->of_node));
+		return dev_err_probe(dev, err, "bridge_attach() failed for pipe: %s\n",
+				     of_node_full_name(pipe->of_node));
 
-	return err;
+	return 0;
 }
 
 static const struct drm_encoder_funcs komeda_encoder_funcs = {
