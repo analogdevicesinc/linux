@@ -86,10 +86,12 @@
 #endif
 
 /*
- * The offsets of the two entry points in the stub. unwind_exit returns after a nop. A stack walk
- * looks up the insn before a return address, and for a sample that is taken while the callback
- * returns to the stub that has to be an insn of the stub. cancel_exit returns after the clc and
- * the jnc.
+ * The offsets of the two entry points in the stub. unwind_exit returns after an int3 that nothing
+ * runs. A stack walk looks up the insn before a return address, and for a sample that is taken
+ * while the callback returns to the stub that has to be an insn of the stub. It is not a nop,
+ * because the 5 byte jump of an optimized kprobe before the stub could cover a nop and end after
+ * the entry point. No such jump covers an int3, see copy_optimized_instructions(), or the jnc
+ * before the second entry point, where cancel_exit returns.
  */
 #define BPF_CB_PAD_OFF		1
 #define BPF_CB_CANCEL_OFF	4
@@ -103,7 +105,7 @@
  * instrumentation included, would clobber the variables.
  *
  * The stub is in a subsection after the code, where nothing falls into it. unwind_exit returns
- * after the nop at 4, with the carry flag clear from there on. cancel_exit returns to 5, which
+ * after the int3 at 4, with the carry flag clear from there on. cancel_exit returns to 5, which
  * sets the flag. sbb turns the flag into 'kind', in rcx, which the call clobbers anyway. objtool
  * reaches 4 through the exception table and 5 as the fall-through of the jnc, although the jnc
  * is always taken. The jnc is spelled in bytes so that its length does not depend on the
@@ -123,7 +125,7 @@ do {										\
 		 "	" CALL_NOSPEC "\n"					\
 		 "1:\n"								\
 		 "	.subsection 1\n"					\
-		 "4:	nop\n"							\
+		 "4:	int3\n"							\
 		 "	clc\n"							\
 		 "	.byte 0x73, 0x01\n"	/* jnc 6f */			\
 		 "5:	stc\n"							\

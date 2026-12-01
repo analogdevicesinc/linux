@@ -10,6 +10,7 @@
 #include <linux/if_vlan.h>
 #include <linux/bitfield.h>
 #include <linux/bpf.h>
+#include <linux/bpf_unwind.h>
 #include <linux/bpf_verifier.h>
 #include <linux/memory.h>
 #include <linux/sort.h>
@@ -289,10 +290,8 @@ int bpf_arch_text_invalidate(void *dst, size_t len)
 }
 
 /*
- * A LANDING: where unwind_exit of a callee comes back to when the call has code
- * behind its native call, like 'pop r9'. That code, done once more, and a jump
- * to the insn that unwind_goto goes to. The landings stand behind the body of
- * the function, see do_jit().
+ * The landing of an unwind_goto or cancel_goto, see BPF_JCOND in do_jit(): the
+ * @len bytes of @code that follow the native call, and a jump to insn @to.
  */
 struct jit_landing {
 	u8 code[16];
@@ -312,9 +311,9 @@ struct jit_context {
 	int tail_call_indirect_label;
 
 	/*
-	 * Room for one landing per unwind_goto of the prog. Each pass fills it
-	 * again. It lives as long as addrs[]: the extra pass of a prog with
-	 * subprogs has it from the first call of bpf_int_jit_compile().
+	 * Room for one landing per unwind_goto and cancel_goto of the prog.
+	 * Each pass fills the array again. It is allocated and freed together
+	 * with addrs[], so the extra pass of a prog with subprogs has it too.
 	 */
 	struct jit_landing *landings;
 	int max_landings;
@@ -728,20 +727,29 @@ static void emit_indirect_jump(u8 **pprog, int bpf_reg, u8 *ip)
 	*pprog = prog;
 }
 
-static void __emit_indirect_call(u8 **pprog, int reg, bool ereg)
+static void __emit_indirect_call(u8 **pprog, int reg, bool ereg, bool rex)
 {
 	u8 *prog = *pprog;
 
 	if (ereg)
 		EMIT1(0x41);
+	else if (rex)
+		EMIT1(0x40);
 
 	EMIT2(0xFF, 0xD0 + reg);
 
 	*pprog = prog;
 }
 
-/* call *bpf_reg */
-static int emit_indirect_call(u8 **pprog, int bpf_reg, u8 *ip)
+/*
+ * call *bpf_reg
+ *
+ * @rex: a cancel_goto follows the call. Its extable entry is 2 bytes before the
+ * return address, and no insn may start there, see CANCEL_EXKEY. 'call *%rax'
+ * is 2 bytes long, so give it a REX prefix with no bits set, which only adds a
+ * byte. The call of a thunk is 5 bytes long.
+ */
+static int emit_indirect_call(u8 **pprog, int bpf_reg, u8 *ip, bool rex)
 {
 	u8 *prog = *pprog;
 	int reg = reg2hex[bpf_reg];
@@ -753,7 +761,7 @@ static int emit_indirect_call(u8 **pprog, int bpf_reg, u8 *ip)
 		err = emit_call(&prog, its_thunk(reg + 8*ereg), ip);
 	} else if (cpu_feature_enabled(X86_FEATURE_RETPOLINE_LFENCE)) {
 		EMIT_LFENCE();
-		__emit_indirect_call(&prog, reg, ereg);
+		__emit_indirect_call(&prog, reg, ereg, rex);
 	} else if (cpu_feature_enabled(X86_FEATURE_RETPOLINE)) {
 		OPTIMIZER_HIDE_VAR(reg);
 		if (cpu_feature_enabled(X86_FEATURE_CALL_DEPTH))
@@ -761,7 +769,7 @@ static int emit_indirect_call(u8 **pprog, int bpf_reg, u8 *ip)
 		else
 			err = emit_call(&prog, &__x86_indirect_thunk_array[reg + 8*ereg], ip);
 	} else {
-		__emit_indirect_call(&prog, reg, ereg);
+		__emit_indirect_call(&prog, reg, ereg, rex);
 	}
 
 	*pprog = prog;
@@ -2349,11 +2357,31 @@ static void adjust_cmp_imm(u32 *op, s32 *imm)
  * replaces the return address of its frame with bpf_unwind_target() of it.
  * ret_addr - 1, because what follows the call can have an entry of its own.
  * No insn starts there, so a fault cannot hit the entry.
+ *
+ * unwind_goto can also follow an access to arena. ret_addr is then the end of
+ * the code of the access, and a fault in the access goes to the target, see
+ * bpf_fault_unwind_target().
+ *
+ * cancel_goto is the same for cancel_exit and bpf_cancel_target(). Its entry
+ * is at ret_addr - 2, because the unwind_goto of the same call has the one at
+ * ret_addr - 1. No insn starts there either: a call that cancel_goto follows
+ * is at least 3 bytes long, see emit_indirect_call(). cancel_goto never
+ * follows an access to arena, whose code can end in an insn of 2 bytes.
+ */
+#define UNWIND_EXKEY	1
+#define CANCEL_EXKEY	2
+
+/*
+ * Add the extable entry of an unwind_goto or a cancel_goto with the key @key.
+ *
+ * @after_unwind: the entry before this one is that of the unwind_goto of the
+ * same call. The table is sorted by address and the key of cancel_goto is the
+ * lower one, so the new entry takes that slot and the other one moves up.
  */
 static int add_unwind_exentry(struct bpf_prog *prog, u8 *image, u8 *rw_image, int *excnt,
-			      int ret_addr, int target)
+			      int ret_addr, int target, int key, bool after_unwind)
 {
-	struct exception_table_entry *ex;
+	struct exception_table_entry *ex, *rw;
 	s64 delta;
 
 	if (!prog->aux->extable)
@@ -2363,53 +2391,79 @@ static int add_unwind_exentry(struct bpf_prog *prog, u8 *image, u8 *rw_image, in
 		return -EFAULT;
 	}
 	ex = &prog->aux->extable[(*excnt)++];
-	delta = image + ret_addr - 1 - (u8 *)&ex->insn;
+	/* switch ex to rw buffer for writes */
+	rw = (void *)rw_image + ((void *)ex - (void *)image);
+	if (after_unwind) {
+		/* insn is relative to the address of the entry, which moves */
+		*rw = rw[-1];
+		rw->insn -= sizeof(*rw);
+		ex--;
+		rw--;
+	}
+	delta = image + ret_addr - key - (u8 *)&ex->insn;
 	if (!is_simm32(delta)) {
 		pr_err("extable->insn doesn't fit into 32-bit\n");
 		return -EFAULT;
 	}
-	/* switch ex to rw buffer for writes */
-	ex = (void *)rw_image + ((void *)ex - (void *)image);
-	ex->insn = delta;
-	ex->fixup = target - ret_addr;
-	ex->data = EX_TYPE_BPF;
+	rw->insn = delta;
+	rw->fixup = target - ret_addr;
+	rw->data = EX_TYPE_BPF;
 	return 0;
 }
 
 /*
- * The verifier made sure that unwind_goto follows a call in a prog. When the
- * kernel called an async callback, it's exit. A helper that calls a callback
- * has a pad when it wants one, see bpf_call_cb().
+ * Where a frame that leaves with unwind_exit, @key UNWIND_EXKEY, or with
+ * cancel_exit, @key CANCEL_EXKEY, returns to.
+ * The verifier made sure that unwind_goto follows a call in a prog, and
+ * cancel_goto where the callee has cancel_exit. When the kernel called an async
+ * callback, it's exit. A helper that calls a callback has a pad when it wants
+ * one, see bpf_call_cb().
  */
-u64 bpf_unwind_target(u64 ret_addr)
+static u64 unwind_target(u64 ret_addr, int key)
 {
 	const struct exception_table_entry *e;
 
-	e = search_bpf_extables(ret_addr - 1);
+	e = search_bpf_extables(ret_addr - key);
 	if (e)
 		return ret_addr + e->fixup;
 	/*
-	 * The pad of a helper that called a callback with bpf_call_cb(): its
-	 * entries are the EX_TYPE_BPF ones of the kernel and module tables.
-	 * Anything else at a return address is some caller's own fixup, and
-	 * what a JIT keyed there is a fixup of the insn after the call.
+	 * A helper that called the frame with bpf_call_cb() has an EX_TYPE_BPF
+	 * entry at the return address itself. An entry of another type there
+	 * is the fixup of the insn after some call. The entry points to the
+	 * stub of the helper's unwind label, which has one entry point for
+	 * unwind_exit and one for cancel_exit.
 	 */
 	e = search_kernel_exception_table(ret_addr);
 	if (!e)
 		e = search_module_extables(ret_addr);
 	if (e && (e->data & EX_DATA_TYPE_MASK) == EX_TYPE_BPF)
-		return (unsigned long)&e->fixup + e->fixup;
+		return (unsigned long)&e->fixup + e->fixup +
+		       (key == CANCEL_EXKEY ? BPF_CB_CANCEL_OFF : BPF_CB_PAD_OFF);
 	/*
 	 * No pad. That is how it ends when the kernel called an async callback
 	 * or the main prog of an extension: it's exit. A call in a prog of what
 	 * can unwind has unwind_goto behind it, which is an entry also when the
-	 * pad is the next insn. So a return address in a prog without an entry
-	 * is an unwind_exit that gets lost: the verifier sent it to a pad.
+	 * pad is the next insn, and cancel_goto behind a call of what has
+	 * cancel_exit. So a return address in a prog without an entry is an
+	 * unwind_exit or a cancel_exit that gets lost: the verifier sent it to
+	 * a pad.
 	 */
 	scoped_guard(rcu)
 		WARN_ON_ONCE(bpf_prog_ksym_find(ret_addr - 1));
 	return ret_addr;
 }
+
+u64 notrace bpf_unwind_target(u64 ret_addr)
+{
+	return unwind_target(ret_addr, UNWIND_EXKEY);
+}
+NOKPROBE_SYMBOL(bpf_unwind_target);
+
+u64 notrace bpf_cancel_target(u64 ret_addr)
+{
+	return unwind_target(ret_addr, CANCEL_EXKEY);
+}
+NOKPROBE_SYMBOL(bpf_cancel_target);
 
 /*
  * Return where a program continues after a fault in an access to arena whose
@@ -2418,16 +2472,31 @@ u64 bpf_unwind_target(u64 ret_addr)
  */
 u64 bpf_fault_unwind_target(u64 end)
 {
-	const struct exception_table_entry *e = search_bpf_extables(end - 1);
+	const struct exception_table_entry *e = search_bpf_extables(end - UNWIND_EXKEY);
 
 	return e ? end + e->fixup : end;
 }
 
 /*
- * unwind_exit: fix the return address of this frame. r0 and r2 are returned.
- * So is BPF_REG_ARENA_SP, when it's used.
+ * Return true if a cancel_goto follows @call, directly or after the unwind_goto
+ * of the call. @cnt insns follow @call in the prog.
  */
-static int emit_unwind_ret_addr(u8 **pprog, u8 *ip, bool arena_sp)
+static bool call_has_cancel_goto(const struct bpf_insn *call, int cnt)
+{
+	if (cnt && bpf_is_unwind_goto(call + 1)) {
+		call++;
+		cnt--;
+	}
+	return cnt && bpf_is_cancel_goto(call + 1);
+}
+
+/*
+ * unwind_exit, cancel_exit: replace the return address of this frame with what
+ * @target returns for it, bpf_unwind_target() or bpf_cancel_target(). The
+ * epilogue then returns there. r0 and r2 are returned, so they are saved
+ * around the call. So is BPF_REG_ARENA_SP, when it's used.
+ */
+static int emit_unwind_ret_addr(u8 **pprog, u8 *ip, bool arena_sp, void *target)
 {
 	u8 *prog = *pprog, *start = prog;
 
@@ -2435,7 +2504,7 @@ static int emit_unwind_ret_addr(u8 **pprog, u8 *ip, bool arena_sp)
 	if (arena_sp)
 		push_r9(&prog);
 	EMIT4(0x48, 0x8B, 0x7D, 0x08);		/* mov rdi, [rbp + 8] */
-	if (emit_rsb_call(&prog, bpf_unwind_target, ip + (prog - start)))
+	if (emit_rsb_call(&prog, target, ip + (prog - start)))
 		return -EINVAL;
 	EMIT4(0x48, 0x89, 0x45, 0x08);		/* mov [rbp + 8], rax */
 	if (arena_sp)
@@ -2471,7 +2540,8 @@ static int do_jit(struct bpf_verifier_env *env, struct bpf_prog *bpf_prog, int *
 	s32 arena_sp_off = 0;
 	/* the bytes emitted after the native call of the last call insn */
 	u8 after_call[16], *ret_addr;
-	int after_call_len = 0;
+	/* how many of them the landing of unwind_goto repeats, and that of cancel_goto */
+	int after_call_len = 0, after_call_cancel_len = 0;
 	/* the number of landings in this pass, and their size in bytes so far */
 	int nr_landings = 0, tail = 0;
 	int err;
@@ -3444,6 +3514,11 @@ populate_extable:
 			if (arena_sp && call_clobbers_arena_sp(insn))
 				emit_ldx(&prog, BPF_DW, BPF_REG_ARENA_SP, BPF_REG_FP, arena_sp_off);
 			/*
+			 * The landing of cancel_goto ends here: after cancel_exit RDX
+			 * is not the second half of what the kfunc returned.
+			 */
+			after_call_cancel_len = prog - ret_addr;
+			/*
 			 * A kfunc returning more than 8 bytes hands the second
 			 * half back in RDX (the native ABI's second return reg),
 			 * but BPF expects it in R0:R2. BPF R0 is RAX (no move
@@ -3470,54 +3545,75 @@ populate_extable:
 				push_r9(&prog);
 				ip += 2;
 			}
-			if (emit_indirect_call(&prog, insn->dst_reg, ip))
+			if (emit_indirect_call(&prog, insn->dst_reg, ip,
+					       call_has_cancel_goto(insn, insn_cnt - i)))
 				return -EINVAL;
 			ret_addr = prog;
 			if (priv_frame_ptr)
 				pop_r9(&prog);
-			after_call_len = prog - ret_addr;
+			after_call_len = after_call_cancel_len = prog - ret_addr;
 			memcpy(after_call, ret_addr, after_call_len);
 			break;
 
-			/* unwind_goto. The verifier expanded may_goto. */
+			/* unwind_goto, cancel_goto. The verifier expanded may_goto. */
 		case BPF_JMP | BPF_JCOND:
 		case BPF_JMP32 | BPF_JCOND: {
+			bool cancel_goto = bpf_is_cancel_goto(insn);
+			/* 'call; unwind_goto; cancel_goto', and this is the second one */
+			bool after_unwind = cancel_goto && i > 1 && bpf_is_unwind_goto(insn - 1);
+			int key = cancel_goto ? CANCEL_EXKEY : UNWIND_EXKEY;
 			int to = i + bpf_jmp_offset(insn);
 			int target = addrs[to];
+			/* how many bytes of after_call[] the landing of this insn repeats */
+			int len = cancel_goto ? after_call_cancel_len : after_call_len;
 			struct jit_landing *landing;
 
-			/* an access to arena is in front: no call, nothing to redo */
-			if (BPF_CLASS(insn[-1].code) != BPF_JMP)
-				after_call_len = 0;
+			if (BPF_CLASS(insn[-1 - after_unwind].code) != BPF_JMP) {
+				if (cancel_goto) {
+					pr_err("bpf_jit: cancel_goto follows no call\n");
+					return -EFAULT;
+				}
+				/* after an access to arena: no call, nothing to repeat */
+				after_call_len = after_call_cancel_len = len = 0;
+			}
 			/*
-			 * What follows the native call, like 'pop r9', has to be
-			 * done on the way to the pad too. Not in the way of what
-			 * returns: the landing goes behind the body of the
-			 * function, and the next insn follows the call.
+			 * Neither insn emits code here, only an extable entry for the
+			 * call before it, see UNWIND_EXKEY. Where code follows the
+			 * native call, like 'pop r9', the entry points to a landing,
+			 * which repeats that code and jumps to the target. The landings
+			 * go after the last insn, so that a call that returns does not
+			 * jump over them:
+			 *
 			 *   call foo
-			 *   pop r9      <- exit returns here
+			 *   pop r9                 <- exit returns here, to ret_addr
 			 *   ...
 			 *   leave; ret
-			 *   ...
-			 *   pop r9      <- unwind_exit returns here
-			 *   jmp pad
-			 * addrs[insn_cnt] is where the body ended in the pass before.
-			 * The entry is written when no insn moves any more.
+			 *   pop r9; jmp pad        <- unwind_exit returns here, key ret_addr - 1
+			 *   pop r9; jmp cancel_pad <- cancel_exit returns here, key ret_addr - 2
+			 *
+			 * The entry is written once the image is allocated. The landings
+			 * then start at addrs[insn_cnt], where the pass before ended the
+			 * body.
 			 */
-			if (after_call_len) {
+			if (len) {
 				if (nr_landings >= ctx->max_landings) {
 					pr_err("bpf_jit: landings bug\n");
 					return -EFAULT;
 				}
 				landing = &ctx->landings[nr_landings++];
-				memcpy(landing->code, after_call, after_call_len);
-				landing->len = after_call_len;
+				memcpy(landing->code, after_call, len);
+				landing->len = len;
 				landing->to = to;
 				target = addrs[insn_cnt] + tail;
-				tail += after_call_len + 5;
+				tail += len + 5;
 			}
+			/*
+			 * The return address of the native call: the code of the call
+			 * insn ends where the first goto after it begins.
+			 */
 			err = add_unwind_exentry(bpf_prog, image, rw_image, &excnt,
-						 addrs[i - 1] - after_call_len, target);
+						 addrs[i - 1 - after_unwind] - after_call_len,
+						 target, key, after_unwind);
 			if (err)
 				return err;
 			break;
@@ -3792,7 +3888,10 @@ emit_jmp:
 
 		case BPF_JMP | BPF_EXIT:
 			if (src_reg == BPF_UNWIND_EXIT && bpf_prog_can_unwind(bpf_prog) &&
-			    emit_unwind_ret_addr(&prog, ip, arena_sp))
+			    emit_unwind_ret_addr(&prog, ip, arena_sp, bpf_unwind_target))
+				return -EINVAL;
+			if (src_reg == BPF_CANCEL_EXIT && bpf_prog_can_unwind(bpf_prog) &&
+			    emit_unwind_ret_addr(&prog, ip, arena_sp, bpf_cancel_target))
 				return -EINVAL;
 			if (seen_exit) {
 				jmp_offset = ctx->cleanup_addr - addrs[i] + moved;
@@ -4943,7 +5042,7 @@ struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_pr
 	if (!addrs)
 		goto out_addrs;
 	for (i = 0; i < prog->len; i++)
-		ctx.max_landings += bpf_is_unwind_goto(&prog->insnsi[i]);
+		ctx.max_landings += bpf_is_pad_goto(&prog->insnsi[i]);
 	if (ctx.max_landings) {
 		ctx.landings = kvmalloc_objs(*ctx.landings, ctx.max_landings);
 		if (!ctx.landings)
