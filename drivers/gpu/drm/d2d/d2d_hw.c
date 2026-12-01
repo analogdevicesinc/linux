@@ -50,7 +50,6 @@ static const char *d2d_fence_get_timeline_name(struct dma_fence *fence)
 }
 
 static const struct dma_fence_ops d2d_fence_ops = {
-	.use_64bit_seqno = true,
 	.get_driver_name = d2d_fence_get_driver_name,
 	.get_timeline_name = d2d_fence_get_timeline_name,
 };
@@ -607,8 +606,8 @@ int d2d_submit_dlist(struct d2d_device *d2d, struct drm_gem_object **bos,
 	 * this job before drm_syncobj_add_point() publishes it. The job
 	 * keeps the init reference until dma_fence_signal().
 	 */
-	dma_fence_init(&dfence->base, &d2d_fence_ops, &dfence->lock,
-		       d2d->fence_context, ++d2d->fence_seqno);
+	dma_fence_init64(&dfence->base, &d2d_fence_ops, &dfence->lock,
+			 d2d->fence_context, ++d2d->fence_seqno);
 	job->fence = dma_fence_get(&dfence->base);
 
 	/*

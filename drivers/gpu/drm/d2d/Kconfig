@@ -9,7 +9,6 @@
 config DRM_D2D
 	tristate "DRM Support for TES D/AVE-2D for Alif Ensemble SoC."
 	depends on DRM && OF
-	depends on ARM
 	depends on ARCH_ENSEMBLE || COMPILE_TEST
 	select DRM_GEM_DMA_HELPER
 	help
