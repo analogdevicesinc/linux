@@ -1079,12 +1079,12 @@ static enum drm_mode_status alif_dw_dsi_mode_valid(void *priv_data,
 }
 
 static int alif_dw_dsi_bridge_attach(struct drm_bridge *bridge,
+				     struct drm_encoder *encoder,
 				     enum drm_bridge_attach_flags flags)
 {
 	struct alif_dw_dsi *dsi = bridge->driver_private;
 
-	return drm_bridge_attach(bridge->encoder, dsi->next_bridge, bridge,
-				 flags);
+	return drm_bridge_attach(encoder, dsi->next_bridge, bridge, flags);
 }
 
 static void alif_dw_dsi_bridge_enable(struct drm_bridge *bridge)
@@ -1629,7 +1629,7 @@ MODULE_DEVICE_TABLE(of, alif_dw_dsi_of_match);
 
 static struct platform_driver alif_dw_dsi_driver = {
 	.probe = alif_dw_dsi_probe,
-	.remove_new = alif_dw_dsi_remove,
+	.remove = alif_dw_dsi_remove,
 	.driver = {
 		.name = "alif-dw-mipi-dsi",
 		.of_match_table = alif_dw_dsi_of_match,
