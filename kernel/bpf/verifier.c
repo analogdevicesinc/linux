@@ -11691,6 +11691,17 @@ static int check_cb_unwind(struct bpf_verifier_env *env, struct bpf_insn *insn, 
 	return 0;
 }
 
+/*
+ * @subprog is entered without a call that hands a reference over: as a callback, or verified
+ * separately from its callers. If it owns an argument, the store at its entry would fill a hidden
+ * slot with a pointer that the frame does not hold. So it gets no hidden slots for references.
+ */
+static void enter_empty_handed(struct bpf_verifier_env *env, int subprog)
+{
+	if (env->subprog_info[subprog].owns_args)
+		env->subprog_info[subprog].no_slots |= BIT(BPF_PAD_GROUP_REFS);
+}
+
 static int push_callback_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 			      int insn_idx, int subprog,
 			      set_callee_state_fn set_callee_state_cb)
@@ -11718,6 +11729,7 @@ static int push_callback_call(struct bpf_verifier_env *env, struct bpf_insn *ins
 	 * callbacks
 	 */
 	env->subprog_info[subprog].is_cb = true;
+	enter_empty_handed(env, subprog);
 	if (bpf_pseudo_kfunc_call(insn) &&
 	    !is_callback_calling_kfunc(insn->imm)) {
 		verifier_bug(env, "kfunc %s#%d not marked as callback-calling",
@@ -11938,6 +11950,7 @@ static int call_func_on_its_own(struct bpf_verifier_env *env, int subprog, int i
 
 	account_current_path(env);
 	env->subprog_info[subprog].on_its_own = true;
+	enter_empty_handed(env, subprog);
 	err = bpf_flow_call(env, state, &entry, subprog, insn_idx);
 	bpf_free_verifier_state(env, &entry, false);
 	/* the call waits, there is nothing to go on with */
@@ -12089,39 +12102,42 @@ int bpf_flow_return(struct bpf_verifier_env *env, struct bpf_verifier_state *cal
 }
 
 /*
- * The call that made the current frame of @state has pointers in its argument registers whose
- * references the caller holds, see bpf_pad_handed_ref(). The frame notes each of them, for
- * bpf_pad_note_release(). Where the function owns the argument, see hand_over_more(), the call
- * HANDS the reference OVER, see kernel/bpf/pads.c: its entry goes to the end of refs[], where what
- * a frame acquires is, and the frame of the callee was entered without it. All that looks at
- * refs[] takes the reference for one of the callee from here on: its landing pads release it, and
- * when it returns with the reference the caller holds it again, as it holds what a callee acquired
- * and returned with. The id stays, so the registers of every frame mean what they meant, and the
- * locks and irq flags stay in their order.
- * No store follows a reference from one frame to another: the functions on the stack get no hidden
- * slots for references.
+ * At the entry of the current frame of @state, record which argument registers have a pointer whose
+ * reference the caller holds (arg_refs[]). If the function owns such an argument, see
+ * hand_over_more(), the call hands the reference over: it moves to the end of refs[] and counts as
+ * acquired by the callee, whose landing pads release it. The caller holds it again if the callee
+ * returns with it. No store follows a reference from one frame to another, so the callers get no
+ * hidden slots for references. Nor does the callee if a call passes an owned argument that the
+ * caller does not hold.
  */
 static void hand_over_refs(struct bpf_verifier_env *env, struct bpf_verifier_state *state)
 {
 	const struct bpf_func_state *caller = state->frame[state->curframe - 1];
 	struct bpf_func_state *callee = state->frame[state->curframe];
-	u8 owns = env->subprog_info[callee->subprogno].owns_args;
+	struct bpf_subprog_info *sub = &env->subprog_info[callee->subprogno];
+	u8 owns = sub->owns_args;
 	struct bpf_reference_state ref;
-	int i, idx;
+	int i, f, idx;
 
 	for (i = 0; i < MAX_BPF_FUNC_REG_ARGS; i++) {
 		idx = bpf_pad_handed_ref(env, state, caller, callee->subprogno, BPF_REG_1 + i);
-		if (idx < 0)
+		if (idx < 0) {
+			if (owns & BIT(i))
+				sub->no_slots |= BIT(BPF_PAD_GROUP_REFS);
 			continue;
+		}
 		callee->arg_refs[i] = idx < U8_MAX ? idx + 1 : 0;
 		if (!bpf_pad_reg_is_handle(&caller->regs[BPF_REG_1 + i], &state->refs[idx]))
 			callee->args_off |= BIT(i);
 		if (!(owns & BIT(i)))
 			continue;
+		bpf_pad_note_entry(env, state, BPF_REG_1 + i, idx);
 		ref = state->refs[idx];
 		release_reference_state(state, idx);
 		state->refs[state->acquired_refs++] = ref;
-		bpf_pad_no_slots(env, BPF_PAD_GROUP_REFS);
+		for (f = 0; f < state->curframe; f++)
+			env->subprog_info[state->frame[f]->subprogno].no_slots |=
+				BIT(BPF_PAD_GROUP_REFS);
 	}
 }
 
@@ -23914,6 +23930,7 @@ static int do_check_common(struct bpf_verifier_env *env, int subprog,
 			BPF_MAIN_FUNC /* callsite */,
 			0 /* frameno */,
 			subprog);
+	enter_empty_handed(env, subprog);
 	state->last_insn_idx = -1;
 
 	regs = state->frame[state->curframe]->regs;
@@ -24538,26 +24555,16 @@ static bool take_refs(struct bpf_verifier_env *env)
 }
 
 /*
- * The answer would be REJECT. What is tried then, each step where the one before it has nothing
- * more to give:
- *   - Calls hand over what the last pass with an error asks for, see hand_over_more(). That
- *     stores nothing at run time.
- *   - A call clears the hidden slot of a reference that its callee releases, see
- *     took_ref_of_caller() in pads.c. These are stores on the normal path, so hand-over comes
- *     first. Once on, it stays on for the load.
- *   - What was handed over is taken back, once: a callee that holds what it was handed can be
- *     what stands in the way, where its landing pad would release under a lock of the caller.
- *     The caller releases then, out of its hidden slots, and from there on calls hand over
- *     again what the passes ask for.
- * The last two are only for a load in which a callee released a reference that its call had in
- * a register, and whose last pass with an error had a landing pad that has no place for a
- * reference, cannot tell whether it is held, or can call nothing that releases what the frame
- * holds: any other program is rejected as it was. They happen once per load, and a function
- * only ever owns more in between, so this comes to an end.
- * Each step costs at most about as many passes as the round before it took: a round starts from
- * what is kept apart and ends as soon as the program loads. A program whose calls hand over
- * again after the take-back pays those rounds a second time.
- * Returns true if the passes are to go on.
+ * The load would end in a reject. Try three steps, each when the one before it has nothing more to
+ * give. Returns true if the passes are to continue.
+ *   1. Calls hand over what the last pass with an error asks for, see hand_over_more().
+ *   2. Calls clear the hidden slot of a reference that their callee releases, see
+ *      took_ref_of_caller() in pads.c. These are stores on the normal path, so they come second.
+ *   3. What was handed over is taken back, once: a callee that owns a reference can be what stands
+ *      in the way. Calls then hand over again what the following passes ask for.
+ * Steps 2 and 3 happen once per load. They need a callee that released a reference which its call
+ * had in a register ('could_take_refs'), and a last pass with an error that failed at a landing
+ * pad because of a reference ('ref_conflict').
  */
 static bool try_more(struct bpf_verifier_env *env, struct bpf_snapshot *initial)
 {

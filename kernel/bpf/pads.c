@@ -1437,6 +1437,19 @@ static struct bpf_pad_note *pad_note_get(struct bpf_verifier_env *env, int insn_
 	return aux->pad_note;
 }
 
+/* One more note for the insn of @head. NULL if there is no memory. */
+static struct bpf_pad_note *chain_note(struct bpf_verifier_env *env, struct bpf_pad_note *head)
+{
+	struct bpf_pad_note *note = kzalloc_obj(*note, BPF_VERIFIER_GFP);
+
+	if (!note)
+		return NULL;
+	env->mem += sizeof(*note);
+	note->next = head->next;
+	head->next = note;
+	return note;
+}
+
 /*
  * Returns the note of the insn at @insn_idx for what it acquires of @group, or NULL if there is no
  * memory. An insn has one note. With @chain, for the call of a subprog, it has one per group: the
@@ -1450,15 +1463,9 @@ static struct bpf_pad_note *acquire_note_get(struct bpf_verifier_env *env, int i
 	if (!head || !chain)
 		return head;
 	for (note = head; note; note = note->next)
-		if (!note->acquires || class_group(note->ent.class) == group)
+		if (!note->entry && (!note->acquires || class_group(note->ent.class) == group))
 			return note;
-	note = kzalloc_obj(*note, BPF_VERIFIER_GFP);
-	if (!note)
-		return NULL;
-	env->mem += sizeof(*note);
-	note->next = head->next;
-	head->next = note;
-	return note;
+	return chain_note(env, head);
 }
 
 /* Does the insn of @aux acquire something of @group, itself or through its callee? */
@@ -1467,7 +1474,7 @@ static bool insn_acquires(const struct bpf_insn_aux_data *aux, int group)
 	const struct bpf_pad_note *note;
 
 	for (note = aux->pad_note; note; note = note->next)
-		if (note->acquires && class_group(note->ent.class) == group)
+		if (note->acquires && !note->entry && class_group(note->ent.class) == group)
 			return true;
 	return false;
 }
@@ -1574,7 +1581,8 @@ bool bpf_pad_reg_is_handle(const struct bpf_reg_state *reg, const struct bpf_ref
  * the pointer at offset 0, the call took another reference before, or a callback is on the way,
  * which returns to a helper.
  * And false until the program would be rejected without it: these are stores on the normal path,
- * and a call that hands the reference over needs none, see try_more() in verifier.c.
+ * and a call that hands the reference over needs none in its caller, see try_more() in
+ * verifier.c.
  */
 static bool took_ref_of_caller(struct bpf_verifier_env *env, int idx)
 {
@@ -1644,11 +1652,10 @@ static bool slot_ent(struct bpf_verifier_env *env, struct bpf_pad_ent *ent,
  * agree on them, or @sub gets no hidden slots for the group. It gets none for locks either if a
  * frame can hold two of them at once: slots do not record the order of release.
  */
-static void note_acquire(struct bpf_verifier_env *env, struct bpf_subprog_info *sub, int insn_idx,
-			 const struct bpf_pad_ent *ent, int src, int held, bool chain, bool by_callee)
+static void note_fill(struct bpf_subprog_info *sub, struct bpf_pad_note *note, int insn_idx,
+		      const struct bpf_pad_ent *ent, int src, int held, bool by_callee)
 {
 	int group = class_group(ent->class);
-	struct bpf_pad_note *note = acquire_note_get(env, insn_idx, group, chain);
 
 	if (!note) {
 		sub->no_slots |= BIT(group);
@@ -1670,6 +1677,50 @@ static void note_acquire(struct bpf_verifier_env *env, struct bpf_subprog_info *
 		sub->no_slots |= BIT(group) | BIT(class_group(note->ent.class));
 	else
 		note->held = max_t(int, note->held, held);
+}
+
+static void note_acquire(struct bpf_verifier_env *env, struct bpf_subprog_info *sub, int insn_idx,
+			 const struct bpf_pad_ent *ent, int src, int held, bool chain, bool by_callee)
+{
+	note_fill(sub, acquire_note_get(env, insn_idx, class_group(ent->class), chain), insn_idx,
+		  ent, src, held, by_callee);
+}
+
+/*
+ * The call that created the current frame of @st hands refs[@idx] over in R@regno, see
+ * hand_over_refs() in verifier.c. No insn of the function acquires that reference. If the function
+ * has hidden slots for references, its first insns fill a slot from the register, and its pads
+ * release the pointer by its type. The store runs however the function is entered, so every call
+ * has to hand the argument over, or the function gets no such slots, see enter_empty_handed() in
+ * verifier.c.
+ */
+void bpf_pad_note_entry(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+			int regno, int idx)
+{
+	const struct bpf_func_state *callee = st->frame[st->curframe];
+	struct bpf_subprog_info *sub = &env->subprog_info[callee->subprogno];
+	const struct bpf_reg_state *reg = &st->frame[st->curframe - 1]->regs[regno];
+	struct bpf_pad_note *head = pad_note_get(env, sub->start), *note;
+	struct bpf_pad_place place;
+	struct bpf_pad_ent ent;
+	int nr = 0;
+
+	for (note = head; note && !(note->entry && note->src == regno); note = note->next)
+		;
+	if (head && !note) {
+		note = chain_note(env, head);
+		if (note) {
+			note->entry = true;
+			note->src = regno;
+		}
+	}
+	/* not another socket with the id of the reference, see add_ref_cand() */
+	add_ref_cand(&place, &nr, reg, &st->refs[idx], BPF_PLACE_REG, regno);
+	if (!nr || !slot_ent(env, &ent, st, &st->refs[idx], reg, true) ||
+	    !can_release_under_lock(env, st, callee, &ent))
+		sub->no_slots |= BIT(BPF_PAD_GROUP_REFS);
+	else
+		note_fill(sub, note, sub->start, &ent, regno, 0, false);
 }
 
 /*
@@ -2632,16 +2683,23 @@ int bpf_pad_slot_notes(struct bpf_verifier_env *env, int s, const struct bpf_pad
 
 /*
  * The entry of a function: all words of its hidden slots are 0. The frame holds nothing of its own,
- * and a pad reads all slots, also at a site that is before the calls that fill them.
+ * and a pad reads all slots, also at a site that is before the calls that fill them. But for the
+ * slot of a reference that the call hands over: it takes the argument register.
  */
 int bpf_pad_entry_insns(const struct bpf_pad_note **notes, int nr, struct bpf_insn *buf)
 {
 	int i, k, n = 0;
 
-	for (i = 0; i < nr; i++)
+	for (i = 0; i < nr; i++) {
+		/* what the call handed over, see bpf_pad_note_entry() */
+		if (notes[i]->entry) {
+			buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, notes[i]->src, notes[i]->off);
+			continue;
+		}
 		for (k = 0; k < notes[i]->nr_slots * slot_words(notes[i]); k++)
 			buf[n++] = BPF_ST_MEM(BPF_DW, BPF_REG_FP, notes[i]->off - k * BPF_REG_SIZE,
 					      0);
+	}
 	return n;
 }
 
@@ -2732,7 +2790,7 @@ int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pa
 	if (note && (note->takes & sub->slots & BIT(BPF_PAD_GROUP_REFS)))
 		buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, note->take_arg, sub->pend_off);
 	for (; note; note = note->next) {
-		if (!note_has_slots(sub, note))
+		if (!note_has_slots(sub, note) || note->entry)
 			continue;
 		/*
 		 * The callee saves irq flags where the argument points. The address waits in the
@@ -2792,7 +2850,7 @@ int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad
 					      notes[i]->off - k * BPF_REG_SIZE, 0);
 	}
 	for (; note; note = note->next) {
-		if (!note_has_slots(sub, note))
+		if (!note_has_slots(sub, note) || note->entry)
 			continue;
 		if (note->by_callee) {
 			first = n;

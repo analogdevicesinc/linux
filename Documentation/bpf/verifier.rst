@@ -1035,7 +1035,11 @@ with ``unwind_exit`` while it owns the reference.
 
 Where a call hands over, the caller and the functions above it get no hidden
 slots for references: a slot of the caller would keep the pointer that the
-callee releases. The callee gets none either.
+callee releases. The callee can have them. Its entry then stores the argument
+register in one more slot, however the function is entered. So the callee gets
+no such slots if it is entered anywhere with nothing to hand over: as a
+callback, by a call that is checked on its own, or with a pointer that the
+caller does not hold.
 
 A hand-over does not help where the caller needs a hidden slot at a site of its
 own. There the call clears the slot for the callee::

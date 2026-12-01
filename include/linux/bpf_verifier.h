@@ -658,6 +658,11 @@ struct bpf_pad_note {
 	u8 keep_r0: 2;
 	/* The insn releases a reference of a caller of the frame, see took_ref_of_caller() */
 	u8 for_caller: 1;
+	/*
+	 * A note of the first insn of a function: its call hands over the reference in R'src', and
+	 * a store at the first insn fills the slot, see bpf_pad_note_entry()
+	 */
+	u8 entry: 1;
 };
 
 /* The plans and the notes of an insn in the snapshot of a pass, see bpf_pads_move() */
@@ -2242,6 +2247,8 @@ int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee);
 void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group);
 void bpf_pad_note_acquire(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
 void bpf_pad_note_release(struct bpf_verifier_env *env, int idx);
+void bpf_pad_note_entry(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+			int regno, int idx);
 bool bpf_pad_reg_is_handle(const struct bpf_reg_state *reg, const struct bpf_reference_state *ref);
 void bpf_pad_states_meet(struct bpf_verifier_env *env, const struct bpf_verifier_state *a,
 			 const struct bpf_verifier_state *b);
