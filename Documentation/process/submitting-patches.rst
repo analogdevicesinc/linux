@@ -738,7 +738,7 @@ From Line
 ^^^^^^^^^
 
 The ``from`` line must be the very first line in the message body,
-and has the form:
+and has the form::
 
         From: Patch Author <author@example.com>
 
@@ -749,7 +749,7 @@ the patch author in the changelog.
 
 The author may indicate their affiliation or the sponsor of the work
 by adding the name of an organization to the ``from`` and ``SoB`` lines,
-e.g.:
+e.g.::
 
 	From: Patch Author (Company) <author@example.com>
 
