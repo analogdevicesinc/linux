@@ -576,18 +576,13 @@ static const struct rkisp1_info imx8mp_isp_info = {
  * Alif Ensemble E8 ISP8000Pico: parallel input from CPI, no internal CSI-2
  * and no self-path. Register offsets are translated in rkisp1_map_reg().
  */
-static const char * const ensemble_isp_clks[] = {
-	"isp",
-};
-
 static const struct rkisp1_isr_data ensemble_isp_isrs[] = {
 	{ "isp", rkisp1_isp_isr, BIT(RKISP1_IRQ_ISP) },
 	{ "mi", rkisp1_capture_isr, BIT(RKISP1_IRQ_MI) },
 };
 
 static const struct rkisp1_info ensemble_isp_pico_info = {
-	.clks = ensemble_isp_clks,
-	.clk_size = ARRAY_SIZE(ensemble_isp_clks),
+	.num_clocks = 1,
 	.isrs = ensemble_isp_isrs,
 	.isr_size = ARRAY_SIZE(ensemble_isp_isrs),
 	.isp_ver = RKISP1_V_PICO,
