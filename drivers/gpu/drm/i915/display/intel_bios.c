@@ -825,8 +825,8 @@ static int get_panel_type(struct intel_display *display,
 		panel_types[i].panel_type = panel_types[i].get_panel_type(display, devdata,
 									  drm_edid, use_fallback);
 
-		drm_WARN_ON(display->drm, panel_types[i].panel_type > 0xf &&
-			    panel_types[i].panel_type != 0xff);
+		drm_WARN_ON(display->drm, panel_types[i].panel_type >= 0 &&
+			    !is_panel_type_valid_or_pnp(panel_types[i].panel_type));
 
 		if (panel_types[i].panel_type >= 0)
 			drm_dbg_kms(display->drm, "Panel type (%s): %d\n",
