@@ -13,8 +13,6 @@
 #include <linux/spi/spidev.h>
 
 
-static int verbose;
-
 static int do_read(int fd, int len)
 {
 	unsigned char	buf[32], *bp;
@@ -127,7 +125,6 @@ int main(int argc, char **argv)
 				goto usage;
 			continue;
 		case 'v':
-			verbose++;
 			continue;
 		case 'h':
 		case '?':
