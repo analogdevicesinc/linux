@@ -2543,9 +2543,10 @@ static const struct uvc_device_info uvc_quirk_force_y8 = {
 	.quirks = UVC_QUIRK_FORCE_Y8,
 };
 
-#define UVC_INFO_QUIRK(q) (kernel_ulong_t)&(struct uvc_device_info){.quirks = q}
-#define UVC_INFO_META(m) (kernel_ulong_t)&(struct uvc_device_info) \
-	{.meta_format = m}
+#define UVC_INFO_QUIRK(q) \
+	((kernel_ulong_t)&(struct uvc_device_info){ .quirks = (q) })
+#define UVC_INFO_META(m) \
+	((kernel_ulong_t)&(struct uvc_device_info){ .meta_format = (m) })
 #define UVC_INFO_VERSION(v) \
 	((kernel_ulong_t)&(const struct uvc_device_info){ .uvc_version = (v) })
 
