@@ -51,9 +51,13 @@ pub(super) struct LogBuffer<'a, const NUM_PAGES: usize>(
 
 /// A log buffer at the default size, [`RM_LOG_BUFFER_NUM_PAGES`] pages.
 ///
-/// Matches the registry defaults for the init, interrupt and RM tasks
+/// Matches the registry defaults for the init, interrupt, RM and MNOC tasks
 /// (`NV_REG_STR_RM_GSP_LOG_BUFFER_SIZE_TASK_*_DEFAULT`).
 type TaskLogBuffer<'a> = LogBuffer<'a, RM_LOG_BUFFER_NUM_PAGES>;
+
+/// A single-page log buffer, the size of the logs of the root task and of the RM state monitor
+/// task.
+type SmallLogBuffer<'a> = LogBuffer<'a, 1>;
 
 impl<'a, const NUM_PAGES: usize> LogBuffer<'a, NUM_PAGES> {
     /// Creates a new `LogBuffer` mapped on `dev`.
@@ -98,6 +102,10 @@ impl<'a, const NUM_PAGES: usize> LogBuffer<'a, NUM_PAGES> {
     }
 }
 
+/// The log buffers to which GSP-RM writes its debug output, one per LIBOS3 task.
+///
+/// The r000 firmware runs LIBOS3 on GA102 and later, and LIBOS2 on Turing and GA100. LIBOS2 maps
+/// only the init and RM log buffers, and skips the names that it does not have.
 pub(super) struct LogBuffers<'a> {
     /// Device the buffers belong to.
     dev: &'a device::Device<device::Bound>,
@@ -107,6 +115,12 @@ pub(super) struct LogBuffers<'a> {
     logintr: TaskLogBuffer<'a>,
     /// RM log buffer.
     logrm: TaskLogBuffer<'a>,
+    /// MNOC log buffer.
+    logmnoc: TaskLogBuffer<'a>,
+    /// Root task log buffer.
+    logroot: SmallLogBuffer<'a>,
+    /// RM state monitor task log buffer.
+    logrmon: SmallLogBuffer<'a>,
 }
 
 impl<'a> LogBuffers<'a> {
@@ -117,6 +131,9 @@ impl<'a> LogBuffers<'a> {
             loginit: TaskLogBuffer::new(dev)?,
             logintr: TaskLogBuffer::new(dev)?,
             logrm: TaskLogBuffer::new(dev)?,
+            logmnoc: TaskLogBuffer::new(dev)?,
+            logroot: SmallLogBuffer::new(dev)?,
+            logrmon: SmallLogBuffer::new(dev)?,
         })
     }
 
@@ -130,7 +147,19 @@ impl<'a> LogBuffers<'a> {
             "LOGINTR",
             &self.logintr.0,
         ))?;
-        libos.push(LibosMemoryRegionInitArgument::new("LOGRM", &self.logrm.0))
+        libos.push(LibosMemoryRegionInitArgument::new("LOGRM", &self.logrm.0))?;
+        libos.push(LibosMemoryRegionInitArgument::new(
+            "LOGMNOC",
+            &self.logmnoc.0,
+        ))?;
+        libos.push(LibosMemoryRegionInitArgument::new(
+            "LOGROOT",
+            &self.logroot.0,
+        ))?;
+        libos.push(LibosMemoryRegionInitArgument::new(
+            "LOGRMON",
+            &self.logrmon.0,
+        ))
     }
 
     /// Exposes the buffers in debugfs, in a directory named after their device.
@@ -145,6 +174,9 @@ impl<'a> LogBuffers<'a> {
             dir.read_binary_file(c"loginit", &logs.loginit.0);
             dir.read_binary_file(c"logintr", &logs.logintr.0);
             dir.read_binary_file(c"logrm", &logs.logrm.0);
+            dir.read_binary_file(c"logmnoc", &logs.logmnoc.0);
+            dir.read_binary_file(c"logroot", &logs.logroot.0);
+            dir.read_binary_file(c"logrmon", &logs.logrmon.0);
         })
     }
 
@@ -159,6 +191,9 @@ impl<'a> LogBuffers<'a> {
             loginit: self.loginit.snapshot()?,
             logintr: self.logintr.snapshot()?,
             logrm: self.logrm.snapshot()?,
+            logmnoc: self.logmnoc.snapshot()?,
+            logroot: self.logroot.snapshot()?,
+            logrmon: self.logrmon.snapshot()?,
         };
 
         if logs.is_empty() {
@@ -180,6 +215,15 @@ impl<'a> LogBuffers<'a> {
             }
             if !logs.logrm.is_empty() {
                 dir.read_binary_file(c"logrm", &logs.logrm);
+            }
+            if !logs.logmnoc.is_empty() {
+                dir.read_binary_file(c"logmnoc", &logs.logmnoc);
+            }
+            if !logs.logroot.is_empty() {
+                dir.read_binary_file(c"logroot", &logs.logroot);
+            }
+            if !logs.logrmon.is_empty() {
+                dir.read_binary_file(c"logrmon", &logs.logrmon);
             }
         }))?;
 
@@ -205,6 +249,12 @@ struct RetainedLogBuffers {
     logintr: VVec<u8>,
     /// RM log buffer, empty if never written to.
     logrm: VVec<u8>,
+    /// MNOC log buffer, empty if never written to.
+    logmnoc: VVec<u8>,
+    /// Root task log buffer, empty if never written to.
+    logroot: VVec<u8>,
+    /// RM state monitor task log buffer, empty if never written to.
+    logrmon: VVec<u8>,
 }
 
 impl RetainedLogBuffers {
@@ -215,9 +265,17 @@ impl RetainedLogBuffers {
             loginit,
             logintr,
             logrm,
+            logmnoc,
+            logroot,
+            logrmon,
         } = self;
 
-        loginit.is_empty() && logintr.is_empty() && logrm.is_empty()
+        loginit.is_empty()
+            && logintr.is_empty()
+            && logrm.is_empty()
+            && logmnoc.is_empty()
+            && logroot.is_empty()
+            && logrmon.is_empty()
     }
 }
 
