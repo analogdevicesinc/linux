@@ -198,6 +198,7 @@ static const struct of_device_id dwc3_ensemble_match[] = {
 		.compatible = "alif,ensemble-usb3",
 		.data = &dwc3_ensemble_drvdata,
 	},
+	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, dwc3_ensemble_match);
 
@@ -255,7 +256,7 @@ static const struct dev_pm_ops ensemble_dev_pm_ops = {
 
 static struct platform_driver ensemble_driver = {
 	.probe		= dwc3_ensemble_probe,
-	.remove_new	= dwc3_ensemble_remove,
+	.remove	= dwc3_ensemble_remove,
 	.driver		= {
 		.name	= "alif-ensemble",
 		.of_match_table = dwc3_ensemble_match,
