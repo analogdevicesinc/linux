@@ -1807,13 +1807,12 @@ static u64 unwind_target(u64 ret_addr, int key)
 		return (unsigned long)&e->fixup + e->fixup +
 		       (key == CANCEL_EXKEY ? BPF_CB_CANCEL_OFF : BPF_CB_PAD_OFF);
 	/*
-	 * No pad. That is how it ends when the kernel called an async callback
-	 * or the main prog of an extension: it's exit. A call in a prog of what
-	 * can unwind has unwind_goto behind it, which is an entry also when the
-	 * pad is the next insn, and cancel_goto behind a call of what has
-	 * cancel_exit. So a return address in a prog without an entry is an
-	 * unwind_exit or a cancel_exit that gets lost: the verifier sent it to
-	 * a pad.
+	 * No entry: the kernel called the frame, as it calls an async callback
+	 * or the main prog of an extension, and the frame returns like exit.
+	 * In a prog, unwind_goto or cancel_goto follows every call whose callee
+	 * can leave this way, so a return address in a prog is a bug here. A
+	 * helper without an unwind label would not show: the verifier checks
+	 * for that at load time, see check_cb_pad().
 	 */
 	scoped_guard(rcu)
 		WARN_ON_ONCE(bpf_prog_ksym_find(ret_addr - 1));
