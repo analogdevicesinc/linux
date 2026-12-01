@@ -1040,9 +1040,9 @@ struct snd_soc_card {
 	/* lists of probed devices belonging to this card */
 	struct list_head component_list_head;
 	struct list_head widget_list_head;
+	struct list_head path_list_head;
 
 	struct list_head unbound_list;
-	struct list_head paths;
 	struct list_head dapm_list;
 	struct list_head dapm_dirty;
 
