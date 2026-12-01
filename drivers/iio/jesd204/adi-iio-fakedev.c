@@ -40,13 +40,13 @@ static void adi_iio_fakedev_cleanup(void *data)
 
 static void adi_iio_fakedev_cleanup_links(void *data)
 {
-	struct platform_device *pdev = data;
+	struct iio_dev *indio_dev = data;
 	struct property *prop;
 	const char *name;
 
-	of_property_for_each_string(pdev->dev.of_node,
+	of_property_for_each_string(dev_of_node(indio_dev->dev.parent),
 		"adi,attribute-names", prop, name)
-		sysfs_remove_link(&pdev->dev.kobj, name);
+		sysfs_remove_link(&indio_dev->dev.kobj, name);
 }
 
 static const struct iio_info adi_iio_fakedev_info = {
@@ -119,7 +119,8 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 			cnt++;
 	}
 
-	ret = devm_add_action_or_reset(&pdev->dev, adi_iio_fakedev_cleanup_links, pdev);
+	ret = devm_add_action_or_reset(&pdev->dev, adi_iio_fakedev_cleanup_links,
+				       indio_dev);
 	if (ret)
 		return ret;
 
