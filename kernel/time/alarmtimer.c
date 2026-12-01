@@ -24,6 +24,7 @@
 #include <linux/posix-timers.h>
 #include <linux/workqueue.h>
 #include <linux/freezer.h>
+#include <linux/suspend.h>
 #include <linux/compat.h>
 #include <linux/module.h>
 #include <linux/time_namespace.h>
@@ -57,10 +58,12 @@ static struct alarm_base {
  * struct rtc_wakeup - State for waking the system from suspend on alarms
  * @rtc:	RTC programmed on suspend, NULL if none
  * @timer:	RTC timer started on suspend
+ * @alarm_dev:	Pointer to the alarmtimer (platform) device
  */
 struct rtc_wakeup {
 	struct rtc_device	*rtc;
 	struct rtc_timer	timer;
+	struct device		*alarm_dev;
 };
 
 static struct rtc_wakeup wakeup_ctl;
@@ -103,6 +106,8 @@ static int alarmtimer_rtc_add_device(struct device *dev)
 	WRITE_ONCE(wakeup_ctl.rtc, rtc);
 	/* Hold a reference so it doesn't go away */
 	get_device(dev);
+	/* Store it for the PM notifier check */
+	WRITE_ONCE(wakeup_ctl.alarm_dev, &pdev->dev);
 
 	return 0;
 }
@@ -242,7 +247,6 @@ static ktime_t alarmtimer_get_next_delta(ktime_t *expires, int *type)
 				next_expires = base->freezer_expires;
 				next_type += ALARM_REALTIME_FREEZER;
 			}
-			base->freezer_expires = KTIME_MAX;
 		}
 
 		if (next_expires == KTIME_MAX)
@@ -251,8 +255,10 @@ static ktime_t alarmtimer_get_next_delta(ktime_t *expires, int *type)
 		delta = ktime_sub(next_expires, base->get_ktime());
 		if (delta < min_delta) {
 			min_delta = delta;
-			*expires = next_expires;
-			*type = next_type;
+			if (expires)
+				*expires = next_expires;
+			if (type)
+				*type = next_type;
 		}
 	}
 	return min_delta;
@@ -322,9 +328,37 @@ static int alarmtimer_resume(struct device *dev)
 	return 0;
 }
 
+static int alarmtimer_pm_notify(struct notifier_block *nb,
+				unsigned long mode, void *unused)
+{
+	struct device *dev;
+
+	if (mode != PM_SUSPEND_PREPARE)
+		return NOTIFY_DONE;
+
+	/* Clear stale freezer expiries. The freezer has not yet run. */
+	for (int i = 0; i < ALARM_NUMTYPE; i++)
+		alarm_bases[i].freezer_expires = KTIME_MAX;
+
+	dev = READ_ONCE(wakeup_ctl.alarm_dev);
+	if (!dev)
+		return NOTIFY_DONE;
+
+	if (alarmtimer_keep_awake(dev, alarmtimer_get_next_delta(NULL, NULL)))
+		return notifier_from_errno(-EBUSY);
+
+	return NOTIFY_DONE;
+}
+
+static void __init alarmtimer_pm_notifier_setup(void)
+{
+	pm_notifier(alarmtimer_pm_notify, 0);
+}
+
 #else
 static int alarmtimer_suspend(struct device *dev) { return 0; }
 static int alarmtimer_resume(struct device *dev) { return 0; }
+static inline void alarmtimer_pm_notifier_setup(void) { }
 #endif
 
 static void __alarm_init(struct alarm *alarm, enum alarmtimer_type type,
@@ -872,8 +906,12 @@ static int __init alarmtimer_init(void)
 		return error;
 
 	error = platform_driver_register(&alarmtimer_driver);
-	if (error)
+	if (error) {
 		alarmtimer_rtc_interface_remove();
-	return error;
+		return error;
+	}
+
+	alarmtimer_pm_notifier_setup();
+	return 0;
 }
 device_initcall(alarmtimer_init);
