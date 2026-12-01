@@ -20,6 +20,8 @@ use kernel::{
 
 use crate::{
     gsp::{
+        LibosMemoryRegionInitArgument,
+        LibosWriter,
         PteArray,
         GSP_PAGE_SIZE, //
     },
@@ -90,11 +92,11 @@ pub(super) struct LogBuffers<'a> {
     /// Device the buffers belong to.
     dev: &'a device::Device<device::Bound>,
     /// Init log buffer.
-    pub(super) loginit: LogBuffer<'a>,
+    loginit: LogBuffer<'a>,
     /// Interrupts log buffer.
-    pub(super) logintr: LogBuffer<'a>,
+    logintr: LogBuffer<'a>,
     /// RM log buffer.
-    pub(super) logrm: LogBuffer<'a>,
+    logrm: LogBuffer<'a>,
 }
 
 impl<'a> LogBuffers<'a> {
@@ -106,6 +108,19 @@ impl<'a> LogBuffers<'a> {
             logintr: LogBuffer::new(dev)?,
             logrm: LogBuffer::new(dev)?,
         })
+    }
+
+    /// Appends the log buffers to `libos`, under the names that GSP-RM looks them up by.
+    pub(super) fn init_arguments(&self, libos: &mut LibosWriter<'_>) -> Result {
+        libos.push(LibosMemoryRegionInitArgument::new(
+            "LOGINIT",
+            &self.loginit.0,
+        ))?;
+        libos.push(LibosMemoryRegionInitArgument::new(
+            "LOGINTR",
+            &self.logintr.0,
+        ))?;
+        libos.push(LibosMemoryRegionInitArgument::new("LOGRM", &self.logrm.0))
     }
 
     /// Exposes the buffers in debugfs, in a directory named after their device.
