@@ -2217,10 +2217,12 @@ static int fsl_proc_read(struct seq_file *m, void *v)
 /* Release udc structures */
 static void fsl_udc_release(struct device *dev)
 {
-	complete(udc_controller->done);
-	dma_free_coherent(dev->parent, udc_controller->ep_qh_size,
-			udc_controller->ep_qh, udc_controller->ep_qh_dma);
-	kfree(udc_controller);
+	struct fsl_udc *udc = container_of(dev, struct fsl_udc, gadget.dev);
+	struct completion *done = udc->done;
+
+	kfree(udc);
+	if (done)
+		complete(done);
 }
 
 /******************************************************************
@@ -2301,6 +2303,15 @@ eps_alloc_failed:
 
 }
 
+static void struct_udc_cleanup(struct fsl_udc *udc)
+{
+	kfree(udc->status_req->req.buf);
+	kfree(udc->status_req);
+	dma_free_coherent(udc->dev, udc->ep_qh_size,
+			  udc->ep_qh, udc->ep_qh_dma);
+	kfree(udc->eps);
+}
+
 /*----------------------------------------------------------------
  * Setup the fsl_ep struct for eps
  * Link fsl_ep->ep to gadget->ep_list
@@ -2360,12 +2371,15 @@ static int fsl_udc_probe(struct platform_device *pdev)
 	int ret = -ENODEV;
 	unsigned int i;
 	u32 dccparams;
+	DECLARE_COMPLETION_ONSTACK(done);
 
 	udc_controller = kzalloc_obj(struct fsl_udc);
 	if (udc_controller == NULL)
 		return -ENOMEM;
 
 	udc_controller->dev = &pdev->dev;
+	usb_initialize_gadget(&pdev->dev, &udc_controller->gadget,
+			      fsl_udc_release);
 	pdata = dev_get_platdata(&pdev->dev);
 	udc_controller->pdata = pdata;
 	spin_lock_init(&udc_controller->lock);
@@ -2377,7 +2391,7 @@ static int fsl_udc_probe(struct platform_device *pdev)
 		if (IS_ERR_OR_NULL(udc_controller->transceiver)) {
 			dev_err(&pdev->dev, "Can't find OTG driver!\n");
 			ret = -ENODEV;
-			goto err_kfree;
+			goto err_put_gadget;
 		}
 	}
 #endif
@@ -2385,7 +2399,7 @@ static int fsl_udc_probe(struct platform_device *pdev)
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res) {
 		ret = -ENXIO;
-		goto err_kfree;
+		goto err_put_gadget;
 	}
 
 	if (pdata->operating_mode == FSL_USB2_DR_DEVICE) {
@@ -2393,7 +2407,7 @@ static int fsl_udc_probe(struct platform_device *pdev)
 					driver_name)) {
 			dev_err(&pdev->dev, "failed to request mem region\n");
 			ret = -EBUSY;
-			goto err_kfree;
+			goto err_put_gadget;
 		}
 	}
 
@@ -2452,6 +2466,16 @@ static int fsl_udc_probe(struct platform_device *pdev)
 		goto err_free_irq;
 	}
 
+	/* Allocate the pool before programming the queue head address. */
+	udc_controller->td_pool = dma_pool_create("udc_td", &pdev->dev,
+						  sizeof(struct ep_td_struct),
+						  DTD_ALIGNMENT,
+						  UDC_DMA_BOUNDARY);
+	if (!udc_controller->td_pool) {
+		ret = -ENOMEM;
+		goto err_free_setup;
+	}
+
 	if (IS_ERR_OR_NULL(udc_controller->transceiver)) {
 		/* initialize usb hw reg except for regs for EP,
 		 * leave usbintr reg untouched */
@@ -2492,25 +2516,18 @@ static int fsl_udc_probe(struct platform_device *pdev)
 		struct_ep_setup(udc_controller, i * 2 + 1, name, 1);
 	}
 
-	/* use dma_pool for TD management */
-	udc_controller->td_pool = dma_pool_create("udc_td", &pdev->dev,
-			sizeof(struct ep_td_struct),
-			DTD_ALIGNMENT, UDC_DMA_BOUNDARY);
-	if (udc_controller->td_pool == NULL) {
-		ret = -ENOMEM;
-		goto err_free_irq;
-	}
-
-	ret = usb_add_gadget_udc_release(&pdev->dev, &udc_controller->gadget,
-			fsl_udc_release);
+	ret = usb_add_gadget(&udc_controller->gadget);
 	if (ret)
-		goto err_del_udc;
+		goto err_free_setup;
 
 	create_proc_file();
 	return 0;
 
-err_del_udc:
+err_free_setup:
+	free_irq(udc_controller->irq, udc_controller);
 	dma_pool_destroy(udc_controller->td_pool);
+	struct_udc_cleanup(udc_controller);
+	goto err_exit;
 err_free_irq:
 	free_irq(udc_controller->irq, udc_controller);
 err_exit:
@@ -2521,8 +2538,10 @@ err_iounmap:
 err_release_mem_region:
 	if (pdata->operating_mode == FSL_USB2_DR_DEVICE)
 		release_mem_region(res->start, resource_size(res));
-err_kfree:
-	kfree(udc_controller);
+err_put_gadget:
+	udc_controller->done = &done;
+	usb_put_gadget(&udc_controller->gadget);
+	wait_for_completion(&done);
 	udc_controller = NULL;
 	return ret;
 }
@@ -2537,25 +2556,23 @@ static void fsl_udc_remove(struct platform_device *pdev)
 
 	DECLARE_COMPLETION_ONSTACK(done);
 
-	udc_controller->done = &done;
-	usb_del_gadget_udc(&udc_controller->gadget);
+	usb_del_gadget(&udc_controller->gadget);
 
 	/* DR has been stopped in usb_gadget_unregister_driver() */
 	remove_proc_file();
 
-	/* Free allocated memory */
-	kfree(udc_controller->status_req->req.buf);
-	kfree(udc_controller->status_req);
-	kfree(udc_controller->eps);
-
-	dma_pool_destroy(udc_controller->td_pool);
 	free_irq(udc_controller->irq, udc_controller);
+	dma_pool_destroy(udc_controller->td_pool);
+	struct_udc_cleanup(udc_controller);
 	iounmap(dr_regs);
 	if (res && (pdata->operating_mode == FSL_USB2_DR_DEVICE))
 		release_mem_region(res->start, resource_size(res));
 
 	/* free udc --wait for the release() finished */
+	udc_controller->done = &done;
+	usb_put_gadget(&udc_controller->gadget);
 	wait_for_completion(&done);
+	udc_controller = NULL;
 
 	/*
 	 * do platform specific un-initialization:
