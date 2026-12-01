@@ -935,7 +935,14 @@ static int mt9m114_configure_ifp(struct mt9m114 *sensor,
 			   MT9M114_CAM_OUTPUT_FORMAT_FORMAT_MASK |
 			   MT9M114_CAM_OUTPUT_FORMAT_SWAP_BYTES |
 			   MT9M114_CAM_OUTPUT_FORMAT_SWAP_RED_BLUE);
-	output_format |= info->output_format;
+	if (sensor->bus_cfg.bus_type == V4L2_MBUS_PARALLEL &&
+	    (info->output_format &
+	     MT9M114_CAM_OUTPUT_FORMAT_BAYER_FORMAT_MASK) ==
+	    MT9M114_CAM_OUTPUT_FORMAT_BAYER_FORMAT_PROCESSED8)
+		output_format |= MT9M114_CAM_OUTPUT_FORMAT_FORMAT_BAYER |
+				 MT9M114_CAM_OUTPUT_FORMAT_BAYER_FORMAT_RAWR10;
+	else
+		output_format |= info->output_format;
 
 	cci_write(sensor->regmap, MT9M114_CAM_OUTPUT_FORMAT,
 		  output_format, &ret);
