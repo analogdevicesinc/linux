@@ -2123,7 +2123,7 @@ static void cros_ec_proto_test_cmd_xfer_in_progress_payload_4bytes(struct kunit 
 	KUNIT_EXPECT_EQ(test, msg->command, 0x1234);
 	KUNIT_EXPECT_EQ(test, msg->insize, sizeof(buf.data));
 	KUNIT_EXPECT_EQ(test, msg->version, 1);
-	KUNIT_EXPECT_EQ(test, memcmp(msg->data, resp_data, sizeof(resp_data)), 0);
+	KUNIT_EXPECT_MEMEQ(test, msg->data, resp_data, sizeof(resp_data));
 
 	/* Verify mock sequence */
 	{
@@ -2200,7 +2200,7 @@ static void cros_ec_proto_test_cmd_xfer_in_progress_payload_gt4bytes(struct kuni
 	KUNIT_EXPECT_EQ(test, msg->outsize, 0);
 	KUNIT_EXPECT_EQ(test, msg->insize, sizeof(buf.data));
 	KUNIT_EXPECT_EQ(test, msg->version, 0);
-	KUNIT_EXPECT_EQ(test, memcmp(msg->data, resp_data, sizeof(resp_data)), 0);
+	KUNIT_EXPECT_MEMEQ(test, msg->data, resp_data, sizeof(resp_data));
 
 	/* Verify mock sequence */
 	{
