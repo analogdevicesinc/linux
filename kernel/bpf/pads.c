@@ -50,7 +50,36 @@
  * All states at a site have to share a location for each release, and the pad has to know whether
  * the resource is held. If all states hold it, the pad releases it without a test. If a location is
  * 0 in all states that do not hold it, the pad tests the location first, as a program tests a
- * pointer for NULL before it releases it. Otherwise the verifier cannot generate the pad.
+ * pointer for NULL before it releases it. Otherwise the function gets hidden slots.
+ *
+ * A HIDDEN SLOT is a stack slot that the verifier adds below the stack of a function, where no
+ * access of the program reaches. Stores on the normal path record in the slot what the frame holds,
+ * and the pad releases what it finds there. Here only the program knows what 'own' means, and
+ * wait() can be cancelled:
+ *
+ *	t = bpf_task_from_pid(pid);		   +	   *(u64 *)(r10 - 8) = 0
+ *	own = !!t;					   call bpf_task_from_pid
+ *	if (!t)					   +	   *(u64 *)(r10 - 8) = r0
+ *		t = bpf_get_current_task_btf();		   ...
+ *	v = wait(t);					   call wait
+ *	if (own)				   +	   unwind_goto pad
+ *		bpf_task_release(t);			   ...
+ *						   +	   ax = *(u64 *)(r10 - 8)
+ *						   +	   if ax != r1 goto +1
+ *						   +	   *(u64 *)(r10 - 8) = 0
+ *							   call bpf_task_release
+ *						   + pad:  r1 = *(u64 *)(r10 - 8)
+ *						   +	   if r1 == 0 goto +1
+ *						   +	   call bpf_task_release
+ *						   +	   r0 = 0; exit
+ *
+ * Each call that acquires has a slot of its own, and a release finds its slot by comparing at run
+ * time. The stores follow from what the main pass records at each call (struct bpf_pad_note), see
+ * bpf_pad_note_acquire(). They never follow from the states at a site, because the verifier does
+ * not compare which insn acquired a reference when it merges two states. Slots go by group (enum
+ * bpf_pad_group): RCU sections, preempt sections, locks and irq flags, references. A function gets
+ * slots for a group only if one of its sites cannot do without them, see settle_slots(). All its
+ * pads then release that group through the slots alone.
  *
  * The frames of a program are cancelled one at a time. The pad of a function that the program calls
  * ends in unwind_exit. That returns to the unwind_goto after the call, which leads to the pad of
@@ -1122,7 +1151,7 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
  * says why the pad cannot be generated, or an ERR_PTR().
  *
  * Sections: the pad leaves as many as the frame has entered. That is a number of calls in the
- * code of the pad, so it has to be the same on all visits.
+ * code of the pad, so it has to be the same on all visits, or the function gets hidden slots.
  *
  * Returns the plan. It tells whether there is a conflict.
  */
@@ -1148,7 +1177,7 @@ struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
 		if (nr > BPF_PAD_MAX_SECTIONS)
 			plan->conflict = BPF_CONFLICT_TOO_MUCH;
 		else if (plan->visited && plan->sections[class] != nr)
-			plan->conflict = BPF_CONFLICT_SECTIONS_DIFFER;
+			plan->sections_differ |= BIT(class);
 		plan->sections[class] = nr;
 	}
 	plan->visited = true;
@@ -1586,6 +1615,8 @@ static int settle_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
 	struct bpf_insn release;
 	int i, class, err = plan->conflict;
 
+	if (!err && plan->sections_differ)
+		err = BPF_CONFLICT_SECTIONS_DIFFER;
 	for (i = 0; !err && i < plan->nr_ents; i++)
 		err = settle_ent(env, plan, &plan->ents[i]);
 	for (class = 0; !err && class < BPF_PAD_NR_SECTIONS; class++) {
@@ -1594,6 +1625,321 @@ static int settle_plan(struct bpf_verifier_env *env, struct bpf_pad_plan *plan)
 			err = get_release(env, &release);
 	}
 	return err;
+}
+
+/*
+ * The groups of which @plan has something that its pad cannot tell whether it is held. None for a
+ * site that the program does not have.
+ */
+static u8 plan_needs_slots(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan)
+{
+	u8 groups = plan->sections_differ;
+	int i, err;
+
+	if (!plan->used || plan->conflict)
+		return 0;
+	for (i = 0; i < plan->nr_ents; i++) {
+		err = settle_ent(env, plan, &plan->ents[i]);
+		if (err == BPF_CONFLICT_NOT_ALWAYS_HELD || err == BPF_CONFLICT_CALLER_SAVED)
+			groups |= BIT(class_group(plan->ents[i].class));
+	}
+	return groups;
+}
+
+/* The slot of bpf_res_spin_lock_irqsave() has a second word, for the irq flags */
+static int slot_words(const struct bpf_pad_note *note)
+{
+	return note->ent.class == BPF_PAD_RES_LOCK_IRQ ? 2 : 1;
+}
+
+/* Does the pad of @plan run in a frame that has set up its hidden slots? */
+static bool plan_has_slots(const struct bpf_pad_plan *plan)
+{
+	return plan->kind != BPF_SITE_RECURSION && !plan->conflict;
+}
+
+/*
+ * The pad of @plan releases what the frame holds of @group through the hidden slots of the @nr
+ * calls @notes and in no other way. A slot is an entry that is tested. For the order of a pad, see
+ * enum pad_turn, the slots of sections go before all entries, those of references after
+ * them, those of locks and irq flags after all entries.
+ */
+static int plan_take_slots(struct bpf_pad_plan *plan, int group, struct bpf_pad_note **notes,
+			   int nr)
+{
+	struct bpf_pad_ent new, *ent;
+	int i, k, pos = 0;
+
+	for (i = 0, k = 0; i < plan->nr_ents; i++)
+		if (class_group(plan->ents[i].class) != group)
+			plan->ents[k++] = plan->ents[i];
+	plan->nr_ents = k;
+	if (group < BPF_PAD_NR_SECTIONS) {
+		plan->sections[group] = 0;
+		plan->sections_differ &= ~BIT(group);
+	}
+	if (group == BPF_PAD_GROUP_LOCKS)
+		pos = plan->nr_ents;
+	while (group == BPF_PAD_GROUP_REFS && pos < plan->nr_ents &&
+	       plan->ents[pos].class < BPF_PAD_NR_SECTIONS)
+		pos++;
+	for (i = 0; i < nr; i++) {
+		for (k = 0; k < notes[i]->nr_slots; k++) {
+			new = notes[i]->ent;
+			new.cand[0][0].at = notes[i]->off - k * BPF_REG_SIZE;
+			if (slot_words(notes[i]) == 2)
+				new.cand[1][0].at = notes[i]->off - BPF_REG_SIZE;
+			ent = add_ent(plan, &new, pos++);
+			if (!ent)
+				return -ENOMEM;
+			ent->always = false;
+			ent->cand[0][0].null = true;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Give subprog @s hidden slots for all that it acquires of @group. A call outside of a loop gets
+ * one slot. A call in a loop can run again while the frame holds what it acquired before, so it
+ * gets one slot more than the frame holds of the group when it gets there. Returns 1, 0 if the
+ * subprog cannot have the slots, or a negative errno.
+ */
+static int subprog_take_slots(struct bpf_verifier_env *env, int s, int group)
+{
+	struct bpf_subprog_info *sub = &env->subprog_info[s];
+	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	struct bpf_pad_note *note, *notes[BPF_PAD_MAX_ENTS];
+	int i, j, err, left, nr = 0, slots = 0, words = 0;
+	struct bpf_pad_plan *plan;
+
+	for (i = sub->start; i < sub[1].start; i++) {
+		note = aux[i].pad_note;
+		if (!note || !note->acquires || class_group(note->ent.class) != group)
+			continue;
+		err = nr < BPF_PAD_MAX_ENTS ? get_release(env, &note->ent.release) : 1;
+		if (err)
+			return min(err, 0);
+		notes[nr++] = note;
+		note->nr_slots = bpf_loop_at_index(env, i) < 0 ? 1 : 1 + note->held;
+		note->off = -(int)bpf_stack_depth_with_slots(sub) - (words + 1) * BPF_REG_SIZE;
+		slots += note->nr_slots;
+		words += note->nr_slots * slot_words(note);
+	}
+	if (!nr)
+		return 0;
+	for (i = sub->start; i < sub[1].start; i++) {
+		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
+			for (j = 0, left = 0; j < plan->nr_ents; j++)
+				left += class_group(plan->ents[j].class) != group;
+			if (plan->used && plan_has_slots(plan) &&
+			    left + slots > BPF_PAD_MAX_ENTS)
+				return 0;
+		}
+	}
+	sub->hidden_words += words;
+	err = bpf_hidden_slots_fit(env);
+	if (err <= 0) {
+		sub->hidden_words -= words;
+		return err;
+	}
+	for (i = sub->start; i < sub[1].start; i++) {
+		for (plan = aux[i].pad_plans; plan; plan = plan->next) {
+			err = plan_has_slots(plan) ? plan_take_slots(plan, group, notes, nr) : 0;
+			if (err)
+				return err;
+		}
+	}
+	sub->slots |= BIT(group);
+	return 1;
+}
+
+/*
+ * Hidden slots are the fallback: a subprog gets them for the groups that one of its sites needs
+ * them for, see plan_needs_slots(). The release of a slot can become the first call of a pad, which
+ * is the only call that R0-R5 serve, so ask again after each group. A subprog that cannot have the
+ * slots keeps its records as they are.
+ */
+static int settle_slots(struct bpf_verifier_env *env)
+{
+	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	struct bpf_subprog_info *sub;
+	struct bpf_pad_plan *plan;
+	int i, s, err;
+	u8 need;
+
+	for (s = 0; s < env->subprog_cnt; s++) {
+		env->subprog_info[s].slots = 0;
+		env->subprog_info[s].hidden_words = 0;
+	}
+	for (s = 0; s < env->subprog_cnt; s++) {
+		sub = &env->subprog_info[s];
+		do {
+			if (bpf_must_abort())
+				return -EINTR;
+			need = 0;
+			for (i = sub->start; i < sub[1].start; i++)
+				for (plan = aux[i].pad_plans; plan; plan = plan->next)
+					need |= plan_needs_slots(env, plan);
+			need &= ~sub->no_slots;
+			err = need ? subprog_take_slots(env, s, __ffs(need)) : 0;
+			if (err < 0)
+				return err;
+			if (need && !err)
+				sub->no_slots |= BIT(__ffs(need));
+		} while (need);
+	}
+	return 0;
+}
+
+static bool note_has_slots(const struct bpf_subprog_info *sub, const struct bpf_pad_note *note)
+{
+	return note && note->acquires && (sub->slots & BIT(class_group(note->ent.class)));
+}
+
+/*
+ * The calls of subprog @s that have hidden slots go to @notes, which has room for BPF_PAD_MAX_ENTS.
+ * A slot is an entry of each plan of the subprog, so all groups together have no more slots than
+ * that, see plan_has_room(), and the insns of the stores are sized for as many, see
+ * BPF_PAD_MAX_SLOT_INSNS. Nothing else keeps the calls that few: check it where they are written.
+ * Returns how many there are.
+ */
+int bpf_pad_slot_notes(struct bpf_verifier_env *env, int s, const struct bpf_pad_note **notes)
+{
+	const struct bpf_subprog_info *sub = &env->subprog_info[s];
+	const struct bpf_pad_note *note;
+	int i, nr = 0, slots = 0;
+
+	for (i = sub->start; i < sub[1].start; i++) {
+		note = env->insn_aux_data[i].pad_note;
+		if (!note_has_slots(sub, note))
+			continue;
+		slots += note->nr_slots;
+		if (verifier_bug_if(slots > BPF_PAD_MAX_ENTS, env,
+				    "func#%d has %d hidden slots, a landing pad has %d entries",
+				    s, slots, BPF_PAD_MAX_ENTS))
+			return -EFAULT;
+		notes[nr++] = note;
+	}
+	return nr;
+}
+
+/*
+ * The entry of a function: all words of its hidden slots are 0. The frame holds nothing of its own,
+ * and a pad reads all slots, also at a site that is before the calls that fill them.
+ */
+int bpf_pad_entry_insns(const struct bpf_pad_note **notes, int nr, struct bpf_insn *buf)
+{
+	int i, k, n = 0;
+
+	for (i = 0; i < nr; i++)
+		for (k = 0; k < notes[i]->nr_slots * slot_words(notes[i]); k++)
+			buf[n++] = BPF_ST_MEM(BPF_DW, BPF_REG_FP, notes[i]->off - k * BPF_REG_SIZE,
+					      0);
+	return n;
+}
+
+/*
+ * The call of @note acquires: a slot takes what the release takes, unconditionally. 0 in R0 means
+ * that nothing was acquired, and 0 in a slot means the same. A section has no handle: 1.
+ * If the call has several slots the first one that is 0 is filled. The frame holds no more than
+ * 'held' of the group, so there is one.
+ */
+static int set_insns(const struct bpf_pad_note *note, struct bpf_insn *buf)
+{
+	int k, n = 0, nr = note->nr_slots, off = note->off;
+
+	for (k = 0; k < nr; k++, off -= BPF_REG_SIZE) {
+		/* a subprog that returns NULL does not count in 'held': keep what the slot has */
+		if (nr > 1 || note->ent.class == BPF_PAD_REF) {
+			buf[n++] = BPF_LDX_MEM(BPF_DW, BPF_REG_AX, BPF_REG_FP, off);
+			buf[n++] = BPF_JMP_IMM(BPF_JNE, BPF_REG_AX, 0, k == nr - 1 ? 1 : 2);
+		}
+		if (note->ent.class < BPF_PAD_NR_SECTIONS)
+			buf[n++] = BPF_ST_MEM(BPF_DW, BPF_REG_FP, off, 1);
+		else
+			buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, note->src, off);
+		if (k < nr - 1)
+			buf[n++] = BPF_JMP_A((nr - 1 - k) * 4 - 1);
+	}
+	/* the irq flags, the next argument: the pad reads the word if the slot is not 0 */
+	if (slot_words(note) == 2)
+		buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, note->src + 1, off);
+	return n;
+}
+
+/*
+ * The call of @rel releases: the slot of the group that has the handle is cleared, whichever call
+ * filled it in this run. The first match ends the search: two references to one object are the
+ * same handle in two slots, and one of them is released. No match: the call was given NULL.
+ * Sections are all alike: the first slot that is not 0.
+ */
+static int clear_insns(const struct bpf_pad_note **notes, int nr, const struct bpf_pad_note *rel,
+		       struct bpf_insn *buf)
+{
+	int i, k, n = 0, off, delta, reg;
+
+	for (i = 0; i < nr; i++) {
+		if (class_group(notes[i]->ent.class) != rel->group)
+			continue;
+		delta = rel->delta - notes[i]->ent.cand[0][0].delta;
+		/*
+		 * The delta is made of constants that the program chose, the offsets of a node in
+		 * its object. It is added in R0, which a call is about to clobber: there the JIT
+		 * blinds it like any other constant of the program. An insn on AX is not blinded.
+		 */
+		reg = delta ? BPF_REG_0 : BPF_REG_AX;
+		for (k = 0; k < notes[i]->nr_slots; k++) {
+			off = notes[i]->off - k * BPF_REG_SIZE;
+			buf[n++] = BPF_LDX_MEM(BPF_DW, reg, BPF_REG_FP, off);
+			if (delta)
+				buf[n++] = BPF_ALU64_IMM(BPF_ADD, reg, delta);
+			if (rel->group < BPF_PAD_NR_SECTIONS)
+				buf[n++] = BPF_JMP_IMM(BPF_JEQ, reg, 0, 2);
+			else
+				buf[n++] = BPF_JMP_REG(BPF_JNE, reg, rel->reg, 2);
+			buf[n++] = BPF_ST_MEM(BPF_DW, BPF_REG_FP, off, 0);
+			buf[n++] = BPF_JMP_A(0);
+		}
+	}
+	/* nothing follows the last slot */
+	buf[--n - 2].off = 1;
+	for (i = 0; i < n; i++)
+		if (buf[i].code == (BPF_JMP | BPF_JA))
+			buf[i].off = n - i - 1;
+	return n;
+}
+
+/* The insns that go before the call of @note in @sub. @notes: the @nr calls with slots. */
+int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
+			 int nr, const struct bpf_pad_note *note, struct bpf_insn *buf)
+{
+	int n = 0;
+
+	if (note && note->releases && (sub->slots & BIT(note->group)))
+		n = clear_insns(notes, nr, note, buf);
+	/* an address that the call takes. The resource is held when the call returns. */
+	if (note_has_slots(sub, note) && note->ent.class != BPF_PAD_REF)
+		n += set_insns(note, &buf[n]);
+	return n;
+}
+
+/* The insns that go after the call of @note, which is in @sub */
+int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad_note *note,
+			struct bpf_insn *buf)
+{
+	int n = 0;
+
+	if (!note_has_slots(sub, note))
+		return 0;
+	if (note->ent.class == BPF_PAD_REF)
+		return set_insns(note, buf);
+	/* the lock was not taken. The upper half of an int is not defined. */
+	if (note->ent.class == BPF_PAD_RES_LOCK || note->ent.class == BPF_PAD_RES_LOCK_IRQ) {
+		buf[n++] = BPF_JMP32_IMM(BPF_JEQ, BPF_REG_0, 0, 1);
+		buf[n++] = BPF_ST_MEM(BPF_DW, BPF_REG_FP, note->off, 0);
+	}
+	return n;
 }
 
 /*
@@ -1617,6 +1963,8 @@ bool bpf_pad_can_be_shared(const struct bpf_pad_plan *plan)
 static void print_ent(struct bpf_verifier_env *env, const struct bpf_pad_ent *ent)
 {
 	static const char * const class[] = {
+		[BPF_PAD_RCU]			= "rcu",
+		[BPF_PAD_PREEMPT]		= "preempt",
 		[BPF_PAD_IRQ]			= "irq",
 		[BPF_PAD_RES_LOCK]		= "res_lock",
 		[BPF_PAD_RES_LOCK_IRQ]		= "res_lock_irq",
@@ -1713,10 +2061,11 @@ void bpf_pads_mark_used(struct bpf_verifier_env *env)
  */
 int bpf_pads_settle(struct bpf_verifier_env *env)
 {
+	struct bpf_subprog_info *sub;
 	struct bpf_pad_plan *plan;
-	int i, err;
+	int i, s, err;
 
-	/* the entries take the places that suit all visits, see visit_refs() */
+	/* sort the releases first: hidden slots are inserted into that order */
 	for (i = 0; i < env->prog->len; i++) {
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {
 			err = order_ents(env, plan);
@@ -1724,6 +2073,9 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 				return err;
 		}
 	}
+	err = settle_slots(env);
+	if (err)
+		return err;
 	for (i = 0; i < env->prog->len; i++) {
 		if (env->insn_aux_data[i].pad_plans && bpf_must_abort())
 			return -EINTR;
@@ -1739,6 +2091,15 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 				return -EINVAL;
 			}
 		}
+	}
+	/* all accesses of the program to its stack are known: the hidden words go below them */
+	for (s = 0; s < env->subprog_cnt; s++) {
+		sub = &env->subprog_info[s];
+		if (!sub->hidden_words)
+			continue;
+		sub->stack_depth = bpf_stack_depth_with_slots(sub);
+		/* check_max_stack_depth() would put the stack of the callees there */
+		sub->keep_fastcall_stack = true;
 	}
 	return 0;
 }

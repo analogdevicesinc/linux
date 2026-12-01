@@ -499,6 +499,12 @@ enum bpf_pad_conflict {
 #define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 2) + \
 				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 3)
 #define BPF_PAD_MAX_CANDS	6
+/*
+ * The most insns that keep hidden slots up to date at one call: nine for each of at most
+ * BPF_PAD_MAX_ENTS slots, five that compare and clear it and four that find a free one. And the
+ * call.
+ */
+#define BPF_PAD_MAX_SLOT_INSNS	(BPF_PAD_MAX_ENTS * 9 + 1)
 
 /* The kinds of location */
 enum bpf_place_loc {
@@ -553,6 +559,7 @@ struct bpf_pad_plan {
 	bool used;			/* the program keeps the site, see bpf_pads_mark_used() */
 	bool failed;			/* a state made the conflict an error of the pass */
 	u8 sections[BPF_PAD_NR_SECTIONS]; /* how many of each class the frame has entered */
+	u8 sections_differ;		/* bit per class: the states differ in the number */
 	u8 nr_ents;
 	bool ordered;			/* see order_ents() */
 	struct bpf_pad_ent *ents;	/* oldest first. The pad releases the last one first. */
@@ -577,8 +584,8 @@ enum bpf_pad_group {
 
 /*
  * What the main pass records at an insn for the hidden slots of its function: what the insn
- * acquires or releases, and which register has the pointer. It has to hold for all states that
- * reach the insn, or the function gets no slots for the group.
+ * acquires or releases, and which register has the pointer. The stores are emitted from it, so it
+ * has to hold for all states that reach the insn, or the function gets no slots for the group.
  */
 struct bpf_pad_note {
 	/* The insn acquires a resource, or it calls a subprog that returns with one */
@@ -586,6 +593,8 @@ struct bpf_pad_note {
 	u8 src;			/* the register that is stored in the slot */
 	u8 held;		/* the most that a frame holds of the group at the insn */
 	struct bpf_pad_ent ent;	/* how a pad releases a slot of the insn, without the offset */
+	u8 nr_slots;		/* see subprog_take_slots() */
+	s16 off;		/* the first one, from R10. The others are below it. */
 	/* The insn releases a resource that the frame acquired */
 	bool releases;
 	u8 group;		/* enum bpf_pad_group */
@@ -1408,6 +1417,10 @@ struct bpf_subprog_info {
 	bool below_conflict: 1;
 	/* in this pass it cannot have hidden slots for these groups, bits by enum bpf_pad_group */
 	u8 no_slots: 4;
+	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
+	u8 slots: 4;
+	/* its hidden slots take that many words of 8 bytes below its stack */
+	u8 hidden_words;
 	u8 code_stack_args;
 	u16 stack_arg_cnt; /* incoming + max outgoing */
 	u16 max_out_stack_arg_cnt;
@@ -1421,6 +1434,12 @@ struct bpf_subprog_info {
 static inline bool bpf_subprog_unwinds(const struct bpf_subprog_info *sub)
 {
 	return sub->can_unwind || (sub->recursive && sub->bail_unwinds);
+}
+
+/* The stack depth of @sub with its hidden slots */
+static inline u32 bpf_stack_depth_with_slots(const struct bpf_subprog_info *sub)
+{
+	return round_up(sub->stack_depth, BPF_REG_SIZE) + sub->hidden_words * BPF_REG_SIZE;
 }
 
 static inline u16 bpf_in_stack_arg_cnt(const struct bpf_subprog_info *sub)
@@ -2113,6 +2132,13 @@ int bpf_pads_settle(struct bpf_verifier_env *env);
 bool bpf_pads_conflict(const struct bpf_insn_aux_data *aux);
 void bpf_pads_note_causes(struct bpf_verifier_env *env);
 bool bpf_pad_can_be_shared(const struct bpf_pad_plan *plan);
+int bpf_hidden_slots_fit(struct bpf_verifier_env *env);
+int bpf_pad_slot_notes(struct bpf_verifier_env *env, int s, const struct bpf_pad_note **notes);
+int bpf_pad_entry_insns(const struct bpf_pad_note **notes, int nr, struct bpf_insn *buf);
+int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
+			 int nr, const struct bpf_pad_note *note, struct bpf_insn *buf);
+int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad_note *note,
+			struct bpf_insn *buf);
 void bpf_pads_log(struct bpf_verifier_env *env);
 
 int bpf_copy_verifier_state(struct bpf_verifier_env *env, struct bpf_verifier_state *dst_state,
