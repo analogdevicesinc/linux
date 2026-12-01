@@ -1186,11 +1186,22 @@ static int cpi_set_fmt(struct v4l2_subdev *sd,
 			u64 link_freq = 0;
 
 			{
-				struct v4l2_ctrl_handler *hdl = sensor_sd->ctrl_handler;
 				unsigned int lanes = ep->bus.mipi_csi2.num_data_lanes;
 				unsigned int depth = plat_csi->depth;
+				struct media_pad *src = NULL;
+				unsigned int p;
 
-				link_freq = v4l2_get_link_freq(hdl, depth, lanes * 2);
+				for (p = 0; p < sensor_sd->entity.num_pads; p++) {
+					if (sensor_sd->entity.pads[p].flags &
+					    MEDIA_PAD_FL_SOURCE) {
+						src = &sensor_sd->entity.pads[p];
+						break;
+					}
+				}
+				if (!src)
+					return -EINVAL;
+
+				link_freq = v4l2_get_link_freq(src, depth, lanes * 2);
 				link_freq = div_u64((link_freq << 1) * lanes, depth);
 			}
 			max_pix_clk = (max_pix_clk < link_freq) ? link_freq :
