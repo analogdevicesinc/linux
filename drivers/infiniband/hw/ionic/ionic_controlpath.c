@@ -1835,10 +1835,10 @@ err_hdrdma:
 		kfree(hdr_buf);
 	}
 err_hdrbuf:
-	dma_unmap_single(dev->lif_cfg.hwdev, query_rqdma, sizeof(*query_rqbuf),
+	dma_unmap_single(dev->lif_cfg.hwdev, query_rqdma, PAGE_SIZE,
 			 DMA_FROM_DEVICE);
 err_rqdma:
-	dma_unmap_single(dev->lif_cfg.hwdev, query_sqdma, sizeof(*query_sqbuf),
+	dma_unmap_single(dev->lif_cfg.hwdev, query_sqdma, PAGE_SIZE,
 			 DMA_FROM_DEVICE);
 err_sqdma:
 	kfree(query_rqbuf);
