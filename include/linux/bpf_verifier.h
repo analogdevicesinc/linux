@@ -382,6 +382,8 @@ struct bpf_reference_state {
 	 */
 	int insn_idx;
 	u32 diag_id;	/* finds the acquire in the report of a leak, it is not renumbered */
+	/* the insn that brought it into its frame: insn_idx, or a call that returned with it */
+	int origin;
 	union {
 		/* For REF_TYPE_PTR */
 		struct {
@@ -458,6 +460,11 @@ enum bpf_pad_class {
 	BPF_PAD_RCU,		/* bpf_rcu_read_lock() */
 	BPF_PAD_PREEMPT,	/* bpf_preempt_disable() */
 	BPF_PAD_NR_SECTIONS,
+	/* Each of the others is an entry of refs[], and its release takes a pointer */
+	BPF_PAD_IRQ = BPF_PAD_NR_SECTIONS, /* bpf_local_irq_save() */
+	BPF_PAD_RES_LOCK,	/* bpf_res_spin_lock() */
+	BPF_PAD_RES_LOCK_IRQ,	/* bpf_res_spin_lock_irqsave(): two of refs[], one release */
+	BPF_PAD_SPIN_LOCK,	/* bpf_spin_lock() */
 };
 
 /* Why the verifier cannot generate one landing pad for all states that reach a site */
@@ -466,11 +473,47 @@ enum bpf_pad_conflict {
 	BPF_CONFLICT_SECTIONS_DIFFER,
 	BPF_CONFLICT_TOO_MUCH,
 	BPF_CONFLICT_NO_RELEASE,
+	BPF_CONFLICT_NOT_ALWAYS_HELD,
+	BPF_CONFLICT_NO_PLACE,
+	BPF_CONFLICT_ORDER_DIFFERS,
 };
 
-/* The limits of a landing pad. The 3 of BPF_PAD_MAX_INSNS are the insns that leave the frame. */
+/*
+ * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument and the
+ * call. The 3 are the insns that leave the frame.
+ */
 #define BPF_PAD_MAX_SECTIONS	8
-#define BPF_PAD_MAX_INSNS	(BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 3)
+#define BPF_PAD_MAX_ENTS	8
+#define BPF_PAD_MAX_ARGS	2
+#define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 1) + \
+				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 3)
+#define BPF_PAD_MAX_CANDS	6
+
+/* The kinds of location */
+enum bpf_place_loc {
+	BPF_PLACE_REG,		/* a register. R10: the pointer is an address in the stack */
+	BPF_PLACE_SPILL,	/* 8 bytes of the stack of the frame */
+	BPF_PLACE_MAP_VALUE,	/* the address of the only value of a map */
+};
+
+/* A location: where a landing pad finds the pointer that a release takes */
+struct bpf_pad_place {
+	u8 loc;			/* enum bpf_place_loc */
+	s16 at;			/* number of the register | offset from R10 | index in used_maps */
+	s32 delta;		/* the location has the pointer plus 'delta' */
+};
+
+/* One release of a landing pad: a resource of the frame, the call and where its arguments are */
+struct bpf_pad_ent {
+	u32 origin;		/* the lowest 'origin' of the references that it stands for */
+	int ref;		/* its index in refs[] of the state that is being recorded, or -1 */
+	struct bpf_insn release; /* the call that releases it */
+	u8 class;		/* enum bpf_pad_class */
+	/* per argument of the call: the locations that all states share. The pad uses the first. */
+	u8 nr_cands[BPF_PAD_MAX_ARGS];
+	struct bpf_pad_place cand[BPF_PAD_MAX_ARGS][BPF_PAD_MAX_CANDS];
+};
+
 /*
  * The plan of a site: what a frame holds when it leaves there, and so what the landing pad
  * releases. bpf_pad_visit() records each state whose frame leaves at the site. One landing pad
@@ -482,6 +525,8 @@ struct bpf_pad_plan {
 	u8 conflict;			/* enum bpf_pad_conflict */
 	bool visited;
 	u8 sections[BPF_PAD_NR_SECTIONS]; /* how many of each class the frame has entered */
+	u8 nr_ents;
+	struct bpf_pad_ent *ents;	/* oldest first. The pad releases the last one first. */
 	/* the pad starts that many insns after the last insn of the subprog, once it is emitted */
 	u32 pad;
 };
@@ -1955,7 +2000,7 @@ struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
 				   const struct bpf_verifier_state *st, int insn_idx,
 				   enum bpf_site_kind kind);
 int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan, int subprog,
-		  struct bpf_insn *buf);
+		  struct bpf_insn *buf, struct bpf_insn_aux_data *aux);
 void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pad_plan *plan);
 int bpf_pads_settle(struct bpf_verifier_env *env);
 bool bpf_pads_conflict(const struct bpf_insn_aux_data *aux);
