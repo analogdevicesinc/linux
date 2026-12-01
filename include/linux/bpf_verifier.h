@@ -452,6 +452,8 @@ static inline u64 bpf_xreg(u32 frameno, u32 xregno)
 enum bpf_site_kind {
 	BPF_SITE_GUARD,		/* a may_goto that the verifier adds before the insn */
 	BPF_SITE_RECURSION,	/* the stack check at the first insn of a recursive subprog */
+	/* a call without unwind_goto whose callee left with unwind_exit */
+	BPF_SITE_CALL,
 };
 
 /* The classes of resources that a landing pad releases */
@@ -476,6 +478,7 @@ enum bpf_pad_conflict {
 	BPF_CONFLICT_NOT_ALWAYS_HELD,
 	BPF_CONFLICT_NO_PLACE,
 	BPF_CONFLICT_ORDER_DIFFERS,
+	BPF_CONFLICT_CANNOT_UNWIND,
 };
 
 /*
@@ -514,6 +517,9 @@ struct bpf_pad_ent {
 	struct bpf_pad_place cand[BPF_PAD_MAX_ARGS][BPF_PAD_MAX_CANDS];
 };
 
+#define bpf_pad_for_each_callee(plan, s)						\
+	for (u32 __n = 0; __n < (plan)->nr_callees && ((s) = (plan)->callee[__n], true); __n++)
+
 /*
  * The plan of a site: what a frame holds when it leaves there, and so what the landing pad
  * releases. bpf_pad_visit() records each state whose frame leaves at the site. One landing pad
@@ -527,6 +533,9 @@ struct bpf_pad_plan {
 	u8 sections[BPF_PAD_NR_SECTIONS]; /* how many of each class the frame has entered */
 	u8 nr_ents;
 	struct bpf_pad_ent *ents;	/* oldest first. The pad releases the last one first. */
+	/* the subprogs that came back to the call with unwind_exit, in ascending order */
+	u32 *callee;
+	u32 nr_callees;
 	/* the pad starts that many insns after the last insn of the subprog, once it is emitted */
 	u32 pad;
 };
@@ -665,6 +674,17 @@ struct bpf_equations {
 	u32 clean_sym_cnt;	/* after the last bpf_equations_clean() */
 };
 
+/* 'unwound' of struct bpf_verifier_state: how the callee left when it did not return */
+enum {
+	/*
+	 * With unwind_exit. The next insn is an unwind_goto, or the verifier adds one before it,
+	 * see check_unwound_arrival().
+	 */
+	BPF_UNWOUND = 1,
+	/* The same out of a callback. The next insn is the call of its helper once more. */
+	BPF_UNWOUND_CB,
+};
+
 struct bpf_verifier_state {
 	struct bpf_equations equations;
 	/* call stack tracking */
@@ -697,8 +717,7 @@ struct bpf_verifier_state {
 	);
 	u32 curframe;
 	bool in_sleepable;
-	/* The callee left with unwind_exit. Next insn is unwind_goto. */
-	bool unwound;
+	u8 unwound;	/* BPF_UNWOUND or BPF_UNWOUND_CB: the callee did not return */
 	/*
 	 * A function that is verified on its own changed packet data. Its callers
 	 * and their packet pointers are not in the state, see bpf_flow_return().
@@ -1312,10 +1331,13 @@ struct bpf_subprog_info {
 	bool loads_pkt_end: 1;
 	/* a call of it was verified on its own: its insns are not in insns_total of the caller */
 	bool on_its_own: 1;
-	/* it can leave with unwind_exit: it has one, or unwind_goto follows every call of it */
+	/*
+	 * It can leave with unwind_exit: the verifier adds the unwind_goto that its calls lack. Not
+	 * if a helper calls it, see subprog_cannot_unwind().
+	 */
 	bool bail_unwinds: 1;
-	/* some call of it is not followed by unwind_goto */
-	bool plain_call: 1;
+	/* it has an unwind_exit, or a state left it with unwind_exit in this pass */
+	bool did_unwind: 1;
 	u8 code_stack_args;
 	u16 stack_arg_cnt; /* incoming + max outgoing */
 	u16 max_out_stack_arg_cnt;
@@ -1992,6 +2014,7 @@ int bpf_insert_recursion_checks(struct bpf_verifier_env *env);
 struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_site_kind kind);
 struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx,
 				      enum bpf_site_kind kind);
+int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee);
 void bpf_pad_plans_free(struct bpf_insn_aux_data *aux);
 void bpf_pads_new_round(struct bpf_verifier_env *env);
 void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pad_plan **plans, bool save);

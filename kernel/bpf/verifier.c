@@ -3363,6 +3363,24 @@ static int record_callx_edge(struct bpf_verifier_env *env, int caller, int calle
 }
 
 /*
+ * The helper or kfunc at this insn cannot pass on a callback that unwinds, so its callback @subprog
+ * must not leave with unwind_exit or cancel_exit. Mark @subprog 'stuck': its may_goto jumps and its
+ * accesses to arena are skipped. Fails if @subprog already left at a site without such a fallback.
+ */
+static int subprog_cannot_unwind(struct bpf_verifier_env *env, int subprog)
+{
+	struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+
+	if (sub->did_unwind) {
+		verbose(env, "callback cannot unwind at insn %d: %s() does\n",
+			env->insn_idx, bpf_subprog_name(env, subprog));
+		return -EINVAL;
+	}
+	sub->bail_unwinds = false;
+	return 0;
+}
+
+/*
  * 'call foo; unwind_goto pad' goes to the pad when foo left with unwind_exit.
  * JITs don't emit a branch for it. unwind_exit finds the pad by its return
  * address. So unwind_goto has to follow the call and nothing may jump to it.
@@ -6003,17 +6021,15 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 	struct bpf_insn *insn = env->prog->insnsi;
 	int cnt = env->subprog_cnt, i, j, s, err;
 	struct bpf_call_graph cg;
-	bool plain_callx = false;
+	/* the program calls the subprog, or callx may | a helper may | such a subprog gets to it */
+	enum { CALLED = 1, CB = 2, BELOW_CB = 4 };
 
 	/* callx calls node 'cnt', which calls each subprog whose address is taken */
 	err = bpf_call_graph_init(&cg, cnt + 1);
 	for (s = 0; s < cnt; s++) {
 		for (i = si[s].start; i < si[s + 1].start && !err; i++) {
-			if (bpf_is_callx(&insn[i])) {
+			if (bpf_is_callx(&insn[i]))
 				err = bpf_call_graph_add(&cg, s, cnt);
-				if (!bpf_is_unwind_goto(&insn[i + 1]))
-					plain_callx = true;
-			}
 			if (bpf_pseudo_call(&insn[i]) || bpf_pseudo_func(&insn[i])) {
 				j = bpf_find_subprog(env, i + insn[i].imm + 1);
 				if (j < 0)
@@ -6027,16 +6043,15 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 					err = -EINVAL;
 					goto out;
 				}
-				/* the helper that calls a callback doesn't expect it to unwind */
-				if (bpf_pseudo_func(&insn[i]) || !bpf_is_unwind_goto(&insn[i + 1]))
-					si[j].plain_call = true;
 				/*
 				 * The helper that takes a callback calls it, or keeps it: the
 				 * callback that arms itself again doesn't call itself.
 				 */
 				if (bpf_pseudo_call(&insn[i]) ||
-				    !func_is_kept_for_later(env, i, si[s + 1].start))
+				    !func_is_kept_for_later(env, i, si[s + 1].start)) {
 					err = bpf_call_graph_add(&cg, s, j);
+					cg.marks[j] |= bpf_pseudo_call(&insn[i]) ? CALLED : CB;
+				}
 				if (bpf_pseudo_func(&insn[i]))
 					si[j].addr_taken = true;
 			}
@@ -6044,10 +6059,12 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 				i++;
 		}
 	}
-	for (i = 0; i < env->func_ptr_cnt; i++) {
+	for (i = 0; i < env->func_ptr_cnt && !err; i++) {
 		j = bpf_find_subprog(env, env->func_ptrs[i].xlated_off);
-		if (j >= 0)
+		if (j >= 0) {
 			si[j].addr_taken = true;
+			cg.marks[j] |= CALLED;
+		}
 	}
 	for (s = 0; s < cnt && !err; s++)
 		if (si[s].addr_taken)
@@ -6055,20 +6072,26 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 	if (err)
 		goto out;
 
+	bpf_call_graph_sort(&cg, 0);
+
+	/* A helper doesn't expect its callback to unwind, so what the callback calls cannot either */
+	for (s = 0; s < cnt; s++)
+		if (cg.marks[s] & CB)
+			cg.marks[s] |= BELOW_CB;
+	bpf_call_graph_mark_callees(&cg, BELOW_CB);
+
 	/*
+	 * What only the kernel calls returns to it: the main prog, the callback of a timer.
 	 * Callers of a global subprog look at can_unwind before the subprog is verified.
-	 * The main prog returns to the kernel.
 	 */
 	for (s = 0; s < cnt; s++) {
-		if (plain_callx && si[s].addr_taken)
-			si[s].plain_call = true;
 		si[s].bail_unwinds = si[s].can_unwind ||
-				     (s && !si[s].plain_call && !bpf_subprog_is_global(env, s) &&
-				      bpf_jit_supports_unwind() &&
-				      !bpf_prog_is_offloaded(env->prog->aux));
+				     (s && !bpf_subprog_is_global(env, s) &&
+				      env->prog->jit_requested && bpf_jit_supports_unwind() &&
+				      !bpf_prog_is_offloaded(env->prog->aux) && bpf_may_unwind(env) &&
+				      (cg.marks[s] & (CALLED | BELOW_CB)) == CALLED);
+		si[s].did_unwind = si[s].can_unwind;
 	}
-
-	bpf_call_graph_sort(&cg, 0);
 
 	for (s = 0; s < cnt; s++) {
 		if (!bpf_call_graph_recursive(&cg, s))
@@ -11627,6 +11650,12 @@ static int push_callback_call(struct bpf_verifier_env *env, struct bpf_insn *ins
 	err = check_cb_unwind(env, insn, insn_idx, subprog);
 	if (err)
 		return err;
+	/* the helper has no pad, or nothing takes the program from its call to a pad */
+	if (!insn_has_cb_pad(insn) || !bpf_is_unwind_goto(insn + 1)) {
+		err = subprog_cannot_unwind(env, subprog);
+		if (err)
+			return err;
+	}
 
 	/* for callback functions enqueue entry to callback and
 	 * proceed with next instruction within current frame.
@@ -11824,6 +11853,18 @@ static int exit_func_on_its_own(struct bpf_verifier_env *env, int exit_idx)
 	return err ?: PROCESS_BPF_EXIT;
 }
 
+/*
+ * @callee was left with unwind_exit and comes back to the call at @call_idx. From there the program
+ * goes to unwind_goto that follows the call. If it has none the verifier adds it, see
+ * check_unwound_arrival().
+ */
+static int check_unwound_return(struct bpf_verifier_env *env, int call_idx, int callee)
+{
+	if (bpf_is_unwind_goto(&env->prog->insnsi[call_idx + 1]))
+		return 0;
+	return bpf_pad_note_callee(env, call_idx, callee);
+}
+
 static void mark_ptr_or_null_regs(struct bpf_verifier_state *vstate, u32 regno, bool is_null);
 
 static u32 returned_id(u32 id)
@@ -11860,10 +11901,10 @@ int bpf_flow_return(struct bpf_verifier_env *env, struct bpf_verifier_state *cal
 		env->subprog_info[callee->subprogno].releases_inherited = true;
 		return BPF_EXIT_NEEDS_CALLER;
 	}
-	if (exit->unwound && !bpf_is_unwind_goto(&env->prog->insnsi[call_idx + 1])) {
-		verbose(env, "unwind_exit, but no unwind_goto after the call at insn %d\n",
-			call_idx);
-		return -EINVAL;
+	if (exit->unwound) {
+		err = check_unwound_return(env, call_idx, callee->subprogno);
+		if (err)
+			return err;
 	}
 	caller->unwound = exit->unwound;
 	caller->max_held_cnt = max(caller->max_held_cnt, exit->max_held_cnt);
@@ -12075,10 +12116,9 @@ static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 		if (env->subprog_info[subprog].can_unwind) {
 			struct bpf_verifier_state *branch;
 
-			if (!bpf_is_unwind_goto(insn + 1)) {
-				verbose(env, "no unwind_goto after the call of %s()\n", sub_name);
-				return -EINVAL;
-			}
+			err = check_unwound_return(env, *insn_idx, subprog);
+			if (err)
+				return err;
 			branch = push_stack(env, *insn_idx + 1, *insn_idx, false);
 			if (IS_ERR(branch))
 				return PTR_ERR(branch);
@@ -12590,12 +12630,10 @@ static int prepare_func_exit(struct bpf_verifier_env *env, int *insn_idx)
 		 * r0 of the callback as it is: the pad gets its state, as the
 		 * pad after a subprog call does.
 		 */
-		if (!bpf_is_unwind_goto(&env->prog->insnsi[callee->callsite + 1])) {
-			verbose(env, "unwind_exit, but no unwind_goto after the call at insn %d\n",
-				callee->callsite);
-			return -EINVAL;
-		}
-		state->unwound = true;
+		err = check_unwound_return(env, callee->callsite, callee->subprogno);
+		if (err)
+			return err;
+		state->unwound = callee->in_callback_fn ? BPF_UNWOUND_CB : BPF_UNWOUND;
 	}
 	if (callee->in_callback_fn && !unwinds) {
 		/* the helper continues after the barrier of its call */
@@ -21529,6 +21567,11 @@ int bpf_flow_loop_enter(struct bpf_verifier_env *env, struct bpf_loop **backedge
 	if (infeasible_state_ends(env))
 		return 1;
 
+	/* what comes back from a call with unwind_exit goes to a landing pad, not to the insn */
+	if (env->cur_state->unwound == BPF_UNWOUND &&
+	    !bpf_is_unwind_goto(&env->prog->insnsi[env->insn_idx]))
+		return 0;
+
 	/* The callback came back to the helper that calls it, in the same trip. */
 	if (frame->callback_depth)
 		return enter_callback(env, true, backedge_loop);
@@ -21641,17 +21684,16 @@ static bool frame_holds_resources(const struct bpf_verifier_state *st)
 }
 
 /*
- * A loop or a recursion is out of budget in the current frame of @st. What the
- * program computed so far is not what it was meant to compute, so it's better
- * not to go on. The way to stop is to unwind: 'r0 = 0; unwind_exit'. The landing
- * pads of the callers are code like any other. They release what the callers
- * hold, or the program is rejected.
+ * A loop or a recursion is out of budget in the current frame of @st, or what it called came back
+ * with unwind_exit. What the program computed so far is not what it was meant to compute, so it's
+ * better not to go on. The way to stop is to unwind: 'r0 = 0; unwind_exit'. The landing
+ * pads that the callers have in the program are code like any other. They release what
+ * the callers hold, or the program is rejected. Where a caller has none the verifier emits it.
  *
  * False when it cannot:
  * - This frame acquired something itself, and there is no landing pad for that: the verifier
  *   emits none for references.
- * - There is a call of the subprog that unwind_goto doesn't follow. That is every
- *   program that is compiled without unwinding.
+ * - The subprog cannot leave with unwind_exit, see bail_unwinds.
  * - A helper that calls a callback doesn't expect it to unwind.
  * Then the program goes on along a path that it has, like after may_goto of
  * its own. It releases what it holds there.
@@ -21659,7 +21701,7 @@ static bool frame_holds_resources(const struct bpf_verifier_state *st)
  * @or_exit: there is no such path. 'r0 = 0; exit' has to do where the subprog
  * cannot unwind, and the caller goes on with 0 in place of the result.
  */
-static bool state_can_unwind(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+static bool frame_can_unwind(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 			     bool or_exit)
 {
 	const struct bpf_func_state *frame = st->frame[st->curframe];
@@ -21767,13 +21809,13 @@ static int check_loop_guard(struct bpf_verifier_env *env)
 		aux->guard_no_unwind = false;
 	}
 	if (!aux->guard_no_unwind &&
-	    !state_can_unwind(env, env->cur_state, aux->guard_unset_reg)) {
+	    !frame_can_unwind(env, env->cur_state, aux->guard_unset_reg)) {
 		env->guards_late |= aux->loop_guard;
 		aux->guard_no_unwind = true;
 	}
 	/* another state selected the target, possibly a state that only a join makes */
 	env->run_has_guess |= aux->guard_no_unwind &&
-			      state_can_unwind(env, env->cur_state, aux->guard_unset_reg);
+			      frame_can_unwind(env, env->cur_state, aux->guard_unset_reg);
 out:
 	aux->loop_guard = true;
 	aux->guard_unwinds = !aux->guard_no_unwind;
@@ -21784,6 +21826,12 @@ out:
 	/* more peeled trips can show that the edge is dead */
 	if (!err && env->head)
 		env->head->st.suspect_loops |= loop->suspect_bit;
+	/*
+	 * The state on that edge leaves the subprog. So far it left the loop, and the code that
+	 * follows the loop had the suspect of its errors from there.
+	 */
+	if (!err && env->head && !aux->guard_no_unwind && !frame_is_top(env->cur_state))
+		env->cur_state->suspect_loops |= loop->suspect_bit;
 	return err;
 }
 
@@ -21848,11 +21896,13 @@ static int release_frame_resources(struct bpf_verifier_env *env)
  *
  * With a conflict there is no pad: the site is an unproven insn in @st, which ends here. The pass
  * goes on, and a pass that keeps more apart may have no such state.
+ * A frame that cannot unwind and waits in a call that comes back with unwind_exit is a conflict.
  */
 static int unwind_frame(struct bpf_verifier_env *env, struct bpf_verifier_state *st, int insn_idx,
 			enum bpf_site_kind kind)
 {
 	struct bpf_func_state *frame = st->frame[st->curframe];
+	struct bpf_subprog_info *sub = &env->subprog_info[frame->subprogno];
 	struct bpf_verifier_state *cur = env->cur_state;
 	int cur_idx = env->insn_idx, err;
 	struct bpf_pad_plan *plan;
@@ -21863,7 +21913,14 @@ static int unwind_frame(struct bpf_verifier_env *env, struct bpf_verifier_state 
 	env->insn_idx = insn_idx;
 	/* its suspects are those of a conflict that only bpf_pads_settle() finds */
 	env->insn_aux_data[insn_idx].suspect_loops |= st->suspect_loops;
-	plan = bpf_pad_visit(env, st, insn_idx, kind);
+	/* there is no other way out of a call */
+	if (kind == BPF_SITE_CALL && !frame_can_unwind(env, st, false)) {
+		plan = bpf_pad_plan_get(env, insn_idx, kind) ?: ERR_PTR(-ENOMEM);
+		if (!IS_ERR(plan))
+			plan->conflict = BPF_CONFLICT_CANNOT_UNWIND;
+	} else {
+		plan = bpf_pad_visit(env, st, insn_idx, kind);
+	}
 	err = PTR_ERR_OR_ZERO(plan);
 	if (err)
 		goto out;
@@ -21883,7 +21940,8 @@ static int unwind_frame(struct bpf_verifier_env *env, struct bpf_verifier_state 
 	bpf_equations_forget_xreg(env, st, bpf_xreg(st->curframe, BPF_REG_0));
 	bpf_equations_forget_xreg(env, st, bpf_xreg(st->curframe, BPF_REG_2));
 
-	st->unwound = env->subprog_info[frame->subprogno].bail_unwinds;
+	st->unwound = sub->bail_unwinds && !frame_is_top(st);
+	sub->did_unwind |= st->unwound;
 	if (env->log.level & BPF_LOG_LEVEL2)
 		verbose(env, "from %d to %s of func#%d\n", insn_idx,
 			st->unwound ? "unwind_exit" : "exit", frame->subprogno);
@@ -21916,6 +21974,17 @@ out:
 	if (err >= 0)
 		env->insn_idx = cur_idx;
 	return err;
+}
+
+/*
+ * The call before this insn came back with unwind_exit, and the program has no unwind_goto
+ * there. The verifier adds it: the call is a site of the current frame, which is unwound in turn.
+ * The current state is taken.
+ */
+static int check_unwound_arrival(struct bpf_verifier_env *env)
+{
+	env->cur_state->unwound = false;
+	return unwind_frame(env, env->cur_state, env->insn_idx - 1, BPF_SITE_CALL);
 }
 
 /* Deliver the states that the insn pushed: to their next insn, or out of their frame at a site. */
@@ -22217,6 +22286,16 @@ static int do_check_block(struct bpf_verifier_env *env, int prev_insn_idx)
 
 		insn = &insns[env->insn_idx];
 		insn_aux = &env->insn_aux_data[env->insn_idx];
+
+		/* A callback unwound: the call of its helper is visited once more. */
+		if (state->unwound == BPF_UNWOUND_CB) {
+			state->unwound = BPF_UNWOUND;
+		} else if (state->unwound && !bpf_is_unwind_goto(insn)) {
+			err = check_unwound_arrival(env);
+			if (err)
+				return err;
+			goto process_bpf_exit;
+		}
 
 		account_processed_insn(env);
 

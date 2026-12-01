@@ -6,6 +6,7 @@
  * SITE is an insn at which that can happen:
  *   - a may_goto that the verifier adds, when the time of the program is up (BPF_SITE_GUARD)
  *   - the stack check at the start of a recursive function (BPF_SITE_RECURSION)
+ *   - a call whose callee was cancelled (BPF_SITE_CALL)
  * A LANDING PAD is code that the verifier generates for a site. It releases what the frame holds at
  * the site and leaves the frame. Here the loop gets a may_goto, which jumps to the pad when the
  * time is up, and the program ends without reading '*p'. '+' marks what the verifier adds:
@@ -23,8 +24,8 @@
  * The verifier does not verify a landing pad, and no insn stands for it in the main pass:
  *   1. In the main pass, a state that reaches a site is cancelled there. bpf_pad_visit() adds what
  *      its frame holds to the record of the site (struct bpf_pad_plan). unwind_frame() in
- *      verifier.c does to the state what the pad will do, and the state leaves its frame as at an
- *      exit insn.
+ *      verifier.c does to the state what the pad will do, and the state continues in the caller,
+ *      whose call is a site in turn.
  *   2. When a pass ends without an error, bpf_pads_settle() decides for each site whether one
  *      landing pad serves all states that reached it. If none does, that is an error of
  *      the pass, like an insn that the pass could not prove: a later pass that keeps more states
@@ -47,6 +48,22 @@
  *
  * All states at a site have to share a location for each release, and the pad has to know whether
  * the resource is held. Only the program counter tells the pad, so all states have to hold it.
+ *
+ * The frames of a program are cancelled one at a time. The pad of a function that the program calls
+ * ends in unwind_exit. That returns to the unwind_goto after the call, which leads to the pad of
+ * the caller. The verifier adds the unwind_goto, which is an exception table entry and no code:
+ *
+ *       wait:                                   main:
+ *         1: ...                                        call bpf_rcu_read_lock
+ *    +       may_goto pad ------.                       call wait
+ *            if r0 == 0 goto 1b |          .---> +      unwind_goto pad -----------.
+ *            ...                |          |            ...                        |
+ *            exit               |          |            exit                       |
+ *    + pad:  r0 = 0 <-----------'          |     + pad: call bpf_rcu_read_unlock <-'
+ *    +       unwind_exit ------------------'     +      r0 = 0; exit
+ *
+ * The frame that the kernel called leaves with exit, and the program returns the value of the
+ * cancellation: bpf_cancelled_retval(), which goes by the program type.
  */
 #include <linux/bpf.h>
 #include <linux/bpf_verifier.h>
@@ -108,6 +125,35 @@ struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_
 	return NULL;
 }
 
+/* @callee came back to the call of @plan: it takes its place in the list */
+static int plan_add_callee(struct bpf_verifier_env *env, struct bpf_pad_plan *plan, u32 callee)
+{
+	u32 n = plan->nr_callees, mid, lo = 0, hi = n, *list;
+
+	while (lo < hi) {
+		mid = (lo + hi) / 2;
+		if (plan->callee[mid] < callee)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	if (lo < n && plan->callee[lo] == callee)
+		return 0;
+	/* the list has room for the next power of two */
+	if (!(n & (n - 1))) {
+		list = krealloc_array(plan->callee, n ? 2 * n : 1, sizeof(*list), BPF_VERIFIER_GFP);
+		if (!list)
+			return -ENOMEM;
+		plan->callee = list;
+	}
+	/* callx can have many callees, and each new one moves those above it */
+	bpf_add_cost(env, (n - lo) * sizeof(*list) / 64, BPF_COST_SCAN);
+	memmove(&plan->callee[lo + 1], &plan->callee[lo], (n - lo) * sizeof(*list));
+	plan->callee[lo] = callee;
+	plan->nr_callees++;
+	return 0;
+}
+
 /* Returns the record of the site, which is allocated empty if there is none, or NULL */
 struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx,
 				      enum bpf_site_kind kind)
@@ -126,6 +172,16 @@ struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx
 	return plan;
 }
 
+/* @callee was left with unwind_exit and comes back to the call at @call_idx, which is a site */
+int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee)
+{
+	struct bpf_pad_plan *plan = bpf_pad_plan_get(env, call_idx, BPF_SITE_CALL);
+
+	if (!plan)
+		return -ENOMEM;
+	return plan_add_callee(env, plan, callee);
+}
+
 static void free_plans(struct bpf_pad_plan *plan)
 {
 	struct bpf_pad_plan *next;
@@ -133,6 +189,7 @@ static void free_plans(struct bpf_pad_plan *plan)
 	for (; plan; plan = next) {
 		next = plan->next;
 		kfree(plan->ents);
+		kfree(plan->callee);
 		kfree(plan);
 	}
 }
@@ -488,6 +545,8 @@ static int visit_refs(struct bpf_verifier_env *env, struct bpf_pad_plan *plan,
 	struct bpf_pad_ent new, *ent;
 	int i, arg, pass, pos, err;
 
+	/* the pad of a call runs after it: its locations are what is live at the next insn */
+	insn_idx += plan->kind == BPF_SITE_CALL;
 	for (i = 0; i < plan->nr_ents; i++)
 		plan->ents[i].ref = -1;
 	for (pass = 0; pass < 2; pass++) {
@@ -691,6 +750,7 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 	static const char * const kind[] = {
 		[BPF_SITE_GUARD]		= "may_goto",
 		[BPF_SITE_RECURSION]		= "recursion check",
+		[BPF_SITE_CALL]			= "call",
 	};
 	static const char * const why[] = {
 		[BPF_CONFLICT_SECTIONS_DIFFER]	= "the number of sections differs",
@@ -699,6 +759,7 @@ static void print_plan(struct bpf_verifier_env *env, int i, const struct bpf_pad
 		[BPF_CONFLICT_NOT_ALWAYS_HELD]	= "a resource is held on some paths only",
 		[BPF_CONFLICT_NO_PLACE]		= "no place has the handle on all paths",
 		[BPF_CONFLICT_ORDER_DIFFERS]	= "the order of the releases differs",
+		[BPF_CONFLICT_CANNOT_UNWIND]	= "the frame cannot unwind",
 	};
 	int j;
 
