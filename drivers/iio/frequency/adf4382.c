@@ -1899,6 +1899,59 @@ static int adf4382_scratchpad_check(struct adf4382_state *st)
 	return 0;
 }
 
+/*
+ * Power the REG 0x2B blocks up one at a time (PD_ALL first, the outputs last), with a settle
+ * time after each.  Taking the whole chip out of power down with a single write (0x83 -> 0x01)
+ * kills the SPI bus of the AD9084-EVAL clock chips (ADF4382, HMC7044 and ADF4030 stop answering
+ * ~3.5 ms later, until a power cycle) on about one in eight cold boots.
+ */
+static int adf4382_power_up_staged(struct adf4382_state *st, unsigned int target)
+{
+	static const u8 order[] = {
+		ADF4382_PD_ALL_MSK, ADF4382_PD_RDIV_TL_MSK, ADF4382_PD_NDIV_MSK,
+		ADF4382_PD_PFDCP_MSK, ADF4382_PD_LD_MSK, ADF4382_PD_VCO_MSK,
+		ADF4382_PD_CLKOUT1_MSK, ADF4382_PD_CLKOUT2_MSK,
+	};
+	unsigned int cur = 0xFF, i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(order); i++) {
+		if (target & order[i])
+			continue;
+		cur &= ~order[i];
+		ret = regmap_write(st->regmap, 0x2B, cur);
+		if (ret)
+			return ret;
+		usleep_range(10000, 12000);
+	}
+
+	return cur == target ? 0 : regmap_write(st->regmap, 0x2B, target);
+}
+
+static int adf4382_write_defaults(struct adf4382_state *st,
+				  const struct reg_sequence *seq, unsigned int num)
+{
+	unsigned int i, n;
+	int ret;
+
+	for (i = 0; i < num; i += n) {
+		if (seq[i].reg == 0x2B) {
+			ret = adf4382_power_up_staged(st, seq[i].def);
+			if (ret)
+				return ret;
+			n = 1;
+			continue;
+		}
+		for (n = 0; i + n < num && seq[i + n].reg != 0x2B; n++)
+			;
+		ret = regmap_multi_reg_write(st->regmap, &seq[i], n);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 static int adf4382_set_defaults(struct adf4382_state *st)
 {
 	unsigned int val;
@@ -1910,16 +1963,16 @@ static int adf4382_set_defaults(struct adf4382_state *st)
 
 	switch (val) {
 	case ADF4382_CHIP_VER_U2:
-		return regmap_multi_reg_write(st->regmap, adf4382_u2_reg_default,
+		return adf4382_write_defaults(st, adf4382_u2_reg_default,
 					      ARRAY_SIZE(adf4382_u2_reg_default));
 	case ADF4382_CHIP_VER_U4:
-		return regmap_multi_reg_write(st->regmap, adf4382_u4_reg_default,
+		return adf4382_write_defaults(st, adf4382_u4_reg_default,
 					      ARRAY_SIZE(adf4382_u4_reg_default));
 	case ADF4382_CHIP_VER_U5_A:
 	case ADF4382_CHIP_VER_U5_B:
 	case ADF4382_CHIP_VER_U5_C:
 	case ADF4382_CHIP_VER_U5_D:
-		return regmap_multi_reg_write(st->regmap, adf4382_u5_reg_default,
+		return adf4382_write_defaults(st, adf4382_u5_reg_default,
 					      ARRAY_SIZE(adf4382_u5_reg_default));
 	default:
 		dev_err(&st->spi->dev, "Unknown chip version.\n");
