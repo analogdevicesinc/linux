@@ -11,6 +11,8 @@ soc/dt
 		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-dts-for-v7.5-tag1
 	linusw/ux500/dt
 		https://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/ux500-pd-v7.5
+	patch
+		arm64: dts: sprd: Add SC2731 FGU calibration resistance
 
 soc/drivers
 	linusw/sram-soc
