@@ -4127,15 +4127,44 @@ u64 bpf_prog_report_recursion(void)
 }
 
 /*
- * Called by the landing pad that ends an invocation, when the frames have released what they held.
- * What the value of an unwound op means is up to the struct_ops. This is the context of the
- * program, with the locks of the caller of the op: see what ->cancelled() may do.
- * Only programs of a struct_ops that has the callback call it, see bpf_pad_insns().
+ * Tell the struct_ops that its program was cancelled. A landing pad that ends the program with
+ * exit calls this after all frames have released what they held. Only a program of a struct_ops
+ * that has ->cancelled() gets the call, see pad_reports() in pads.c. It runs in the context of the
+ * program, with the locks of the kernel code that called the program.
  */
 u64 bpf_prog_report_cancelled(struct bpf_prog_aux *aux)
 {
 	aux->st_ops->cancelled(aux->prog);
 	return 0;
+}
+
+/*
+ * Tell the struct_ops that its program was cancelled, where cancel_exit returns to the kernel.
+ * bpf_cancel_target() of a JIT calls this when it finds no cancel_goto and no unwind label of a
+ * helper at the return address of the frame, and that address is in no program. The frame is an
+ * async callback that may also have callers in the program. Its landing pads end in cancel_exit
+ * for every caller, so they cannot make the call, see pad_reports() in pads.c. Together with
+ * bpf_prog_report_cancelled(), a cancellation that ends a program calls ->cancelled() exactly once.
+ *
+ * @ip is in the code that asked. If that is a helper, in bpf_unwind_leave(), nothing is done. An
+ * unwind_exit of the program that returns to the kernel does not get here: the program chose that
+ * way out, as it chooses exit. Kernel code that calls a program with bpf_call_cb() and does not
+ * pass a cancellation on has to call ->cancelled() itself.
+ */
+void bpf_prog_cancelled_to_kernel(unsigned long ip)
+{
+	const struct bpf_struct_ops *st_ops;
+	struct bpf_prog *prog;
+
+	scoped_guard(rcu)
+		prog = bpf_prog_ksym_find(ip);
+	if (!prog)
+		return;
+	/* The frame keeps the program alive. The struct_ops is that of the main program. */
+	prog = prog->aux->main_prog_aux->prog;
+	st_ops = prog->aux->st_ops;
+	if (st_ops && st_ops->cancelled)
+		st_ops->cancelled(prog);
 }
 
 u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *p)

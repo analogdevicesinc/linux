@@ -2299,19 +2299,14 @@ static int release_ents(struct bpf_verifier_env *env, const struct bpf_pad_plan 
 }
 
 /*
- * The kernel called @subprog, and its pads end the invocation with exit: the main program, whose
- * unwind_exit is exit to the JITs as well, see bpf_prog_can_unwind(), and an async callback that
- * cannot leave unwound, see unwind_exit_insn(). They tell a struct_ops that wants to know, see
- * bpf_prog_report_cancelled().
- * An async callback that can leave unwound has callers in the program, or is expected to. It has
- * one pad for all its frames, which ends in cancel_exit, or in unwind_exit for what the program
- * unwinds, and cannot tell who called. Such a pad tells nobody.
- * A pad that ends the invocation tells whatever its site is: also the pad of a call without
- * unwind_goto to which unwind_exit of a callee came back, which is an unwind of the program's own.
- * That tells about more than the kernel has stopped, and it misses nothing that the kernel has: such
- * a pad of the main program calls the exception callback, which the kernel can unwind in turn, and
- * the pads of that callback tell nobody.
- * The exception callback is called by a pad of the main program, which has told already.
+ * Does a pad of @subprog tell the struct_ops that the program was cancelled, see
+ * bpf_prog_report_cancelled()? Only a pad that ends the invocation with exit does, at every kind of
+ * site: in the main program, and in an async callback that cannot leave with cancel_exit.
+ *
+ * An async callback that may have a caller in the program has pads that end in cancel_exit and
+ * cannot tell who called. There cancel_exit itself reports when it returns to the kernel, see
+ * bpf_prog_cancelled_to_kernel(). The exception callback does not report: the pad of the main
+ * program that calls it has reported already.
  */
 static bool pad_reports(const struct bpf_verifier_env *env, int subprog)
 {

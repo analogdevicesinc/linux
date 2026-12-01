@@ -34,7 +34,9 @@
  * which follows bpf_call_cb(), must not fault or have a fixup of its own.
  *
  * Without asm goto outputs, and on other architectures, bpf_call_cb() is a plain call and
- * BPF_HAS_CB_PADS is 0: the verifier rejects a callback that can unwind.
+ * BPF_HAS_CB_PADS is 0: the verifier rejects a callback that can unwind. Kernel code that ends a
+ * cancellation at its label, without bpf_unwind_leave(), has to tell the struct_ops itself, see
+ * bpf_prog_cancelled_to_kernel().
  */
 
 #include <linux/bug.h>

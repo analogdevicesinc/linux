@@ -1779,16 +1779,18 @@ static int build_landings(struct jit_ctx *ctx)
 }
 
 /*
- * Where a frame that leaves with unwind_exit, @key UNWIND_EXKEY, or with
- * cancel_exit, @key CANCEL_EXKEY, returns to.
- * The verifier made sure that unwind_goto follows a call in a prog, and
- * cancel_goto where the callee has cancel_exit. When the kernel called an async
- * callback, it's exit. A helper that calls a callback has a pad when it wants
- * one, see bpf_call_cb().
+ * Return where a frame with the return address @ret_addr returns to when it
+ * leaves with unwind_exit (@key is UNWIND_EXKEY) or cancel_exit (CANCEL_EXKEY).
+ *
+ * @ip is the return address of the lookup. It is in the frame itself when an
+ * insn of a prog asks, and in a helper for bpf_unwind_leave(). A kretprobe, the
+ * function graph tracer and an fexit trampoline replace it, so the callers are
+ * notrace and on the kprobe blacklist.
  */
-static u64 unwind_target(u64 ret_addr, int key)
+static u64 unwind_target(u64 ret_addr, int key, unsigned long ip)
 {
 	const struct exception_table_entry *e;
+	bool lost;
 
 	e = search_bpf_extables(ret_addr - key);
 	if (e)
@@ -1815,19 +1817,27 @@ static u64 unwind_target(u64 ret_addr, int key)
 	 * for that at load time, see check_cb_pad().
 	 */
 	scoped_guard(rcu)
-		WARN_ON_ONCE(bpf_prog_ksym_find(ret_addr - 1));
+		lost = bpf_prog_ksym_find(ret_addr - 1);
+	/*
+	 * A cancelled frame that returns to the kernel ends the invocation, and
+	 * only here is that known, so tell the struct_ops. unwind_exit is the
+	 * program's own way out, like exit, and is not reported. See
+	 * bpf_prog_cancelled_to_kernel().
+	 */
+	if (!WARN_ON_ONCE(lost) && key == CANCEL_EXKEY)
+		bpf_prog_cancelled_to_kernel(ip);
 	return ret_addr;
 }
 
 u64 notrace bpf_unwind_target(u64 ret_addr)
 {
-	return unwind_target(ret_addr, UNWIND_EXKEY);
+	return unwind_target(ret_addr, UNWIND_EXKEY, _RET_IP_);
 }
 NOKPROBE_SYMBOL(bpf_unwind_target);
 
 u64 notrace bpf_cancel_target(u64 ret_addr)
 {
-	return unwind_target(ret_addr, CANCEL_EXKEY);
+	return unwind_target(ret_addr, CANCEL_EXKEY, _RET_IP_);
 }
 NOKPROBE_SYMBOL(bpf_cancel_target);
 
@@ -1843,21 +1853,26 @@ u64 bpf_fault_unwind_target(u64 end)
 	return e ? end + e->fixup : end;
 }
 
-/* The offset that the epilogue adds to LR once it is authenticated */
-static long bpf_unwind_fixup(u64 lr)
+/*
+ * unwind_exit calls this with the signed LR of its frame. Return the offset
+ * that the epilogue adds to LR after it has authenticated it.
+ */
+static notrace long bpf_unwind_fixup(u64 lr)
 {
 	u64 ret_addr = ptrauth_strip_kernel_insn_pac(lr);
 
-	return bpf_unwind_target(ret_addr) - ret_addr;
+	return unwind_target(ret_addr, UNWIND_EXKEY, _RET_IP_) - ret_addr;
 }
+NOKPROBE_SYMBOL(bpf_unwind_fixup);
 
 /* The same for cancel_exit */
-static long bpf_cancel_fixup(u64 lr)
+static notrace long bpf_cancel_fixup(u64 lr)
 {
 	u64 ret_addr = ptrauth_strip_kernel_insn_pac(lr);
 
-	return bpf_cancel_target(ret_addr) - ret_addr;
+	return unwind_target(ret_addr, CANCEL_EXKEY, _RET_IP_) - ret_addr;
 }
+NOKPROBE_SYMBOL(bpf_cancel_fixup);
 
 /*
  * unwind_exit, cancel_exit: return to the pad. LR in the frame record is
