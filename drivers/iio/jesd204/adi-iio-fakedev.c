@@ -68,7 +68,7 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 
 	np = of_parse_phandle(pdev->dev.of_node, "adi,faked-dev", 0);
 	if (!np) {
-		dev_err(&pdev->dev, "could not find spi node\n");
+		dev_err(&pdev->dev, "could not find faked device node\n");
 		return -ENODEV;
 	}
 
@@ -137,7 +137,8 @@ static int adi_iio_fakedev_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	dev_info(&pdev->dev, "Faking %d attributes from %s", cnt, dev_name(fdev));
+	dev_info(&pdev->dev, "Faking %d attributes from %s\n", cnt,
+		 dev_name(fdev));
 
 	return 0;
 }
