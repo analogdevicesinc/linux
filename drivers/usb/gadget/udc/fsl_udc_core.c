@@ -2290,7 +2290,8 @@ static int struct_udc_setup(struct fsl_udc *udc,
 udc_req_buf_alloc_failed:
 	kfree(udc->status_req);
 udc_status_alloc_failed:
-	kfree(udc->ep_qh);
+	dma_free_coherent(&pdev->dev, udc->ep_qh_size,
+			  udc->ep_qh, udc->ep_qh_dma);
 	udc->ep_qh_size = 0;
 ep_queue_alloc_failed:
 	kfree(udc->eps);
