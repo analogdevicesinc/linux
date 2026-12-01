@@ -228,7 +228,7 @@ static int __init xilinx_intc_of_init(struct device_node *intc,
 		} else {
 			pr_err("irq-xilinx: interrupts property not in DT\n");
 			ret = -EINVAL;
-			goto error;
+			goto remove_domain;
 		}
 	} else {
 		primary_intc = irqc;
@@ -238,6 +238,8 @@ static int __init xilinx_intc_of_init(struct device_node *intc,
 
 	return 0;
 
+remove_domain:
+	irq_domain_remove(irqc->root_domain);
 error:
 	iounmap(irqc->base);
 	kfree(irqc);
