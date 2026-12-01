@@ -1199,7 +1199,13 @@ static int rk_iommu_of_xlate(struct device *dev,
 	struct platform_device *iommu_dev;
 	struct rk_iommudata *data;
 
+	/*
+	 * If we're here at all it's because args->np matched what we passed to
+	 * iommu_device_register(), so iommu_dev is by definition valid and
+	 * referenced already since this driver is currently bound to it!
+	 */
 	iommu_dev = of_find_device_by_node(args->np);
+	platform_device_put(iommu_dev);
 
 	data = devm_kzalloc_obj(&iommu_dev->dev, *data);
 	if (!data)
@@ -1207,8 +1213,6 @@ static int rk_iommu_of_xlate(struct device *dev,
 
 	data->iommu = platform_get_drvdata(iommu_dev);
 	dev_iommu_priv_set(dev, data);
-
-	platform_device_put(iommu_dev);
 
 	return 0;
 }
