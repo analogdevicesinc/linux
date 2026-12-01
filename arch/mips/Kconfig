@@ -661,8 +661,6 @@ config EYEQ
 	help
 	  Select this to build a kernel supporting EyeQ SoC from Mobileye.
 
-	bool
-
 config MACH_NINTENDO64
 	bool "Nintendo 64 console"
 	select CEVT_R4K
