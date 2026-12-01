@@ -5833,7 +5833,7 @@ static int mlx5e_queue_mem_alloc(struct net_device *dev,
 
 	mutex_lock(&priv->state_lock);
 	if (!test_bit(MLX5E_STATE_OPENED, &priv->state)) {
-		err = -ENODEV;
+		err = -ENETDOWN;
 		goto unlock;
 	}
 
