@@ -8,7 +8,7 @@ Landlock: unprivileged access control
 =====================================
 
 :Author: Mickaël Salaün
-:Date: November 2026
+:Date: December 2026
 
 The goal of Landlock is to enable restriction of ambient rights (e.g. global
 filesystem or network access) for a set of processes.  Because Landlock
@@ -284,11 +284,10 @@ process can call :manpage:`chroot(2)` inside a user namespace):
         err = landlock_add_rule(ruleset_fd, LANDLOCK_RULE_CAPABILITY,
                                 &cap_attr, 0);
 
-For namespace access-control, we can add rules that allow using specific
-namespace types (see :manpage:`namespaces(7)` for the list of ``CLONE_NEW*``
-values): creating them via :manpage:`unshare(2)` / :manpage:`clone(2)` /
-:manpage:`clone3(2)`, joining them via :manpage:`setns(2)`, or acquiring an fd
-reference via :manpage:`open_tree(2)` / :manpage:`fsmount(2)`.  For instance,
+For namespace access-control, we can add rules that allow creating or
+reassociating with namespaces of specific types (see :manpage:`namespaces(7)`
+for the list of ``CLONE_NEW*`` values).  Creation is covered even when it
+returns a file descriptor without making the caller a member.  For instance,
 to allow creating user namespaces (which grants all capabilities inside the new
 namespace):
 
@@ -525,25 +524,23 @@ rights (``handled_access_*``) or cross-domain scopes (``scoped``), per-category
 permissions constrain the sandboxed process's own use of these enums; members
 not allowed by a rule are denied by default.
 
-``LANDLOCK_PERMISSION_NAMESPACE_USE`` gates *acquisition of access* to
-namespaces: creation via :manpage:`unshare(2)` / :manpage:`clone(2)`
-/ :manpage:`clone3(2)`, entry via :manpage:`setns(2)`, and fd-reference
-acquisition via :manpage:`open_tree(2)` / :manpage:`fsmount(2)`.  Namespaces
-the process is already a member of when the domain is enforced are implicitly
-allowed (the process could not continue running otherwise); rules describe
-which new namespace types the process may acquire.
+``LANDLOCK_PERMISSION_NAMESPACE_USE`` restricts which namespace types a
+process may create or reassociate with.  It covers creation even when the
+caller does not join the new namespace, but does not restrict opening an
+existing namespace.  Enforcing this permission does not revoke existing
+namespace membership.
+
 ``LANDLOCK_PERMISSION_CAPABILITY_USE`` gates the exercise of capabilities
 after the domain is enforced, regardless
 of how the capability was obtained (inherited credentials, ``CLONE_NEWUSER``
-grant, ``setuid``/file-cap-bearing :manpage:`execve(2)`, etc.).  Configuring
-both together restricts what privileges are available *and* the namespaces in
-which they take effect, which matters because user namespace creation has no
-capability check and grants all capabilities within the new namespace: gating
-only one of the two leaves a kernel attack-surface widening path open.  When a
-domain handles both permissions, an operation is allowed only if each
-independently allows it: :manpage:`unshare(2)` with ``CLONE_NEWNET`` then
-requires both a rule allowing ``CLONE_NEWNET`` and a rule allowing
-``CAP_SYS_ADMIN``.
+grant, ``setuid``/file-cap-bearing :manpage:`execve(2)`, etc.).
+
+Together, the namespace and capability permissions limit reachable kernel code
+by restricting namespace creation and reassociation separately from capability
+exercise.  An operation must be allowed by every handled permission that
+applies to it.  For example, when both of these permissions are handled,
+:manpage:`unshare(2)` with ``CLONE_NEWNET`` requires rules allowing both
+``CLONE_NEWNET`` and ``CAP_SYS_ADMIN``.
 
 ``LANDLOCK_PERMISSION_CAPABILITY_USE`` complements :manpage:`prctl(2)`
 ``PR_SET_NO_NEW_PRIVS`` but does not replace it.  ``PR_SET_NO_NEW_PRIVS``
@@ -579,25 +576,21 @@ effect, so a rule compiled against future kernel headers loads without error on
 older kernels.  Future kernels gain new members denied by default until a rule
 explicitly allows them.
 
-The single ``LANDLOCK_PERMISSION_NAMESPACE_USE`` bit gates every kernel path
-that grants the calling process access to a namespace of the controlled types,
-whether by becoming a member of the namespace or by holding a file descriptor
-that references it.  The covered syscall paths are:
+Examples of covered namespace creation and reassociation operations include:
 
-* :manpage:`unshare(2)` with ``CLONE_NEW*``: the caller becomes a member of a
-  newly-created namespace.
-* :manpage:`clone(2)` (or :manpage:`clone3(2)`) with ``CLONE_NEW*``: the
-  child becomes a member of a newly-created namespace.
-* :manpage:`setns(2)`: the caller becomes a member of an existing namespace
-  referenced by file descriptor.
+* :manpage:`unshare(2)` with ``CLONE_NEW*``: creates namespaces for the caller.
+* :manpage:`clone(2)` (or :manpage:`clone3(2)`) with ``CLONE_NEW*``: creates
+  namespaces for the child.
+* :manpage:`setns(2)`: requests reassociation with one or more existing
+  namespaces.
 * :manpage:`open_tree(2)` with ``OPEN_TREE_NAMESPACE``: the caller obtains a
   file descriptor referring to a newly-created mount namespace.
 * :manpage:`open_tree(2)` with ``OPEN_TREE_CLONE``: the caller obtains a file
-  descriptor referring to a newly-created anonymous mount namespace.
+  descriptor for a detached mount in a new anonymous mount namespace.
 * :manpage:`fsmount(2)` with ``FSMOUNT_NAMESPACE``: the caller obtains a file
   descriptor referring to a newly-created mount namespace.
 * :manpage:`fsmount(2)` (default): the caller obtains a file descriptor
-  referring to a newly-created anonymous mount namespace.
+  for a detached mount in a new anonymous mount namespace.
 
 Anonymous mount namespaces (created by ``open_tree(OPEN_TREE_CLONE)`` and the
 default :manpage:`fsmount(2)`) are intentionally covered by the bit even though
@@ -1047,12 +1040,12 @@ permission flag and ``LANDLOCK_RULE_CAPABILITY`` rule type.
 Namespace (ABI < 12)
 --------------------
 
-Starting with the Landlock ABI version 12, it is possible to restrict namespace
-use (see :manpage:`namespaces(7)`) across creation (:manpage:`unshare(2)`,
-:manpage:`clone(2)`, :manpage:`clone3(2)`), entry (:manpage:`setns(2)`), and
-fd-reference acquisition (:manpage:`open_tree(2)`, :manpage:`fsmount(2)`) with
-the new ``LANDLOCK_PERMISSION_NAMESPACE_USE`` permission flag and
-``LANDLOCK_RULE_NAMESPACE`` rule type.
+Starting with the Landlock ABI version 12, the
+``LANDLOCK_PERMISSION_NAMESPACE_USE`` permission flag and
+``LANDLOCK_RULE_NAMESPACE`` rule type restrict namespace creation and
+reassociation (:manpage:`setns(2)`) by namespace type (see
+:manpage:`namespaces(7)`).  Creation is covered even when it returns a file
+descriptor without reassociating the caller.
 
 .. _kernel_support:
 
