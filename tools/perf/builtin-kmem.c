@@ -873,9 +873,17 @@ static int evsel__process_page_alloc_event(struct perf_sample *sample)
 	if (pstat == NULL)
 		return -ENOMEM;
 
+	/*
+	 * A page whose earlier free was not captured is still in the
+	 * live tree: refresh its key with this allocation, so the next
+	 * free is matched to the entry created here.
+	 */
+	pstat->order = order;
+	pstat->gfp_flags = gfp_flags;
+	pstat->migrate_type = migrate_type;
+	pstat->callsite = callsite;
 	pstat->nr_alloc++;
 	pstat->alloc_bytes += bytes;
-	pstat->callsite = callsite;
 
 	if (!live_page) {
 		pstat = page_stat__findnew_alloc(&this);
@@ -905,6 +913,7 @@ static int evsel__process_page_free_event(struct perf_sample *sample)
 	u64 page;
 	unsigned int order = perf_sample__intval(sample, "order");
 	u64 bytes = kmem_page_size << order;
+	u64 alloc_size;
 	struct page_stat *pstat;
 	struct page_stat this = {
 		.order = order,
@@ -935,9 +944,16 @@ static int evsel__process_page_free_event(struct perf_sample *sample)
 		return 0;
 	}
 
+	/*
+	 * The alloc tree is keyed by the values recorded at allocation
+	 * time.  Use the order from the live page as well, otherwise a
+	 * free of a split/reused page looks up the wrong entry.
+	 */
+	this.order = pstat->order;
 	this.gfp_flags = pstat->gfp_flags;
 	this.migrate_type = pstat->migrate_type;
 	this.callsite = pstat->callsite;
+	alloc_size = kmem_page_size << this.order;
 
 	rb_erase(&pstat->node, &page_live_tree);
 	free(pstat);
@@ -961,8 +977,12 @@ static int evsel__process_page_free_event(struct perf_sample *sample)
 	pstat->free_bytes += bytes;
 
 	if (live_page) {
+		/*
+		 * The entry was credited with the allocation's size, a
+		 * split or coalesced free must not change that.
+		 */
 		pstat->nr_alloc--;
-		pstat->alloc_bytes -= bytes;
+		pstat->alloc_bytes -= alloc_size;
 
 		if (pstat->nr_alloc == 0) {
 			rb_erase(&pstat->node, &page_caller_tree);
