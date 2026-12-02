@@ -1462,7 +1462,7 @@ static u64 __kvm_at_s1e01_fast(struct kvm_vcpu *vcpu, u32 op, u64 vaddr)
 	 * happens, admit defeat immediately and use the SW (slow) path.
 	 */
 	mmu = lookup_s2_mmu(vcpu);
-	if (!mmu)
+	if (!mmu || mmu->pending_unmap)
 		return par;
 
 	if (*this_cpu_ptr(mmu->last_vcpu_ran) != vcpu->vcpu_idx)
