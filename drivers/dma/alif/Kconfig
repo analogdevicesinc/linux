@@ -1,7 +1,7 @@
 
 config ALIF_EVENT_ROUTER
     tristate "ALIF Event Router DMA Controller"
-    depends on ARCH_ENSEMBLE && DMA_ENGINE
+    depends on (ARCH_ENSEMBLE || COMPILE_TEST) && DMA_ENGINE
     default y if ARCH_ENSEMBLE
     help
       This enables support for the ALIF Event Router DMA controller which acts
