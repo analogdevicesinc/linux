@@ -600,7 +600,10 @@ _get_make_kernel_flags() {
 		# first. The offsets are: gzip input length: 0x4060 , vm_linux: 0x4064
 		echo "zImage"
 	elif [[ "$ARCH" == "arm" ]]; then
-		if [[ "$DEFCONFIG" == "socfpga_adi_defconfig" ]]; then
+		if grep -q '^CONFIG_XIP_KERNEL=y' "$KBUILD_OUTPUT/.config" 2>/dev/null; then
+			# Execute-in-place, e.g. Alif Ensemble
+			echo "xipImage"
+		elif [[ "$DEFCONFIG" == "socfpga_adi_defconfig" ]]; then
 			# Altera
 			echo "zImage UIMAGE_LOADADDR=0x8000"
 		elif [[ "$DEFCONFIG" =~ bcmrpi|bcm2709 ]]; then
