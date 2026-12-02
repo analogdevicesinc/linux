@@ -202,6 +202,17 @@ xfs_getfsmap_dev_compare(
 	return d1->dev - d2->dev;
 }
 
+/* Delete the btree cursors used by a getfsmap group walk. */
+static void
+xfs_getfsmap_del_cursors(
+	struct xfs_btree_cur		*bt_cur,
+	int				error)
+{
+	if (bt_cur)
+		xfs_btree_del_cursor(bt_cur, error < 0 ?
+				XFS_BTREE_ERROR : XFS_BTREE_NOERROR);
+}
+
 /* Decide if this mapping is shared. */
 STATIC int
 xfs_getfsmap_is_shared(
@@ -545,7 +556,7 @@ __xfs_getfsmap_datadev(
 		}
 
 		if (bt_cur) {
-			xfs_btree_del_cursor(bt_cur, XFS_BTREE_NOERROR);
+			xfs_getfsmap_del_cursors(bt_cur, 0);
 			bt_cur = NULL;
 			xfs_trans_brelse(tp, info->agf_bp);
 			info->agf_bp = NULL;
@@ -585,9 +596,7 @@ __xfs_getfsmap_datadev(
 		info->group = NULL;
 	}
 
-	if (bt_cur)
-		xfs_btree_del_cursor(bt_cur, error < 0 ? XFS_BTREE_ERROR :
-							 XFS_BTREE_NOERROR);
+	xfs_getfsmap_del_cursors(bt_cur, error);
 	if (info->agf_bp) {
 		xfs_trans_brelse(tp, info->agf_bp);
 		info->agf_bp = NULL;
@@ -989,7 +998,7 @@ xfs_getfsmap_rtdev_rmapbt(
 			xfs_rtgroup_unlock(to_rtg(bt_cur->bc_group),
 					XFS_RTGLOCK_RMAP |
 					XFS_RTGLOCK_REFCOUNT);
-			xfs_btree_del_cursor(bt_cur, XFS_BTREE_NOERROR);
+			xfs_getfsmap_del_cursors(bt_cur, 0);
 			bt_cur = NULL;
 		}
 
@@ -1027,8 +1036,7 @@ xfs_getfsmap_rtdev_rmapbt(
 	if (bt_cur) {
 		xfs_rtgroup_unlock(to_rtg(bt_cur->bc_group),
 				XFS_RTGLOCK_RMAP | XFS_RTGLOCK_REFCOUNT);
-		xfs_btree_del_cursor(bt_cur, error < 0 ? XFS_BTREE_ERROR :
-							 XFS_BTREE_NOERROR);
+		xfs_getfsmap_del_cursors(bt_cur, error);
 	}
 
 	/* loop termination case */
