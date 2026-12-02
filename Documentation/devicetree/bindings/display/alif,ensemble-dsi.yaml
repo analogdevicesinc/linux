@@ -31,9 +31,7 @@ description: |
 
 properties:
   compatible:
-    items:
-      - const: alif,ensemble-dsi
-      - const: snps,dw-mipi-dsi
+    const: alif,ensemble-dsi
 
   reg:
     maxItems: 1
@@ -179,10 +177,12 @@ examples:
                  <&psclks ENSEMBLE_MIPI_PLLREF_CLK>;
         clock-names = "rx_clk", "tx_clk", "pll_ref_clk";
         #phy-cells = <1>;
+        alif,csi-base = <0x49033000>;
+        alif,dsi-base = <0x49032000>;
     };
 
     dsi@49032000 {
-        compatible = "alif,ensemble-dsi", "snps,dw-mipi-dsi";
+        compatible = "alif,ensemble-dsi";
         reg = <0x49032000 0x1000>;
         reg-names = "dsi";
         interrupts = <GIC_SPI 332 IRQ_TYPE_LEVEL_HIGH>;
