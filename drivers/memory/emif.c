@@ -1040,6 +1040,7 @@ static struct emif_data *get_device_details(
 	 * custom_configs is not very critical
 	 */
 	cust_cfgs = pd->custom_configs;
+	pd->custom_configs = NULL;
 	if (cust_cfgs && is_custom_config_valid(cust_cfgs, dev)) {
 		temp = devm_kzalloc(dev, sizeof(*cust_cfgs), GFP_KERNEL);
 		if (temp)
