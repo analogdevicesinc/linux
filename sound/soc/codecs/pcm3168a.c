@@ -441,7 +441,7 @@ static int pcm3168a_hw_params(struct snd_pcm_substream *substream,
 	struct pcm3168a_io_params *io_params = &pcm3168a->io_params[dai->id];
 	bool provider_mode, tdm_mode;
 	unsigned int format;
-	unsigned int reg, mask, ms, ms_shift, fmt, fmt_shift, ratio, tdm_slots;
+	unsigned int reg, mask, ms, ms_shift, fmt, fmt_shift, tdm_slots;
 	int i, num_scki_ratios, slot_width;
 
 	if (dai->id == PCM3168A_DAI_DAC) {
@@ -461,10 +461,10 @@ static int pcm3168a_hw_params(struct snd_pcm_substream *substream,
 	provider_mode = io_params->provider_mode;
 
 	if (provider_mode) {
-		ratio = pcm3168a->sysclk / params_rate(params);
+		unsigned int rate = params_rate(params);
 
 		for (i = 0; i < num_scki_ratios; i++) {
-			if (pcm3168a_scki_ratios[i] == ratio)
+			if (pcm3168a->sysclk == pcm3168a_scki_ratios[i] * rate)
 				break;
 		}
 
