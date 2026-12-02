@@ -521,6 +521,10 @@ static void bcm_sf2_crossbar_setup(struct bcm_sf2_priv *priv)
 	reg = reg_readl(priv, REG_CROSSBAR);
 	switch (priv->type) {
 	case BCM4908_DEVICE_ID:
+		/* Nothing to route when the device tree does not use port 7 */
+		if (priv->port_sts[7].mode == PHY_INTERFACE_MODE_NA)
+			return;
+
 		shift = CROSSBAR_BCM4908_INT_P7 * priv->num_crossbar_ext_bits;
 		reg &= ~(mask << shift);
 		if (0) /* FIXME */
