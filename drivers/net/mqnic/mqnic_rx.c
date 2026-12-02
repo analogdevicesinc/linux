@@ -367,9 +367,6 @@ int mqnic_process_rx_cq(struct mqnic_cq *cq, int napi_budget)
 			       dma_unmap_len(rx_info, len), DMA_FROM_DEVICE);
 		rx_info->dma_addr = 0;
 
-		dma_sync_single_range_for_cpu(dev, rx_info->dma_addr, rx_info->page_offset,
-					      rx_info->len, DMA_FROM_DEVICE);
-
 		__skb_fill_page_desc(skb, 0, page, rx_info->page_offset, len);
 		rx_info->page = NULL;
 
