@@ -17,6 +17,7 @@
 #include "xe_bo.h"
 #include "xe_bo_evict.h"
 #include "xe_device.h"
+#include "xe_force_wake.h"
 #include "xe_ggtt.h"
 #include "xe_gt.h"
 #include "xe_gt_idle.h"
@@ -590,6 +591,9 @@ int xe_pm_runtime_suspend(struct xe_device *xe)
 		if (err)
 			goto out_resume;
 	}
+
+	for_each_gt(gt, xe, id)
+		xe_force_wake_assert_settled(gt_to_fw(gt));
 
 	xe_irq_suspend(xe);
 

@@ -907,6 +907,15 @@ static void xe_uid_probe(struct xe_device *xe)
 		xe->device_uid = xe_mmio_read64_2x32(xe_root_tile_mmio(xe), CRI_DEVICE_UID);
 }
 
+static void xe_device_force_wake_stop(struct xe_device *xe)
+{
+	struct xe_gt *gt;
+	u8 id;
+
+	for_each_gt(gt, xe, id)
+		xe_force_wake_stop(gt_to_fw(gt));
+}
+
 int xe_device_probe(struct xe_device *xe)
 {
 	struct xe_tile *tile;
@@ -1130,6 +1139,7 @@ err_unregister_vsec:
 err_unregister_display:
 	xe_display_unregister(xe);
 	drm_dev_unplug(&xe->drm);
+	xe_device_force_wake_stop(xe);
 
 	return err;
 }
@@ -1141,6 +1151,7 @@ void xe_device_remove(struct xe_device *xe)
 	xe_display_unregister(xe);
 
 	drm_dev_unplug(&xe->drm);
+	xe_device_force_wake_stop(xe);
 
 	xe_bo_pci_dev_remove_all(xe);
 }
@@ -1447,6 +1458,9 @@ int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 				goto err_display;
 		}
 	}
+
+	for_each_gt(gt, xe, id)
+		xe_force_wake_assert_settled(gt_to_fw(gt));
 
 	xe_irq_suspend(xe);
 

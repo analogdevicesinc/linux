@@ -356,6 +356,9 @@ void xe_force_wake_put(struct xe_force_wake *fw, unsigned int fw_ref)
  * put to sleep by a worker once the hold time expires without a new user.
  *
  * Meant for opt-in hot paths that are expected to be repeated shortly after.
+ *
+ * Any path that makes the GT MMIO inaccessible must call
+ * xe_force_wake_flush() or xe_force_wake_stop().
  */
 void xe_force_wake_put_delay(struct xe_force_wake *fw, unsigned int fw_ref)
 {
@@ -412,6 +415,73 @@ static void xe_force_wake_delayed_release_work(struct work_struct *work)
 	xe_force_wake_warn_sleep_fail(gt, ack_fail);
 	if (rpm > 0)
 		xe_pm_runtime_put(xe);
+}
+
+static void xe_force_wake_settle_delayed(struct xe_force_wake *fw)
+{
+	unsigned int ack_fail;
+	unsigned long flags;
+
+	spin_lock_irqsave(&fw->lock, flags);
+	ack_fail = xe_force_wake_sleep_locked(fw, fw->delayed_domains);
+	fw->delayed_domains = 0;
+	spin_unlock_irqrestore(&fw->lock, flags);
+
+	xe_force_wake_warn_sleep_fail(fw->gt, ack_fail);
+}
+
+/**
+ * xe_force_wake_flush - Put all delayed domains to sleep now
+ * @fw: Pointer to the force wake structure
+ *
+ * Cancel the pending delayed release and put the domains it was holding awake
+ * to sleep right away. Delayed release stays enabled, so it can be used again
+ * after resume.
+ *
+ * Used before powering the device off, once no forcewake reference is held
+ * and no new delayed release can start.
+ */
+void xe_force_wake_flush(struct xe_force_wake *fw)
+{
+	cancel_delayed_work_sync(&fw->delayed_release_work);
+	xe_force_wake_settle_delayed(fw);
+}
+
+/**
+ * xe_force_wake_stop - Stop delayed release for good
+ * @fw: Pointer to the force wake structure
+ *
+ * Like xe_force_wake_flush(), but also disable delayed release, so it cannot
+ * start again. Used on device removal and shutdown, once no forcewake
+ * user that may release with xe_force_wake_put_delay() is left.
+ */
+void xe_force_wake_stop(struct xe_force_wake *fw)
+{
+	xe_force_wake_disable_delayed(fw);
+	xe_force_wake_settle_delayed(fw);
+}
+
+/**
+ * xe_force_wake_assert_settled - Warn if a delayed release is outstanding
+ * @fw: Pointer to the force wake structure
+ *
+ * To be called once the GT MMIO is about to become inaccessible, after
+ * xe_force_wake_flush() or xe_force_wake_stop(). Warns once if a domain is
+ * still held by a delayed release, or if its work is still pending.
+ */
+void xe_force_wake_assert_settled(struct xe_force_wake *fw)
+{
+	unsigned long flags;
+	unsigned int delayed;
+
+	spin_lock_irqsave(&fw->lock, flags);
+	delayed = fw->delayed_domains;
+	spin_unlock_irqrestore(&fw->lock, flags);
+
+	xe_gt_WARN_ONCE(fw->gt,
+			delayed || delayed_work_pending(&fw->delayed_release_work),
+			"delayed forcewake release not flushed (domains %#x)\n",
+			delayed);
 }
 
 const char *xe_force_wake_domain_to_str(enum xe_force_wake_domain_id id)
