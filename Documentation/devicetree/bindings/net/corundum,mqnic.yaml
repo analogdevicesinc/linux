@@ -14,6 +14,10 @@ description: |
   The Corundum mqnic is an open-source multi-queue network interface controller
   for FPGA platforms.
 
+  Where the design's DMA path carries 32-bit addresses (the Agilex 5 F2SDRAM
+  bridge), the parent bus must limit DMA with dma-ranges to the first 4 GiB;
+  the driver asks for a 64-bit mask, and higher addresses would be truncated.
+
 properties:
   compatible:
     enum:
@@ -22,11 +26,79 @@ properties:
   reg:
     description: >
       Address and length of the "control" register set. Optionally a second and
-      third range, the "app" and "ram" register sets may be added.
+      third range, the "app" and "ram" register sets may be added. With
+      reg-names, the optional ranges are matched by name and may also include
+      the "ftile-eth", "ftile-xcvr" and "gts-eth" register sets.
 
   reg-names:
     description: >
-      Names for each register region in 'reg'.
+      Names for each register region in 'reg'. "ftile-eth" is the CSR space
+      (reconfig_eth) of an Altera F-tile Ethernet Hard IP with PTP; when it is
+      present, the driver runs the IP's PTP calibration flow and repeats it
+      whenever the IP drops PTP ready. It must cover the registers of the mode;
+      mapping the full 64 KiB reconfig_eth span covers every mode.
+      "ftile-xcvr" is the transceiver reconfiguration space of the IP's lanes,
+      1 MiB per lane with lane i at offset i * 1 MiB. It is required when
+      adi,ftile-fec is 528 and unused otherwise.
+      "gts-eth" is the 1 MiB CSR space (reconfig_eth) of an Altera Agilex 5 GTS
+      Ethernet Hard IP at 10GE-1 with PTP, calibrated the same way; it
+      excludes "ftile-eth" and "ftile-xcvr". The regions after "csr" are
+      matched by name and may come in any order.
+    minItems: 1
+    items:
+      - const: csr
+      - enum: &mqnic_regions [app, ram, ftile-eth, ftile-xcvr, gts-eth]
+      - enum: *mqnic_regions
+      - enum: *mqnic_regions
+      - enum: *mqnic_regions
+
+  adi,ftile-rate:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: >
+      Ethernet rate of the F-tile Ethernet IP in Gbps: 10GE-1, 25GE-1 or
+      100GE-4, on FGT transceivers.
+    enum: [10, 25, 100]
+    default: 10
+
+  adi,ftile-fec:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: >
+      RS-FEC of the F-tile Ethernet IP: 0 for none, 528 for RS(528,514). 10G
+      has no FEC.
+    enum: [0, 528]
+    default: 0
+
+  adi,ftile-tx-ext-delay-ps:
+    description: >
+      TX delay outside the FPGA (board trace and module), in picoseconds, one
+      value per eth_f lane, or one for all lanes. The delays may be negative:
+      write e.g. <(-250)>, which dtc stores as a two's-complement 32-bit cell
+      and the driver reads as signed. The routing delay inside
+      the FPGA is not a property: it changes with every compile, so the
+      bitstream carries it and the driver reads it from there.
+    minItems: 1
+    maxItems: 4
+    default: 0
+
+  adi,ftile-rx-ext-delay-ps:
+    description: >
+      RX delay outside the FPGA (board trace and module), in picoseconds, one
+      value per eth_f lane, or one for all lanes.
+    minItems: 1
+    maxItems: 4
+    default: 0
+
+  adi,gts-tx-ext-delay-ps:
+    description: >
+      TX delay outside the FPGA (board trace and module) of the GTS Ethernet
+      IP, in picoseconds; negative values as for adi,ftile-tx-ext-delay-ps.
+    default: 0
+
+  adi,gts-rx-ext-delay-ps:
+    description: >
+      RX delay outside the FPGA (board trace and module) of the GTS Ethernet
+      IP, in picoseconds; negative values as for adi,ftile-tx-ext-delay-ps.
+    default: 0
 
   interrupts:
     minItems: 1
@@ -80,6 +152,37 @@ required:
   - reg
   - interrupts
 
+allOf:
+  - if:
+      properties:
+        adi,ftile-fec:
+          const: 528
+      required:
+        - adi,ftile-fec
+    then:
+      properties:
+        adi,ftile-rate:
+          enum: [25, 100]
+        reg-names:
+          contains:
+            const: ftile-xcvr
+      required:
+        - adi,ftile-rate
+        - reg-names
+  - if:
+      properties:
+        reg-names:
+          contains:
+            const: gts-eth
+      required:
+        - reg-names
+    then:
+      properties:
+        reg-names:
+          not:
+            contains:
+              enum: [ftile-eth, ftile-xcvr]
+
 additionalProperties: false
 
 examples:
@@ -107,5 +210,56 @@ examples:
 
       macaddress: macaddress@20 {
         reg = <0x20 0x06>;
+      };
+    };
+
+  - |
+    mqnic1: ethernet@81000000 {
+      compatible = "corundum,mqnic";
+      reg = <0x0 0x81000000 0x0 0x1000000>,
+            <0x0 0x82000000 0x0 0x4000>;
+      reg-names = "csr", "ftile-eth";
+      interrupt-parent = <&intc>;
+      interrupts = <0x0 0x1c 0x1>;
+    };
+
+  - |
+    ethernet@81000000 {
+      compatible = "corundum,mqnic";
+      reg = <0x0 0x81000000 0x0 0x1000000>,
+            <0x0 0x82000000 0x0 0x10000>,
+            <0x0 0x82400000 0x0 0x400000>;
+      reg-names = "csr", "ftile-eth", "ftile-xcvr";
+      interrupt-parent = <&intc>;
+      interrupts = <0x0 0x1c 0x1>;
+
+      adi,ftile-rate = <100>;
+      adi,ftile-fec = <528>;
+      adi,ftile-tx-ext-delay-ps = <0 0 0 0>;
+      adi,ftile-rx-ext-delay-ps = <0 0 0 0>;
+    };
+
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    bridge@20000000 {
+      compatible = "simple-bus";
+      reg = <0x20000000 0x20000000>;
+      #address-cells = <1>;
+      #size-cells = <1>;
+      ranges = <0x0 0x20000000 0x20000000>;
+      /* the Agilex 5 F2SDRAM bridge carries 32-bit addresses */
+      dma-ranges = <0x0 0x0 0xffffffff>;
+
+      ethernet@1000000 {
+        compatible = "corundum,mqnic";
+        reg = <0x01000000 0x1000000>,
+              <0x02000000 0x100000>;
+        reg-names = "csr", "gts-eth";
+        interrupt-parent = <&intc>;
+        interrupts = <0 25 IRQ_TYPE_EDGE_RISING>;
+
+        adi,gts-tx-ext-delay-ps = <0>;
+        adi,gts-rx-ext-delay-ps = <(-250)>;
       };
     };
