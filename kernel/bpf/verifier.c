@@ -26789,6 +26789,7 @@ static int finish_entry(struct bpf_verifier_env *env, int s)
 	if (!entry)
 		return -ENOMEM;
 	from->entries[sub->main - 1] = entry;
+	(s ? func->aux : from)->entry = entry;
 	aux = entry->aux;
 
 	entry->len = func->len;
@@ -27634,6 +27635,10 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 
 	ret = security_bpf_prog_load(env->prog, attr, env->prog->aux->token,
 				     uattr.is_kernel);
+	if (ret)
+		goto err_prep;
+
+	ret = bpf_prog_alloc_entries(env->prog, attr, uattr);
 	if (ret)
 		goto err_prep;
 

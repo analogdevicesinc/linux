@@ -1406,7 +1406,7 @@ static void __bpf_prog_report_arena_violation(struct bpf_prog *prog, bool write,
 	u64 user_vm_start;
 
 	/* Use main prog for stream access */
-	prog = prog->aux->main_prog_aux->prog;
+	prog = bpf_prog_find_main(prog);
 
 	user_vm_start = bpf_arena_get_user_vm_start(prog->aux->arena);
 	addr += clear_lo32(user_vm_start);

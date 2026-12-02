@@ -2287,6 +2287,7 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 		func[i]->blinded = prog->blinded;
 		func[i]->aux->func_idx = i;
 		func[i]->aux->is_entry = i && main;
+		func[i]->aux->async_cb = env->subprog_info[i].is_async_cb;
 		/* Below members will be freed only at prog->aux */
 		func[i]->aux->btf = prog->aux->btf;
 		func[i]->aux->subprog_start = subprog_start;
