@@ -491,6 +491,13 @@ const char * const *v4l2_ctrl_get_menu(u32 id)
 		"No IT Content",
 		NULL,
 	};
+	static const char * const dv_rx_audio_type[] = {
+		"LPCM",
+		"IEC 61937",
+		"High Bit Rate",
+		"One Bit",
+		NULL,
+	};
 	static const char * const detect_md_mode[] = {
 		"Disabled",
 		"Global",
@@ -722,6 +729,8 @@ const char * const *v4l2_ctrl_get_menu(u32 id)
 	case V4L2_CID_DV_TX_IT_CONTENT_TYPE:
 	case V4L2_CID_DV_RX_IT_CONTENT_TYPE:
 		return dv_it_content_type;
+	case V4L2_CID_DV_RX_AUDIO_TYPE:
+		return dv_rx_audio_type;
 	case V4L2_CID_DETECT_MD_MODE:
 		return detect_md_mode;
 	case V4L2_CID_MPEG_VIDEO_HEVC_PROFILE:
@@ -1182,6 +1191,7 @@ const char *v4l2_ctrl_get_name(u32 id)
 	case V4L2_CID_DV_RX_IT_CONTENT_TYPE:	return "Rx IT Content Type";
 	case V4L2_CID_DV_RX_AUDIO_SAMPLING_RATE: return "Rx Audio Sampling Rate";
 	case V4L2_CID_DV_RX_AUDIO_PRESENT:	return "Rx Audio Present";
+	case V4L2_CID_DV_RX_AUDIO_TYPE:	return "Rx Audio Type";
 
 	case V4L2_CID_FM_RX_CLASS:		return "FM Radio Receiver Controls";
 	case V4L2_CID_TUNE_DEEMPHASIS:		return "De-Emphasis";
@@ -1407,6 +1417,7 @@ void v4l2_ctrl_fill(u32 id, const char **name, enum v4l2_ctrl_type *type,
 	case V4L2_CID_DV_TX_IT_CONTENT_TYPE:
 	case V4L2_CID_DV_RX_RGB_RANGE:
 	case V4L2_CID_DV_RX_IT_CONTENT_TYPE:
+	case V4L2_CID_DV_RX_AUDIO_TYPE:
 	case V4L2_CID_TEST_PATTERN:
 	case V4L2_CID_DEINTERLACING_MODE:
 	case V4L2_CID_TUNE_DEEMPHASIS:
@@ -1687,6 +1698,7 @@ void v4l2_ctrl_fill(u32 id, const char **name, enum v4l2_ctrl_type *type,
 	case V4L2_CID_DV_RX_IT_CONTENT_TYPE:
 	case V4L2_CID_DV_RX_AUDIO_SAMPLING_RATE:
 	case V4L2_CID_DV_RX_AUDIO_PRESENT:
+	case V4L2_CID_DV_RX_AUDIO_TYPE:
 	case V4L2_CID_RDS_RX_PTY:
 	case V4L2_CID_RDS_RX_PS_NAME:
 	case V4L2_CID_RDS_RX_RADIO_TEXT:
