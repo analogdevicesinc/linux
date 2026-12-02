@@ -218,32 +218,38 @@ void kvm_init_pmu_capability(struct kvm_pmu_ops *pmu_ops);
 void kvm_pmu_recalc_pmc_emulation(struct kvm_pmu *pmu, struct kvm_pmc *pmc);
 void kvm_pmu_handle_event(struct kvm_vcpu *vcpu);
 
-static inline void kvm_pmu_request_counter_reprogram(struct kvm_pmc *pmc)
-{
-	kvm_pmu_recalc_pmc_emulation(pmc_to_pmu(pmc), pmc);
-
-	set_bit(pmc->idx, pmc_to_pmu(pmc)->reprogram_pmi);
-	kvm_make_request(KVM_REQ_PMU, pmc->vcpu);
-}
-
 static inline void __kvm_pmu_reprogram_counters(struct kvm_pmu *pmu,
 						u64 counters,
 						bool defer)
 {
+	DECLARE_BITMAP(bitmap, X86_PMC_IDX_MAX);
+	struct kvm_pmc *pmc;
+	int bit;
+
 	if (!counters)
 		return;
 
 	atomic64_or(counters, &pmu->__reprogram_pmi);
-	if (defer)
+	if (defer) {
+		BUILD_BUG_ON(sizeof(bitmap) != sizeof(counters));
+		bitmap_from_u64(bitmap, counters);
+		kvm_for_each_pmc(pmu, pmc, bit, bitmap)
+			kvm_pmu_recalc_pmc_emulation(pmu, pmc);
 		kvm_make_request(KVM_REQ_PMU, pmu_to_vcpu(pmu));
-	else
+	} else {
 		kvm_pmu_handle_event(pmu_to_vcpu(pmu));
+	}
 }
 
 static inline void kvm_pmu_request_counters_reprogram(struct kvm_pmu *pmu,
 						      u64 counters)
 {
 	__kvm_pmu_reprogram_counters(pmu, counters, true);
+}
+
+static inline void kvm_pmu_request_counter_reprogram(struct kvm_pmc *pmc)
+{
+	kvm_pmu_request_counters_reprogram(pmc_to_pmu(pmc), BIT_ULL(pmc->idx));
 }
 
 /*
