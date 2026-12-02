@@ -503,7 +503,7 @@ static const struct fs_parameter_spec udf_param_spec[] = {
 	fsparam_flag	("longad",		Opt_longad),
 	fsparam_string	("gid",			Opt_gid),
 	fsparam_string	("uid",			Opt_uid),
-	fsparam_u32	("umask",		Opt_umask),
+	fsparam_u32oct	("umask",		Opt_umask),
 	fsparam_u32	("session",		Opt_session),
 	fsparam_u32	("lastblock",		Opt_lastblock),
 	fsparam_u32	("anchor",		Opt_anchor),
@@ -513,8 +513,8 @@ static const struct fs_parameter_spec udf_param_spec[] = {
 	fsparam_u32	("rootdir",		Opt_rootdir),
 	fsparam_flag	("utf8",		Opt_utf8),
 	fsparam_string	("iocharset",		Opt_iocharset),
-	fsparam_u32	("mode",		Opt_fmode),
-	fsparam_u32	("dmode",		Opt_dmode),
+	fsparam_u32oct	("mode",		Opt_fmode),
+	fsparam_u32oct	("dmode",		Opt_dmode),
 	{}
  };
 
