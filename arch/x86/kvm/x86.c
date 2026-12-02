@@ -3079,6 +3079,15 @@ static int kvm_vcpu_ioctl_x86_set_vcpu_events(struct kvm_vcpu *vcpu,
 	    (events->exception.nr > 31 || events->exception.nr == NMI_VECTOR))
 		return -EINVAL;
 
+	if (!IS_ENABLED(CONFIG_KVM_SMM) &&
+	    (events->flags & KVM_VCPUEVENT_VALID_SMM) &&
+	    (events->smi.smm || events->smi.pending || events->smi.smm_inside_nmi))
+		return -EINVAL;
+
+	if ((events->flags & KVM_VCPUEVENT_VALID_TRIPLE_FAULT) &&
+	    !vcpu->kvm->arch.triple_fault_event)
+		return -EINVAL;
+
 	process_nmi(vcpu);
 
 	/*
@@ -3136,11 +3145,6 @@ static int kvm_vcpu_ioctl_x86_set_vcpu_events(struct kvm_vcpu *vcpu,
 			else
 				vcpu->arch.hflags &= ~HF_SMM_INSIDE_NMI_MASK;
 		}
-
-#else
-		if (events->smi.smm || events->smi.pending ||
-		    events->smi.smm_inside_nmi)
-			return -EINVAL;
 #endif
 
 		if (lapic_in_kernel(vcpu)) {
@@ -3152,8 +3156,6 @@ static int kvm_vcpu_ioctl_x86_set_vcpu_events(struct kvm_vcpu *vcpu,
 	}
 
 	if (events->flags & KVM_VCPUEVENT_VALID_TRIPLE_FAULT) {
-		if (!vcpu->kvm->arch.triple_fault_event)
-			return -EINVAL;
 		if (events->triple_fault.pending)
 			kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
 		else
