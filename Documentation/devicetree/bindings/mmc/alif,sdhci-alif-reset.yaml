@@ -10,8 +10,8 @@ maintainers:
   - Pankaj Pandey <pankaj.pandey@alifsemi.com>
 
 description: |
-  This binding describes a custom node used to control the reset and card detect
-  lines for an SD/MMC controller on the Ensemble devkit platform.
+  A custom node used to control the reset and card detect lines for an
+  SD/MMC controller on the Ensemble devkit platform.
 
 properties:
   compatible:
