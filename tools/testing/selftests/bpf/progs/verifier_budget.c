@@ -7,10 +7,11 @@
 /*
  * The verifier adds may_goto to a loop that it cannot count and a check of
  * the stack to a recursive subprog. What the program does when it is out of budget:
- * - it unwinds, when unwind_goto follows every call of the subprog and the subprog
- *   holds nothing of its own. The pads of the callers are verified.
- * - the main prog and an async callback end
- * - otherwise it leaves the loop, or returns 0 from the subprog
+ * it unwinds, frame by frame, up to the main prog or an async callback, which end. No landing
+ * pad that a caller has in the program is on that way: the kernel unwinds with cancel_exit, and the
+ * verifier adds cancel_goto after each call. What a frame holds takes a landing pad, which it
+ * emits.
+ * If no landing pad will do the program is rejected.
  *
  * It takes unwinding, per-cpu insns and timed may_goto in JIT. Some of the progs never end
  * on their own.
@@ -24,6 +25,7 @@
 #define __imm_unwind_exit \
 	__imm_insn(insn_unwind_exit, \
 		   BPF_RAW_INSN(BPF_JMP | BPF_EXIT, 0, BPF_UNWIND_EXIT, 0, 0))
+#define __exception_cb(name) __attribute__((btf_decl_tag("exception_callback:" #name)))
 
 extern void bpf_rcu_read_lock(void) __ksym;
 extern void bpf_rcu_read_unlock(void) __ksym;
@@ -42,13 +44,6 @@ struct {
 	__type(key, int);
 	__type(value, long);
 } empty SEC(".maps");
-
-struct {
-	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, 2);
-	__type(key, int);
-	__type(value, long[2]);
-} pairs SEC(".maps");
 
 SEC("socket")
 __description("budget: a loop in the main prog ends it")
@@ -95,36 +90,17 @@ __naked void loop_in_main_dead_exit(void)
 	);
 }
 
-SEC("socket")
-__description("budget: a loop in the main prog that holds something is left")
-__arch_x86_64
-__arch_arm64
-__success __retval(1)
-__naked void loop_in_main_rcu(void)
-{
-	asm volatile (
-		"r6 = %[zero] ll;"
-		"call %[bpf_rcu_read_lock];"
-	"1:"
-		"r1 = *(u64 *)(r6 + 0);"
-		"if r1 != 0 goto 1b;"
-		"call %[bpf_rcu_read_unlock];"
-		"r0 = 1;"
-		"exit;"
-		:
-		: __imm_addr(zero),
-		  __imm(bpf_rcu_read_lock),
-		  __imm(bpf_rcu_read_unlock)
-		: __clobber_all
-	);
-}
-
 /* 0 is not what this prog may return */
 SEC("cgroup/recvmsg4")
-__description("budget: a loop in the main prog that cannot return 0 is left")
+__description("budget: a loop in the main prog that can only return 1 ends it with 1")
 __arch_x86_64
 __arch_arm64
 __success
+__xlated("...")
+__xlated("r0 = 1")
+__xlated("exit")
+__xlated("r0 = 1")
+__xlated("exit")
 __naked void loop_in_main_retval(void)
 {
 	asm volatile (
@@ -141,15 +117,21 @@ __naked void loop_in_main_retval(void)
 }
 
 /*
- * do { p = lookup(); } while (!p); return *p;
- * may_goto must not go where the loop goes when it's over: p may be NULL. Something is held, so
- * it cannot end the prog either: there is no way out.
+ * rcu_read_lock(); do { p = lookup(); } while (!p); v = *p; rcu_read_unlock(); return v;
+ * may_goto must not go where the loop goes when it's over: p may be NULL. It ends the prog, by way
+ * of a landing pad that leaves the RCU section.
  */
 SEC("socket")
-__description("budget: something is held and the code behind the loop counts on its exit")
+__description("budget: an RCU section is held and the code behind the loop counts on its exit")
 __arch_x86_64
 __arch_arm64
-__failure __msg("R0 invalid mem access 'map_value_or_null'")
+__success __retval(0)
+__xlated("...")
+__xlated("r0 = r6")
+__xlated("exit")
+__xlated("call kernel-function")
+__xlated("r0 = 0")
+__xlated("exit")
 __naked void exit_of_loop_checks_null_rcu(void)
 {
 	asm volatile (
@@ -207,10 +189,22 @@ static unsigned long spins_caught(void)
 }
 
 SEC("socket")
-__description("budget: a loop in a subprog is left when there is no unwind_goto")
+__description("budget: a loop in a subprog unwinds, the verifier adds cancel_goto")
 __arch_x86_64
 __arch_arm64
-__success __retval(7)
+__success __retval(0)
+__xlated("...")
+__xlated("call pc+4")
+__xlated("cancel_goto pc+1")
+__xlated("exit")
+__xlated("r0 = 0")
+__xlated("exit")
+__xlated("...")
+__xlated("r0 = 7")
+__xlated("exit")
+__xlated("r0 = 0")
+__xlated("r2 = 0")
+__xlated("cancel_exit")
 __naked void loop_in_subprog(void)
 {
 	asm volatile (
@@ -220,11 +214,22 @@ __naked void loop_in_subprog(void)
 	);
 }
 
+/*
+ * unwind_goto of the prog is for unwind_exit, which the prog has. The kernel unwinds with
+ * cancel_exit: the landing pad of the prog is not entered, and the prog returns what the kernel
+ * says, not 42. Nothing gets to that unwind_goto: it is dead code, and so is the pad.
+ */
 SEC("socket")
-__description("budget: a loop in a subprog unwinds when there is unwind_goto")
+__description("budget: a loop in a subprog unwinds past unwind_goto of the prog")
 __arch_x86_64
 __arch_arm64
-__success __retval(42)
+__success __retval(0)
+__xlated("...")
+__xlated("call pc+")
+__xlated("cancel_goto pc+")
+__xlated("...")
+__xlated("r0 = 0")
+__xlated("exit")
 __naked void loop_in_subprog_caught(void)
 {
 	asm volatile (
@@ -254,12 +259,16 @@ static unsigned long spins_caught3(void)
 	);
 }
 
-/* Nothing in the subprog unwinds. The pad is looked at because of may_goto that is added. */
+/*
+ * Nothing in the subprog leaves with unwind_exit, and may_goto that is added does not lead to the
+ * pad of the prog, which would forget the section: the pad of the verifier leaves it. The loop
+ * ends at once here.
+ */
 SEC("socket")
-__description("budget: the pad forgets what the caller holds")
+__description("budget: the pad of the prog forgets what the caller holds, it is not entered")
 __arch_x86_64
 __arch_arm64
-__failure __msg("cannot be used inside bpf_rcu_read_lock-ed region")
+__success __retval(7)
 __naked void pad_forgets(void)
 {
 	asm volatile (
@@ -280,7 +289,7 @@ __naked void pad_forgets(void)
 	);
 }
 
-/* There is no pad for what the subprog took itself */
+/* The verifier emits the pad for what the subprog took itself. It goes on to the pad of the caller. */
 __naked __noinline __used
 static unsigned long spins_locked(void)
 {
@@ -301,10 +310,10 @@ static unsigned long spins_locked(void)
 }
 
 SEC("socket")
-__description("budget: a loop in a subprog that holds something is left")
+__description("budget: a loop in a subprog leaves the section and unwinds past the pad of the prog")
 __arch_x86_64
 __arch_arm64
-__success __retval(7)
+__success __retval(0)
 __naked void loop_in_subprog_locked(void)
 {
 	asm volatile (
@@ -352,24 +361,17 @@ __naked void recursion(void)
 	);
 }
 
-/*
- * The one that is called too deep returns 0: 1000 + 999 + ... down to where it was: more than
- * 1000, less than 500500
- */
+/* The one that is called too deep unwinds them all */
 SEC("socket")
-__description("budget: recursion that is too deep returns 0 when there is no unwind_goto")
+__description("budget: recursion that is too deep unwinds, the verifier adds cancel_goto")
 __arch_x86_64
 __arch_arm64
-__success __retval(1)
+__success __retval(0)
 __naked void recursion_too_deep(void)
 {
 	asm volatile (
 		"r1 = 1000;"
 		"call sum_to;"
-		"r1 = r0;"
-		"r0 = 0;"
-		"if r1 <= 1000 goto +2;"
-		"if r1 >= 500500 goto +1;"
 		"r0 = 1;"
 		"exit;"
 		::: __clobber_all
@@ -392,30 +394,30 @@ static unsigned long goes_down(void)
 	);
 }
 
+/* What the prog returns is up to the exception callback, which runs when the frames are gone */
+__noinline int lowest_is_in_the_middle(__u64 cookie)
+{
+	return ((lowest_r10 + 64) & 8191) < 256;
+}
+
 /*
  * The stack of a task is aligned to its size, 16K at least. r10 of the last frame whose body
- * runs is right above the middle.
+ * runs is right above the middle. No code of the prog runs behind the call once the kernel
+ * unwinds.
  */
 SEC("socket")
 __description("budget: recursion ends in the middle of the kernel stack")
 __arch_x86_64
 __arch_arm64
 __success __retval(1)
+__exception_cb(lowest_is_in_the_middle)
 __naked void recursion_ends_in_the_middle(void)
 {
 	asm volatile (
 		"call goes_down;"
-		"r1 = %[lowest_r10] ll;"
-		"r1 = *(u64 *)(r1 + 0);"
-		"r1 += 64;"
-		"r1 &= 8191;"
-		"r0 = 1;"
-		"if r1 < 256 goto +1;"
 		"r0 = 0;"
 		"exit;"
-		:
-		: __imm_addr(lowest_r10)
-		: __clobber_all
+		::: __clobber_all
 	);
 }
 
@@ -489,11 +491,12 @@ __naked void recursion_caught(void)
 	);
 }
 
+/* Each frame has a landing pad of the prog, and so has the prog. The kernel unwinds past them. */
 SEC("socket")
-__description("budget: recursion that is too deep unwinds")
+__description("budget: recursion that is too deep unwinds past the pads of the prog")
 __arch_x86_64
 __arch_arm64
-__success __retval(42)
+__success __retval(0)
 __naked void recursion_too_deep_caught(void)
 {
 	asm volatile (
@@ -588,8 +591,7 @@ __naked void loop_calls_recursion_tree(void)
 
 /*
  * Every frame loops forever and calls itself in every trip. The call that finds no room in the
- * stack returns at once. When the time slice is over every frame that is on the stack leaves
- * its loop.
+ * stack unwinds them all.
  */
 __naked __noinline __used
 static unsigned long calls_itself_in_a_loop(void)
@@ -611,7 +613,7 @@ SEC("socket")
 __description("budget: a subprog that calls itself in a loop that never ends")
 __arch_x86_64
 __arch_arm64
-__success __retval(1)
+__success __retval(0)
 __naked void recursion_in_a_loop(void)
 {
 	asm volatile (
@@ -824,13 +826,13 @@ __naked void loop_with_two_entries(void)
 
 /*
  * bpf_iter_num_next() stops the loop that the program leaves when there is nothing left.
- * This one goes on. The iterator is held, so the loop is left when it is out of budget.
+ * This one goes on. When it is out of budget the landing pad destroys the iterator.
  */
 SEC("socket")
 __description("budget: a loop that goes on when its iterator is drained")
 __arch_x86_64
 __arch_arm64
-__success __retval(1)
+__success __retval(0)
 __naked void loop_after_iter_is_drained(void)
 {
 	asm volatile (
@@ -939,9 +941,7 @@ __naked void insn_of_dropped_round(void)
 
 /*
  * The loop at 3: spins. It has no jump that every trip goes through, so may_goto is at its head.
- * The first way out of it, from 2: to 1:, is the back edge of the loop at 1:, which
- * has no may_goto of its own: bpf_iter_num_next() stops it. From the head of 3: to 1: there is
- * no bpf_iter_num_next().
+ * The loop at 1: around it has no may_goto of its own: bpf_iter_num_next() stops it.
  */
 SEC("socket")
 __description("budget: may_goto at the head of a loop leaves the loops around it too")
@@ -1025,46 +1025,9 @@ __naked void nest_of_17_loops(void)
 }
 
 /*
- * The loops below spin and have no jump that every trip goes through, so may_goto is at the head.
- * It goes to the code behind the loop, past what the loop makes for that code, with the registers
- * and the stack as they are at the head.
- *
- * r6 is 5 on every edge of the program that gets behind the loop. At the head it's 7.
+ * The loop has no jump that every trip goes through, so may_goto is at its head. Only the loop sets
+ * r6.
  */
-__naked __noinline __used
-static unsigned long spins_and_makes(void)
-{
-	asm volatile (
-		"r8 = %[one] ll;"
-		"r6 = 7;"
-	"1:"
-		"r1 = *(u64 *)(r8 + 0);"
-		"if r1 == 1 goto 1b;"
-		"r6 = 5;"
-		"if r1 != 2 goto 1b;"
-		"r0 = r6;"
-		"exit;"
-		:
-		: __imm_addr(one)
-		: __clobber_all
-	);
-}
-
-SEC("socket")
-__description("budget: may_goto at the head of a loop keeps a register that the loop sets")
-__arch_x86_64
-__arch_arm64
-__success __retval(7)
-__naked void guard_at_head_keeps_reg(void)
-{
-	asm volatile (
-		"call spins_and_makes;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/* Only the loop sets r6: there is no way from the head to the code behind the loop */
 __naked __noinline __used
 static unsigned long spins_and_makes_unset(void)
 {
@@ -1097,458 +1060,10 @@ __naked void guard_at_head_unset_reg(void)
 	);
 }
 
-SEC("socket")
-__description("budget: may_goto at the head of a loop, the caller counts on what the loop sets")
-__failure __msg("R9 !read_ok")
-__naked void guard_at_head_unset_reg_caller(void)
-{
-	asm volatile (
-		"call spins_and_makes_unset;"
-		"if r0 == 5 goto 1f;"
-		"r0 = r9;"
-	"1:"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/* fp-8 is 0 on every edge of the program that leaves the loop. It's 1 at the header. */
-__naked __noinline __used
-static unsigned long spins_and_makes_slot(void)
-{
-	asm volatile (
-		"r8 = %[zero] ll;"
-		"r7 = 1;"
-		"*(u64 *)(r10 - 8) = r7;"
-		"r7 = 0;"
-	"1:"
-		"r1 = *(u64 *)(r8 + 0);"
-		"if r1 == 1 goto 1b;"
-		"*(u64 *)(r10 - 8) = r7;"
-		"if r1 != 2 goto 1b;"
-		"r0 = *(u64 *)(r10 - 8);"
-		"r0 <<= 12;"
-		"r8 += r0;"
-		"r0 = *(u64 *)(r8 + 0);"
-		"exit;"
-		:
-		: __imm_addr(zero)
-		: __clobber_all
-	);
-}
-
-SEC("socket")
-__description("budget: may_goto at the header of a loop, a stack slot that the body writes")
-__failure __msg("invalid access to map value")
-__naked void guard_at_head_dead_slot(void)
-{
-	asm volatile (
-		"call spins_and_makes_slot;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/*
- * The low half of r7 is live at the head of the loop, all of it where may_goto goes. On the edges
- * of the program that get there it's 3. 'w7 &= 7' has to clear the upper half.
- */
-__naked __noinline __used
-static unsigned long spins_with_half_of_reg(void)
-{
-	asm volatile (
-		"r8 = %[zero] ll;"
-		"r7 = *(u64 *)(r8 + 0);"
-		"w7 &= 7;"
-	"1:"
-		"r1 = *(u64 *)(r8 + 0);"
-		"if w1 == w7 goto 1b;"
-		"r7 = 3;"
-		"if r1 == 2 goto 2f;"
-		"w7 = 5;"
-		"goto 1b;"
-	"2:"
-		"r0 = r7;"
-		"r0 >>= 32;"
-		"exit;"
-		:
-		: __imm_addr(zero)
-		: __clobber_all
-	);
-}
-
-SEC("socket")
-__description("budget: may_goto at the head of a loop, one half of a register is live there")
-__arch_x86_64
-__arch_arm64
-__flag(BPF_F_TEST_RND_HI32)
-__success __retval(0)
-__naked void guard_at_head_half_of_reg(void)
-{
-	asm volatile (
-		"call spins_with_half_of_reg;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/*
- * From the head of a loop to the code behind it is not an edge of the program. What holds on
- * every edge of the program that gets there doesn't hold when may_goto does.
- */
-const volatile unsigned long four = 4;
-char five_bytes[5] SEC(".data.five_bytes");
-
-/*
- * r7 points to 'four' on every edge. At the head of the first loop it points to @at_head.
- * The second loop goes on while r6 is less than what r7 points to.
- */
-#define SPINS_THEN_COUNTS(at_head)			\
-		"r8 = %[zero] ll;"			\
-		"r7 = %[" #at_head "] ll;"		\
-	"1:"						\
-		"r2 = *(u64 *)(r7 + 0);"		\
-		"r1 = *(u64 *)(r8 + 0);"		\
-		"if r1 == 1 goto 1b;"			\
-		"r7 = %[four] ll;"			\
-		"if r1 == 2 goto 2f;"			\
-		"r7 = %[" #at_head "] ll;"		\
-		"goto 1b;"				\
-	"2:"						\
-		"r6 = 0;"				\
-	"3:"						\
-		"r2 = *(u64 *)(r7 + 0);"		\
-		"if r6 >= r2 goto 4f;"			\
-		"r1 = %[five_bytes] ll;"		\
-		"r1 += r6;"				\
-		"r3 = 1;"				\
-		"*(u8 *)(r1 + 0) = r3;"			\
-		"r6 += 1;"				\
-		"goto 3b;"				\
-	"4:"						\
-		"r0 = r6;"				\
-		"exit;"					\
-		:					\
-		: __imm_addr(zero),			\
-		  __imm_addr(one),			\
-		  __imm_addr(four),			\
-		  __imm_addr(five_bytes)		\
-		: __clobber_all
-
-__naked __noinline __used
-static unsigned long spins_then_counts_to_anything(void)
-{
-	asm volatile (SPINS_THEN_COUNTS(one));
-}
-
-SEC("socket")
-__description("budget: may_goto at the head of a loop, another bound for the next loop")
-__arch_x86_64
-__arch_arm64
-__failure __msg("invalid access to map value, value_size=5")
-__naked void guard_at_head_bound_of_next_loop(void)
-{
-	asm volatile (
-		"call spins_then_counts_to_anything;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/*
- * r7 is fp-8 on every edge and fp-16 at the head of the first loop. The second loop
- * counts in fp-16 and stores a number that nobody knows through r7.
- */
-__naked __noinline __used
-static unsigned long spins_then_counts_on_stack(void)
-{
-	asm volatile (
-		"r8 = %[zero] ll;"
-		"r3 = 0;"
-		"*(u64 *)(r10 - 8) = r3;"
-		"*(u64 *)(r10 - 16) = r3;"
-		"r7 = r10;"
-		"r7 += -16;"
-	"1:"
-		"r2 = *(u64 *)(r7 + 0);"
-		"r1 = *(u64 *)(r8 + 0);"
-		"if r1 == 1 goto 1b;"
-		"r7 = r10;"
-		"r7 += -8;"
-		"if r1 == 2 goto 2f;"
-		"r7 = r10;"
-		"r7 += -16;"
-		"goto 1b;"
-	"2:"
-		"r3 = 0;"
-		"*(u64 *)(r10 - 16) = r3;"
-	"3:"
-		"r6 = *(u64 *)(r10 - 16);"
-		"if r6 == 4 goto 4f;"
-		"r1 = %[five_bytes] ll;"
-		"r1 += r6;"
-		"r3 = 1;"
-		"*(u8 *)(r1 + 0) = r3;"
-		"r6 += 1;"
-		"*(u64 *)(r10 - 16) = r6;"
-		"r3 = *(u64 *)(r8 + 0);"
-		"*(u64 *)(r7 + 0) = r3;"
-		"goto 3b;"
-	"4:"
-		"r0 = r6;"
-		"exit;"
-		:
-		: __imm_addr(zero),
-		  __imm_addr(five_bytes)
-		: __clobber_all
-	);
-}
-
-SEC("socket")
-__description("budget: may_goto at the head of a loop, another pointer to the stack")
-__arch_x86_64
-__arch_arm64
-__failure __msg("math between map_value pointer and register with unbounded min value")
-__naked void guard_at_head_stack_pointer(void)
-{
-	asm volatile (
-		"call spins_then_counts_on_stack;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/*
- * Two states that have no join enter a loop. One has no count, so the loop gets may_goto.
- * The other one has a count. may_goto is there when it runs too, and a loop in front
- * may have used up the time slice. Then it leaves the loop in the first trip.
- *
- * r7 = the value, 16 bytes, and r8 = count, or r7 = 0 and r8 = anything
- */
-#define VALUE_AND_COUNT_OR_NEITHER(count)		\
-		"r1 = 0;"				\
-		"*(u32 *)(r10 - 4) = r1;"		\
-		"r2 = r10;"				\
-		"r2 += -4;"				\
-		"r1 = %[pairs] ll;"			\
-		"call %[bpf_map_lookup_elem];"		\
-		"if r0 == 0 goto 9f;"			\
-		"r9 = %[zero] ll;"			\
-		"r2 = *(u64 *)(r9 + 0);"		\
-		"if r2 == 0 goto 3f;"			\
-		"r7 = r0;"				\
-		"r8 = " #count ";"			\
-		"goto 4f;"				\
-	"3:"						\
-		"r7 = 0;"				\
-		"r8 = *(u64 *)(r9 + 0);"		\
-	"4:"
-
-/* It's in the value when r6 is what it is at the end of the loop that was counted: last */
-#define LOAD_IF_VALUE(last)				\
-		"if r7 == 0 goto 9f;"			\
-		"r2 = " #last ";"			\
-		"r2 -= r6;"				\
-		"r2 &= 1;"				\
-		"r2 <<= 4;"				\
-		"r7 += r2;"				\
-		"r0 = *(u64 *)(r7 + 0);"		\
-		"exit;"					\
-	"9:"						\
-		"r0 = 0;"				\
-		"exit;"					\
-		:					\
-		: __imm_addr(pairs),			\
-		  __imm_addr(zero),			\
-		  __imm(bpf_map_lookup_elem)		\
-		: __clobber_all
-
-__naked __noinline __used
-static unsigned long counted_or_not(void)
-{
-	asm volatile (
-		VALUE_AND_COUNT_OR_NEITHER(10)
-		"r6 = 0;"
-	"1:"
-		"r6 += 1;"
-		"if r6 < r8 goto 1b;"
-		LOAD_IF_VALUE(10)
-	);
-}
-
-SEC("socket")
-__description("budget: may_goto that another state needs, the loop is counted")
-__arch_x86_64
-__arch_arm64
-__failure __msg("invalid access to map value, value_size=16 off=16 size=8")
-__naked void guard_in_counted_loop(void)
-{
-	asm volatile (
-		"call counted_or_not;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/* 2 4 8 16 is not counted. Constants decide the jump. */
-__naked __noinline __used
-static unsigned long walked_or_not(void)
-{
-	asm volatile (
-		VALUE_AND_COUNT_OR_NEITHER(16)
-		"r6 = 1;"
-	"1:"
-		"r6 <<= 1;"
-		"if r6 < r8 goto 1b;"
-		"r6 >>= 1;"
-		LOAD_IF_VALUE(8)
-	);
-}
-
-SEC("socket")
-__description("budget: may_goto that another state needs, constants decide the exit of the loop")
-__arch_x86_64
-__arch_arm64
-__failure __msg("invalid access to map value, value_size=16 off=16 size=8")
-__naked void guard_in_walked_loop(void)
-{
-	asm volatile (
-		"call walked_or_not;"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-/* i = 0; do { i++; } while (i < n); return v ? v[((10 - i) & 1) * 2] : 0; */
-__naked __noinline __used
-static unsigned long counts(unsigned long n, long *v)
-{
-	asm volatile (
-		"r0 = 0;"
-	"1:"
-		"r0 += 1;"
-		"if r0 < r1 goto 1b;"
-		"if r2 == 0 goto 2f;"
-		"r3 = 10;"
-		"r3 -= r0;"
-		"r3 &= 1;"
-		"r3 <<= 4;"
-		"r2 += r3;"
-		"r0 = *(u64 *)(r2 + 0);"
-	"2:"
-		"exit;"
-		::: __clobber_all
-	);
-}
-
-#define LOOKUP_PAIR					\
-		"r1 = 0;"				\
-		"*(u32 *)(r10 - 4) = r1;"		\
-		"r2 = r10;"				\
-		"r2 += -4;"				\
-		"r1 = %[pairs] ll;"			\
-		"call %[bpf_map_lookup_elem];"		\
-		"if r0 == 0 goto 9f;"			\
-		"r6 = r0;"
-
-SEC("socket")
-__description("budget: a subprog is called without a count, then with a count")
-__arch_x86_64
-__arch_arm64
-__failure __msg("invalid access to map value, value_size=16 off=16 size=8")
-__naked void two_callers(void)
-{
-	asm volatile (
-		LOOKUP_PAIR
-		"r1 = %[zero] ll;"
-		"r1 = *(u64 *)(r1 + 0);"
-		"r2 = 0;"
-		"call counts;"
-		"r1 = 10;"
-		"r2 = r6;"
-		"call counts;"
-	"9:"
-		"r0 = 0;"
-		"exit;"
-		:
-		: __imm_addr(pairs),
-		  __imm_addr(zero),
-		  __imm(bpf_map_lookup_elem)
-		: __clobber_all
-	);
-}
-
-SEC("socket")
-__description("budget: a subprog is called with a count, then without a count")
-__arch_x86_64
-__arch_arm64
-__failure __msg("invalid access to map value, value_size=16 off=16 size=8")
-__naked void two_callers_counted_first(void)
-{
-	asm volatile (
-		LOOKUP_PAIR
-		"r1 = 10;"
-		"r2 = r6;"
-		"call counts;"
-		"r1 = %[zero] ll;"
-		"r1 = *(u64 *)(r1 + 0);"
-		"r2 = 0;"
-		"call counts;"
-	"9:"
-		"r0 = 0;"
-		"exit;"
-		:
-		: __imm_addr(pairs),
-		  __imm_addr(zero),
-		  __imm(bpf_map_lookup_elem)
-		: __clobber_all
-	);
-}
-
-/* A global subprog is verified after the main prog */
-__naked __noinline __used
-int counts_anything(void)
-{
-	asm volatile (
-		"r1 = %[zero] ll;"
-		"r1 = *(u64 *)(r1 + 0);"
-		"r2 = 0;"
-		"call counts;"
-		"r0 = 0;"
-		"exit;"
-		:
-		: __imm_addr(zero)
-		: __clobber_all
-	);
-}
-
-SEC("socket")
-__description("budget: a subprog is called with a count, then without a count by a global subprog")
-__arch_x86_64
-__arch_arm64
-__failure __msg("invalid access to map value, value_size=16 off=16 size=8")
-__naked void two_callers_two_passes(void)
-{
-	asm volatile (
-		LOOKUP_PAIR
-		"r1 = 10;"
-		"r2 = r6;"
-		"call counts;"
-		"call counts_anything;"
-	"9:"
-		"r0 = 0;"
-		"exit;"
-		:
-		: __imm_addr(pairs),
-		  __imm(bpf_map_lookup_elem)
-		: __clobber_all
-	);
-}
-
 /*
  * if (x) lock(); do { p = lookup(); } while (!p); if (x) { unlock(); return 0; } return *p;
- * looks(0) holds nothing: may_goto unwinds. looks(1) cannot, so may_goto leaves the loop, in
- * looks(0) too, and p is NULL.
+ * looks(0) holds nothing at may_goto, looks(1) is in a section: the program counter does not tell
+ * the landing pad what to do.
  */
 __naked __noinline __used
 static unsigned long looks(unsigned long x)
@@ -1582,10 +1097,10 @@ static unsigned long looks(unsigned long x)
 }
 
 SEC("socket")
-__description("budget: a subprog finds out late that something is held")
+__description("budget: a subprog is in a section on some paths")
 __arch_x86_64
 __arch_arm64
-__failure __msg("R0 invalid mem access 'map_value_or_null'")
+__success __retval(0)
 __naked void unwinds_then_cannot(void)
 {
 	asm volatile (
@@ -1704,12 +1219,12 @@ static unsigned long spins_all_regs_live(void)
 	);
 }
 
-/* The time is up: the loop is left with r1 = 1 and all the other registers as they are */
+/* The time is up */
 SEC("socket")
 __description("budget: may_goto where all registers are live, out of budget")
 __arch_x86_64
 __arch_arm64
-__success __retval(38)
+__success __retval(0)
 __naked void guard_all_regs_live_spins(void)
 {
 	asm volatile (
@@ -1803,8 +1318,8 @@ static unsigned long zero_at_the_bottom(unsigned long n)
 
 /*
  * The call of a recursive subprog waits for what comes out of it. The call of the second trip is
- * within the one that waits. A recursive subprog that has no time or no stack left returns 0 at
- * once, so that doesn't stop the loop.
+ * within the one that waits. The check at the entry of the recursive subprog doesn't stop the
+ * loop: the recursion is not deep.
  */
 SEC("socket")
 __description("budget: a trip is dropped at a call that waits")

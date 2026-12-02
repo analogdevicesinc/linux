@@ -325,21 +325,8 @@ SEC("perf_event")
 __description("Private stack, exception in main prog")
 __success
 __arch_x86_64
-__jited("	pushq	%r9")
-__jited("...")
-__jited("	callq")
-__jited("	popq	%r9")
+__jited("	movq	%rdi, -0x200(%r9)")
 __arch_arm64
-__jited("	stp	x29, x30, [sp, #-0x10]!")
-__jited("	mov	x29, sp")
-__jited("	stp	xzr, x26, [sp, #-0x10]!")
-__jited("	mov	x26, sp")
-__jited("...")
-__jited("	stp	x19, x20, [sp, #-0x10]!")
-__jited("	stp	x21, x22, [sp, #-0x10]!")
-__jited("	stp	x23, x24, [sp, #-0x10]!")
-__jited("	stp	x25, x26, [sp, #-0x10]!")
-__jited("	stp	x27, x28, [sp, #-0x10]!")
 __jited("	mov	x27, {{.*}}")
 __jited("	movk	x27, {{.*}}, lsl #16")
 __jited("	movk	x27, {{.*}}")
@@ -348,10 +335,6 @@ __jited("	add	x27, x27, x10")
 __jited("	add	x25, x27, {{.*}}")
 __jited("	mov	x0, #0x2a")
 __jited("	str	x0, [x27]")
-__jited("	mov	x0, #0x0")
-__jited("	bl	0x{{.*}}")
-__jited("	mov	x8, x0")
-__jited("	ldp	x27, x28, [sp], #0x10")
 int private_stack_exception_main_prog(void)
 {
 	asm volatile ("			\
@@ -379,7 +362,6 @@ __jited("...")
 __jited("	callq")
 __jited("	popq	%r9")
 __arch_arm64
-__jited("	stp	x27, x28, [sp, #-0x10]!")
 __jited("	mov	x27, {{.*}}")
 __jited("	movk	x27, {{.*}}, lsl #16")
 __jited("	movk	x27, {{.*}}")
@@ -388,9 +370,6 @@ __jited("	add	x27, x27, x10")
 __jited("	add	x25, x27, {{.*}}")
 __jited("	mov	x0, #0x2a")
 __jited("	str	x0, [x27]")
-__jited("	bl	0x{{.*}}")
-__jited("	mov	x8, x0")
-__jited("	ldp	x27, x28, [sp], #0x10")
 int private_stack_exception_sub_prog(void)
 {
 	asm volatile ("			\
@@ -404,14 +383,18 @@ int private_stack_exception_sub_prog(void)
 
 /*
  * Nothing attaches the two perf_event progs above, so they are loaded, but
- * never run. BPF_PROG_TEST_RUN does run a raw_tp prog. The default exception
- * callback returns the cookie of bpf_throw().
+ * never run. BPF_PROG_TEST_RUN does run a raw_tp prog. It returns the cookie
+ * of bpf_throw().
  */
 SEC("raw_tp")
 __description("No private stack, run, exception in main prog")
 __success __retval(1)
 __arch_x86_64
 __jited("	subq	$0x200, %rsp")
+__jited("...")
+__jited("	movl	$0x1, %edi")
+__jited("	movq	%rdi, %rax")
+__jited("	leave")
 __naked void big_stack_run_exception_main_prog(void)
 {
 	asm volatile ("			\
@@ -480,6 +463,9 @@ __jited("...")
 __jited("func #1")
 __jited("...")
 __jited("	subq	$0x200, %rsp")
+__jited("...")
+__jited("	movl	$0x3, %edi")
+__jited("	movq	%rdi, %rax")
 __naked void no_private_stack_run_exception_sub_prog(void)
 {
 	asm volatile ("				\

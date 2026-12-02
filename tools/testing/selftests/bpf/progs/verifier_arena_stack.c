@@ -5,6 +5,8 @@
 #include "../../../include/linux/filter.h"
 #include "bpf_misc.h"
 
+#define __exception_cb(name) __attribute__((btf_decl_tag("exception_callback:" #name)))
+
 #if defined(__TARGET_ARCH_x86) || defined(__TARGET_ARCH_arm64)
 
 struct {
@@ -218,10 +220,22 @@ static __naked __noinline __used long goes_down(void)
 	: __clobber_all);
 }
 
+/*
+ * The kernel unwinds the prog, and no code of the prog runs behind the call: what the prog returns
+ * is up to the exception callback, which runs when the frames are gone.
+ */
+__noinline int used_between_8k_and_32k(__u64 cookie)
+{
+	unsigned long used = last_r12 - first_r12;
+
+	return used >= 8192 && used <= 32736;
+}
+
 /* The check of a recursion looks at the kernel stack. It fails before 32K of arena are used. */
 SEC("syscall")
 __description("arena stack: recursion ends in the stack")
 __success __retval(1)
+__exception_cb(used_between_8k_and_32k)
 __naked void recursion(void)
 {
 	asm volatile (
@@ -230,19 +244,10 @@ __naked void recursion(void)
 	"r2 = %[first_r12] ll;"
 	"*(u64 *)(r2 + 0) = r1;"
 	"call goes_down;"
-	"r1 = %[last_r12] ll;"
-	"r1 = *(u64 *)(r1 + 0);"
-	"r2 = %[first_r12] ll;"
-	"r2 = *(u64 *)(r2 + 0);"
-	"r1 -= r2;"
 	"r0 = 0;"
-	"if r1 < 8192 goto +2;"
-	"if r1 > 32736 goto +1;"
-	"r0 = 1;"
 	"exit;"
 	:
 	: __imm_addr(first_r12),
-	  __imm_addr(last_r12),
 	  __imm_insn(adj, ADJ(32)),
 	  __imm_insn(mov, MOV(BPF_REG_1))
 	: __clobber_all);
@@ -499,38 +504,7 @@ __naked void kfunc_stack_args(void)
 	: __clobber_all);
 }
 
-/*
- * bpf_throw() finds the registers that the main program saved from its stack pointer at the
- * call. x86 moves rsp for a kfunc that has stack arguments. bpf_throw() is not one of them.
- */
-SEC("syscall")
-__description("arena stack: no move of the stack pointer in front of bpf_throw()")
-__success
-__arch_x86_64
-__jited("	movq	%r9, {{.*}}(%rbp)")
-__jited("	callq	{{.*}}")
-__naked void throw_stack_args_jit(void)
-{
-	asm volatile (
-	".8byte %[adj];"
-	"r1 = 1;"
-	"r2 = 2;"
-	"r3 = 3;"
-	"r4 = 4;"
-	"r5 = 5;"
-	"*(u64 *)(r11 - 16) = 7;"
-	"*(u64 *)(r11 - 8) = 6;"
-	"call callee_7args;"
-	"r1 = r0;"
-	"call %[bpf_throw];"
-	"exit;"
-	:
-	: __imm(bpf_throw),
-	  __imm_insn(adj, ADJ(16))
-	: __clobber_all);
-}
-
-/* The caller of the program goes on with the registers that the exception callback restores */
+/* The landing pad leaves through the epilogue of the program, like any exit */
 SEC("syscall")
 __description("arena stack: the main program has stack arguments and throws")
 __success __retval(675)
@@ -917,6 +891,8 @@ __success __retval(60)
 __load_if_JITed()
 /* the end of the main program, the first insn of loops_far_from_r12_cb() */
 __xlated("r0 = r6")
+__xlated("...")
+__xlated("r0 = r6")
 __xlated("exit")
 __xlated("r3 = r2")
 __xlated("...")
@@ -1059,7 +1035,11 @@ __naked void may_goto_keeps_r12(void)
 	: __clobber_all);
 }
 
-/* counts the calls and spins until the time of may_goto is up */
+/*
+ * Counts the calls, takes its time in a loop that has a trip count, and gets to one may_goto. The
+ * one that finds the time up is the last insn of its kind in the call: the callback returns, and
+ * nothing is unwound.
+ */
 static __naked __noinline __used long spin_cb(void)
 {
 	asm volatile (
@@ -1067,9 +1047,12 @@ static __naked __noinline __used long spin_cb(void)
 	"r3 = *(u64 *)(r2 + 0);"
 	"r3 += 1;"
 	"*(u64 *)(r2 + 0) = r3;"
+	"r4 = 1000;"
 "1:"
+	"r4 += -1;"
+	"if r4 != 0 goto 1b;"
 	".8byte %[may_goto];"
-	"goto 1b;"
+	"r4 = 1;"
 	"r0 = 0;"
 	"exit;"
 	:
@@ -1078,10 +1061,16 @@ static __naked __noinline __used long spin_cb(void)
 	: __clobber_all);
 }
 
+/*
+ * The call after the one that found the time up returns 1 in its first insns, before it takes a
+ * frame in the stack in arena: bpf_loop() ends, and the prog, which has no may_goto, goes on.
+ * The helper counts one call more than the callback, some calls ran, and the slot of the prog in
+ * the stack in arena is as it was: 20 + 1 + 100.
+ */
 SEC("syscall")
 __description("arena stack: bpf_loop() ends when the time of may_goto is up")
 __success __retval(121)
-/* the second call of the callback returns 1 before it takes a stack */
+/* a call of the callback when the time is up returns 1 before it takes a stack */
 __xlated("if r0 != 0x0 goto pc+2")
 __xlated("r0 = 1")
 __xlated("exit")
@@ -1102,10 +1091,12 @@ __naked void loop_ends_early(void)
 	"r3 += -8;"
 	"r4 = 0;"
 	"call %[bpf_loop];"
-	/* 2 calls, 1 of them ran */
-	"r0 *= 10;"
+	/* the last call did not run */
 	"r1 = *(u64 *)(r10 - 8);"
-	"r0 += r1;"
+	"r0 -= r1;"
+	"r0 *= 20;"
+	"if r1 == 0 goto +1;"
+	"r0 += 1;"
 	".8byte %[ldx];"	/* r1 = *(u64 *)(r12 - 8) */
 	"r0 += r1;"
 	"exit;"

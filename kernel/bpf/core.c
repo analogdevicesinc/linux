@@ -109,6 +109,9 @@ struct bpf_prog *bpf_prog_alloc_no_stats(unsigned int size, gfp_t gfp_extra_flag
 	struct bpf_prog *fp;
 
 	size = round_up(size, __PAGE_SIZE);
+	/* fp->pages cannot count more */
+	if (size / PAGE_SIZE > U16_MAX)
+		return NULL;
 	fp = __vmalloc(size, gfp_flags);
 	if (fp == NULL)
 		return NULL;
@@ -260,6 +263,9 @@ struct bpf_prog *bpf_prog_realloc(struct bpf_prog *fp_old, unsigned int size,
 	pages = size / PAGE_SIZE;
 	if (pages <= fp_old->pages)
 		return fp_old;
+	/* fp->pages cannot count more */
+	if (pages > U16_MAX)
+		return NULL;
 
 	fp = __vmalloc(size, gfp_flags);
 	if (fp) {
@@ -382,8 +388,8 @@ static bool insn_get_rel(const struct bpf_insn *insn, s64 *rel, bool *is_imm)
 	    code == (BPF_JMP | BPF_TAIL_CALL) || code == (BPF_JMP | BPF_JA | BPF_X))
 		return false;
 
-	*is_imm = code == (BPF_JMP32 | BPF_JA);
-	*rel = *is_imm ? insn->imm : insn->off;
+	*is_imm = bpf_jmp_offset_is_imm(insn);
+	*rel = bpf_jmp_offset(insn);
 	return true;
 }
 
@@ -418,6 +424,10 @@ static int patch_insn_target(const struct bpf_patch_image *img, const struct bpf
 
 	if (idx + 1 == p->jmp) {
 		tgt = p->jmp_to;
+	} else if (idx + 1 == p->jmp2) {
+		tgt = p->jmp2_to;
+	} else if (idx + 1 == p->jmp3) {
+		tgt = p->jmp3_to;
 	} else if (idx == p->self) {
 		tgt = p->off + rel + 1;
 	} else {
@@ -541,6 +551,8 @@ int __bpf_patch_list_insert(struct bpf_patch_list *pl, const struct bpf_prog *pr
 		p->target += cnt;
 		p->self += cnt;
 		p->jmp += p->jmp ? cnt : 0;
+		p->jmp2 += p->jmp2 ? cnt : 0;
+		p->jmp3 += p->jmp3 ? cnt : 0;
 	}
 	memcpy(insn, insns, cnt * sizeof(*insns));
 	p->len += cnt;
@@ -551,14 +563,30 @@ int __bpf_patch_list_insert(struct bpf_patch_list *pl, const struct bpf_prog *pr
 /*
  * 'insn' of the last patch goes to insn 'to' of the old image, however far that is.
  * With 'back' it goes to the last insns of the patch of insn 'to - 1'.
- * A patch has one such jump.
+ * A patch has three such jumps at most, and only the first one has 'back'.
  */
 void bpf_patch_list_jump(struct bpf_patch_list *pl, const struct bpf_insn *insn, u32 to, u32 back)
 {
 	struct bpf_insn_patch *p = &pl->patches[pl->cnt - 1];
+	u32 jmp = insn - &pl->insns[p->start] + 1;
 
-	WARN_ON_ONCE(p->jmp);
-	p->jmp = insn - &pl->insns[p->start] + 1;
+	if (p->jmp) {
+		/*
+		 * A patch has no room for a fourth jump, nor for 'back' of a later one. Make such a
+		 * jump lead out of the program, so that bpf_patch_list_build() fails.
+		 */
+		if (WARN_ON_ONCE(p->jmp3 || back))
+			to = U32_MAX;
+		if (p->jmp2) {
+			p->jmp3 = jmp;
+			p->jmp3_to = to;
+		} else {
+			p->jmp2 = jmp;
+			p->jmp2_to = to;
+		}
+		return;
+	}
+	p->jmp = jmp;
 	p->jmp_to = to;
 	p->jmp_back = back;
 }
@@ -657,6 +685,8 @@ static int patch_image_relax(struct bpf_patch_image *img, u32 *tgt)
 	/* like kvmalloc(): the size of a prog fits into 32 bits */
 	if (map[cnt] > INT_MAX / sizeof(*insns))
 		return -ENOMEM;
+	if (map[cnt] > BPF_PROG_MAX_LEN)
+		return -E2BIG;
 	insns = kvrealloc(insns, array_size(map[cnt], sizeof(*insns)), BPF_VERIFIER_GFP);
 	if (!insns)
 		return -ENOMEM;
@@ -686,7 +716,9 @@ static int patch_image_relax(struct bpf_patch_image *img, u32 *tgt)
  * its patch, img->new_tgt[] to where jumps to it land, both map a removed insn
  * to the next one that stays. img->new_linfo[] is there when insns are
  * removed, see patch_image_map_linfo(). On -EFAULT, img->bad is the old insn
- * whose jump is wrong. No list has both removed and inserted insns.
+ * whose jump is wrong. On -E2BIG, the image would have more than
+ * BPF_PROG_MAX_LEN insns, and nothing of that size was allocated.
+ * No list has both removed and inserted insns.
  */
 int bpf_patch_list_build(const struct bpf_patch_list *pl, const struct bpf_prog *prog,
 			 struct bpf_patch_image *img)
@@ -714,6 +746,8 @@ int bpf_patch_list_build(const struct bpf_patch_list *pl, const struct bpf_prog 
 		}
 	}
 	img->short_cnt = img->new_cnt = cnt + img->grow;
+	if (img->new_cnt > BPF_PROG_MAX_LEN)
+		return -E2BIG;
 
 	if (img->del && prog->aux->nr_linfo) {
 		err = patch_image_map_linfo(img, prog);
@@ -807,7 +841,7 @@ static void bpf_prog_kallsyms_del_subprogs(struct bpf_prog *fp)
 {
 	int i;
 
-	for (i = 0; i < fp->aux->real_func_cnt; i++)
+	for (i = 0; i < fp->aux->func_cnt; i++)
 		bpf_prog_kallsyms_del(fp->aux->func[i]);
 }
 
@@ -1599,7 +1633,7 @@ int bpf_jit_get_func_addr(const struct bpf_prog *prog,
 		if (!extra_pass)
 			addr = NULL;
 		else if (prog->aux->func &&
-			 imm >= 0 && imm < prog->aux->real_func_cnt)
+			 imm >= 0 && imm < prog->aux->func_cnt)
 			addr = (u8 *)prog->aux->func[imm]->bpf_func;
 		else
 			return -EINVAL;
@@ -1970,6 +2004,24 @@ bool bpf_insn_is_indirect_target(const struct bpf_verifier_env *env, const struc
 		return false;
 	insn_idx += prog->aux->subprog_start;
 	return env->insn_aux_data[insn_idx].indirect_target;
+}
+
+/* Does a fault in the access to arena at @insn_idx of @prog lead to bpf_prog_fault_pad()? */
+bool bpf_insn_fault_unwinds(const struct bpf_verifier_env *env, const struct bpf_prog *prog,
+			    int insn_idx)
+{
+	if (!env)
+		return false;
+	insn_idx += prog->aux->subprog_start;
+	return env->insn_aux_data[insn_idx].fault_unwinds;
+}
+
+/* The first insn of the landing pad of @prog that releases nothing, or 0 if it has none */
+int bpf_prog_fault_pad(const struct bpf_verifier_env *env, const struct bpf_prog *prog)
+{
+	u32 pad = env ? env->subprog_info[prog->aux->func_idx].fault_pad : 0;
+
+	return pad ? pad - prog->aux->subprog_start : 0;
 }
 
 u16 bpf_out_stack_arg_cnt(const struct bpf_verifier_env *env, const struct bpf_prog *prog)
@@ -3530,7 +3582,7 @@ static void bpf_prog_free_images(struct work_struct *work)
 	int i;
 
 	aux = container_of(to_rcu_work(work), struct bpf_prog_aux, rwork);
-	for (i = 0; i < aux->real_func_cnt; i++) {
+	for (i = 0; i < aux->func_cnt; i++) {
 		/* We can just unlink the subprog poke descriptor table as
 		 * it was originally linked to the main program and is also
 		 * released along with it.
@@ -3538,7 +3590,7 @@ static void bpf_prog_free_images(struct work_struct *work)
 		aux->func[i]->aux->poke_tab = NULL;
 		bpf_jit_free(aux->func[i]);
 	}
-	if (aux->real_func_cnt) {
+	if (aux->func_cnt) {
 		kvfree(aux->func);
 		bpf_prog_unlock_free(aux->prog);
 	} else {
@@ -3556,7 +3608,7 @@ static void bpf_prog_free_deferred(struct work_struct *work)
 	 * A prog that still runs when its last reference goes needs its symbols,
 	 * by which its exception table is found.  It has ended by now.
 	 */
-	ksyms = aux->real_func_cnt || !list_empty(&aux->ksym.lnode);
+	ksyms = aux->func_cnt || !list_empty(&aux->ksym.lnode);
 	bpf_prog_kallsyms_del_all(aux->prog);
 #ifdef CONFIG_BPF_SYSCALL
 	bpf_free_kfunc_btf_tab(aux->kfunc_btf_tab);
@@ -3798,6 +3850,35 @@ bool __weak bpf_jit_supports_hmul(void)
 }
 
 /*
+ * Where unwind_exit returns to: the target of the unwind_goto after the call if the caller has
+ * one, and where exit returns to otherwise. A JIT that supports unwinding overrides this. Without
+ * such a JIT no callback unwinds, so no helper asks.
+ */
+u64 __weak bpf_unwind_target(u64 ret_addr)
+{
+	return ret_addr;
+}
+
+/*
+ * The same for cancel_exit and the cancel_goto after the call. Without a JIT that overrides this
+ * the verifier emits no cancel_exit.
+ */
+u64 __weak bpf_cancel_target(u64 ret_addr)
+{
+	return ret_addr;
+}
+
+/*
+ * Where the program continues after a fault in an access to arena whose native code ends at @end:
+ * at the target of the unwind_goto after the access, or at @end, which skips the access. A JIT
+ * that cancels the program at a fault overrides this.
+ */
+u64 __weak bpf_fault_unwind_target(u64 end)
+{
+	return end;
+}
+
+/*
  * How this arch places a by-value kfunc argument, or NULL for one that has
  * not opted in and so only takes an argument of a single eightbyte, which
  * every convention places in slot order.
@@ -3966,11 +4047,6 @@ int __weak bpf_arch_text_invalidate(void *dst, size_t len)
 	return -ENOTSUPP;
 }
 
-bool __weak bpf_jit_supports_exceptions(void)
-{
-	return false;
-}
-
 bool __weak bpf_jit_supports_private_stack(void)
 {
 	return false;
@@ -4050,6 +4126,47 @@ u64 bpf_prog_report_recursion(void)
 	return 0;
 }
 
+/*
+ * Tell the struct_ops that its program was cancelled. A landing pad that ends the program with
+ * exit calls this after all frames have released what they held. Only a program of a struct_ops
+ * that has ->cancelled() gets the call, see pad_reports() in pads.c. It runs in the context of the
+ * program, with the locks of the kernel code that called the program.
+ */
+u64 bpf_prog_report_cancelled(struct bpf_prog_aux *aux)
+{
+	aux->st_ops->cancelled(aux->prog);
+	return 0;
+}
+
+/*
+ * Tell the struct_ops that its program was cancelled, where cancel_exit returns to the kernel.
+ * bpf_cancel_target() of a JIT calls this when it finds no cancel_goto and no unwind label of a
+ * helper at the return address of the frame, and that address is in no program. The frame is an
+ * async callback that may also have callers in the program. Its landing pads end in cancel_exit
+ * for every caller, so they cannot make the call, see pad_reports() in pads.c. Together with
+ * bpf_prog_report_cancelled(), a cancellation that ends a program calls ->cancelled() exactly once.
+ *
+ * @ip is in the code that asked. If that is a helper, in bpf_unwind_leave(), nothing is done. An
+ * unwind_exit of the program that returns to the kernel does not get here: the program chose that
+ * way out, as it chooses exit. Kernel code that calls a program with bpf_call_cb() and does not
+ * pass a cancellation on has to call ->cancelled() itself.
+ */
+void bpf_prog_cancelled_to_kernel(unsigned long ip)
+{
+	const struct bpf_struct_ops *st_ops;
+	struct bpf_prog *prog;
+
+	scoped_guard(rcu)
+		prog = bpf_prog_ksym_find(ip);
+	if (!prog)
+		return;
+	/* The frame keeps the program alive. The struct_ops is that of the main program. */
+	prog = prog->aux->main_prog_aux->prog;
+	st_ops = prog->aux->st_ops;
+	if (st_ops && st_ops->cancelled)
+		st_ops->cancelled(prog);
+}
+
 u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *p)
 {
 	u64 time = ktime_get_mono_fast_ns();
@@ -4059,8 +4176,11 @@ u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *p)
 		p->timestamp = time;
 		return BPF_MAX_TIMED_LOOPS;
 	}
-	/* Check if we've exhausted our time slice, and zero count. */
-	if (unlikely(time - p->timestamp >= (NSEC_PER_SEC / 4))) {
+	/*
+	 * Check if we've exhausted our time slice, and zero count. An invocation that preempted
+	 * this one after the clock was read could have stored a later timestamp.
+	 */
+	if (unlikely((s64)(time - p->timestamp) >= (s64)(NSEC_PER_SEC / 4))) {
 		bpf_prog_report_may_goto_violation();
 		return 0;
 	}

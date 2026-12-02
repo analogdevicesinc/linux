@@ -85,7 +85,7 @@ __naked void name(void)						\
 	asm volatile ("call " #name "_func; exit;" ::: __clobber_all); \
 }
 
-void dead_recursion(void) SEC("?raw_tp") __success;
+void dead_recursion(void) SEC("?raw_tp") __arch_x86_64 __arch_arm64 __success;
 RECURSION(dead_recursion, 7)
 
 void live_recursion(void) SEC("?raw_tp") __arch_x86_64 __arch_arm64

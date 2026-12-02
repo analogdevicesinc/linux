@@ -377,16 +377,24 @@ struct bpf_reference_state {
 	 * instruction creates the reference multiple times (eg, via CALL).
 	 */
 	int id;
-	/* Instruction where the allocation of this reference occurred. This
-	 * is used purely to inform the user of a reference leak.
+	/*
+	 * Instruction where the allocation of this reference occurred. It is reported with a
+	 * reference leak, and it tells a landing pad which function releases the reference.
 	 */
 	int insn_idx;
 	u32 diag_id;	/* finds the acquire in the report of a leak, it is not renumbered */
+	/* the insn that brought it into its frame: insn_idx, or a call that returned with it */
+	int origin;
 	union {
-		/* For REF_TYPE_PTR */
+		/* For REF_TYPE_PTR. Compared and hashed as 8 bytes, see same_refs(): no holes. */
 		struct {
 			int parent_id;
-			u32 ctx_arg;	/* it came with that __ref argument, the first is 1 */
+			u16 ctx_arg;	/* it came with that __ref argument, the first is 1 */
+			/*
+			 * A function that is verified separately found the pointer to be NULL,
+			 * and its caller holds the reference, see ref_of_caller()
+			 */
+			u16 found_null;
 		};
 		/* Use to keep track of the source object of a lock, to ensure
 		 * it matches on unlock.
@@ -444,6 +452,267 @@ static inline u64 bpf_xreg(u32 frameno, u32 xregno)
  *                                        |  widened |----+
  *                                        +----------+
  */
+/* Landing pads that the verifier generates, see the head comment of kernel/bpf/pads.c */
+
+/*
+ * The kinds of site. An insn has at most one site of a kind. At BPF_SITE_CALL the frame is on the
+ * way of the program's own unwinding. At every other kind the kernel cancels the frame, see
+ * bpf_site_is_cancel(). A call can be a site of both kinds, with a landing pad for each.
+ */
+enum bpf_site_kind {
+	BPF_SITE_GUARD,		/* a may_goto that the verifier adds before the insn */
+	BPF_SITE_RECURSION,	/* the stack check at the first insn of a recursive subprog */
+	/* a call without unwind_goto whose callee left with unwind_exit */
+	BPF_SITE_CALL,
+	BPF_SITE_FAULT,		/* an access to arena that faults */
+	BPF_SITE_THROW,		/* a call of bpf_throw() */
+	BPF_SITE_MAY_GOTO,	/* a may_goto of the program, see check_may_goto_site() */
+	/* a call whose callee was cancelled, with or without an unwind_goto of the program */
+	BPF_SITE_CANCEL_CALL,
+};
+
+/* The site is a call whose callee did not return: it left with unwind_exit or was cancelled */
+static inline bool bpf_site_is_call(enum bpf_site_kind kind)
+{
+	return kind == BPF_SITE_CALL || kind == BPF_SITE_CANCEL_CALL;
+}
+
+/* The kernel cancels the frame at a site of @kind */
+static inline bool bpf_site_is_cancel(enum bpf_site_kind kind)
+{
+	return kind != BPF_SITE_CALL;
+}
+
+/* The classes of resources that a landing pad releases */
+enum bpf_pad_class {
+	/* Sections. A state only counts them. */
+	BPF_PAD_RCU,		/* bpf_rcu_read_lock() */
+	BPF_PAD_PREEMPT,	/* bpf_preempt_disable() */
+	BPF_PAD_NR_SECTIONS,
+	/* Each of the others is an entry of refs[], and its release takes a pointer */
+	BPF_PAD_IRQ = BPF_PAD_NR_SECTIONS, /* bpf_local_irq_save() */
+	BPF_PAD_RES_LOCK,	/* bpf_res_spin_lock() */
+	BPF_PAD_RES_LOCK_IRQ,	/* bpf_res_spin_lock_irqsave(): two of refs[], one release */
+	BPF_PAD_SPIN_LOCK,	/* bpf_spin_lock() */
+	BPF_PAD_REF,		/* a pointer that a helper or a kfunc returned, REF_TYPE_PTR */
+	/* Objects in the stack, which are REF_TYPE_PTR too */
+	BPF_PAD_ITER,		/* bpf_iter_<type>_new() */
+	BPF_PAD_DYNPTR,		/* bpf_ringbuf_reserve_dynptr(), bpf_dynptr_from_file() */
+};
+
+/* Why the verifier cannot generate one landing pad for all states that reach a site */
+enum bpf_pad_conflict {
+	BPF_NO_CONFLICT,
+	BPF_CONFLICT_SECTIONS_DIFFER,
+	BPF_CONFLICT_TOO_MUCH,		/* one state holds more than a pad releases */
+	BPF_CONFLICT_PLAN_FULL,		/* the states together hold more different things */
+	BPF_CONFLICT_SLOTS_FULL,	/* the function has more hidden slots than a pad releases */
+	BPF_CONFLICT_NO_RELEASE,
+	BPF_CONFLICT_NOT_ALWAYS_HELD,
+	BPF_CONFLICT_NO_PLACE,
+	BPF_CONFLICT_ORDER_DIFFERS,
+	BPF_CONFLICT_CANNOT_UNWIND,
+	BPF_CONFLICT_NO_EXIT,
+	BPF_CONFLICT_NO_PERFMON,
+	BPF_CONFLICT_CALLER_SAVED,
+	BPF_CONFLICT_NO_VALUE,
+	BPF_CONFLICT_NO_ROOM,
+};
+
+/* How a subprog was found to be one that cannot be cancelled, see 'stuck' of bpf_subprog_info */
+enum bpf_stuck_by {
+	BPF_STUCK_NO_PAD = 1,	/* a call passes it to a helper that has no unwind label for it */
+	BPF_STUCK_CALLED,	/* a frame that cannot be cancelled calls it */
+	/* a frame of it that cannot be cancelled reached its own may_goto or access to arena */
+	BPF_STUCK_AT_SITE,
+	/* a cancelled state came back from it to a call in a frame that cannot be cancelled */
+	BPF_STUCK_CAME_BACK,
+};
+
+/*
+ * The limits of a landing pad. BPF_PAD_MAX_INSNS: a release is two insns per argument, a test and
+ * the call. The 8 are two insns that save the value, three that tell the struct_ops, two that
+ * load the value, and 'r2 = 0'. emit_pad() adds the insn that leaves the frame, or the call of
+ * the exception callback.
+ */
+#define BPF_PAD_MAX_SECTIONS	8
+#define BPF_PAD_MAX_ENTS	8
+#define BPF_PAD_MAX_ARGS	2
+#define BPF_PAD_MAX_INSNS	(BPF_PAD_MAX_ENTS * (2 * BPF_PAD_MAX_ARGS + 2) + \
+				 BPF_PAD_NR_SECTIONS * BPF_PAD_MAX_SECTIONS + 8)
+#define BPF_PAD_MAX_CANDS	6
+/*
+ * The most insns that keep hidden slots up to date at one call: nine for each of at most
+ * BPF_PAD_MAX_ENTS slots, five that compare and clear it and four that find a free one. Three per
+ * group after the call of a subprog, a test of R0 and two for the pending word. And the call.
+ */
+#define BPF_PAD_MAX_SLOT_INSNS	(BPF_PAD_MAX_ENTS * 9 + 3 * BPF_PAD_NR_GROUPS + 1)
+
+/* The kinds of location */
+enum bpf_place_loc {
+	BPF_PLACE_REG,		/* a register. R10: the pointer is an address in the stack */
+	BPF_PLACE_SPILL,	/* 8 bytes of the stack of the frame */
+	BPF_PLACE_MAP_VALUE,	/* the address of the only value of a map */
+	BPF_PLACE_IMM,		/* not a pointer: the constant 'delta', the flags of a release */
+};
+
+/* A location: where a landing pad finds the pointer that a release takes */
+struct bpf_pad_place {
+	u8 loc;			/* enum bpf_place_loc */
+	bool maybe_null:1;	/* a state that holds the resource has not tested the pointer yet */
+	bool null:1;		/* it is 0 in all states that do not hold the resource */
+	s16 at;			/* number of the register | offset from R10 | index in used_maps */
+	s32 delta;		/* the location has the pointer plus 'delta' */
+};
+
+/* The registers and the stack slots of a frame that are 0 */
+struct bpf_pad_nulls {
+	u16 regs;
+	DECLARE_BITMAP(slots, MAX_BPF_STACK_SLOTS);
+};
+
+/* One release of a landing pad: a resource of the frame, the call and where its arguments are */
+struct bpf_pad_ent {
+	u32 origin;		/* the lowest 'origin' of the references that it stands for */
+	int ref;		/* its index in refs[] of the state that is being recorded, or -1 */
+	struct bpf_insn release; /* the call that releases it */
+	u32 obj_type;		/* the BTF id of the type, if it is an object of the program */
+	u8 class;		/* enum bpf_pad_class */
+	bool rcu;		/* an iterator that RCU protects: it is destroyed first */
+	bool always;		/* all states hold it */
+	/* per argument of the call: the locations that all states share. The pad uses the first. */
+	u8 nr_cands[BPF_PAD_MAX_ARGS];
+	struct bpf_pad_place cand[BPF_PAD_MAX_ARGS][BPF_PAD_MAX_CANDS];
+};
+
+#define bpf_pad_for_each_callee(plan, s)						\
+	for (u32 __n = 0; __n < (plan)->nr_callees && ((s) = (plan)->callee[__n], true); __n++)
+
+/*
+ * The plan of a site: what a frame holds when it leaves there, and so what the landing pad
+ * releases. bpf_pad_visit() records each state whose frame leaves at the site. One landing pad
+ * has to be right for all of them, and 'conflict' says why the verifier cannot generate it.
+ */
+struct bpf_pad_plan {
+	struct bpf_pad_plan *next;	/* of the same insn */
+	u8 kind;			/* enum bpf_site_kind */
+	u8 conflict;			/* enum bpf_pad_conflict */
+	bool visited;
+	bool used;			/* the program keeps the site, see bpf_pads_mark_used() */
+	bool failed;			/* a state made the conflict an error of the pass */
+	/*
+	 * How many sections of each class the frame has entered since its call. Less than 0: it
+	 * has left that many sections of its callers, and the pad enters them again.
+	 */
+	s8 sections[BPF_PAD_NR_SECTIONS];
+	u8 sections_differ;		/* bit per class: the states differ in the number */
+	/*
+	 * A release of the pad may sleep while the frame is in that many sections of its callers.
+	 * The pad leaves them too before it releases pointers, and enters them again afterwards.
+	 */
+	u8 outside[BPF_PAD_NR_SECTIONS];
+	/* a state that set 'no_place' was where the pad cannot sleep, see pad_can_sleep() */
+	bool no_place_atomic;
+	/* enum bpf_pad_conflict: no location has a pointer. No error if a hidden slot has it. */
+	u8 no_place;
+	u8 no_irq_place;		/* the same for irq flags in the stack of a caller */
+	u8 nr_ents;
+	bool ordered;			/* see order_ents() */
+	struct bpf_pad_ent *ents;	/* oldest first. The pad releases the last one first. */
+	/* before[i]: bits of the entries that entry i must stand before, see put_before() */
+	u8 before[BPF_PAD_MAX_ENTS];
+	struct bpf_pad_nulls nulls;	/* in all states so far */
+	/* the subprogs that came back to the call in the way of 'kind', in ascending order */
+	u32 *callee;
+	u32 nr_callees;
+	/* the pad starts that many insns after the last insn of the subprog, once it is emitted */
+	u32 pad;
+	u32 bytes;			/* its part of env->mem, see charge_plan() */
+};
+
+/* The groups of classes. A function has hidden slots for all of a group or for none of it. */
+enum bpf_pad_group {
+	BPF_PAD_GROUP_RCU,	/* BPF_PAD_RCU */
+	BPF_PAD_GROUP_PREEMPT,	/* BPF_PAD_PREEMPT */
+	BPF_PAD_GROUP_LOCKS,	/* locks and irq flags, which are released in order */
+	BPF_PAD_GROUP_REFS,	/* REF_TYPE_PTR: pointers, iterators, dynptrs */
+	BPF_PAD_NR_GROUPS,
+};
+
+/* What the lower half of R0 is on a return of a subprog, see bpf_pad_note_return() */
+enum {
+	BPF_RET_ZERO	= BIT(0),
+	BPF_RET_NONZERO	= BIT(1),
+	BPF_RET_UNKNOWN	= BIT(2),
+};
+
+/* When a store after the call of a subprog runs, see bpf_pad_note_return() */
+enum bpf_pad_cond {
+	BPF_PAD_ALWAYS,
+	BPF_PAD_IF_ZERO,	/* the lower half of R0 is 0 */
+	BPF_PAD_IF_NONZERO,
+};
+
+/*
+ * What the main pass records at an insn for the hidden slots of its function: what the insn
+ * acquires or releases, and which register has the pointer. The stores are emitted from it, so it
+ * has to hold for all states that reach the insn, or the function gets no slots for the group.
+ * The call of a subprog acquires what the subprog returns with, see bpf_pad_note_return().
+ */
+struct bpf_pad_note {
+	/* the call of a subprog has one note for each group that the subprog returns with */
+	struct bpf_pad_note *next;
+	/*
+	 * The insn calls a subprog that returns with the resource, and the slot is filled after
+	 * the call. For irq flags, 'src' is the argument that had their address at the call.
+	 */
+	bool by_callee;
+	u8 cond;		/* enum bpf_pad_cond for that store, see subprog_take_slots() */
+	/*
+	 * In the first note of the call of a subprog, by group: BPF_RET_* of the returns with and
+	 * without something of the group, and whether the subprog had released what the frame
+	 * held of the group on some return (takes) and had not on some return (keeps).
+	 */
+	u8 hold_r0[BPF_PAD_NR_GROUPS];
+	u8 nohold_r0[BPF_PAD_NR_GROUPS];
+	u8 takes;
+	u8 keeps;
+	/* The insn acquires a resource, or it calls a subprog that returns with one */
+	bool acquires;
+	u8 src;			/* the register that is stored in the slot */
+	u8 held;		/* the most that a frame holds of the group at the insn */
+	struct bpf_pad_ent ent;	/* how a pad releases a slot of the insn, without the offset */
+	u8 nr_slots;		/* see subprog_take_slots() */
+	s16 off;		/* the first one, from R10. The others are below it. */
+	/* The insn releases a resource that the frame acquired */
+	bool releases;
+	u8 group;		/* enum bpf_pad_group */
+	u8 reg;			/* the register that has the pointer plus 'delta' */
+	s16 delta;
+	/*
+	 * In the first note of the call of a subprog that released a reference of the frame: the
+	 * register that had the pointer at the call, and BPF_RET_ZERO and BPF_RET_NONZERO of the
+	 * returns on which it had released (take_r0) and had not (keep_r0).
+	 */
+	u8 take_arg: 3;
+	u8 take_cond: 2;	/* enum bpf_pad_cond, see subprog_take_slots() */
+	u8 take_r0: 2;
+	u8 keep_r0: 2;
+	/* The insn releases a reference of a caller of the frame, see took_ref_of_caller() */
+	u8 for_caller: 1;
+	/*
+	 * A note of the first insn of a function: its call hands over the reference in R'src', and
+	 * a store at the first insn fills the slot, see bpf_pad_note_entry()
+	 */
+	u8 entry: 1;
+};
+
+/* The plans and the notes of an insn in the snapshot of a pass, see bpf_pads_move() */
+struct bpf_pads_moved {
+	struct bpf_pad_plan *plans;
+	struct bpf_pad_note *note;
+};
+
 struct loop_stack_entry {
 	struct bpf_loop *loop;
 	struct bpf_header_state *header_state;	/* see failing_path_trip() */
@@ -477,6 +746,13 @@ static inline bool bpf_trip_is_saved(const struct loop_stack_entry *entry)
 /* state of the program:
  * type of all registers and stack info
  */
+/* What an argument register had when a frame was called. All 0 if it is no such pointer. */
+struct bpf_pad_arg {
+	s16 off;
+	u8 frame;
+	bool stack;	/* a pointer to the stack of 'frame', at the constant offset 'off' */
+};
+
 struct bpf_func_state {
 	struct bpf_reg_state regs[MAX_BPF_REG];
 	/* equal in states that have a join, see bpf_same_join_key() */
@@ -500,6 +776,9 @@ struct bpf_func_state {
 	u32 entry_refs;
 	u32 entry_rcu_locks;
 	u32 entry_preempt_locks;
+	/* the sections of the state when the frame was called. A landing pad restores them. */
+	u32 call_rcu_locks;
+	u32 call_preempt_locks;
 	struct bpf_retval_range callback_ret_range;
 	bool in_callback_fn;
 	bool in_async_callback_fn;
@@ -511,8 +790,37 @@ struct bpf_func_state {
 	bool in_rcu_callback_fn;
 	/* parent_id of the args that are gone when this frame returns */
 	u32 frame_id;
+	/*
+	 * Bit f: the frame, or a subprog that returned to it, released a lock or irq flags of
+	 * frame f. If the frame returns, a store after its call clears the hidden slot. If not,
+	 * the function of frame f gets no hidden slots for locks, see took_lock_of_caller().
+	 */
+	u32 took_locks;
+	/*
+	 * What R1-R5 had at the call of the frame, see bpf_pad_note_args(). irq_arg() finds here
+	 * which argument had the address of irq flags that the frame returns with. The registers
+	 * are dead by then and would not be compared, so this is in the join key.
+	 */
+	struct bpf_pad_arg call_args[MAX_BPF_FUNC_REG_ARGS];
 	);
 	bool no_stack_arg_load;
+	/*
+	 * A copy of the state was cancelled at an access to arena, and the frame has made no call
+	 * and no store to the stack of a caller since, see check_arena_site()
+	 */
+	bool fault_edge;
+	/*
+	 * Per argument register: 1 + the index in refs[] of a reference of the caller that the
+	 * call can hand over, see bpf_pad_handed_ref(). 0 if none. Not compared between states.
+	 */
+	u8 arg_refs[MAX_BPF_FUNC_REG_ARGS];
+	/* bit per argument register: its pointer was not at offset 0, as a hidden slot has it */
+	u8 args_off: 5;
+	/*
+	 * The argument register whose reference the frame, or a subprog that returned to it,
+	 * released for its caller, 0 if none. Not compared either, see bpf_pad_states_meet().
+	 */
+	u8 took_arg: 3;
 	/*
 	 * Unique diagnostic identity for this function invocation. Frame depth is
 	 * reused after returns, while this ID is preserved across state clones.
@@ -578,6 +886,41 @@ struct bpf_equations {
 	u32 clean_sym_cnt;	/* after the last bpf_equations_clean() */
 };
 
+/* 'unwound' of struct bpf_verifier_state: how the callee left when it did not return */
+enum {
+	/*
+	 * With unwind_exit. The next insn is an unwind_goto, or the verifier adds one before it,
+	 * see check_unwound_arrival().
+	 */
+	BPF_UNWOUND = 1,
+	/* The same out of a callback. The next insn is the call of its helper once more. */
+	BPF_UNWOUND_CB,
+	/*
+	 * It was cancelled and left with cancel_exit. The state takes no unwind_goto of the
+	 * program: the verifier adds a cancel_goto, see check_unwound_arrival().
+	 */
+	BPF_CANCELLED,
+	BPF_CANCELLED_CB,	/* the same out of a callback */
+};
+
+static inline bool bpf_unwound_cancelled(u8 unwound)
+{
+	return unwound == BPF_CANCELLED || unwound == BPF_CANCELLED_CB;
+}
+
+static inline bool bpf_unwound_cb(u8 unwound)
+{
+	return unwound == BPF_UNWOUND_CB || unwound == BPF_CANCELLED_CB;
+}
+
+/* The mark of a state whose callee was cancelled (@kernel) or left with unwind_exit */
+static inline u8 bpf_unwound_mark(bool kernel, bool cb)
+{
+	if (kernel)
+		return cb ? BPF_CANCELLED_CB : BPF_CANCELLED;
+	return cb ? BPF_UNWOUND_CB : BPF_UNWOUND;
+}
+
 struct bpf_verifier_state {
 	struct bpf_equations equations;
 	/* call stack tracking */
@@ -610,15 +953,17 @@ struct bpf_verifier_state {
 	);
 	u32 curframe;
 	bool in_sleepable;
-	/* a global function or an extension, and what it calls: exit of frame 0 is not the end */
-	bool callers_unknown;
-	/* The callee left with unwind_exit. Next insn is unwind_goto. */
-	bool unwound;
+	u8 unwound;	/* BPF_UNWOUND, BPF_CANCELLED or a _CB form: the callee did not return */
 	/*
 	 * A function that is verified on its own changed packet data. Its callers
 	 * and their packet pointers are not in the state, see bpf_flow_return().
 	 */
 	bool changed_pkt_data;
+	/*
+	 * The same for non-owning references: the function invalidated them while a lock stayed
+	 * held, which may be a lock of its caller.
+	 */
+	bool invalidated_non_owning;
 	);
 	/* Not zero in a function that is verified on its own, see bpf_flow_call() */
 	u32 instance_id;
@@ -877,8 +1222,6 @@ struct bpf_loop {
 	bool rt_bounded;
 	/* insns in the loop, nested loops included */
 	u32 nr_insns;
-	/* not rt_bounded: there are places for may_goto, see guard_to in bpf_insn_aux_data */
-	bool has_guards;
 
 	/* What one pass gives to the next pass */
 	struct_group_tagged(bpf_loop_precision, precision,
@@ -900,6 +1243,7 @@ struct bpf_loop {
 	bool partitioned;	/* the last partition was for this loop */
 	bool peeled_joined;	/* at the start of a peeled trip, against the join rule */
 	bool changed;		/* see flow_forget_loop() */
+	bool guard_is_cause;	/* scratch of bpf_pads_note_causes(): its exits are causes */
 	bool guarded;		/* states take the edges of may_goto */
 	bool was_infinite;	/* at the start of the last path-sensitive run */
 	bool infinite;		/* see failing_path_trip() */
@@ -980,7 +1324,6 @@ struct bpf_insn_aux_data {
 	u64 cast_arena:1; /* addr_space_cast of an address in arena */
 	u64 cast_mov:1; /* addr_space_cast of a pointer that is not in arena, it's a move */
 	u64 loop_guard:1; /* may_goto is added in front of this instruction */
-	u64 guard_unwinds:1; /* it leaves the subprog */
 	u64 speculative_first:1; /* a speculative state came to it first */
 	u64 call_recorded:1; /* see record_call_fixup() */
 	u64 pessimized:1; /* see bpf_partition_for_pessimized() */
@@ -1004,19 +1347,27 @@ struct bpf_insn_aux_data {
 	u64 non_arena_load:1;
 	u64 indirect_target:1; /* if it is an indirect jump target */
 	u64 non_stack_access:1; /* instruction can access non-stack memory */
+	/* a subprog returned here without a pointer to release, and its R0 may not be 0 */
+	u64 call_brings_nothing:1;
+	/* An access to arena, see check_arena_site() */
+	u64 fault_skips:1; /* a fault is skipped: its subprog cannot be cancelled */
+	u64 fault_empty:1; /* in this pass a state that holds nothing passed without a record */
+	u64 fault_unwinds:1; /* in the final program a fault goes to 'fault_pad' of the subprog */
+	u64 unwind_goto_follows:1; /* the verifier added an unwind_goto after the insn */
+	u64 cancel_goto_follows:1; /* the verifier added a cancel_goto after the insn */
 	);
 
 	/* what one pass gives to the next pass, see bpf_flow_new_pass() */
-	u32 guard_no_unwind:1; /* it cannot unwind from here, at least sometimes */
-	u32 guard_unset_reg:1; /* where it goes a register is read that is not set here */
 	u32 non_speculative_first:1; /* speculative states end here, their fixups did not fit */
 	u32 acquires:1; /* a reference or a lock */
 	u32 releases:1;
+	u32 fault_full:1; /* an access to arena: its plan records every state */
 
 	/* below flags are initialized once */
 	u32 bb_end:1; /* last instruction of a basic block */
 	u32 guard_place:1; /* it is the place for may_goto if the loop needs one */
-	u32 guard_at_header:1; /* there is no better place than the header of the loop */
+	/* a may_goto that jumps over nothing but may_gotos: bpf_opt_remove_nops() removes it */
+	u32 may_goto_nop:1;
 	/* true if instruction is a call to a helper function that
 	 * accepts callback function as a parameter.
 	 */
@@ -1040,6 +1391,8 @@ struct bpf_insn_aux_data {
 	u8 iv_operand;		/* the operand of the jump that tests the iv, + 1 */
 	/* registers alive before this instruction. */
 	u16 live_regs_before;
+	/* those of them whose upper half is alive */
+	u16 live_hi32_before;
 	/*
 	 * Registers that it reads and writes. The arguments of a static function and of callx
 	 * are not in @use_regs. The bits above r10 are not valid.
@@ -1068,12 +1421,13 @@ struct bpf_insn_aux_data {
 	 * stop, -1 if none was found. It doesn't stop the loops around that one either.
 	 */
 	s32 not_stopped;
-	/* where may_goto in front of this instruction goes */
-	s32 guard_to;
 	/* additional information about the loop if this instruction is a loop header */
 	struct bpf_loop *loop;
 	/* the call of a callback, or the first insn of a recursive function */
 	struct bpf_loop *callback_loop, *recursion_loop;
+	/* the plans of the sites at this insn that the pass has reached, and its notes */
+	struct bpf_pad_plan *pad_plans;
+	struct bpf_pad_note *pad_note;
 };
 
 /*
@@ -1161,8 +1515,8 @@ struct bpf_subprog_info {
 	u32 linfo_idx; /* The idx to the main_prog->aux->linfo */
 	u32 postorder_start; /* The idx to the env->cfg.insn_postorder */
 	/*
-	 * Index of one of the BPF_EXIT instructions in this subprogram, or
-	 * U32_MAX when it has none.
+	 * Index of one of the BPF_EXIT instructions in this subprogram, of a
+	 * call of bpf_throw() when it has none, or U32_MAX.
 	 */
 	u32 exit_idx;
 	u32 callx_edge; /* 1 + the first of its env->callx_edges, 0 if none */
@@ -1173,6 +1527,16 @@ struct bpf_subprog_info {
 	u16 stack_extra;
 	u16 arena_stack_depth; /* size of the frame in the stack in arena */
 	u32 cycle; /* the first subprog of its cycle of the call graph, 0 if it is on none */
+	/*
+	 * The hidden words of its frame, as offsets from R10. 0: it has none.
+	 * The value word: its landing pads keep the value there over their calls.
+	 */
+	s16 value_off;
+	/*
+	 * The pending word: an argument waits there over the call of a subprog, the address of irq
+	 * flags that the subprog saves or a pointer that it releases, see bpf_pad_note_return()
+	 */
+	s16 pend_off;
 	u32 insns_total;
 	u32 insns_self;
 	/* offsets in range [stack_depth .. fastcall_stack_off)
@@ -1180,9 +1544,14 @@ struct bpf_subprog_info {
 	 */
 	s16 fastcall_stack_off;
 	bool has_tail_call: 1;
-	bool might_throw: 1;
-	bool throws: 1; /* as the main pass found it, callx included */
-	bool can_unwind: 1; /* has unwind_exit */
+	bool might_throw: 1; /* it calls bpf_throw(), or what it calls does, see may_not_return() */
+	/*
+	 * It has an unwind_exit, or a landing pad of it leaves with one, see
+	 * bpf_mark_subprogs_that_unwind(). Subprog 0 has the bit for such a site, for freplace.
+	 */
+	bool can_unwind: 1;
+	/* the same for cancel_exit: it has a site at which the kernel cancels it */
+	bool can_cancel: 1;
 	bool recursive: 1; /* on a cycle of the call graph */
 	bool in_recursion: 1; /* recursive, or a recursive subprog gets to it */
 	bool addr_taken: 1; /* callx calls nothing else */
@@ -1192,6 +1561,7 @@ struct bpf_subprog_info {
 	bool is_cb: 1;
 	bool is_async_cb: 1;
 	bool is_exception_cb: 1;
+	bool in_exception_cb: 1; /* it is the exception callback, or the callback can reach it */
 	/* bpf_loop() or bpf_for_each_map_elem() call it in a loop */
 	bool is_loop_cb: 1;
 	/* another helper or a kfunc calls it */
@@ -1203,6 +1573,11 @@ struct bpf_subprog_info {
 	bool ret_reg_pair: 1;
 	/* true if bpf_fastcall stack region is used by functions that can't be inlined */
 	bool keep_fastcall_stack: 1;
+	/*
+	 * Its bpf_fastcall spills are removed, but their slots stay in the frame, because the
+	 * hidden words are below them, see check_max_stack_depth()
+	 */
+	bool fastcall_spills_gone: 1;
 	bool changes_pkt_data: 1;
 	bool might_sleep: 1;
 	bool uses_arena_sp: 1;
@@ -1224,15 +1599,143 @@ struct bpf_subprog_info {
 	bool loads_pkt_end: 1;
 	/* a call of it was verified on its own: its insns are not in insns_total of the caller */
 	bool on_its_own: 1;
-	/* it can leave with unwind_exit: it has one, or unwind_goto follows every call of it */
+	/*
+	 * It can leave with unwind_exit and cancel_exit: the verifier adds the gotos that its calls
+	 * lack. Not if a helper without an unwind label calls it, see subprog_cannot_unwind().
+	 */
 	bool bail_unwinds: 1;
-	/* some call of it is not followed by unwind_goto */
-	bool plain_call: 1;
+	/* bail_unwinds as it was before the first pass, see check_funcs() */
+	bool bail_unwinds_at_first: 1;
+	/*
+	 * It has an unwind_exit, or a state left it with unwind_exit in this pass, or is expected
+	 * to, see mark_unwind_above(). For a global subprog the bit goes to the next pass.
+	 */
+	bool did_unwind: 1;
+	/* the same for a cancellation of one of its frames, in this pass or expected */
+	bool did_cancel: 1;
+	/*
+	 * It did so at a site with no other way out, see bpf_pads_must_unwind(). A fault in arena
+	 * and a may_goto of the program have one: in a stuck subprog the fault is skipped and the
+	 * may_goto jumps.
+	 */
+	bool must_unwind: 1;
+	bool must_cancel: 1;
+	/* it did so at a site that the program keeps for sure, see site_is_certain() */
+	bool unwinds_for_sure: 1;
+	bool cancels_for_sure: 1;
+	/*
+	 * soft_unwinds: in this pass a frame of it was cancelled at a may_goto of the program or at
+	 * an access to arena.
+	 * stuck: it cannot be cancelled. In all its frames, in this pass and in every later one, a
+	 * may_goto of the program jumps and a fault in arena is skipped, see stuck_frame_calls().
+	 */
+	bool soft_unwinds: 1;
+	bool stuck: 1;
+	/* how it was found to be stuck, enum bpf_stuck_by, and at which insn. For the log. */
+	u8 stuck_by;
+	u32 stuck_insn;
+	/*
+	 * 'pad_skip_gen' of the env when bpf_pad_skip_faults() walked the subprog and the subprogs
+	 * that were cancelled below it. While the two are equal, all of them are marked stuck.
+	 */
+	u32 skip_gen;
+	/*
+	 * In this pass a frame of it made a call that did not mark the callee stuck. If the subprog
+	 * is marked stuck later, the pass is repeated, see stuck_frame_calls().
+	 */
+	bool made_calls: 1;
+	/* scratch of bpf_pads_note_causes(): its insns are searched for causes of the error */
+	bool below_conflict: 1;
+	/*
+	 * In this pass the verifier merged states in a callee of it that differ in which
+	 * references the arguments of the call had, see bpf_pad_states_meet()
+	 */
+	bool arg_refs_differ: 1;
+	/* where it is cancelled or unwinds, callees included: bits by enum bpf_site_kind */
+	u16 left_at;
+	/* in this pass it cannot have hidden slots for these groups, bits by enum bpf_pad_group */
+	u8 no_slots: 4;
+	/* the groups that it has hidden slots for. Each bpf_pads_settle() decides again. */
+	u8 slots: 4;
+	/*
+	 * Bits by argument register, R1 first, see bpf_pad_handed_ref().
+	 * releases_args: it, or a function below it, released a reference that its caller held and
+	 * passed in the register, in some pass so far.
+	 * asks_args: of those, the arguments that the last pass with an error wants handed over.
+	 * owns_args: its call hands the reference over, in every pass from now on.
+	 */
+	u8 releases_args;
+	u8 asks_args;
+	u8 owns_args;
+	/* its hidden slots and words take that many words of 8 bytes below its stack */
+	u8 hidden_words;
+	/* stack_depth includes the hidden words, see bpf_stack_take_hidden_words() */
+	bool hidden_in_depth: 1;
 	u8 code_stack_args;
-	int bail_insn; /* an exit of it, for the main pass. -1 if there is none */
+	/* the pad that releases nothing, for all accesses to arena with 'fault_unwinds'. 0: none */
+	u32 fault_pad;
 	u16 stack_arg_cnt; /* incoming + max outgoing */
 	u16 max_out_stack_arg_cnt;
 };
+
+/*
+ * The subprog can leave with cancel_exit: at a landing pad, or at the stack check that a recursive
+ * subprog gets, see bpf_insert_recursion_checks(). Each call of it needs a cancel_goto.
+ */
+static inline bool bpf_subprog_cancels(const struct bpf_subprog_info *sub)
+{
+	return sub->can_cancel || (sub->recursive && sub->bail_unwinds);
+}
+
+/*
+ * The subprog can leave with unwind_exit or with cancel_exit, so a helper that calls it needs an
+ * unwind label, see check_cb_unwind(). A recursive subprog counts before it has such an insn: its
+ * stack check gets one after the main pass.
+ */
+static inline bool bpf_subprog_unwinds(const struct bpf_subprog_info *sub)
+{
+	return sub->can_unwind || bpf_subprog_cancels(sub);
+}
+
+/* Mark @sub as stuck. The log names the first insn that marked it, see bpf_pads_log(). */
+static inline void bpf_subprog_set_stuck(struct bpf_subprog_info *sub, enum bpf_stuck_by by,
+					 u32 insn_idx)
+{
+	if (sub->stuck)
+		return;
+	sub->stuck = true;
+	sub->stuck_by = by;
+	sub->stuck_insn = insn_idx;
+}
+
+/* The stack depth of @sub with its hidden slots and words */
+static inline u32 bpf_stack_depth_with_slots(const struct bpf_subprog_info *sub)
+{
+	return round_up(sub->stack_depth, BPF_REG_SIZE) + sub->hidden_words * BPF_REG_SIZE;
+}
+
+/*
+ * The hidden words become part of the stack of @sub for good. They are below the slots of its
+ * bpf_fastcall spills, so check_max_stack_depth() no longer cuts those slots off the frame.
+ */
+static inline void bpf_stack_take_hidden_words(struct bpf_subprog_info *sub)
+{
+	sub->stack_depth = bpf_stack_depth_with_slots(sub);
+	sub->hidden_in_depth = true;
+}
+
+/*
+ * How much stack the insns of the program use in @sub: without the hidden words, and without the
+ * slots of removed bpf_fastcall spills, which stay in a frame that has hidden words below them
+ */
+static inline u32 bpf_stack_depth_of_prog(const struct bpf_subprog_info *sub)
+{
+	if (!sub->hidden_in_depth)
+		return sub->stack_depth;
+	if (sub->fastcall_spills_gone)
+		return -sub->fastcall_stack_off;
+	return sub->stack_depth - sub->hidden_words * BPF_REG_SIZE;
+}
 
 static inline u16 bpf_in_stack_arg_cnt(const struct bpf_subprog_info *sub)
 {
@@ -1311,6 +1814,10 @@ struct bpf_insn_patch {
 	u32 jmp;		/* 1 + insn of the patch that goes to insn 'jmp_to', 0 if none */
 	u32 jmp_to;
 	u32 jmp_back;		/* or to that many insns in front of the patch of it */
+	u32 jmp2;		/* 1 + one more insn of the patch, which goes to 'jmp2_to' */
+	u32 jmp2_to;
+	u32 jmp3;		/* and a third one */
+	u32 jmp3_to;
 	struct bpf_insn orig;	/* the replaced insn when the patch was queued */
 };
 
@@ -1385,6 +1892,22 @@ struct bpf_verifier_env {
 	bool replay;			/* the good pass, once more for the driver */
 	bool path_sensitive;		/* no joins, see run_path_sensitive() */
 	bool for_log;			/* the verdict is known, see do_check_all() */
+	/*
+	 * A call clears the hidden slot of a reference that its callee releases, see
+	 * took_ref_of_caller(). try_more() turns it on when a hand-over does not make the program
+	 * load.
+	 */
+	bool takes_refs;
+	/* with takes_refs off, a callee released a reference that its call had in a register */
+	bool could_take_refs;
+	/*
+	 * The last pass with an error had a landing pad that has no location for a reference,
+	 * cannot tell whether it is held, or can call nothing that releases what the frame holds,
+	 * see bpf_pads_note_causes(). Only then has try_more() more to try than a hand-over.
+	 */
+	bool ref_conflict;
+	bool handed_back;		/* what was handed over was taken back, see try_more() */
+	bool pass_again;		/* the pass is repeated, see pass_needs_restart() */
 	bool fallthrough_first;		/* see find_failing_path() */
 	bool run_has_guess;		/* see run_path_sensitive() */
 	u32 failing_path_budget_shift;	/* see func_failing_path_budget() */
@@ -1398,6 +1921,7 @@ struct bpf_verifier_env {
 	u64 pass_max_cost;		/* see bpf_undo_precision() */
 	bool aborted;			/* a thaw does not take it back */
 	bool no_mem;			/* a table cannot grow, see bpf_check_limits() */
+	u32 pad_skip_gen;		/* see 'skip_gen' of struct bpf_subprog_info */
 	/* What a pass writes. Each pass starts from the snapshot. */
 	struct_group_tagged(bpf_env_per_pass, per_pass,
 	int err;			/* the first error */
@@ -1409,13 +1933,18 @@ struct bpf_verifier_env {
 	bool run_over_budget;		/* in one of its functions, see find_failing_path() */
 	bool restart;			/* see bpf_flow_next_is_no_bound() */
 	bool guards_late;		/* see bpf_flow_needs_guard() */
+	/* the helpers and kfuncs whose unwind label was found, see check_cb_pad() */
+	unsigned long cb_pads[8];
+	u8 cb_pad_cnt;
+	bool pads_late;			/* a global subprog unwinds: see settle_late_unwinds() */
+	bool faults_late;		/* a site is not what it seemed: see check_arena_site() */
+	bool pad_releases;		/* see release_frame_resources() */
 	bool calls_joined;		/* see flow_may_add_instance() */
 	bool extra_values;		/* a state can have constants that no run has */
 	bool new_linear_xreg;		/* see bpf_same_insns_unproven() */
 	bool seen_direct_write;
 	/* a register may point to the stack and is not PTR_TO_STACK, see bpf_reg_state::buf */
 	bool seen_stack_slice;
-	bool seen_exception;
 	bool sleepable_async_cb;
 	u32 id_gen;			/* used to generate unique reg IDs */
 	u32 max_stack_depth;		/* maximum combined stack depth */
@@ -1433,7 +1962,6 @@ struct bpf_verifier_env {
 	u32 used_map_cnt;		/* number of used maps */
 	u32 used_btf_cnt;		/* number of used BTF objects */
 	u32 insn_array_map_cnt;		/* number of used maps of type BPF_MAP_TYPE_INSN_ARRAY */
-	u32 hidden_subprog_cnt;		/* number of hidden subprogs */
 	int exception_callback_subprog;
 	bool allow_ptr_leaks;
 	/* Allow access to uninitialized stack memory. Writes with fixed offset are
@@ -1446,6 +1974,7 @@ struct bpf_verifier_env {
 	bool bypass_spec_v4;
 	/* a global function is verified for BPF_FUNC_CTX_NO_RCU_LOCK */
 	bool no_rcu_read_lock;
+	bool has_throw;			/* the program has a call of bpf_throw() */
 	bool signature;
 	u8 bug:1;			/* ends the load, see bpf_note_bug() */
 	u8 log_level:7;			/* of the user */
@@ -1569,6 +2098,16 @@ static inline struct bpf_subprog_info *subprog_info(struct bpf_verifier_env *env
 static inline bool bpf_ret_reg_pair(struct bpf_verifier_env *env, int subprog)
 {
 	return subprog_info(env, subprog)->ret_reg_pair;
+}
+
+/*
+ * No speculative state is verified on the way to a landing pad or in one, so a program may unwind
+ * only if it is loaded with CAP_PERFMON and neither mitigation applies to it. The three flags come
+ * from three queries of the capability, which need not give the same answer.
+ */
+static inline bool bpf_may_unwind(const struct bpf_verifier_env *env)
+{
+	return env->allow_ptr_leaks && env->bypass_spec_v1 && env->bypass_spec_v4;
 }
 
 struct bpf_call_summary {
@@ -1769,7 +2308,8 @@ bool bpf_must_keep_apart(struct bpf_verifier_env *env, const struct bpf_verifier
 bool bpf_values_grew_in_deps(struct bpf_verifier_env *env, const struct bpf_verifier_state *old,
 			     const struct bpf_verifier_state *new);
 u64 bpf_hash_live_types(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
-			u64 hash, u64 apart_cost);
+			u64 hash);
+bool bpf_live_types_go_over(struct bpf_verifier_env *env, u64 apart_cost);
 u64 bpf_hash_apart_xregs(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 			 u64 hash, bool consts);
 u64 bpf_hash_args(struct bpf_verifier_env *env, const struct bpf_verifier_state *st, u64 hash);
@@ -1788,6 +2328,8 @@ void bpf_note_unproven_insn(struct bpf_verifier_env *env,
 			    const struct bpf_verifier_state *st, u32 idx);
 bool bpf_insn_is_unproven(struct bpf_verifier_env *env);
 void bpf_note_fixups_differ(struct bpf_verifier_env *env);
+void bpf_note_unproven_cause(struct bpf_verifier_env *env, u32 idx);
+void bpf_note_controlled_cause(struct bpf_verifier_env *env, u32 idx);
 void bpf_find_unproven_after_pass(struct bpf_verifier_env *env);
 int bpf_partition_for_pessimized(struct bpf_verifier_env *env);
 void bpf_restore_precision(struct bpf_verifier_env *env);
@@ -1855,7 +2397,7 @@ void bpf_flow_put_header_state(struct loop_stack_entry *entry);
 int bpf_flow_deliver(struct bpf_verifier_env *env, struct bpf_verifier_state *st,
 		     int insn_idx, int prev_insn_idx, bool again);
 int bpf_flow_next(struct bpf_verifier_env *env, int *prev_insn_idx, u64 *log_pos, u64 *diag_pos);
-int bpf_flow_needs_guard(struct bpf_verifier_env *env, struct bpf_loop *loop);
+void bpf_flow_needs_guard(struct bpf_verifier_env *env, struct bpf_loop *loop);
 int bpf_flow_call(struct bpf_verifier_env *env, struct bpf_verifier_state *caller,
 		  struct bpf_verifier_state *entry, int subprog, int call_idx);
 int bpf_flow_exit(struct bpf_verifier_env *env, struct bpf_verifier_state *st, int exit_idx);
@@ -1863,7 +2405,9 @@ void bpf_flow_next_is_no_bound(struct bpf_verifier_env *env, int insn_idx, int h
 bool bpf_flow_loops_lost_bound(struct bpf_verifier_env *env);
 void bpf_flow_new_pass(struct bpf_verifier_env *env);
 void bpf_flow_drop_guards(struct bpf_verifier_env *env);
+bool bpf_flow_guard_is_guess(struct bpf_verifier_env *env, int idx);
 int bpf_flow_place_guards(struct bpf_verifier_env *env);
+void bpf_mark_may_goto_nops(struct bpf_verifier_env *env);
 /* verifier.c, for flow.c */
 int bpf_flow_loop_enter(struct bpf_verifier_env *env, struct bpf_loop **backedge_loop,
 			bool *starts_leftover);
@@ -1873,10 +2417,121 @@ int bpf_flow_edge_unproven(struct bpf_verifier_env *env, struct bpf_verifier_sta
 #define BPF_EXIT_NEEDS_CALLER	1	/* verify the call in the frames of the caller */
 int bpf_flow_return(struct bpf_verifier_env *env, struct bpf_verifier_state *caller,
 		    const struct bpf_verifier_state *exit, int call_idx);
-int bpf_insert_loop_guards(struct bpf_verifier_env *env);
+int bpf_insert_sites(struct bpf_verifier_env *env);
+int bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env, bool in_pass);
+bool bpf_site_is_used(struct bpf_verifier_env *env, int i, const struct bpf_pad_plan *plan);
 bool bpf_insn_is_iter_next(struct bpf_verifier_env *env, struct bpf_insn *insn);
 bool bpf_insn_leaves_loop(struct bpf_verifier_env *env, int h, int n);
 int bpf_insert_recursion_checks(struct bpf_verifier_env *env);
+
+/* pads.c */
+
+bool bpf_subprog_is_global(const struct bpf_verifier_env *env, int subprog);
+
+/*
+ * The landing pad of a site of @kind in @subprog continues the program's own unwinding and leaves
+ * with unwind_exit. In a function that only the kernel calls, it ends the program with exit.
+ */
+static inline bool bpf_pad_rethrows(const struct bpf_verifier_env *env, int subprog,
+				    enum bpf_site_kind kind)
+{
+	const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+
+	return kind == BPF_SITE_CALL && subprog && !sub->is_exception_cb && sub->bail_unwinds;
+}
+
+/*
+ * Such a pad passes on the R0 that the callee left with, a pointer as well as a number, for a
+ * landing pad of the program in a caller. A global subprog is different: its callers only see a
+ * scalar return value, so its pad leaves with bpf_cancelled_retval().
+ */
+static inline bool bpf_pad_passes_on(const struct bpf_verifier_env *env, int subprog,
+				     enum bpf_site_kind kind)
+{
+	return bpf_pad_rethrows(env, subprog, kind) && !bpf_subprog_is_global(env, subprog);
+}
+
+/*
+ * Is the landing pad of a site of @kind in @subprog entered with the value that the program is to
+ * return? Only in a program with bpf_throw(): at the call of bpf_throw(), and after a call whose
+ * callee did not return. A pad that continues the program's own unwinding has none, see
+ * bpf_pad_passes_on().
+ */
+static inline bool bpf_site_has_value(const struct bpf_verifier_env *env, int subprog,
+				      enum bpf_site_kind kind)
+{
+	if (bpf_pad_rethrows(env, subprog, kind))
+		return false;
+	return env->has_throw && (bpf_site_is_call(kind) || kind == BPF_SITE_THROW);
+}
+
+/*
+ * The landing pad of a site of @kind in @subprog leaves with cancel_exit. In a function that only
+ * the kernel calls, such as the main program, it leaves with exit.
+ */
+static inline bool bpf_pad_cancel_exits(const struct bpf_verifier_env *env, int subprog,
+					enum bpf_site_kind kind)
+{
+	return bpf_site_is_cancel(kind) && subprog && env->subprog_info[subprog].bail_unwinds;
+}
+
+/* The register that has the value when the landing pad of a site of @kind is entered */
+static inline int bpf_site_value_reg(enum bpf_site_kind kind)
+{
+	return kind == BPF_SITE_THROW ? BPF_REG_1 : BPF_REG_0;
+}
+
+struct bpf_pad_plan *bpf_pad_plan(const struct bpf_insn_aux_data *aux, enum bpf_site_kind kind);
+struct bpf_pad_plan *bpf_pad_plan_get(struct bpf_verifier_env *env, int insn_idx,
+				      enum bpf_site_kind kind);
+int bpf_pad_note_callee(struct bpf_verifier_env *env, int call_idx, int callee,
+			enum bpf_site_kind kind);
+bool bpf_pad_passes_r2(struct bpf_verifier_env *env, int subprog, enum bpf_site_kind kind);
+void bpf_pad_no_slots(struct bpf_verifier_env *env, enum bpf_pad_group group);
+void bpf_pad_note_acquire(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
+void bpf_pad_note_release(struct bpf_verifier_env *env, int idx);
+void bpf_pad_note_entry(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+			int regno, int idx);
+bool bpf_pad_reg_is_handle(const struct bpf_reg_state *reg, const struct bpf_reference_state *ref);
+void bpf_pad_states_meet(struct bpf_verifier_env *env, const struct bpf_verifier_state *a,
+			 const struct bpf_verifier_state *b);
+void bpf_pad_note_args(struct bpf_func_state *callee, const struct bpf_func_state *caller);
+int bpf_pad_handed_ref(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+		       const struct bpf_func_state *caller, int subprog, int regno);
+size_t bpf_pad_note_free(struct bpf_pad_note *note);
+void bpf_pad_note_section(struct bpf_verifier_env *env, enum bpf_pad_class class, bool enter);
+void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
+			 const struct bpf_func_state *caller, int call_idx, bool plain);
+size_t bpf_pad_plans_free(struct bpf_insn_aux_data *aux);
+void bpf_pads_new_round(struct bpf_verifier_env *env);
+void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, bool save);
+size_t bpf_pads_free_moved(struct bpf_pads_moved *moved, u32 cnt);
+struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
+				   const struct bpf_verifier_state *st, int insn_idx,
+				   enum bpf_site_kind kind);
+int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan, int subprog,
+		  struct bpf_insn *buf, struct bpf_insn_aux_data *aux);
+void bpf_pad_log(struct bpf_verifier_env *env, int insn_idx, const struct bpf_pad_plan *plan);
+void bpf_pad_log_handed_over(struct bpf_verifier_env *env, int subprog, u8 args);
+void bpf_pad_note_left(struct bpf_verifier_env *env, struct bpf_subprog_info *sub,
+		       const struct bpf_pad_plan *plan, enum bpf_site_kind kind);
+bool bpf_pad_must_unwind(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan);
+int bpf_pads_must_unwind(struct bpf_verifier_env *env);
+void bpf_pads_mark_used(struct bpf_verifier_env *env);
+int bpf_pad_skip_faults(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
+			int insn_idx);
+int bpf_pads_settle(struct bpf_verifier_env *env);
+bool bpf_pads_conflict(struct bpf_verifier_env *env, const struct bpf_insn_aux_data *aux);
+void bpf_pads_note_causes(struct bpf_verifier_env *env);
+bool bpf_pad_can_be_shared(const struct bpf_pad_plan *plan);
+int bpf_hidden_slots_fit(struct bpf_verifier_env *env);
+int bpf_pad_slot_notes(struct bpf_verifier_env *env, int s, const struct bpf_pad_note **notes);
+int bpf_pad_entry_insns(const struct bpf_pad_note **notes, int nr, struct bpf_insn *buf);
+int bpf_pad_insns_before(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
+			 int nr, const struct bpf_pad_note *note, struct bpf_insn *buf);
+int bpf_pad_insns_after(const struct bpf_subprog_info *sub, const struct bpf_pad_note **notes,
+			int nr, const struct bpf_pad_note *note, struct bpf_insn *buf);
+void bpf_pads_log(struct bpf_verifier_env *env);
 
 int bpf_copy_verifier_state(struct bpf_verifier_env *env, struct bpf_verifier_state *dst_state,
 			    const struct bpf_verifier_state *src);
@@ -1932,6 +2587,25 @@ static inline u32 bpf_frame_insn_idx(const struct bpf_verifier_state *st, u32 fr
 	return frame == st->curframe
 	       ? st->insn_idx
 	       : st->frame[frame + 1]->callsite;
+}
+
+/*
+ * The registers of @frame that are live where @st is. A state whose callee did not return goes to
+ * a landing pad that is not in the program yet and that reads R0, or R0 and R2: see
+ * bpf_site_has_value() and bpf_pad_passes_on().
+ */
+static inline u16 bpf_frame_live_regs(const struct bpf_verifier_env *env,
+				      const struct bpf_verifier_state *st, u32 frame)
+{
+	u16 live = env->insn_aux_data[bpf_frame_insn_idx(st, frame)].live_regs_before;
+
+	if (!st->unwound || frame != st->curframe)
+		return live;
+	if (env->has_throw)
+		live |= BIT(BPF_REG_0);
+	if (!bpf_unwound_cancelled(st->unwound))
+		live |= BIT(BPF_REG_0) | BIT(BPF_REG_2);
+	return live;
 }
 
 static inline bool bpf_is_spilled_reg(const struct bpf_stack_state *stack)
@@ -2180,31 +2854,14 @@ const char *bpf_disasm_kfunc_name(void *data, const struct bpf_insn *insn);
 
 struct bpf_subprog_info *bpf_find_containing_subprog(struct bpf_verifier_env *env, int off);
 const char *bpf_subprog_name(const struct bpf_verifier_env *env, int subprog);
-int bpf_jmp_offset(struct bpf_insn *insn);
 struct bpf_iarray *bpf_insn_successors(struct bpf_verifier_env *env, u32 idx);
 
-/*
- * Where the program goes from may_goto and from the checks that the verifier adds:
- * - May_goto before a jump goes where the jump goes, with the registers and the stack
- *   as they are before the jump. bpf_insn_successors() has that edge.
- * - A subprog that is out of budget goes to bail_insn, an exit. No such edge.
- * - May_goto before the header of a loop goes to where the loops around it are left: from
- *   @idx to what is returned here, -1 if there is none. No such edge either. The registers
- *   and the stack are what they are before @idx.
- *
- * The main pass looks at the states that go there. What is computed from the graph before
- * the main pass has to take these edges into account where the main pass relies on it:
- * - Against the direction of the edges, liveness: what is live at the target is live at @idx.
- * - In the direction of the edges, bpf_compute_const_regs() and compute_subprog_args(): what
- *   holds on all edges of the graph to the target doesn't hold on this one.
- */
-static inline int bpf_head_guard_target(const struct bpf_verifier_env *env, int idx)
-{
-	const struct bpf_insn_aux_data *aux = &env->insn_aux_data[idx];
-
-	return aux->guard_at_header ? aux->guard_to : -1;
-}
 bool bpf_subprog_is_global(const struct bpf_verifier_env *env, int subprog);
+int bpf_cancelled_retval(struct bpf_verifier_env *env);
+bool bpf_prog_may_run_in_nmi(const struct bpf_verifier_env *env);
+bool bpf_obj_free_runs_dtor(const struct btf *btf, u32 btf_id);
+int bpf_iter_slots_valid_init(const struct bpf_func_state *state, int spi, const struct btf *btf,
+			      u32 btf_id, int nr_slots);
 
 /* The first field that ends behind 'off'. The fields are sorted and do not overlap. */
 static inline u32 btf_record_first_field(const struct btf_record *rec, s64 off)
@@ -2485,7 +3142,6 @@ static inline void bpf_free_kfunc_tab(struct bpf_kfunc_desc_tab *tab)
 }
 
 /* Functions exported from verifier.c, used by fixups.c */
-void bpf_mark_subprog_exc_cb(struct bpf_verifier_env *env, int subprog);
 bool bpf_allow_tail_call_in_subprogs(struct bpf_verifier_env *env);
 bool bpf_verifier_inlines_helper_call(struct bpf_verifier_env *env, s32 imm);
 int bpf_add_kfunc_call(struct bpf_verifier_env *env, u32 func_id, u16 offset);
@@ -2509,6 +3165,7 @@ int bpf_insert_arena_stack(struct bpf_verifier_env *env);
 int bpf_opt_subreg_zext_lo32_rnd_hi32(struct bpf_verifier_env *env, const union bpf_attr *attr);
 int bpf_convert_ctx_accesses(struct bpf_verifier_env *env);
 int bpf_jit_subprogs(struct bpf_verifier_env *env);
+int bpf_check_unwind_gotos(struct bpf_verifier_env *env);
 int bpf_fixup_call_args(struct bpf_verifier_env *env);
 int bpf_do_misc_fixups(struct bpf_verifier_env *env);
 int bpf_insn_def32(struct bpf_prog *prog, struct bpf_insn *insn);
