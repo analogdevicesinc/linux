@@ -97,12 +97,13 @@
 		pinctrl-0 = <&led_pins>;
 
 		led-0 {
-			color = <LED_COLOR_ID_BLUE>;
+			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_STATUS;
 			gpios = <&gpio1 RK_PD6 GPIO_ACTIVE_HIGH>;
 		};
 
 		led-1 {
+			color = <LED_COLOR_ID_RED>;
 			function = LED_FUNCTION_HEARTBEAT;
 			gpios = <&gpio1 RK_PD7 GPIO_ACTIVE_HIGH>;
 			linux,default-trigger = "heartbeat";
