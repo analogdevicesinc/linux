@@ -117,10 +117,6 @@ void gfs2_freeze_unlock(struct gfs2_sbd *sdp)
 static void do_withdraw(struct gfs2_sbd *sdp)
 {
 	down_write(&sdp->sd_log_flush_lock);
-	if (!test_bit(SDF_JOURNAL_LIVE, &sdp->sd_flags)) {
-		up_write(&sdp->sd_log_flush_lock);
-		return;
-	}
 	clear_bit(SDF_JOURNAL_LIVE, &sdp->sd_flags);
 	gfs2_ail_drain(sdp); /* frees all transactions */
 	up_write(&sdp->sd_log_flush_lock);
