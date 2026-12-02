@@ -1,6 +1,8 @@
 soc/arm
 	arm/boards
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/soc/soc tags/board-remove-for-7
+	frank.li/arm-mach
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-soc-7.5
 
 soc/dt
 	stefandoesinger/zx29-dts
@@ -13,10 +15,16 @@ soc/dt
 		https://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/ux500-pd-v7.5
 	patch
 		arm64: dts: sprd: Add SC2731 FGU calibration resistance
+	qcom/dt32
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm32-for-7.5
 
 soc/drivers
 	linusw/sram-soc
 		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/sram-soc-v7.5
+	frank.li/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-drivers-7.5
+	qcom/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5
 
 soc/defconfig
 	linusw/teo-arm64-cpuidle
@@ -31,6 +39,8 @@ soc/defconfig
 		arm64: defconfig: drop four symbols that no longer exist
 	geert/defconfig
 		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-arm-defconfig-for-v7.5-tag1
+	qcom/defconfig
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-defconfig-for-7.5
 
 soc/late
 
