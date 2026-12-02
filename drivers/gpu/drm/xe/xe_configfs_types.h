@@ -41,6 +41,7 @@ struct xe_config_group_device {
 		bool enable_multi_queue;
 		bool enable_psmi;
 		bool enable_vram_page_offline;
+		u32 bad_page_decay_secs;
 		bool force_ocode_load;
 		struct {
 			unsigned int max_vfs;

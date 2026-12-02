@@ -55,6 +55,7 @@
  *	│   └── ...
  *	:
  *	└── 0000:03:00.0
+ *	    ├── bad_page_decay_secs
  *	    ├── ctx_restore_mid_bb
  *	    ├── ctx_restore_post_bb
  *	    ├── enable_multi_queue
@@ -161,6 +162,17 @@
  *  Example to disable VRAM offline::
  *
  *      # echo 0 > /sys/kernel/config/xe/0000:03:00.0/enable_vram_page_offline
+ *
+ * This attribute can only be set on CRI before binding to the device.
+ *
+ * Bad page decay:
+ * ---------------
+ *
+ * Number of seconds without a new report after which a soft-offlined VRAM
+ * page is reinstated (default 86400, 0 disables). Pages that faulted again
+ * or came from firmware's permanent list are never reinstated::
+ *
+ *      # echo 3600 > /sys/kernel/config/xe/0000:03:00.0/bad_page_decay_secs
  *
  * This attribute can only be set on CRI before binding to the device.
  *
@@ -303,6 +315,7 @@ static const struct xe_config_device device_defaults = {
 	.enable_multi_queue = true,
 	.enable_psmi = false,
 	.enable_vram_page_offline = true,
+	.bad_page_decay_secs = 24 * 60 * 60,
 	.force_ocode_load = false,
 	.sriov = {
 		.max_vfs = XE_DEFAULT_MAX_VFS,
@@ -1168,6 +1181,57 @@ static ssize_t enable_vram_page_offline_store(struct config_item *item,
 	return len;
 }
 
+/**
+ * xe_configfs_get_bad_page_decay_secs - get configfs bad_page_decay_secs setting
+ * @pdev: pci device
+ *
+ * Return: bad_page_decay_secs setting in configfs
+ */
+u32 xe_configfs_get_bad_page_decay_secs(struct pci_dev *pdev)
+{
+	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
+	u32 ret;
+
+	if (!dev)
+		return device_defaults.bad_page_decay_secs;
+
+	scoped_guard(mutex, &dev->lock)
+		ret = dev->config.bad_page_decay_secs;
+	config_group_put(&dev->group);
+
+	return ret;
+}
+
+static ssize_t bad_page_decay_secs_show(struct config_item *item, char *page)
+{
+	struct xe_config_device *dev = to_xe_config_device(item);
+
+	return sprintf(page, "%u\n", dev->bad_page_decay_secs);
+}
+
+static ssize_t bad_page_decay_secs_store(struct config_item *item,
+					 const char *page, size_t len)
+{
+	struct xe_config_group_device *dev = to_xe_config_group_device(item);
+	u32 val;
+	int ret;
+
+	ret = kstrtou32(page, 0, &val);
+	if (ret)
+		return ret;
+
+	if (val > MAX_JIFFY_OFFSET / HZ)
+		return -EINVAL;
+
+	guard(mutex)(&dev->lock);
+	if (is_bound(dev))
+		return -EBUSY;
+
+	dev->config.bad_page_decay_secs = val;
+
+	return len;
+}
+
 bool xe_configfs_get_force_ocode_load(struct pci_dev *pdev)
 {
 	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
@@ -1221,6 +1285,7 @@ CONFIGFS_ATTR(, survivability_mode);
 CONFIGFS_ATTR(, enable_multi_queue);
 CONFIGFS_ATTR(, enable_psmi);
 CONFIGFS_ATTR(, enable_vram_page_offline);
+CONFIGFS_ATTR(, bad_page_decay_secs);
 CONFIGFS_ATTR(, force_ocode_load);
 
 static struct configfs_attribute *xe_config_device_attrs[] = {
@@ -1233,6 +1298,7 @@ static struct configfs_attribute *xe_config_device_attrs[] = {
 	&attr_enable_multi_queue,
 	&attr_enable_psmi,
 	&attr_enable_vram_page_offline,
+	&attr_bad_page_decay_secs,
 	&attr_force_ocode_load,
 	NULL,
 };
@@ -1265,7 +1331,7 @@ static bool xe_config_device_is_visible(struct config_item *item,
 			return false;
 	}
 
-	if (attr == &attr_enable_vram_page_offline) {
+	if (attr == &attr_enable_vram_page_offline || attr == &attr_bad_page_decay_secs) {
 		if (!dev->desc->is_dgfx || dev->desc->platform != XE_CRESCENTISLAND)
 			return false;
 	}
@@ -1524,6 +1590,7 @@ static void dump_custom_dev_config(struct pci_dev *pdev,
 	PRI_CUSTOM_ATTR("%d", enable_multi_queue);
 	PRI_CUSTOM_ATTR("%d", enable_psmi);
 	PRI_CUSTOM_ATTR("%d", enable_vram_page_offline);
+	PRI_CUSTOM_ATTR("%u", bad_page_decay_secs);
 	PRI_CUSTOM_ATTR("%d", force_ocode_load);
 	PRI_CUSTOM_ATTR("%u", sriov.admin_only_pf);
 
