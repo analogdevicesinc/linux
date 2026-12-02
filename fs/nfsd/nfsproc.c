@@ -15,6 +15,7 @@
 #include "cache.h"
 #include "xdr.h"
 #include "vfs.h"
+#include "fattr.h"
 #include "nfserr.h"
 #include "trace.h"
 
@@ -189,7 +190,7 @@ nfsd_mode_to_ftype(umode_t mode)
 	return NFNON;
 }
 
-static void
+void
 nfsd_stat_to_fattr(struct svc_rqst *rqstp, struct fattr *fattr,
 		   const struct kstat *stat, const struct svc_fh *fhp)
 {
@@ -972,28 +973,6 @@ static __be32 nfsd_proc_link(struct svc_rqst *rqstp)
 	fh_put(ffhp);
 	fh_put(tfhp);
 	return rpc_success;
-}
-
-static char *nfsd_symlink_target(const struct xdr_buf *to)
-{
-	char *result;
-
-	result = kmalloc(to->len + 1, GFP_KERNEL);
-	if (!result)
-		return ERR_PTR(-ESERVERFAULT);
-	/* The target can span the receive buffer's head, pages, and tail */
-	if (read_bytes_from_xdr_buf(to, 0, result, to->len)) {
-		kfree(result);
-		return ERR_PTR(-ESERVERFAULT);
-	}
-	result[to->len] = '\0';
-
-	/* The VFS rejects a pathname that contains a NUL byte */
-	if (strlen(result) != to->len) {
-		kfree(result);
-		return ERR_PTR(-EINVAL);
-	}
-	return result;
 }
 
 /**
