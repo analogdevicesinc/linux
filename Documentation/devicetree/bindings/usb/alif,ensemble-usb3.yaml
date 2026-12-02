@@ -57,15 +57,6 @@ patternProperties:
         maxItems: 1
         description: Interrupt specifier for the DWC3 controller.
 
-      phy:
-        description: Handle to the PHY used by the DWC3 controller.
-
-      phys:
-        description: Handle to the PHY used by the DWC3 controller.
-
-      phy-names:
-        const: usb2_phy
-
       dr_mode:
         enum:
           - host
