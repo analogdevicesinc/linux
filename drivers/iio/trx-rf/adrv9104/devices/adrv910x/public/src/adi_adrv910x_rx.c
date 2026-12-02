@@ -2221,7 +2221,6 @@ adi_adrv910x_ImageIDCfg_t *imageIDConfig)
 
    ADI_NULL_PTR_RETURN(&device->common, imageIDConfig);
 
-   ADI_RANGE_CHECK(device, imageIDConfig->enableHighBlockerMode, false, true);
    ADI_RANGE_CHECK(device, imageIDConfig->highBlockerModeThresholdOne_negQuartdBFS, 0, 112);
    ADI_RANGE_CHECK(device, imageIDConfig->highBlockerModeThresholdTwo_QuartdB, 0, 640);
 

@@ -331,7 +331,6 @@ static __maybe_unused int32_t adi_adrv910x_syncDetect_ContinuousSyncDetect_Set_V
 
     ADI_NULL_DEVICE_PTR_RETURN(device);
 
-    ADI_RANGE_CHECK(device, syncDetectionEnable, false, true);
 	ADI_RANGE_CHECK(device, detectedPin, ADI_ADRV910X_GPIO_UNASSIGNED, ADI_ADRV910X_GPIO_DIGITAL_15);
 
     /* Validate state is CALIBRATED, PRIMED, or RF_ENABLED */
