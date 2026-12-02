@@ -1855,9 +1855,7 @@ static int kvm_events_live(struct perf_kvm_stat *kvm,
 		"perf kvm stat live [<options>]",
 		NULL
 	};
-	struct perf_data data = {
-		.mode = PERF_DATA_MODE_WRITE,
-	};
+	struct perf_env host_env;
 
 
 	/* event handling */
@@ -1911,6 +1909,7 @@ static int kvm_events_live(struct perf_kvm_stat *kvm,
 		return err;
 	}
 
+	perf_env__init(&host_env);
 	kvm->evlist = kvm_live_event_list();
 	if (kvm->evlist == NULL) {
 		err = -1;
@@ -1923,9 +1922,12 @@ static int kvm_events_live(struct perf_kvm_stat *kvm,
 	/*
 	 * perf session
 	 */
-	kvm->session = perf_session__new(&data, &kvm->tool);
+	kvm->session = __perf_session__new(/*data=*/NULL, &kvm->tool,
+					   /*trace_event_repipe=*/false,
+					   &host_env);
 	if (IS_ERR(kvm->session)) {
 		err = PTR_ERR(kvm->session);
+		kvm->session = NULL;
 		goto out;
 	}
 	kvm->session->evlist = kvm->evlist;
@@ -1943,6 +1945,7 @@ out:
 	perf_session__delete(kvm->session);
 	kvm->session = NULL;
 	evlist__put(kvm->evlist);
+	perf_env__exit(&host_env);
 
 	return err;
 }
