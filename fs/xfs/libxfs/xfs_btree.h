@@ -28,6 +28,11 @@ union xfs_btree_ptr {
  * The in-core btree key.  Overlapping btrees actually store two keys
  * per pointer, so we reserve enough memory to hold both.  The __*bigkey
  * items should never be accessed directly.
+ *
+ * Keys in a btree block may be only 4-byte aligned.  Without the
+ * attributes, the 64-bit fields make the union 8-byte aligned.  The
+ * compiler may then use 8-byte loads, which trap on strict-alignment
+ * architectures.  __aligned(4) needs __packed to lower the alignment.
  */
 union xfs_btree_key {
 	struct xfs_bmbt_key		bmbt;
@@ -37,7 +42,7 @@ union xfs_btree_key {
 	struct xfs_rmap_key		rmap;
 	struct xfs_rmap_key		__rmap_bigkey[2];
 	struct xfs_refcount_key		refc;
-};
+} __packed __aligned(4);
 
 union xfs_btree_rec {
 	struct xfs_bmbt_rec		bmbt;
