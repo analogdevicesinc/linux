@@ -898,7 +898,7 @@ static int disasm_line__parse_powerpc(struct disasm_line *dl, struct annotate_ar
 	const char **namep = &dl->ins.name;
 	char **rawp = &dl->ops.raw;
 	char *tmp_raw_insn, *name_raw_insn = skip_spaces(line);
-	char *name = skip_spaces(name_raw_insn + RAW_BYTES);
+	char *name;
 	int disasm = 0;
 	int ret = 0;
 
@@ -909,7 +909,29 @@ static int disasm_line__parse_powerpc(struct disasm_line *dl, struct annotate_ar
 		return -1;
 
 	if (disasm) {
-		ret = disasm_line__parse(name, namep, rawp);
+		if (strlen(name_raw_insn) < RAW_BYTES)
+			return -1;
+
+		name = skip_spaces(name_raw_insn + RAW_BYTES);
+		if (name[0] != '\0') {
+			ret = disasm_line__parse(name, namep, rawp);
+		} else {
+			/*
+			 * Power10 prefixed instructions are 8 bytes and objdump emits
+			 * the second word on its own line with raw bytes but no
+			 * mnemonic, e.g.:
+			 *   1020900c:  0b 00 10 06  pla  r31,757280
+			 *   10209010:  20 8e e0 3b
+			 *
+			 * Treat a missing mnemonic as an empty instruction name with
+			 * empty operands rather than a parse failure, so that parsing
+			 * continues past it.
+			 */
+			*namep = strdup("");
+			if (*namep == NULL)
+				return -1;
+			*rawp = name;	/* the '\0' at the end of dl->al.line */
+		}
 	} else {
 		/*
 		 * The name is freed in disasm_line__free() and may be replaced
