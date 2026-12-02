@@ -932,6 +932,10 @@ static void rt1719_remove(struct i2c_client *i2c)
 {
 	struct rt1719_data *data = i2c_get_clientdata(i2c);
 
+	/* The devm-managed IRQ is only freed after remove() returns */
+	disable_irq(i2c->irq);
+
+	typec_unregister_partner(data->partner);
 	typec_unregister_port(data->port);
 	usb_role_switch_put(data->role_sw);
 }
