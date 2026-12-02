@@ -1520,15 +1520,7 @@ void svm_leave_nested(struct kvm_vcpu *vcpu)
 		svm->nested.vmcb12_gpa = INVALID_GPA;
 
 		leave_guest_mode(vcpu);
-
-		/*
-		 * Force leaving nested is a non-architectural flow so precision
-		 * isn't a priority.  Defer updating the PMU until the next vCPU
-		 * run, potentially tolerating some imprecision to avoid poking
-		 * into PMU state from arbitrary contexts (e.g. to avoid using
-		 * stale state).
-		 */
-		__svm_pmu_handle_nested_transition(svm, true);
+		svm_pmu_handle_nested_transition(svm);
 
 		svm_switch_vmcb(svm, &svm->vmcb01);
 
