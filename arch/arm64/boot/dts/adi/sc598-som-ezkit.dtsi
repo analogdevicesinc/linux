@@ -158,6 +158,7 @@
 		cdns,tsd2d-ns = <50>;
 		cdns,tchsh-ns = <4>;
 		cdns,tslch-ns = <4>;
+		label = "carrier-ospi";
 
 		partitions {
 			compatible = "fixed-partitions";
@@ -165,22 +166,22 @@
 			#size-cells = <1>;
 
 			ospi_0: partition@0 {
-				label = "u-boot-spl";
+				label = "carrier-u-boot-spl";
 				reg = <0x0 0x40000>;
 			};
 
 			ospi_1: partition@40000 {
-				label = "u-boot";
+				label = "carrier-u-boot";
 				reg = <0x40000 0xc0000>;
 			};
 
 			ospi_2: partition@100000 {
-				label = "kernel";
+				label = "carrier-kernel";
 				reg = <0x100000 0xf00000>;
 			};
 
 			ospi_3: partition@1000000 {
-				label = "rootfs";
+				label = "carrier-rootfs";
 				reg = <0x1000000 0x1000000>;
 			};
 		};
