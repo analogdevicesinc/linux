@@ -485,7 +485,7 @@
 		reg = <0x11>;
 		assigned-clocks = <&cru I2S0_8CH_MCLKOUT>;
 		assigned-clock-rates = <12288000>;
-		clocks = <&cru I2S0_8CH_MCLKOUT>;
+		clocks = <&cru I2S0_8CH_MCLKOUT_TO_IO>;
 		AVDD-supply = <&vcc3v3_sys>;
 		DVDD-supply = <&vcc_1v8_s3>;
 		HPVDD-supply = <&vcc3v3_sys>;
