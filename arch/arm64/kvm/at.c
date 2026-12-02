@@ -1465,6 +1465,9 @@ static u64 __kvm_at_s1e01_fast(struct kvm_vcpu *vcpu, u32 op, u64 vaddr)
 	if (!mmu)
 		return par;
 
+	if (*this_cpu_ptr(mmu->last_vcpu_ran) != vcpu->vcpu_idx)
+		return par;
+
 	__mmu_config_save(&config);
 
 	write_sysreg_el1(vcpu_read_sys_reg(vcpu, TTBR0_EL1),	SYS_TTBR0);
