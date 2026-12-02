@@ -41,12 +41,9 @@ use kernel::{
         ARM64LPAES1, //
     },
     new_mutex,
+    num::casts::FromSafeCast,
     prelude::*,
-    sizes::{
-        SZ_1G,
-        SZ_2M,
-        SZ_4K, //
-    },
+    sizes::SizeConstants,
     sync::{
         aref::ARef,
         Arc,
@@ -83,11 +80,13 @@ impl_flags!(
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum VmFlag {
         /// Map as read-only.
-        Readonly = uapi::drm_panthor_vm_bind_op_flags_DRM_PANTHOR_VM_BIND_OP_MAP_READONLY as u32,
+        Readonly =
+            cv!(uapi::drm_panthor_vm_bind_op_flags_DRM_PANTHOR_VM_BIND_OP_MAP_READONLY => u32),
         /// Map as non-executable.
-        Noexec = uapi::drm_panthor_vm_bind_op_flags_DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC as u32,
+        Noexec = cv!(uapi::drm_panthor_vm_bind_op_flags_DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC => u32),
         /// Map as uncached.
-        Uncached = uapi::drm_panthor_vm_bind_op_flags_DRM_PANTHOR_VM_BIND_OP_MAP_UNCACHED as u32,
+        Uncached =
+            cv!(uapi::drm_panthor_vm_bind_op_flags_DRM_PANTHOR_VM_BIND_OP_MAP_UNCACHED => u32),
     }
 );
 
@@ -145,7 +144,7 @@ impl TryFrom<u32> for VmMapFlags {
     type Error = Error;
 
     fn try_from(value: u32) -> Result<Self, Self::Error> {
-        let valid = VmFlag::Readonly as u32 | VmFlag::Noexec as u32 | VmFlag::Uncached as u32;
+        let valid = Self::all_bits();
 
         if value & !valid != 0 {
             return Err(EINVAL);
@@ -491,9 +490,9 @@ impl<'drm> Vm<'drm> {
         flags: VmMapFlags,
     ) -> Result {
         if map_size == 0
-            || va % SZ_4K as u64 != 0
-            || bo_offset % SZ_4K as u64 != 0
-            || map_size % SZ_4K as u64 != 0
+            || va % u64::SZ_4K != 0
+            || bo_offset % u64::SZ_4K != 0
+            || map_size % u64::SZ_4K != 0
         {
             return Err(EINVAL);
         }
@@ -545,7 +544,7 @@ impl<'drm> Vm<'drm> {
     /// This removes any existing mappings in the specified range, freeing the
     /// virtual address space for reuse.
     pub(crate) fn unmap_range(&self, va: u64, size: u64) -> Result {
-        if size == 0 || va % SZ_4K as u64 != 0 || size % SZ_4K as u64 != 0 {
+        if size == 0 || va % u64::SZ_4K != 0 || size % u64::SZ_4K != 0 {
             return Err(EINVAL);
         }
 
@@ -620,7 +619,7 @@ impl<'drm> DriverGpuVm for GpuVmData<'drm> {
         // end of the GEM buffer itself.
         let gem_range_end = op.gem_offset().checked_add(op.length()).ok_or(EINVAL)?;
 
-        if gem_range_end > op.obj().size() as u64 {
+        if gem_range_end > u64::from_safe_cast(op.obj().size()) {
             dev_err!(
                 context.dev,
                 "Requested GEM range ends at {} which is beyond the GEM buffer size {}",
@@ -789,29 +788,36 @@ impl<'drm> DriverGpuVm for GpuVmData<'drm> {
 /// can be mapped before we hit the 2MB boundary. Or, if mapping 2MB pages,
 /// figure out how many pages can be mapped before hitting the 1GB boundary
 /// Returns the page size (4KB or 2MB) and the number of pages that can be mapped at that size.
-fn get_pgsize(addr: u64, size: u64) -> (u64, u64) {
+fn get_pgsize(addr: u64, size: u64) -> (usize, usize) {
     // Get the distance to the next boundary of 2MB block
-    let blk_offset_2m = addr.wrapping_neg() % (SZ_2M as u64);
+    let blk_offset_2m = addr.wrapping_neg() % u64::SZ_2M;
 
     // Use 4K blocks if the address is not 2MB aligned, or we have less than 2MB to map
-    if blk_offset_2m != 0 || size < SZ_2M as u64 {
+    if blk_offset_2m != 0 || size < u64::SZ_2M {
         let pgcount = if blk_offset_2m == 0 {
-            size / SZ_4K as u64
+            size / u64::SZ_4K
         } else {
-            u64::min(blk_offset_2m, size) / SZ_4K as u64
+            u64::min(blk_offset_2m, size) / u64::SZ_4K
         };
-        return (SZ_4K as u64, pgcount);
+        // CAST: This path covers less than one 2MB block, so `pgcount` is below 512.
+        #[expect(clippy::as_conversions)]
+        let pgcount = pgcount as usize;
+
+        return (usize::SZ_4K, pgcount);
     }
 
-    let blk_offset_1g = addr.wrapping_neg() % (SZ_1G as u64);
+    let blk_offset_1g = addr.wrapping_neg() % u64::SZ_1G;
     let blk_offset = if blk_offset_1g == 0 {
-        SZ_1G as u64
+        u64::SZ_1G
     } else {
         blk_offset_1g
     };
-    let pgcount = u64::min(blk_offset, size) / SZ_2M as u64;
+    let pgcount = u64::min(blk_offset, size) / u64::SZ_2M;
+    // CAST: `blk_offset` is at most 1GB, so `pgcount` is at most 512.
+    #[expect(clippy::as_conversions)]
+    let pgcount = pgcount as usize;
 
-    (SZ_2M as u64, pgcount)
+    (usize::SZ_2M, pgcount)
 }
 
 /// Maps a physical address range into the page table at the specified virtual address.
@@ -860,22 +866,18 @@ fn pt_map(
             }
         };
 
+        // CAST: `PhysAddr` is as wide as a DMA address on the platforms we care about.
+        #[expect(clippy::as_conversions)]
+        let curr_paddr = curr_paddr as PhysAddr;
+
         // SAFETY:
         // No other io-pgtable operation can currently access this range because Tyr holds
         // the gpuvm_unique mutex for the entire sm_map() operation.
         // The addresses being mapped won't overlap any existing mappings in this
         // page table because drm_gpuvm_sm_map() checks each requested mapping and either unmaps
         // or remaps any overlap before creating the new mapping.
-        let (mapped, result) = unsafe {
-            pt.map_pages(
-                curr_iova,
-                curr_paddr as PhysAddr,
-                pgsize as usize,
-                pgcount as usize,
-                prot,
-                GFP_KERNEL,
-            )
-        };
+        let (mapped, result) =
+            unsafe { pt.map_pages(curr_iova, curr_paddr, pgsize, pgcount, prot, GFP_KERNEL) };
 
         if let Err(e) = result {
             // If map_pages fails, mapped will be zero because the ARM LPAE backend
@@ -895,7 +897,7 @@ fn pt_map(
             return Err(ENOMEM);
         }
 
-        segment_mapped += mapped as u64;
+        segment_mapped += u64::from_safe_cast(mapped);
     }
 
     Ok(segment_mapped)
@@ -934,15 +936,15 @@ fn pt_unmap(dev: &Device, pt: &IoPageTable<'_, ARM64LPAES1>, range: Range<u64>) 
         // We know that this page table has one or more consecutive mappings
         // starting at `iova` with the total size of `pgcount * pgsize` because
         // gpuvm callbacks provide exactly the range that was previously mapped.
-        let unmapped = unsafe { pt.unmap_pages(iova_usize, pgsize as usize, pgcount as usize) };
+        let unmapped = unsafe { pt.unmap_pages(iova_usize, pgsize, pgcount) };
 
         if unmapped == 0 {
             dev_err!(dev, "Failed to unmap any bytes at iova {:#x}", iova_usize);
             return Err(EINVAL);
         }
 
-        bytes_left_to_unmap -= unmapped as u64;
-        iova += unmapped as u64;
+        bytes_left_to_unmap -= u64::from_safe_cast(unmapped);
+        iova += u64::from_safe_cast(unmapped);
     }
 
     Ok(())

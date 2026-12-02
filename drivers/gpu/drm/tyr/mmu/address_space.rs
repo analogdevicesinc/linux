@@ -47,6 +47,7 @@ use crate::{
     regs::{
         mmu_control::mmu_as_control,
         mmu_control::mmu_as_control::*,
+        split_u64,
         MAX_AS, //
     },
     slot::{
@@ -78,7 +79,7 @@ pub(crate) struct VmAsData<'drm> {
     as_seat: LockedSeat<AddressSpaceManager<'drm>, MAX_AS>,
 
     /// Virtual address bits for this address space.
-    va_bits: u8,
+    va_bits: u32,
 
     /// The page table which maps GPU virtual addresses to physical addresses for this VM.
     #[pin]
@@ -105,7 +106,7 @@ impl<'drm> VmAsData<'drm> {
 
         try_pin_init!(Self {
             as_seat: LockedBy::new(&mmu.as_manager, Seat::NoSeat),
-            va_bits: va_bits as u8,
+            va_bits,
             page_table <- page_table_init,
         }? Error)
     }
@@ -255,34 +256,34 @@ impl<'drm> AddressSpaceManager<'drm> {
 
         let io = &*self.iomem;
 
-        let transtab = as_config.transtab;
+        let (transtab_lo, transtab_hi) = split_u64(as_config.transtab);
         io.write(
             TRANSTAB_LO::try_at(as_nr).ok_or(EINVAL)?,
-            TRANSTAB_LO::from_raw(transtab as u32),
+            TRANSTAB_LO::from_raw(transtab_lo),
         );
         io.write(
             TRANSTAB_HI::try_at(as_nr).ok_or(EINVAL)?,
-            TRANSTAB_HI::from_raw((transtab >> 32) as u32),
+            TRANSTAB_HI::from_raw(transtab_hi),
         );
 
-        let transcfg = as_config.transcfg;
+        let (transcfg_lo, transcfg_hi) = split_u64(as_config.transcfg);
         io.write(
             TRANSCFG_LO::try_at(as_nr).ok_or(EINVAL)?,
-            TRANSCFG_LO::from_raw(transcfg as u32),
+            TRANSCFG_LO::from_raw(transcfg_lo),
         );
         io.write(
             TRANSCFG_HI::try_at(as_nr).ok_or(EINVAL)?,
-            TRANSCFG_HI::from_raw((transcfg >> 32) as u32),
+            TRANSCFG_HI::from_raw(transcfg_hi),
         );
 
-        let memattr = as_config.memattr;
+        let (memattr_lo, memattr_hi) = split_u64(as_config.memattr);
         io.write(
             MEMATTR_LO::try_at(as_nr).ok_or(EINVAL)?,
-            MEMATTR_LO::from_raw(memattr as u32),
+            MEMATTR_LO::from_raw(memattr_lo),
         );
         io.write(
             MEMATTR_HI::try_at(as_nr).ok_or(EINVAL)?,
-            MEMATTR_HI::from_raw((memattr >> 32) as u32),
+            MEMATTR_HI::from_raw(memattr_hi),
         );
 
         self.as_send_cmd_and_wait(as_nr, MmuCommand::Update)?;
@@ -322,14 +323,15 @@ impl<'drm> AddressSpaceManager<'drm> {
         let transcfg = TRANSCFG::zeroed()
             .with_mode(AddressSpaceMode::Unmapped)
             .into_raw();
+        let (transcfg_lo, transcfg_hi) = split_u64(transcfg);
 
         io.write(
             TRANSCFG_LO::try_at(as_nr).ok_or(EINVAL)?,
-            TRANSCFG_LO::from_raw(transcfg as u32),
+            TRANSCFG_LO::from_raw(transcfg_lo),
         );
         io.write(
             TRANSCFG_HI::try_at(as_nr).ok_or(EINVAL)?,
-            TRANSCFG_HI::from_raw((transcfg >> 32) as u32),
+            TRANSCFG_HI::from_raw(transcfg_hi),
         );
 
         self.as_send_cmd_and_wait(as_nr, MmuCommand::Update)?;
@@ -362,7 +364,7 @@ impl<'drm> AddressSpaceManager<'drm> {
         // Count the number of trailing zero bits (zeros at the right/least-significant
         // end of the binary representation). For a power-of-two value, this equals the
         // base-2 exponent (e.g., 32 KiB = 2^15 → 15).
-        let lock_region_min_size_log2 = lock_region_min_size.trailing_zeros() as u8;
+        let lock_region_min_size_log2 = lock_region_min_size.trailing_zeros();
 
         // XOR the first and last addresses to identify which bits differ between them.
         // The highest set bit in the result determines the exponent of the smallest
@@ -373,11 +375,11 @@ impl<'drm> AddressSpaceManager<'drm> {
         //   highest set bit in 0x3FFF is bit 13
         //   minimum region size = 2^(13 + 1) = 16 KiB
         let addr_xor = region.start ^ (region.end - 1);
-        let region_size_log2 = 64 - addr_xor.leading_zeros() as u8;
+        let region_size_log2 = 64 - addr_xor.leading_zeros();
 
         let lock_region_log2 = core::cmp::max(region_size_log2, lock_region_min_size_log2);
 
-        let lock_region_size = 1u64.checked_shl(lock_region_log2.into()).ok_or(EINVAL)?;
+        let lock_region_size = 1u64.checked_shl(lock_region_log2).ok_or(EINVAL)?;
         // Align the LOCKADDR base address down to the lock region size (1 << lock_region_log2).
         //
         // The MMU ignores the low lock_region_log2 bits of LOCKADDR base, so ensure
@@ -405,14 +407,15 @@ impl<'drm> AddressSpaceManager<'drm> {
             .try_with_size(lockaddr_size)?
             .try_with_base(lockaddr_base_field)?
             .into_raw();
+        let (lockaddr_lo, lockaddr_hi) = split_u64(lockaddr_val);
 
         io.write(
             LOCKADDR_LO::try_at(as_nr).ok_or(EINVAL)?,
-            LOCKADDR_LO::from_raw(lockaddr_val as u32),
+            LOCKADDR_LO::from_raw(lockaddr_lo),
         );
         io.write(
             LOCKADDR_HI::try_at(as_nr).ok_or(EINVAL)?,
-            LOCKADDR_HI::from_raw((lockaddr_val >> 32) as u32),
+            LOCKADDR_HI::from_raw(lockaddr_hi),
         );
 
         self.as_send_cmd_and_wait(as_nr, MmuCommand::Lock)
@@ -467,10 +470,7 @@ impl<'drm> AsSlotManager<'drm> {
     ) -> Result {
         let seat = vm_as_data.as_seat.access(self);
         match seat.slot() {
-            Some(slot) => {
-                let as_nr = slot as usize;
-                self.as_start_update(as_nr, region)
-            }
+            Some(slot) => self.as_start_update(slot, region),
             _ => Ok(()),
         }
     }
@@ -479,10 +479,7 @@ impl<'drm> AsSlotManager<'drm> {
     pub(super) fn end_vm_update(&mut self, vm_as_data: &VmAsData<'drm>) -> Result {
         let seat = vm_as_data.as_seat.access(self);
         match seat.slot() {
-            Some(slot) => {
-                let as_nr = slot as usize;
-                self.as_end_update(as_nr)
-            }
+            Some(slot) => self.as_end_update(slot),
             _ => Ok(()),
         }
     }
@@ -491,10 +488,7 @@ impl<'drm> AsSlotManager<'drm> {
     pub(super) fn flush_vm(&mut self, vm_as_data: &VmAsData<'drm>) -> Result {
         let seat = vm_as_data.as_seat.access(self);
         match seat.slot() {
-            Some(slot) => {
-                let as_nr = slot as usize;
-                self.as_flush(as_nr)
-            }
+            Some(slot) => self.as_flush(slot),
             _ => Ok(()),
         }
     }

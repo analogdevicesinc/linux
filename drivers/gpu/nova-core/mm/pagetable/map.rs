@@ -17,7 +17,10 @@ use kernel::{
         RBTree,
         RBTreeNode, //
     },
-    sizes::SZ_4K, //
+    sizes::{
+        SizeConstants,
+        SZ_4K, //
+    }, //
 };
 
 use super::{
@@ -79,12 +82,12 @@ impl<M: MmuConfig> PtMapInner<M> {
     }
 
     /// Allocate and zero a physical page table page.
-    fn alloc_and_zero_page(mm: &mut GpuMm<'_>, level: PageTableLevel) -> Result<PreparedPtPage> {
+    fn alloc_and_zero_page(mm: &GpuMm<'_>, level: PageTableLevel) -> Result<PreparedPtPage> {
         let blocks = KBox::pin_init(
             mm.buddy().alloc_blocks(
                 GpuBuddyAllocMode::Simple,
                 SZ_4K.into_safe_cast(),
-                Alignment::new::<SZ_4K>(),
+                Alignment::SZ_4K,
                 GpuBuddyAllocFlags::default(),
             ),
             GFP_KERNEL,
@@ -93,12 +96,13 @@ impl<M: MmuConfig> PtMapInner<M> {
         let page_vram = VramAddress::from_raw(blocks.iter().next().ok_or(ENOMEM)?.offset());
 
         // Zero via PRAMIN.
-        let window = mm
-            .pramin_mut()
-            .window_at::<[u64; PAGE_SIZE / 8]>(page_vram)?;
-        for i in 0..PAGE_SIZE / 8 {
-            io_write!(window.view(), [build: i], 0);
-        }
+        mm.with_pramin_locked(|pramin| -> Result {
+            let window = pramin.window_at::<[u64; PAGE_SIZE / 8]>(page_vram)?;
+            for i in 0..PAGE_SIZE / 8 {
+                io_write!(window.view(), [build: i], 0);
+            }
+            Ok(())
+        })?;
 
         Ok(PreparedPtPage {
             alloc: blocks,
@@ -108,26 +112,26 @@ impl<M: MmuConfig> PtMapInner<M> {
 
     /// Ensure all intermediate page table pages exist for a single VFN.
     ///
-    /// The mutable PRAMIN borrow ends before each allocation.
+    /// The PRAMIN lock is released before each allocation.
     fn ensure_single_pte_path(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         vfn: Vfn,
         pt_pages: &mut RBTree<VramAddress, PreparedPtPage>,
     ) -> Result {
         let max_iter = 2 * M::PDE_LEVELS.len();
 
         for _ in 0..max_iter {
-            let result = self
-                .walker
-                .walk_pde_levels(mm.pramin_mut(), vfn, |install_addr| {
+            let result = mm.with_pramin_locked(|pramin| {
+                self.walker.walk_pde_levels(pramin, vfn, |install_addr| {
                     pt_pages.get(&install_addr).and_then(|p| {
                         p.alloc
                             .iter()
                             .next()
                             .map(|b| VramAddress::from_raw(b.offset()))
                     })
-                })?;
+                })
+            })?;
 
             match result {
                 WalkPdeResult::Complete { .. } => {
@@ -164,7 +168,7 @@ impl<M: MmuConfig> PtMapInner<M> {
     /// per-VFN to prepare pages for all missing PDEs.
     pub(super) fn prepare_map(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         vfn_start: Vfn,
         num_pages: usize,
         page_table_allocs: &mut KVec<Pin<KBox<AllocatedBlocks>>>,
@@ -189,16 +193,14 @@ impl<M: MmuConfig> PtMapInner<M> {
     /// Drains `pt_pages` and moves allocations into `page_table_allocs`.
     pub(super) fn install_mappings(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         pt_pages: &mut RBTree<VramAddress, PreparedPtPage>,
         page_table_allocs: &mut KVec<Pin<KBox<AllocatedBlocks>>>,
         vfn_start: Vfn,
         pfns: &[Pfn],
         writable: bool,
     ) -> Result {
-        {
-            let pramin = mm.pramin_mut();
-
+        mm.with_pramin_locked(|pramin| -> Result {
             // Drain prepared PT pages, install all pending PDEs.
             let mut cursor = pt_pages.cursor_front_mut();
             while let Some(c) = cursor {
@@ -239,7 +241,8 @@ impl<M: MmuConfig> PtMapInner<M> {
                     }
                 }
             }
-        }
+            Ok(())
+        })?;
 
         // Flush TLB.
         mm.tlb().flush(self.pdb_addr)
@@ -248,14 +251,13 @@ impl<M: MmuConfig> PtMapInner<M> {
     /// Invalidate PTEs for a range and flush TLB.
     pub(super) fn invalidate_ptes(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         vfn_start: Vfn,
         num_pages: usize,
     ) -> Result {
         let invalid_pte = M::Pte::invalid();
 
-        {
-            let pramin = mm.pramin_mut();
+        mm.with_pramin_locked(|pramin| -> Result {
             for i in 0..num_pages {
                 let i_u64: u64 = i.into_safe_cast();
                 let vfn = Vfn::new(vfn_start.raw() + i_u64);
@@ -270,7 +272,8 @@ impl<M: MmuConfig> PtMapInner<M> {
                     }
                 }
             }
-        }
+            Ok(())
+        })?;
 
         mm.tlb().flush(self.pdb_addr)
     }
@@ -305,7 +308,7 @@ impl PtMap {
     /// Prepare page table resources for a mapping.
     pub(in crate::mm) fn prepare_map(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         vfn_start: Vfn,
         num_pages: usize,
         page_table_allocs: &mut KVec<Pin<KBox<AllocatedBlocks>>>,
@@ -320,7 +323,7 @@ impl PtMap {
     /// Install prepared PDEs and write PTEs, then flush TLB.
     pub(in crate::mm) fn install_mappings(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         pt_pages: &mut RBTree<VramAddress, PreparedPtPage>,
         page_table_allocs: &mut KVec<Pin<KBox<AllocatedBlocks>>>,
         vfn_start: Vfn,
@@ -336,7 +339,7 @@ impl PtMap {
     /// Invalidate PTEs for a range and flush TLB.
     pub(in crate::mm) fn invalidate_ptes(
         &self,
-        mm: &mut GpuMm<'_>,
+        mm: &GpuMm<'_>,
         vfn_start: Vfn,
         num_pages: usize,
     ) -> Result {
