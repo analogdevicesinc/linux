@@ -2139,28 +2139,6 @@ static const struct v4l2_subdev_internal_ops it6625_internal_ops = {
 	.init_state = it6625_init_state,
 };
 
-static const struct v4l2_ctrl_config it6625_ctrl_audio_sampling_rate = {
-	.id = V4L2_CID_IT6625_AUDIO_SAMPLING_RATE,
-	.name = "Audio Sampling Rate",
-	.type = V4L2_CTRL_TYPE_INTEGER,
-	.min = 0,
-	.max = 1536000,
-	.step = 1,
-	.def = 0,
-	.flags = V4L2_CTRL_FLAG_READ_ONLY,
-};
-
-static const struct v4l2_ctrl_config it6625_ctrl_audio_present = {
-	.id = V4L2_CID_IT6625_AUDIO_PRESENT,
-	.name = "Audio Present",
-	.type = V4L2_CTRL_TYPE_BOOLEAN,
-	.min = 0,
-	.max = 1,
-	.step = 1,
-	.def = 0,
-	.flags = V4L2_CTRL_FLAG_READ_ONLY,
-};
-
 static int it6625_v4l2_init_controls(struct v4l2_subdev *sd)
 {
 	struct it6625 *it6625 = sd_to_6625(sd);
@@ -2175,11 +2153,11 @@ static int it6625_v4l2_init_controls(struct v4l2_subdev *sd)
 				  0, 1, 0, 0);
 
 	it6625->ctrl_audio_sampling_rate =
-		v4l2_ctrl_new_custom(hdl,
-				     &it6625_ctrl_audio_sampling_rate,
-				     NULL);
+		v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_DV_RX_AUDIO_SAMPLING_RATE,
+				  0, 1536000, 1, 0);
 	it6625->ctrl_audio_present =
-		v4l2_ctrl_new_custom(hdl, &it6625_ctrl_audio_present, NULL);
+		v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_DV_RX_AUDIO_PRESENT,
+				  0, 1, 1, 0);
 	it6625->ctrl_audio_type =
 		v4l2_ctrl_new_std_menu(hdl, NULL, V4L2_CID_DV_RX_AUDIO_TYPE,
 				       V4L2_DV_RX_AUDIO_TYPE_ONE_BIT, 0,
