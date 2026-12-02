@@ -182,7 +182,7 @@ static int r63353_panel_unprepare(struct drm_panel *panel)
 }
 
 static const struct drm_display_mode sharp_ls068b3sx02_timing = {
-	.clock = 70000,
+	.clock = 63861,
 	.hdisplay = 640,
 	.hsync_start = 640 + 35,
 	.hsync_end = 640 + 35 + 2,
