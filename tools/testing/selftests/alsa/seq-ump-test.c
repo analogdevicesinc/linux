@@ -262,6 +262,8 @@ struct event {
 	{ SNDRV_SEQ_EVENT_CONTROL14, ch, param, value }
 #define PGM(ch, value) \
 	{ SNDRV_SEQ_EVENT_PGMCHANGE, ch, 0, value }
+#define SYS(type, value) \
+	{ SNDRV_SEQ_EVENT_##type, 0, 0, value }
 
 static int send_events(struct seq_client *src, struct seq_client *dst,
 		       const struct event *ev, int n)
@@ -571,6 +573,14 @@ TEST_F(seq_ump, sysex_split)
 			  { 0x3032090a, 0 });
 }
 
+/* system messages are UMP system packets, with both song position bytes */
+TEST_F(seq_ump, system)
+{
+	SEND(SYS(SONGPOS, 0x1234), SYS(SONGSEL, 5), SYS(RESET, 0));
+	EXPECT_MT_PACKETS(1, { 0x10f23424, 0 }, { 0x10f30500, 0 },
+			  { 0x10ff0000, 0 });
+}
+
 /* a UMP MIDI 1.0 client gets the CCs as they are, RPN selection included */
 TEST(midi1_passthrough)
 {
@@ -727,6 +737,24 @@ TEST_F(seq_pair, ump_midi2_to_midi1_rpn)
 			  { 0x20b10640, 0 }, { 0x20b12600, 0 },
 			  { 0x20b16302, 0 }, { 0x20b16203, 0 },
 			  { 0x20b10609, 0 }, { 0x20b1260d, 0 });
+}
+
+/* the same system messages to a UMP MIDI 1.0 client */
+TEST_F(seq_pair, midi1_system)
+{
+	int skip = 0;
+	int err;
+
+	err = open_pair(&self->dst, SNDRV_SEQ_CLIENT_UMP_MIDI_1_0,
+			&self->src, 0, &skip);
+	if (skip)
+		SKIP(return, "UMP sequencer client unavailable: %s",
+		     strerror(-err));
+	ASSERT_EQ(0, err);
+
+	SEND(SYS(SONGPOS, 0x1234), SYS(SONGSEL, 5), SYS(RESET, 0));
+	EXPECT_MT_PACKETS(1, { 0x10f23424, 0 }, { 0x10f30500, 0 },
+			  { 0x10ff0000, 0 });
 }
 
 /* UMP MIDI 1.0 to MIDI 2.0: the bank select CCs go into the program change */
