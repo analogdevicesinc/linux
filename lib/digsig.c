@@ -135,6 +135,11 @@ static int digsig_verify_rsa(struct key *key,
 		goto err;
 	}
 
+	if (nret != siglen) {
+		err = -EINVAL;
+		goto err;
+	}
+
 	if (mpi_cmp(in, pkey[0]) >= 0) {
 		err = -EINVAL;
 		goto err;
