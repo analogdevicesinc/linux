@@ -7,6 +7,7 @@
 
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/if_vlan.h>
 #include <linux/interrupt.h>
@@ -285,6 +286,14 @@ static bool am65_cpts_fifo_pop_event(struct am65_cpts *cpts,
 		event->event2 = am65_cpts_read32(cpts, event_2);
 		event->timestamp |= (u64)am65_cpts_read32(cpts, event_3) << 32;
 		am65_cpts_write32(cpts, AM65_CPTS_EVENT_POP, event_pop);
+		/*
+		 * TS_PEND is valid only once four CPTS_RFT_CLK periods plus
+		 * four CPPI_ICLK periods have passed since a pop. Read a
+		 * register so that the pop has reached the CPTS, then wait.
+		 * 100 ns is enough for clocks of 80 MHz or more.
+		 */
+		am65_cpts_read32(cpts, intstat_raw);
+		ndelay(100);
 		return false;
 	}
 	return true;
