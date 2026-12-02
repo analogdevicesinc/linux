@@ -17,6 +17,6 @@
     {
         "Unit": "CBOX",
         "CountersNumFixed": "0",
-        "CountersNumGeneric": 2
+        "CountersNumGeneric": "2"
     }
 ]
