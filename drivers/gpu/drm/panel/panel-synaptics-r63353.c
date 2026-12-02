@@ -97,7 +97,14 @@ static int r63353_panel_power_on(struct r63353_panel *rpanel)
 static int r63353_panel_power_off(struct r63353_panel *rpanel)
 {
 	gpiod_set_value(rpanel->reset_gpio, 0);
+
+	/*
+	 * Sharp requires 300 ms after the reset and 300 ms more
+	 * between the two supplies.
+	 */
+	msleep(300);
 	regulator_disable(rpanel->dvdd);
+	msleep(300);
 	regulator_disable(rpanel->avdd);
 
 	return 0;
