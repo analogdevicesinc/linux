@@ -674,6 +674,9 @@ static int __folio_migrate_mapping(struct address_space *mapping,
 		folio_clear_dirty(folio);
 		folio_set_dirty(newfolio);
 	}
+	/* WB_DONTCACHE_DIRTY counts pages that are both dirty and dropbehind */
+	if (folio_test_dropbehind(folio))
+		folio_set_dropbehind(newfolio);
 
 	if (folio_test_swapcache(folio))
 		__swap_cache_replace_folio(ci, folio, newfolio);
