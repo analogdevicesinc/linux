@@ -2371,7 +2371,7 @@ int32_t adi_adrv910x_Rx_Nco2Ftw_Set(adi_adrv910x_Device_t *adrv910x,
     ADI_NULL_DEVICE_PTR_RETURN(adrv910x);
     ADI_MUTEX_ACQUIRE(adrv910x);
 
-    if (channel == ADI_ADRV910X_RX1)
+    if (channel == ADI_CHANNEL_1)
     {
         ADI_EXPECT(adrv910x_NvsRegmapRx_RxNbdemNco50Enable_Set, adrv910x, 0x1);
         ADI_EXPECT(adrv910x_NvsRegmapRx_RxNco2Ftw70_Set, adrv910x, nco70);
@@ -2404,7 +2404,7 @@ static __maybe_unused int32_t adi_adrv910x_Rx_ResampPhase_Set_Validate(
 
     ADI_NULL_DEVICE_PTR_RETURN(adrv910x);
 
-    if ((channel != ADI_ADRV910X_RX1) && (channel != ADI_ADRV910X_RXNB))
+    if ((channel != ADI_CHANNEL_1) && (channel != ADI_CHANNEL_2))
     {
         ADI_ERROR_REPORT(&adrv910x->common,
                          ADI_COMMON_ERRSRC_API,
@@ -2459,7 +2459,7 @@ static __maybe_unused int32_t adi_adrv910x_Rx_ResampPhase_Get_Validate(
     ADI_NULL_PTR_RETURN(&adrv910x->common, resampleInputI);
     ADI_NULL_PTR_RETURN(&adrv910x->common, resampleInputQ);
 
-    if ((channel != ADI_ADRV910X_RX1) && (channel != ADI_ADRV910X_RXNB))
+    if ((channel != ADI_CHANNEL_1) && (channel != ADI_CHANNEL_2))
     {
         ADI_ERROR_REPORT(&adrv910x->common,
                          ADI_COMMON_ERRSRC_API,
@@ -2498,11 +2498,11 @@ static __maybe_unused int32_t adi_adrv910x_Rx_NcoFrequency_Set_Validate(
 
     ADI_NULL_DEVICE_PTR_RETURN(adrv910x);
 
-    if (channel == ADI_ADRV910X_RX1)
+    if (channel == ADI_CHANNEL_1)
     {
         chanIndex = 0;
     }
-    else if (channel == ADI_ADRV910X_RXNB)
+    else if (channel == ADI_CHANNEL_2)
     {
         chanIndex = 1;
     }
@@ -2555,7 +2555,7 @@ int32_t adi_adrv910x_Rx_NcoFrequency_Set(adi_adrv910x_Device_t *adrv910x,
     ADI_PERFORM_VALIDATION(adi_adrv910x_Rx_NcoFrequency_Set_Validate, adrv910x, channel, frequencyOffset_Hz);
 
     /* Determine sample rate based on channel */
-    chanIndex = (channel == ADI_ADRV910X_RX1) ? 0u : 1u;
+    chanIndex = (channel == ADI_CHANNEL_1) ? 0u : 1u;
     sampleRate_Hz = adrv910x->devStateInfo.rxOutputRate_kHz[chanIndex] * 1000u;
 
     /* Checked unconditionally, not only in _Validate(): the shipped libraries are built
@@ -2595,7 +2595,7 @@ static __maybe_unused int32_t adi_adrv910x_Rx_NcoFrequency_Get_Validate(
     ADI_NULL_DEVICE_PTR_RETURN(adrv910x);
     ADI_NULL_PTR_RETURN(&adrv910x->common, frequencyOffset_Hz);
 
-    if ((channel != ADI_ADRV910X_RX1) && (channel != ADI_ADRV910X_RXNB))
+    if ((channel != ADI_CHANNEL_1) && (channel != ADI_CHANNEL_2))
     {
         ADI_ERROR_REPORT(&adrv910x->common,
                          ADI_COMMON_ERRSRC_API,
@@ -2623,7 +2623,7 @@ int32_t adi_adrv910x_Rx_NcoFrequency_Get(adi_adrv910x_Device_t *adrv910x,
 
     ADI_PERFORM_VALIDATION(adi_adrv910x_Rx_NcoFrequency_Get_Validate, adrv910x, channel, frequencyOffset_Hz);
 
-    chanIndex = (channel == ADI_ADRV910X_RX1) ? 0u : 1u;
+    chanIndex = (channel == ADI_CHANNEL_1) ? 0u : 1u;
     sampleRate_Hz = adrv910x->devStateInfo.rxOutputRate_kHz[chanIndex] * 1000u;
 
     /* Without a rate the conversion below collapses to 0 Hz for every FTW, which reads
@@ -2644,7 +2644,7 @@ int32_t adi_adrv910x_Rx_NcoFrequency_Get(adi_adrv910x_Device_t *adrv910x,
     ADI_MUTEX_ACQUIRE(adrv910x);
 
     /* Read FTW bytes from appropriate register set */
-    if (channel == ADI_ADRV910X_RX1)
+    if (channel == ADI_CHANNEL_1)
     {
         ADI_EXPECT(adrv910x_NvsRegmapRx_RxNco2Ftw70_Get, adrv910x, &nco70);
         ADI_EXPECT(adrv910x_NvsRegmapRx_RxNco2Ftw158_Get, adrv910x, &nco158);

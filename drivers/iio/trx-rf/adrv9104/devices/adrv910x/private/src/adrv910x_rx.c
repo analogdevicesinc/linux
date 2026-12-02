@@ -201,7 +201,7 @@ int32_t adrv910x_Rx_ResampPhase_Set(adi_adrv910x_Device_t *device,
 
     ADI_NULL_DEVICE_PTR_RETURN(device);
 
-    if (channel == ADI_ADRV910X_RX1)
+    if (channel == ADI_CHANNEL_1)
     {
         enAddr    = ADRV910X_RX1_RESAMP_EN_ADDR;
         phaseAddr = ADRV910X_RX1_RESAMP_PHASE_ADDR;
@@ -244,7 +244,7 @@ int32_t adrv910x_Rx_ResampPhase_Get(adi_adrv910x_Device_t *device,
     ADI_NULL_PTR_RETURN(&device->common, resampleInputI);
     ADI_NULL_PTR_RETURN(&device->common, resampleInputQ);
 
-    if (channel == ADI_ADRV910X_RX1)
+    if (channel == ADI_CHANNEL_1)
     {
         phaseAddr = ADRV910X_RX1_RESAMP_PHASE_ADDR;
     }
