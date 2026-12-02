@@ -552,6 +552,14 @@ struct btintel_pcie_mdbgc {
 	struct data_buf *buf3;
 };
 
+/* DBGC buffer set resolved from a YoYo allocation ID */
+struct btintel_pcie_dbgc_buf_set {
+	struct data_buf	*bufs;
+	u8		count;
+	u32		buf_size;
+	u8		allocation_id;
+};
+
 struct btintel_pcie_dump_mem_info {
 	u32	exception_dump_addr;
 	u32	exception_dump_len;
@@ -613,17 +621,6 @@ struct btintel_pcie_dump_range {
 #define BTINTEL_PCIE_INI_REGION_INTERNAL_BUFFER	2
 #define BTINTEL_PCIE_INI_REGION_DRAM_BUFFER	3
 #define BTINTEL_PCIE_INI_REGION_DEVICE_MEMORY	9
-
-/* INI region IDs - used in dump header region_id field and regions_mask */
-#define BTINTEL_PCIE_INI_ID_EXCEPTION_EVT	7
-#define BTINTEL_PCIE_INI_ID_SMEM		15
-#define BTINTEL_PCIE_INI_ID_DCCM		39
-#define BTINTEL_PCIE_INI_ID_SDS			40
-#define BTINTEL_PCIE_INI_ID_SDS_IOSF		41
-#define BTINTEL_PCIE_INI_ID_ECL			42
-#define BTINTEL_PCIE_INI_ID_DRAM_MONITOR3	61
-#define BTINTEL_PCIE_INI_ID_DRAM_MONITOR2	62
-#define BTINTEL_PCIE_INI_ID_DRAM_MONITOR1	63
 
 /*
  * INI (Intel INI debug infrastructure) style dump data TLV - wraps each dump

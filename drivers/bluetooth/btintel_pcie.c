@@ -1296,8 +1296,9 @@ btintel_pcie_dump_dram_monitor(struct btintel_pcie_data *data,
 		   "allocation=%u wr_ptr_status=0x%08x write_ptr=0x%06x cur_frag=%u wrap_ctr=0x%08x",
 		   allocation_id, wr_ptr_status, write_ptr, cur_frag, wrap_ctr);
 
-	return btintel_pcie_dump_dram(list, count, buf_size, bufs, write_ptr,
-				      wrap_ctr, cur_frag, region_id, name);
+	return btintel_pcie_dump_dram(list, count, buf_size, bufs,
+				      write_ptr, wrap_ctr, cur_frag, region_id,
+				      name);
 }
 
 static int btintel_pcie_dump_target_region(struct btintel_pcie_data *data,
@@ -1333,6 +1334,13 @@ static int btintel_pcie_dump_target_region(struct btintel_pcie_data *data,
 	}
 
 	/* Align to 4 bytes - target access reads 32-bit words */
+	if (!IS_ALIGNED(addr_start, sizeof(u32))) {
+		bt_dev_warn(data->hdev,
+			    "Skipping dump region %s: addr_start 0x%08x is not 4-byte aligned",
+			    name, addr_start);
+		return 1;
+	}
+
 	size = round_down(size, sizeof(u32));
 	if (!size) {
 		bt_dev_warn(data->hdev,
@@ -1445,6 +1453,9 @@ static int btintel_pcie_dump_smem_monitor_region(struct btintel_pcie_data *data,
 		dest += sizeof(tempdata);
 	}
 
+	bt_dev_dbg(data->hdev, "dumped smem region %u (%s) size=%u",
+		   region_id, name, size);
+
 	list_add_tail(&entry->list, list);
 	return 0;
 }
@@ -1551,49 +1562,156 @@ static bool btintel_pcie_is_mdbgc_supported(struct btintel_pcie_data *data)
 		data->pdev->device == BTINTEL_PCIE_DEVICE_ID_PTL_FMP2;
 }
 
+/* Built-in DRAM monitor regions, dumped only when yoyo is disabled. An
+ * enabled configuration declares the DRAM regions it wants, as on Windows.
+ */
+static const struct btintel_pcie_dram_monitor {
+	u32		alloc_id;
+	u32		region_id;
+	const char	*name;
+} dram_monitors[] = {
+	{ BTINTEL_PCIE_ALLOC_ID_DBGC1, BTINTEL_PCIE_INI_ID_DRAM_MONITOR1, "monitor" },
+	{ BTINTEL_PCIE_ALLOC_ID_DBGC2, BTINTEL_PCIE_INI_ID_DRAM_MONITOR2, "monitor2" },
+	{ BTINTEL_PCIE_ALLOC_ID_DBGC3, BTINTEL_PCIE_INI_ID_DRAM_MONITOR3, "monitor3" },
+};
+
+/* Resolves @alloc_id to its allocated DBGC buffers. Returns false when the ID
+ * is not one this SKU allocates.
+ */
+static bool btintel_pcie_get_dbgc_buf_set(struct btintel_pcie_data *data,
+					  u32 alloc_id,
+					  struct btintel_pcie_dbgc_buf_set *set)
+{
+	if (!btintel_pcie_is_mdbgc_supported(data)) {
+		if (alloc_id != BTINTEL_PCIE_ALLOC_ID_DBGC1)
+			return false;
+
+		set->bufs = data->dbgc.bufs;
+		set->count = data->dbgc.count;
+		set->buf_size = data->dbgc.buf_size;
+		set->allocation_id = BTINTEL_PCIE_MDBGC_ALLOCATIONID_1;
+		return true;
+	}
+
+	switch (alloc_id) {
+	case BTINTEL_PCIE_ALLOC_ID_DBGC1:
+		set->bufs = data->mdbgc.buf1;
+		set->count = data->mdbgc.buf1_count;
+		set->buf_size = data->mdbgc.buf1_size;
+		set->allocation_id = BTINTEL_PCIE_MDBGC_ALLOCATIONID_1;
+		return true;
+	case BTINTEL_PCIE_ALLOC_ID_DBGC2:
+		set->bufs = data->mdbgc.buf2;
+		set->count = data->mdbgc.buf2_count;
+		set->buf_size = data->mdbgc.buf2_size;
+		set->allocation_id = BTINTEL_PCIE_MDBGC_ALLOCATIONID_2;
+		return true;
+	case BTINTEL_PCIE_ALLOC_ID_DBGC3:
+		set->bufs = data->mdbgc.buf3;
+		set->count = data->mdbgc.buf3_count;
+		set->buf_size = data->mdbgc.buf3_size;
+		set->allocation_id = BTINTEL_PCIE_MDBGC_ALLOCATIONID_3;
+		return true;
+	default:
+		return false;
+	}
+}
+
 static void btintel_pcie_dump_mem_range(struct btintel_pcie_data *data,
 					struct list_head *list, u32 region_id,
 					const char *name, u32 addr_start,
 					u32 region_size, u64 *regions_mask)
 {
-	if (!region_size)
+	if (!region_size ||
+	    btintel_pcie_yoyo_region_configured(&data->yoyo, region_id)) {
 		return;
+	}
+
+	bt_dev_dbg(data->hdev, "dumping region %u (%s) size=%u",
+		   region_id, name, region_size);
 
 	if (!btintel_pcie_dump_target_region(data, list, region_id, name,
 					     addr_start, region_size))
 		*regions_mask |= BIT_ULL(region_id);
 }
 
+static int btintel_pcie_yoyo_dump_region(struct btintel_pcie_data *data,
+					 struct list_head *list,
+					 struct btintel_pcie_yoyo_region *region,
+					 u32 status_reg, u32 wrap_reg)
+{
+	char name[BTINTEL_PCIE_REGION_NAME_LEN + 1];
+	struct btintel_pcie_dbgc_buf_set set;
+	u32 addr_offset, addr_start, alloc_id, size;
+
+	memcpy(name, region->name, BTINTEL_PCIE_REGION_NAME_LEN);
+	name[BTINTEL_PCIE_REGION_NAME_LEN] = '\0';
+
+	switch (region->type) {
+	case BTINTEL_PCIE_REGION_DEVICE_MEM:
+		if (!region->num_addrs || !region->addrs) {
+			bt_dev_warn(data->hdev,
+				    "YoYo: device-memory region %u has no address",
+				    region->region_id);
+			return -ENOENT;
+		}
+
+		size = get_unaligned_le32(&region->conf.dev_addr.size_bytes);
+		addr_offset = get_unaligned_le32(&region->conf.dev_addr.addr_offset);
+
+		if (check_add_overflow(region->addrs[0], addr_offset,
+				       &addr_start)) {
+			bt_dev_warn(data->hdev,
+				    "YoYo: region %u address 0x%08x + offset 0x%08x overflows",
+				    region->region_id, region->addrs[0],
+				    addr_offset);
+			return -EINVAL;
+		}
+
+		return btintel_pcie_dump_target_region(data, list, region->region_id,
+						      name, addr_start, size);
+	case BTINTEL_PCIE_REGION_DRAM_BUF:
+		alloc_id = get_unaligned_le32(&region->conf.dram_alloc_id);
+		if (!btintel_pcie_get_dbgc_buf_set(data, alloc_id, &set)) {
+			bt_dev_warn(data->hdev,
+				    "YoYo: invalid DRAM allocation ID %u for region %u",
+				    alloc_id, region->region_id);
+			return -EINVAL;
+		}
+
+		return btintel_pcie_dump_dram_monitor(data, list, set.count,
+						      set.buf_size, set.bufs,
+						      status_reg, wrap_reg,
+						      set.allocation_id,
+						      region->region_id, name);
+	default:
+		bt_dev_warn(data->hdev,
+			    "YoYo: unsupported region type %u for region %u",
+			    region->type, region->region_id);
+		return -EOPNOTSUPP;
+	}
+}
+
 static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 {
-	struct btintel_pcie_dbgc *dbgc = NULL;
-	struct btintel_pcie_mdbgc *mdbgc = NULL;
 	struct btintel_pcie_dump_mem_info *dump_info = &data->dump_info;
 	struct hci_dev *hdev = data->hdev;
 	struct btintel_pcie_dump_entry *entry;
 	struct btintel_pcie_dump_file_hdr *file_hdr;
+	struct btintel_pcie_yoyo_region *region;
 	struct scatterlist *sg_dump_data;
 	u32 status_reg, wrap_reg;
+	u32 dumped_dram_allocs = 0;
+	u32 alloc_id;
 	u64 regions_mask = 0;
 	u8 hw_variant;
 	u32 file_len;
-	u8 count;
-	u32 buf_size;
 	int ret;
+	u32 i;
 	LIST_HEAD(dump_list);
 
 	if (!IS_ENABLED(CONFIG_DEV_COREDUMP))
 		return -EOPNOTSUPP;
-
-	if (btintel_pcie_is_mdbgc_supported(data)) {
-		mdbgc = &data->mdbgc;
-		count = mdbgc->buf1_count;
-		buf_size = mdbgc->buf1_size;
-	} else {
-		dbgc = &data->dbgc;
-		count = dbgc->count;
-		buf_size = dbgc->buf_size;
-	}
 
 	hw_variant = INTEL_HW_VARIANT(data->cnvi);
 
@@ -1611,73 +1729,86 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 		return -EINVAL;
 	}
 
-	if (btintel_pcie_is_mdbgc_supported(data)) {
-		ret = btintel_pcie_dump_dram_monitor(data, &dump_list,
-						     mdbgc->buf1_count,
-						     mdbgc->buf1_size,
-						     mdbgc->buf1, status_reg,
-						     wrap_reg,
-						     BTINTEL_PCIE_MDBGC_ALLOCATIONID_1,
-						     BTINTEL_PCIE_INI_ID_DRAM_MONITOR1,
-						     "monitor");
-		if (!ret)
-			regions_mask |=
-				BIT_ULL(BTINTEL_PCIE_INI_ID_DRAM_MONITOR1);
-		else if (ret != -ENOENT)
-			bt_dev_warn(hdev, "Failed to dump DRAM buf1: %d", ret);
+	/* Collect the debug regions into a devcoredump. With YoYo enabled the
+	 * REGION TLVs declare them, otherwise the built-in DRAM monitors are
+	 * used.
+	 */
+	if (data->yoyo.enabled) {
+		list_for_each_entry(region, &data->yoyo.region_list, list) {
+			alloc_id = 0;
+			/* Several regions may name the same allocation; copy
+			 * its buffers once.
+			 */
+			if (region->type == BTINTEL_PCIE_REGION_DRAM_BUF) {
+				alloc_id = get_unaligned_le32(&region->conf.dram_alloc_id);
 
-		ret = btintel_pcie_dump_dram_monitor(data, &dump_list,
-						     mdbgc->buf2_count,
-						     mdbgc->buf2_size,
-						     mdbgc->buf2, status_reg,
-						     wrap_reg,
-						     BTINTEL_PCIE_MDBGC_ALLOCATIONID_2,
-						     BTINTEL_PCIE_INI_ID_DRAM_MONITOR2,
-						     "monitor2");
-		if (!ret)
-			regions_mask |=
-				BIT_ULL(BTINTEL_PCIE_INI_ID_DRAM_MONITOR2);
-		else if (ret != -ENOENT)
-			bt_dev_warn(hdev, "Failed to dump DRAM buf2: %d", ret);
+				if (alloc_id < BTINTEL_PCIE_ALLOC_ID_MAX &&
+				    dumped_dram_allocs & BIT(alloc_id))
+					continue;
+			}
 
-		ret = btintel_pcie_dump_dram_monitor(data, &dump_list,
-						     mdbgc->buf3_count,
-						     mdbgc->buf3_size,
-						     mdbgc->buf3, status_reg,
-						     wrap_reg,
-						     BTINTEL_PCIE_MDBGC_ALLOCATIONID_3,
-						     BTINTEL_PCIE_INI_ID_DRAM_MONITOR3,
-						     "monitor3");
-		if (!ret)
-			regions_mask |=
-				BIT_ULL(BTINTEL_PCIE_INI_ID_DRAM_MONITOR3);
-		else if (ret != -ENOENT)
-			bt_dev_warn(hdev, "Failed to dump DRAM buf3: %d", ret);
+			ret = btintel_pcie_yoyo_dump_region(data, &dump_list,
+							    region, status_reg,
+							    wrap_reg);
+			if (!ret) {
+				regions_mask |= BIT_ULL(region->region_id);
+				if (alloc_id)
+					dumped_dram_allocs |= BIT(alloc_id);
+			} else if (ret < 0 && ret != -ENOENT && ret != -EOPNOTSUPP) {
+				bt_dev_warn(hdev,
+					    "YoYo: failed to dump region %u: %d",
+					    region->region_id, ret);
+			}
+
+			bt_dev_dbg(hdev, "YoYo: region %u type=%u dump ret=%d",
+				   region->region_id, region->type, ret);
+		}
 	} else {
-		ret = btintel_pcie_dump_dram_monitor(data, &dump_list, count,
-						     buf_size, dbgc->bufs,
-						     status_reg,
-						     wrap_reg,
-						     BTINTEL_PCIE_MDBGC_ALLOCATIONID_1,
-						     BTINTEL_PCIE_INI_ID_DRAM_MONITOR1,
-						     "monitor");
-		if (!ret)
-			regions_mask |=
-				BIT_ULL(BTINTEL_PCIE_INI_ID_DRAM_MONITOR1);
-		else
-			bt_dev_warn(hdev,
-				    "Failed to dump DRAM region: %d", ret);
+		/* Legacy DRAM monitors. YoYo declares its own via REGION TLVs,
+		 * so this runs instead of the loop above, as on Windows.
+		 * get_dbgc_buf_set() resolves only the allocations this SKU
+		 * has, so single-DBGC skips DBGC2 and DBGC3.
+		 */
+		for (i = 0; i < ARRAY_SIZE(dram_monitors); i++) {
+			const struct btintel_pcie_dram_monitor *mon = &dram_monitors[i];
+			struct btintel_pcie_dbgc_buf_set set;
+
+			if (!btintel_pcie_get_dbgc_buf_set(data, mon->alloc_id, &set))
+				continue;
+
+			ret = btintel_pcie_dump_dram_monitor(data, &dump_list,
+							     set.count,
+							     set.buf_size,
+							     set.bufs,
+							     status_reg, wrap_reg,
+							     set.allocation_id,
+							     mon->region_id,
+							     mon->name);
+			if (!ret)
+				regions_mask |= BIT_ULL(mon->region_id);
+			else if (ret != -ENOENT)
+				bt_dev_warn(hdev, "Failed to dump %s: %d",
+					    mon->name, ret);
+
+			bt_dev_dbg(hdev, "builtin region %u (%s) dump ret=%d",
+				   mon->region_id, mon->name, ret);
+		}
 	}
 
 	if (dump_info->smem_size &&
-	    !btintel_pcie_dump_smem_monitor_region(data, &dump_list,
-						   BTINTEL_PCIE_INI_ID_SMEM,
-						   "monitor_smem",
-						   dump_info->smem_addr_start,
-						   dump_info->smem_size))
-		regions_mask |= BIT_ULL(BTINTEL_PCIE_INI_ID_SMEM);
+	    !btintel_pcie_yoyo_region_configured(&data->yoyo,
+						 BTINTEL_PCIE_INI_ID_SMEM)) {
+		if (!btintel_pcie_dump_smem_monitor_region(data, &dump_list,
+							   BTINTEL_PCIE_INI_ID_SMEM,
+							   "monitor_smem",
+							   dump_info->smem_addr_start,
+							   dump_info->smem_size))
+			regions_mask |= BIT_ULL(BTINTEL_PCIE_INI_ID_SMEM);
+	}
 
-	if (dump_info->exception_dump_addr && dump_info->exception_dump_len) {
+	if (dump_info->exception_dump_addr && dump_info->exception_dump_len &&
+	    !btintel_pcie_yoyo_region_configured(&data->yoyo,
+						 BTINTEL_PCIE_INI_ID_EXCEPTION_EVT)) {
 		ret = btintel_pcie_dump_target_region(data, &dump_list,
 						      BTINTEL_PCIE_INI_ID_EXCEPTION_EVT,
 						      "EXCEPTION_EVT_BUFFER",

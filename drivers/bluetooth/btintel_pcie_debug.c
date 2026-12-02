@@ -593,6 +593,13 @@ static int btintel_pcie_yoyo_parse_region(struct btintel_pcie_yoyo_ctx *ctx,
 		return 0;
 	}
 
+	/* An unbounded size from the file would wrap the dump allocation size */
+	if (size > BTINTEL_PCIE_YOYO_REGION_MAX_SIZE) {
+		BT_WARN("YoYo: region id=%u size %u exceeds cap %u, skipping",
+			region_id, size, BTINTEL_PCIE_YOYO_REGION_MAX_SIZE);
+		return 0;
+	}
+
 	region = kzalloc(sizeof(*region), GFP_KERNEL);
 	if (!region)
 		return -ENOMEM;
@@ -1000,6 +1007,33 @@ btintel_pcie_yoyo_find_trigger(struct btintel_pcie_yoyo_ctx *ctx,
 	return NULL;
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_find_trigger);
+
+/* Region types the dump path can emit. The parser accepts every type the
+ * file may carry, so a region of any other type must not claim its ID.
+ */
+static bool btintel_pcie_yoyo_region_dumpable(const struct btintel_pcie_yoyo_region *region)
+{
+	return region->type == BTINTEL_PCIE_REGION_DEVICE_MEM ||
+	       region->type == BTINTEL_PCIE_REGION_DRAM_BUF;
+}
+
+/* Check if a region TLV claims region_id */
+bool btintel_pcie_yoyo_region_configured(struct btintel_pcie_yoyo_ctx *ctx,
+					 u32 region_id)
+{
+	struct btintel_pcie_yoyo_region *region;
+
+	if (!ctx || !ctx->enabled)
+		return false;
+
+	list_for_each_entry(region, &ctx->region_list, list) {
+		if (region->region_id == region_id)
+			return btintel_pcie_yoyo_region_dumpable(region);
+	}
+
+	return false;
+}
+EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_region_configured);
 
 /**
  * btintel_pcie_yoyo_get_buf_alloc - Query buffer allocation config for a DBGC
