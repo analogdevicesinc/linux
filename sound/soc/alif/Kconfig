@@ -7,7 +7,8 @@
 # License Agreement with this file. If not, please write to:
 # contact@alifsemi.com, or visit: https://alifsemi.com/license
 config ALIF_PDM
-	bool "Alif PDM Audio Support"
+	tristate "Alif PDM Audio Support"
+	depends on ARCH_ENSEMBLE || COMPILE_TEST
 	help
 	 Enable this option to include the Alif PDM audio driver in the kernel.
 	 This driver supports Pulse Code Modulation (PCM) audio streams on Alif
