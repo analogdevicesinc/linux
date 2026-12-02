@@ -47,7 +47,9 @@ config 104_QUAD_8
 	  be configured via the irq array module parameter.
 
 config ALIF_UTIMER_CNT
-	bool "Alif UTIMER counter driver"
+	tristate "Alif UTIMER counter driver"
+	depends on ARCH_ENSEMBLE || COMPILE_TEST
+	depends on OF && HAS_IOMEM
 	help
 	  Enable the Alif UTIMER counter driver for high-resolution timing and pulse
 	  counting. The 32-bit UTIMER serves as a signal generator, pulse counter,
