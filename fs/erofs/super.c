@@ -273,7 +273,7 @@ static int erofs_read_superblock(struct super_block *sb)
 
 	data = erofs_read_metabuf(&buf, sb, 0, false);
 	if (IS_ERR(data)) {
-		erofs_err(sb, "cannot read erofs superblock");
+		erofs_err(sb, "cannot read erofs superblock: %pe", data);
 		return PTR_ERR(data);
 	}
 
@@ -904,6 +904,11 @@ static int erofs_fc_reconfigure(struct fs_context *fc)
 
 	/* Shared superblocks must not be reconfigured.  */
 	if (test_opt(&sbi->opt, SUPERBLOCK_SHARE))
+		return -EBUSY;
+
+	/* Enabling inode sharing by remount is not supported.  */
+	if (test_opt(&new_sbi->opt, INODE_SHARE) &&
+	    !test_opt(&sbi->opt, INODE_SHARE))
 		return -EBUSY;
 
 	if (new_sbi->domain_id)
