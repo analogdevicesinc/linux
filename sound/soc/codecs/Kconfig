@@ -911,16 +911,12 @@ config SND_SOC_CS35L56_SDW
 	help
 	  Enable support for Cirrus Logic CS35L56 boosted amplifier with SoundWire control
 
-config SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
-	bool
-
 menu "CS35L56 driver options"
 	depends on SND_SOC_CS35L56
 
 config SND_SOC_CS35L56_CAL_DEBUGFS
 	bool "CS35L56 create debugfs for factory calibration"
 	depends on DEBUG_FS
-	select SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
 	help
 	  Create debugfs entries used during factory-line manufacture
 	  for factory calibration.
@@ -929,7 +925,6 @@ config SND_SOC_CS35L56_CAL_DEBUGFS
 
 config SND_SOC_CS35L56_CAL_SET_CTRL
 	bool "CS35L56 ALSA control to restore factory calibration"
-	select SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
 	help
 	  Allow restoring factory calibration data through an ALSA
 	  control. This is only needed on platforms without UEFI or
@@ -942,7 +937,6 @@ config SND_SOC_CS35L56_CAL_SET_CTRL
 
 config SND_SOC_CS35L56_CAL_PERFORM_CTRL
 	bool "CS35L56 ALSA control to perform factory calibration"
-	select SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
 	help
 	  Allow performing factory calibration data through an ALSA
 	  control. It is recommended to use the debugfs method instead

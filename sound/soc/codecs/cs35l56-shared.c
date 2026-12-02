@@ -1084,9 +1084,6 @@ ssize_t cs35l56_calibrate_debugfs_write(struct cs35l56_base *cs35l56_base,
 	char buf[11] = { 0 };
 	int num_amps, ret;
 
-	if (!IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS_COMMON))
-		return -ENXIO;
-
 	if (*ppos)
 		return -EINVAL;
 
@@ -1139,9 +1136,6 @@ ssize_t cs35l56_cal_ambient_debugfs_write(struct cs35l56_base *cs35l56_base,
 	unsigned long val;
 	int ret;
 
-	if (!IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS_COMMON))
-		return -ENXIO;
-
 	if (*ppos)
 		return -EINVAL;
 
@@ -1170,9 +1164,6 @@ ssize_t cs35l56_cal_data_debugfs_read(struct cs35l56_base *cs35l56_base,
 				      char __user *to, size_t count,
 				      loff_t *ppos)
 {
-	if (!IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS_COMMON))
-		return -ENXIO;
-
 	if (!cs35l56_base->cal_data_valid)
 		return 0;
 
@@ -1187,9 +1178,6 @@ ssize_t cs35l56_cal_data_debugfs_write(struct cs35l56_base *cs35l56_base,
 {
 	struct cirrus_amp_cal_data cal_data;
 	int ret;
-
-	if (!IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS_COMMON))
-		return -ENXIO;
 
 	/* Only allow a full blob to be written */
 	if (*ppos || (count != sizeof(cal_data)))
@@ -1210,9 +1198,6 @@ EXPORT_SYMBOL_NS_GPL(cs35l56_cal_data_debugfs_write, "SND_SOC_CS35L56_SHARED");
 void cs35l56_create_cal_debugfs(struct cs35l56_base *cs35l56_base,
 				const struct cs35l56_cal_debugfs_fops *fops)
 {
-	if (!IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS_COMMON))
-		return;
-
 	cs35l56_base->debugfs = cs_amp_create_debugfs(cs35l56_base->dev);
 
 	debugfs_create_file("calibrate",
