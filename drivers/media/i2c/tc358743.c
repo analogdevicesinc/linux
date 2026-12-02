@@ -2274,11 +2274,10 @@ static int tc358743_probe(struct i2c_client *client)
 	tc358743_init_interrupts(sd);
 
 	if (state->i2c_client->irq) {
-		err = devm_request_threaded_irq(&client->dev,
-						state->i2c_client->irq,
-						NULL, tc358743_irq_handler,
-						IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
-						"tc358743", state);
+		err = request_threaded_irq(state->i2c_client->irq, NULL,
+					   tc358743_irq_handler,
+					   IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
+					   "tc358743", state);
 		if (err)
 			goto err_work_queues;
 	} else {
@@ -2293,6 +2292,8 @@ static int tc358743_probe(struct i2c_client *client)
 	err = cec_register_adapter(state->cec_adap, &client->dev);
 	if (err < 0) {
 		pr_err("%s: failed to register the cec device\n", __func__);
+		if (state->i2c_client->irq)
+			free_irq(state->i2c_client->irq, state);
 		cec_delete_adapter(state->cec_adap);
 		state->cec_adap = NULL;
 		goto err_work_queues;
@@ -2303,11 +2304,11 @@ static int tc358743_probe(struct i2c_client *client)
 
 	err = v4l2_ctrl_handler_setup(sd->ctrl_handler);
 	if (err)
-		goto err_work_queues;
+		goto err_free_irq;
 
 	err = v4l2_async_register_subdev(sd);
 	if (err < 0)
-		goto err_work_queues;
+		goto err_free_irq;
 
 	i2c_wr8(sd, TYP_ACP_SET, packet_type);
 	i2c_wr8(sd, PK_AUTO_CLR, 0xff);
@@ -2324,6 +2325,9 @@ static int tc358743_probe(struct i2c_client *client)
 
 	return 0;
 
+err_free_irq:
+	if (state->i2c_client->irq)
+		free_irq(state->i2c_client->irq, state);
 err_work_queues:
 	cec_unregister_adapter(state->cec_adap);
 	if (!state->i2c_client->irq) {
@@ -2343,7 +2347,9 @@ static void tc358743_remove(struct i2c_client *client)
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct tc358743_state *state = to_state(sd);
 
-	if (!state->i2c_client->irq) {
+	if (state->i2c_client->irq) {
+		free_irq(state->i2c_client->irq, state);
+	} else {
 		timer_delete_sync(&state->timer);
 		flush_work(&state->work_i2c_poll);
 	}
