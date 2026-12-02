@@ -93,6 +93,7 @@ static int __init ar79_cpu_intc_of_init(
 			return -EINVAL;
 
 		irq_wb_chans[irq] |= BIT(args.args[0]);
+		of_node_put(args.np);
 	}
 
 	return mips_cpu_irq_of_init(node, parent);
