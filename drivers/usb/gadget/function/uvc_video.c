@@ -651,6 +651,22 @@ static void uvcg_video_pump(struct work_struct *work)
 			break;
 		}
 
+		if (!is_bulk) {
+			unsigned int data_size;
+
+			/*
+			 * A buffer can be queued before STREAMON, when the request
+			 * layout is unset or still reflects a previous stream.
+			 */
+			data_size = buf->bytesused / video->reqs_per_frame;
+			if (buf->bytesused % video->reqs_per_frame)
+				data_size++;
+			data_size = min(data_size, video->req_size);
+			buf->req_payload_size = data_size +
+				min(video->req_size - data_size,
+				    UVCG_REQUEST_HEADER_LEN);
+		}
+
 		video->encode(req, video, buf);
 
 		spin_unlock_irqrestore(&queue->irqlock, flags);
