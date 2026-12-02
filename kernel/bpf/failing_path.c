@@ -114,11 +114,11 @@ static u64 hash_value(const struct bpf_reg_state *reg, u64 hash)
 	return bpf_hash64(reg, offsetof(struct bpf_reg_state, grew_once), hash);
 }
 
-/* The join_key, the values of the deps, and which of them have one sym */
+/* The main prog, the join_key, the values of the deps, and which of them have one sym */
 static u64 hash_state(struct bpf_verifier_env *env, const struct bpf_verifier_state *st)
 {
 	unsigned long all[XREG_WORDS], control_deps[XREG_WORDS];
-	u64 hash = bpf_hash_join_key(env, st);
+	u64 hash = bpf_hash64(&env->cur_main, sizeof(env->cur_main), bpf_hash_join_key(env, st));
 	const struct bpf_reg_state *reg;
 	const struct bpf_func_state *f;
 	struct bpf_reg_state tmp;

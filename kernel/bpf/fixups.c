@@ -2222,6 +2222,7 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 	struct bpf_insn *insn;
 	void *old_bpf_func;
 	int err, num_exentries;
+	bool main;
 
 	err = bpf_prog_alloc_jited_linfo(prog);
 	if (err)
@@ -2248,6 +2249,7 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 			goto out_free;
 		memcpy(func[i]->insnsi, &prog->insnsi[subprog_start],
 		       len * sizeof(struct bpf_insn));
+		main = env->subprog_info[i].main;
 		func[i]->type = prog->type;
 		func[i]->len = len;
 		for (j = 0, insn = func[i]->insnsi; j < len; j++, insn++) {
@@ -2276,12 +2278,15 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 				insn[1].imm = addr >> 32;
 			}
 		}
-		if (bpf_prog_calc_tag(func[i]))
+		if (i && main)
+			memcpy(func[i]->digest, prog->digest, sizeof(prog->digest));
+		else if (bpf_prog_calc_tag(func[i]))
 			goto out_free;
 		func[i]->is_func = 1;
 		func[i]->sleepable = prog->sleepable;
 		func[i]->blinded = prog->blinded;
 		func[i]->aux->func_idx = i;
+		func[i]->aux->is_entry = i && main;
 		/* Below members will be freed only at prog->aux */
 		func[i]->aux->btf = prog->aux->btf;
 		func[i]->aux->subprog_start = subprog_start;

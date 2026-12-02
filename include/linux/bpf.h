@@ -1811,8 +1811,9 @@ struct bpf_func_info_aux {
 	bool ret_reg_pair;
 	/* The code of a static function loads stack arguments */
 	bool stack_args;
-	bool called[BPF_FUNC_CTX_CNT];
-	bool verified[BPF_FUNC_CTX_CNT];
+	/* by and for which main prog, see subprog_caller() */
+	u32 called[BPF_FUNC_CTX_CNT];
+	u32 verified[BPF_FUNC_CTX_CNT];
 	bool called_with_pkt_ptrs;
 	/* what the callers of a global function are checked against */
 	struct bpf_subprog_arg_info args[MAX_BPF_FUNC_REG_ARGS];
@@ -1919,6 +1920,8 @@ struct bpf_prog_aux {
 	u32 exception_callback_subprog; /* index in func[], 0 if there is none */
 	u32 func_idx; /* 0 for non-func prog, the index in func array for func prog */
 	u32 subprog_start;
+	u32 entry_cnt; /* main progs whose code it has, see struct bpf_prog_entry */
+	struct bpf_prog **entries; /* while they are loaded */
 	/*
 	 * Up to recursion_detected: where the prog is attached, all that check_attach_btf_id()
 	 * writes for types that can have entries. Each entry has its own, see enter_main().
@@ -1982,6 +1985,8 @@ struct bpf_prog_aux {
 	bool in_recursion;
 	/* has insns that work with the arena base, see bpf_prog_has_arena_insns() */
 	bool uses_arena_insns;
+	/* one of the entries of main_prog_aux, or the func that has its code */
+	bool is_entry;
 	struct {
 		s32 keyring_serial;
 		u8 keyring_type;
@@ -4574,7 +4579,7 @@ static inline gfp_t bpf_memcg_flags(gfp_t flags)
 
 static inline bool bpf_is_subprog(const struct bpf_prog *prog)
 {
-	return prog->aux->func_idx != 0;
+	return prog->aux->func_idx != 0 && !prog->aux->is_entry;
 }
 
 const struct bpf_line_info *bpf_find_linfo(const struct bpf_prog *prog, u32 insn_off);

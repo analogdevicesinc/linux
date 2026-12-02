@@ -1223,7 +1223,7 @@ struct bpf_loop {
 	/* insns in the loop, nested loops included */
 	u32 nr_insns;
 
-	/* What one pass gives to the next pass */
+	/* What one pass gives to the next pass. Up to @steps: see flow_reset_loop() */
 	struct_group_tagged(bpf_loop_precision, precision,
 	u32 peel_cnt;		/* trips before the leftover */
 	/* while bpf_loop_per_pass.cost is not above @budget: */
@@ -1324,6 +1324,8 @@ struct bpf_insn_aux_data {
 	u64 cast_arena:1; /* addr_space_cast of an address in arena */
 	u64 cast_mov:1; /* addr_space_cast of a pointer that is not in arena, it's a move */
 	u64 loop_guard:1; /* may_goto is added in front of this instruction */
+	u64 needs_guard:1; /* these two: of the loop header, see bpf_flow_note_guards() */
+	u64 no_guard_edges:1;
 	u64 speculative_first:1; /* a speculative state came to it first */
 	u64 call_recorded:1; /* see record_call_fixup() */
 	u64 pessimized:1; /* see bpf_partition_for_pessimized() */
@@ -1526,6 +1528,9 @@ struct bpf_subprog_info {
 	u32 main; /* 1 + index in env->mains, 0 if it's not a main prog */
 	u8 prologue_len;
 	bool has_epilogue: 1;
+	/* what a main prog asks of the place where it is attached */
+	u32 max_ctx_offset;
+	u32 max_tp_access;
 	u16 stack_depth; /* max. stack depth used by this function */
 	u16 stack_extra;
 	u16 arena_stack_depth; /* size of the frame in the stack in arena */
@@ -1740,6 +1745,7 @@ static inline u32 bpf_stack_depth_of_prog(const struct bpf_subprog_info *sub)
 	return sub->stack_depth - sub->hidden_words * BPF_REG_SIZE;
 }
 
+/* An entry of env->prog, which is attached like the first one, but see enter_main() */
 struct bpf_main_prog {
 	struct bpf_prog *prog;
 	u32 subprog; /* until dead code is removed */
@@ -1894,7 +1900,7 @@ struct bpf_verifier_env {
 	const struct bpf_verifier_ops *ops;
 	struct module *attach_btf_mod;	/* The owner module of prog->aux->attach_btf */
 	struct bpf_main_prog *mains;
-	u32 main_cnt;
+	u32 main_cnt, cur_main;
 	struct bpf_verifier_stack_elem *head; /* stack of verifier states to be processed */
 	bool strict_alignment;		/* perform strict pointer alignment checks */
 	bool test_reg_invariants;	/* fail verification on register invariants violations */
@@ -1923,6 +1929,7 @@ struct bpf_verifier_env {
 	u32 failing_path_budget_shift;	/* see func_failing_path_budget() */
 	u32 failing_path_max_trips;	/* see failing_path_trip() */
 	u32 pass;			/* number of the pass, see do_check_all() */
+	u32 pass_main;			/* the main prog that it checks */
 	struct bpf_precision *precision;
 	u64 cost, mem;			/* see bpf_check_limits() */
 	u64 max_cost, max_mem;
@@ -1952,6 +1959,7 @@ struct bpf_verifier_env {
 	bool calls_joined;		/* see flow_may_add_instance() */
 	bool extra_values;		/* a state can have constants that no run has */
 	bool new_linear_xreg;		/* see bpf_same_insns_unproven() */
+	/* from here on: of all main progs */
 	bool seen_direct_write;
 	/* a register may point to the stack and is not PTR_TO_STACK, see bpf_reg_state::buf */
 	bool seen_stack_slice;
@@ -2014,7 +2022,8 @@ struct bpf_verifier_env {
 		u32 callee;
 		u32 next;	/* 1 + the next edge of the caller, 0 if none */
 	} *callx_edges;
-	struct bpf_index callx_index;
+	u32 callx_cnt;
+	struct bpf_index callx_index;	/* of the pass */
 	struct bpf_idmap idmap_scratch;
 	struct bpf_pkt_pair *pkt_pairs;	/* of the two states that are compared or joined */
 	u32 pkt_pair_cnt, pkt_pair_cap;
@@ -2414,6 +2423,8 @@ int bpf_flow_exit(struct bpf_verifier_env *env, struct bpf_verifier_state *st, i
 void bpf_flow_next_is_no_bound(struct bpf_verifier_env *env, int insn_idx, int h);
 bool bpf_flow_loops_lost_bound(struct bpf_verifier_env *env);
 void bpf_flow_new_pass(struct bpf_verifier_env *env);
+void bpf_flow_new_main(struct bpf_verifier_env *env);
+void bpf_flow_note_guards(struct bpf_verifier_env *env);
 void bpf_flow_drop_guards(struct bpf_verifier_env *env);
 bool bpf_flow_guard_is_guess(struct bpf_verifier_env *env, int idx);
 int bpf_flow_place_guards(struct bpf_verifier_env *env);
@@ -2880,6 +2891,7 @@ static inline bool bpf_subprog_is_main(const struct bpf_verifier_env *env, int s
 	return env->subprog_info[subprog].main;
 }
 
+/* Not for the main pass, see enter_main() */
 static inline struct bpf_prog *bpf_subprog_main_prog(struct bpf_verifier_env *env, int subprog)
 {
 	return env->main_cnt > 1 ? env->mains[env->subprog_info[subprog].main - 1].prog : env->prog;
