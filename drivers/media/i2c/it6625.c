@@ -33,7 +33,6 @@
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
-#include <uapi/linux/it6625.h>
 
 static int debug;
 module_param(debug, int, 0644);
