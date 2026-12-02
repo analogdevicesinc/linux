@@ -504,6 +504,7 @@ static int __init __cma_declare_contiguous_nid(phys_addr_t *basep,
  * Find the largest free range above 4G that can hold a part of a multi-range
  * CMA area.
  */
+#ifdef CONFIG_PHYS_ADDR_T_64BIT
 static phys_addr_t __init cma_find_free_range(phys_addr_t align,
 		phys_addr_t size_align, int nid, phys_addr_t *basep)
 {
@@ -511,13 +512,9 @@ static phys_addr_t __init cma_find_free_range(phys_addr_t align,
 	phys_addr_t max = 0;
 	u64 i;
 
-	/* no point searching if the system can't address above 4G */
-	if (!IS_ENABLED(CONFIG_PHYS_ADDR_T_64BIT))
-		return 0;
-
 	for_each_free_mem_range(i, nid, MEMBLOCK_NONE, &start, &end, NULL) {
-		if (!upper_32_bits(start))
-			continue;
+		if (start < SZ_4G)
+			start = SZ_4G;
 
 		start = ALIGN(start, align);
 		if (start >= end)
@@ -532,6 +529,14 @@ static phys_addr_t __init cma_find_free_range(phys_addr_t align,
 
 	return max;
 }
+#else
+/* no point searching if the system can't address above 4G */
+static inline phys_addr_t __init cma_find_free_range(phys_addr_t align,
+		phys_addr_t size_align, int nid, phys_addr_t *basep)
+{
+	return 0;
+}
+#endif /* CONFIG_PHYS_ADDR_T_64BIT */
 
 static int __init cma_range_cmp(const void *a, const void *b)
 {
