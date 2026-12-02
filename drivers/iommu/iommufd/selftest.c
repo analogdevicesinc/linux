@@ -1833,22 +1833,24 @@ static int iommufd_test_pasid_check_hwpt(struct iommufd_ucmd *ucmd,
 	struct iommu_domain *attached_domain;
 	struct iommu_attach_handle *handle;
 	struct iommufd_hw_pagetable *hwpt;
+	struct iommufd_device *idev;
 	struct selftest_obj *sobj;
-	struct mock_dev *mdev;
 	int rc = 0;
 
 	sobj = iommufd_test_get_selftest_obj(ucmd->ictx, cmd->id);
 	if (IS_ERR(sobj))
 		return PTR_ERR(sobj);
 
-	mdev = sobj->idev.mock_dev;
+	idev = sobj->idev.idev;
 
-	handle = iommu_attach_handle_get(mdev->dev.iommu_group,
+	mutex_lock(&idev->igroup->lock);
+	handle = iommu_attach_handle_get(idev->igroup->group,
 					 cmd->pasid_check.pasid, 0);
 	if (IS_ERR(handle))
 		attached_domain = NULL;
 	else
 		attached_domain = handle->domain;
+	mutex_unlock(&idev->igroup->lock);
 
 	/* hwpt_id == 0 means to check if pasid is detached */
 	if (!hwpt_id) {
