@@ -512,7 +512,7 @@ static int batch_to_domain(struct pfn_batch *batch, struct iommu_domain *domain,
 	int iommu_prot = area->iommu_prot;
 	unsigned int page_offset = 0;
 	unsigned long start_iova;
-	unsigned long next_iova;
+	unsigned long size;
 	unsigned int cur = 0;
 	unsigned long iova;
 	int rc;
@@ -525,25 +525,27 @@ static int batch_to_domain(struct pfn_batch *batch, struct iommu_domain *domain,
 	/* The first index might be a partial page */
 	if (start_index == iopt_area_index(area))
 		page_offset = area->page_offset;
-	next_iova = iova = start_iova =
-		iopt_area_index_to_iova(area, start_index);
+	start_iova = iopt_area_index_to_iova(area, start_index);
+	iova = start_iova;
 	while (cur < batch->end) {
-		next_iova = min(last_iova + 1,
-				next_iova + batch->npfns[cur] * PAGE_SIZE -
-					page_offset);
+		size = batch->npfns[cur] * PAGE_SIZE - page_offset;
+		/* Avoid representing ULONG_MAX + 1 as an exclusive end. */
+		size = min(size - 1, last_iova - iova) + 1;
 		if (disable_large_pages)
 			rc = batch_iommu_map_small(
 				domain, iova,
 				PFN_PHYS(batch->pfns[cur]) + page_offset,
-				next_iova - iova, iommu_prot);
+				size, iommu_prot);
 		else
 			rc = iommu_map(domain, iova,
 				       PFN_PHYS(batch->pfns[cur]) + page_offset,
-				       next_iova - iova, iommu_prot,
+				       size, iommu_prot,
 				       GFP_KERNEL_ACCOUNT);
 		if (rc)
 			goto err_unmap;
-		iova = next_iova;
+		if (size - 1 == last_iova - iova)
+			return 0;
+		iova += size;
 		page_offset = 0;
 		cur++;
 	}
