@@ -129,8 +129,6 @@ examples:
             compatible = "snps,dwc3";
             reg = <0x48200000 0x100000>;
             interrupts = <GIC_SPI 26 IRQ_TYPE_LEVEL_HIGH>;
-            phy = <&psclks ENSEMBLE_USB_CLK>;
-            phy-names = "usb2_phy";
             dr_mode = "peripheral";
             snps,hsphy_interface = "utmi";
             phy_type = "utmi_wide";
