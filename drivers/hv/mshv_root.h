@@ -333,6 +333,7 @@ int hv_call_modify_spa_host_access(u64 partition_id, struct page **pages,
 				   u32 flags, u8 acquire);
 int hv_call_get_partition_property_ex(u64 partition_id, u64 property_code, u64 arg,
 				      void *property_value, size_t property_value_sz);
+int hv_call_get_system_property(u32 property_id, u64 arg, u64 *value);
 
 #if IS_ENABLED(CONFIG_DEBUG_FS)
 int __init mshv_debugfs_init(void);

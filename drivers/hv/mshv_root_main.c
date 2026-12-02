@@ -2125,6 +2125,54 @@ out:
 	return ret;
 }
 
+/*
+ * Only allow the VMM to get system properties that are safe to expose to it.
+ * Some system properties reveal hypervisor internals, e.g. physical addresses,
+ * so carefully audit a property before adding it here. Also, the value of the
+ * property must fit in a u64.
+ */
+static bool mshv_system_property_allowed(u32 property_id, u64 arg)
+{
+	switch (property_id) {
+	case HV_DYNAMIC_PROCESSOR_FEATURE_PROPERTY:
+		/* Dynamic processor features are only defined on x86 */
+		if (!IS_ENABLED(CONFIG_X86_64))
+			break;
+
+		switch (arg) {
+		case HV_X64_DYNAMIC_PROCESSOR_FEATURE_MAX_ENCRYPTED_PARTITIONS:
+		case HV_X64_DYNAMIC_PROCESSOR_FEATURE_SNP_STATUS:
+			return true;
+		}
+		break;
+	}
+
+	return false;
+}
+
+static long mshv_ioctl_get_system_property(void __user *user_args)
+{
+	struct mshv_system_property args;
+	int ret;
+
+	if (copy_from_user(&args, user_args, sizeof(args)))
+		return -EFAULT;
+
+	if (args.rsvd ||
+	    !mshv_system_property_allowed(args.property_id, args.arg))
+		return -EINVAL;
+
+	ret = hv_call_get_system_property(args.property_id, args.arg,
+					  &args.value);
+	if (ret)
+		return ret;
+
+	if (copy_to_user(user_args, &args, sizeof(args)))
+		return -EFAULT;
+
+	return 0;
+}
+
 static long mshv_dev_ioctl(struct file *filp, unsigned int ioctl,
 			   unsigned long arg)
 {
@@ -2134,6 +2182,8 @@ static long mshv_dev_ioctl(struct file *filp, unsigned int ioctl,
 	case MSHV_CREATE_PARTITION:
 		return mshv_ioctl_create_partition((void __user *)arg,
 						misc->this_device);
+	case MSHV_GET_SYSTEM_PROPERTY:
+		return mshv_ioctl_get_system_property((void __user *)arg);
 	case MSHV_ROOT_HVCALL:
 		return mshv_ioctl_passthru_hvcall(NULL, false,
 					(void __user *)arg);

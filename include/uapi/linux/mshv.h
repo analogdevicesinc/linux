@@ -88,8 +88,30 @@ struct mshv_create_partition_v2 {
 #endif
 } __packed;
 
+/**
+ * struct mshv_system_property - arguments for MSHV_GET_SYSTEM_PROPERTY
+ * @property_id: Hypervisor system property to get (enum hv_system_property).
+ * @rsvd: MBZ.
+ * @arg: Property-specific argument, e.g. the processor feature to get
+ *	 (enum hv_dynamic_processor_feature_property) for
+ *	 HV_DYNAMIC_PROCESSOR_FEATURE_PROPERTY. MBZ if the property doesn't take
+ *	 an argument.
+ * @value: out: Value of the property, as reported by the hypervisor.
+ *
+ * Only the system properties that are safe to expose to the VMM can be
+ * queried, e.g. the SEV-SNP status on x86_64. -EINVAL is returned for any
+ * other property.
+ */
+struct mshv_system_property {
+	__u32 property_id;
+	__u32 rsvd;
+	__u64 arg;
+	__u64 value;
+};
+
 /* /dev/mshv */
 #define MSHV_CREATE_PARTITION	_IOW(MSHV_IOCTL, 0x00, struct mshv_create_partition)
+#define MSHV_GET_SYSTEM_PROPERTY	_IOWR(MSHV_IOCTL, 0x01, struct mshv_system_property)
 
 /*
  ************************
