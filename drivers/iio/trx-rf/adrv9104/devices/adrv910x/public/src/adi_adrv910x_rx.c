@@ -25,6 +25,9 @@
 #include "adi_adrv910x_rx.h"
 #include "adi_adrv910x_user.h"
 #include "object_ids.h"
+#ifdef __KERNEL__
+#include <linux/math64.h>
+#endif
 #ifdef NEVIS_PS2
 #include <adi_adrv910x_cmsis_cfg.h>
 volatile uint32_t g_cyclestart = 0;
@@ -2579,7 +2582,11 @@ int32_t adi_adrv910x_Rx_NcoFrequency_Set(adi_adrv910x_Device_t *adrv910x,
 	int64_t bias = (frequencyOffset_Hz > 0) ? (int64_t)(sampleRate_Hz / 2)
 	             : (frequencyOffset_Hz < 0) ? -(int64_t)(sampleRate_Hz / 2)
 	             : 0;
+#ifdef __KERNEL__
+	ftw = (uint32_t)div64_s64(num + bias, (int64_t)sampleRate_Hz);
+#else
 	ftw = (uint32_t)((num + bias) / (int64_t)sampleRate_Hz);
+#endif
 
     ADI_EXPECT(adi_adrv910x_Rx_Nco2Ftw_Set, adrv910x, channel, ftw);
 
