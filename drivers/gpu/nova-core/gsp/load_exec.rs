@@ -29,10 +29,15 @@ use crate::{
         Falcon,
         FalconBromParams,
         FalconDmemSegment,
+        FalconFbifTarget,
         FalconFirmware,
         FalconImage,
         FalconImemSegment,
         FalconSegmentSource, //
+    },
+    firmware::gen_bootloader::{
+        BootloaderDmemDescV2,
+        GenericBootloader, //
     },
     gsp::{
         cmdq::gmc::MessageFromGsp,
@@ -172,6 +177,79 @@ impl GspBootContext<'_, '_> {
                 );
             })
     }
+
+    /// Runs the image of a `GMCAPI_CMD_EXEC_GENERIC_BOOTLOADER` event on the
+    /// falcon core of the GSP falcon, through the generic falcon bootloader, and
+    /// returns `MAILBOX0` once the image has halted.
+    ///
+    /// `params` holds the descriptor of the image. The generic falcon bootloader
+    /// loads and starts the image that the descriptor names, per
+    /// [`GenericBootloader::run`]. The handler:
+    ///
+    /// 1. Checks that the descriptor in `params` has the size of
+    ///    [`BootloaderDmemDescV2`], and gets the FBIF (Framebuffer Interface)
+    ///    target that `params` selects.
+    /// 2. Loads the generic falcon bootloader image for the GPU's chipset.
+    /// 3. Waits until GSP-RM has suspended the RISC-V core, for up to five
+    ///    seconds.
+    /// 4. Resets the GSP falcon, which selects the falcon core.
+    /// 5. Runs the bootloader with the descriptor and with
+    ///    [`FLCN_ERR_BINARY_NOT_STARTED`] in `MAILBOX0`, and waits until the
+    ///    falcon core halts, for up to two seconds. The image halts the falcon
+    ///    core when it is done, so the handler learns from the halt that the
+    ///    image has finished.
+    ///
+    /// # Errors
+    ///
+    /// - `EINVAL` if the descriptor size in `params` is not the size of
+    ///   [`BootloaderDmemDescV2`], or if the address space and the cache
+    ///   attribute in `params` select no FBIF target.
+    /// - `ETIMEDOUT` if GSP-RM has not suspended the RISC-V core within five
+    ///   seconds, or if the falcon core has not halted within two seconds of
+    ///   its start.
+    ///
+    /// Errors from loading the bootloader, the reset of the GSP falcon, and the
+    /// run of the bootloader are propagated as-is.
+    #[expect(dead_code)]
+    fn handle_generic_bootloader(&self, params: &GenericBootloaderParams) -> Result<u32> {
+        /// Expected size of the descriptor, in bytes.
+        const DMEM_DESC_SIZE: u32 = cv!(size_of::<BootloaderDmemDescV2>());
+
+        let dev = self.dev();
+        let gsp_falcon = self.gsp_falcon;
+
+        if params.dmem_desc_size != DMEM_DESC_SIZE {
+            dev_err!(
+                dev,
+                "Generic bootloader descriptor is {} bytes, expected {}\n",
+                params.dmem_desc_size,
+                DMEM_DESC_SIZE
+            );
+            return Err(EINVAL);
+        }
+
+        let fbif_target = params.fbif_target()?;
+        let bootloader = GenericBootloader::new(dev, self.chipset)?;
+
+        self.reset_gsp_falcon_after_suspend()?;
+
+        bootloader
+            .run(
+                gsp_falcon,
+                &params.dmem_desc,
+                fbif_target,
+                FLCN_ERR_BINARY_NOT_STARTED,
+            )
+            .map(|(mbox0, _)| mbox0)
+            .inspect_err(|e| {
+                dev_err!(
+                    dev,
+                    "Failed to run the generic bootloader: {:?} (mbox0={:#x})\n",
+                    e,
+                    gsp_falcon.read_mailbox0()
+                );
+            })
+    }
 }
 
 /// Payload of a `GMCAPI_CMD_EXEC_HS_BINARY` event, which describes the HS binary to run.
@@ -289,5 +367,58 @@ impl FalconFirmware for HsBinary {
 
     fn boot_addr(&self) -> u32 {
         self.imem.va
+    }
+}
+
+/// Payload of a `GMCAPI_CMD_EXEC_GENERIC_BOOTLOADER` event, which describes the image for the
+/// generic falcon bootloader to run.
+#[repr(C)]
+#[derive(FromBytes, IntoBytes)]
+struct GenericBootloaderParams {
+    /// Descriptor of the image, which the bootloader reads from DMEM.
+    dmem_desc: BootloaderDmemDescV2,
+    /// Size in bytes of the descriptor, as GSP-RM defines it.
+    dmem_desc_size: u32,
+    /// Address space of the image: [`Self::ADDR_SYSMEM`] for system memory, or
+    /// [`Self::ADDR_FBMEM`] for the framebuffer.
+    addr_space: u32,
+    /// CPU cache attribute of an image in system memory: [`Self::NV_MEMORY_CACHED`] or
+    /// [`Self::NV_MEMORY_UNCACHED`].
+    cpu_cache_attrib: u32,
+    _reserved: [u32; 4],
+}
+
+impl GenericBootloaderParams {
+    const ADDR_SYSMEM: u32 = 1;
+    const ADDR_FBMEM: u32 = 2;
+    const NV_MEMORY_CACHED: u32 = 0;
+    const NV_MEMORY_UNCACHED: u32 = 1;
+
+    /// Returns the FBIF target that `addr_space` and `cpu_cache_attrib` select.
+    ///
+    /// # Errors
+    ///
+    /// - `EINVAL` if the pair selects no FBIF target.
+    fn fbif_target(&self) -> Result<FalconFbifTarget> {
+        match (self.addr_space, self.cpu_cache_attrib) {
+            (Self::ADDR_FBMEM, _) => Ok(FalconFbifTarget::LocalFb),
+            (Self::ADDR_SYSMEM, Self::NV_MEMORY_CACHED) => Ok(FalconFbifTarget::CoherentSysmem),
+            (Self::ADDR_SYSMEM, Self::NV_MEMORY_UNCACHED) => {
+                Ok(FalconFbifTarget::NoncoherentSysmem)
+            }
+            _ => Err(EINVAL),
+        }
+    }
+}
+
+impl MessageFromGsp for GenericBootloaderParams {
+    type InitError = Error;
+
+    fn read(payload: &mut SBufferIter<array::IntoIter<&[u8], 2>>) -> Result<Self> {
+        let mut params = Self::new_zeroed();
+
+        payload.read_exact(params.as_mut_bytes())?;
+
+        Ok(params)
     }
 }
