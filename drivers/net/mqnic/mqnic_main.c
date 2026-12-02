@@ -713,6 +713,16 @@ static struct pci_driver mqnic_pci_driver = {
 };
 #endif /* CONFIG_CORUNDUM_MQNIC_PCI */
 
+// With reg-names, regions are matched by name so that extra named regions do
+// not shift the "app" and "ram" indices
+static struct resource *mqnic_platform_get_bar(struct platform_device *pdev,
+					       const char *name, unsigned int index)
+{
+	if (of_property_present(pdev->dev.of_node, "reg-names"))
+		return platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
+	return platform_get_resource(pdev, IORESOURCE_MEM, index);
+}
+
 static int mqnic_platform_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -769,7 +779,7 @@ static int mqnic_platform_probe(struct platform_device *pdev)
 		goto fail;
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	res = mqnic_platform_get_bar(pdev, "app", 1);
 	if (res) {
 		void __iomem *hw_addr;
 
@@ -786,7 +796,7 @@ static int mqnic_platform_probe(struct platform_device *pdev)
 		mqnic->app_hw_addr = hw_addr;
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 2);
+	res = mqnic_platform_get_bar(pdev, "ram", 2);
 	if (res) {
 		void __iomem *hw_addr;
 
