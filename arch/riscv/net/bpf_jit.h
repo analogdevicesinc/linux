@@ -86,6 +86,7 @@ struct rv_jit_context {
 	int stack_size;
 	int tcc_offset;
 	int stack_arg_sz;
+	int tc_epilog_off;
 	u64 arena_vm_start;
 	u64 user_vm_start;
 };

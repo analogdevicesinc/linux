@@ -25,6 +25,9 @@
 #define RV_REG_TCC RV_REG_T5
 #define RV_REG_ARENA RV_REG_S7 /* For storing arena_vm_start */
 
+static int emit_jump_and_link(u8 rd, s64 rvoff, bool can_relax,
+			      struct rv_jit_context *ctx);
+
 static const int regmap[] = {
 	[BPF_REG_0] =	RV_REG_T6,
 	[BPF_REG_1] =	RV_REG_A0,
@@ -380,6 +383,14 @@ static int emit_bpf_tail_call(int insn, struct rv_jit_context *ctx)
 	if (is_12b_check(off, insn))
 		return -1;
 	emit_ld(RV_REG_T3, off, RV_REG_T2, ctx);
+
+	/* reuse the tailcall epilogue emitted at the first site */
+	if (ctx->tc_epilog_off) {
+		off = ninsns_rvoff(ctx->tc_epilog_off - ctx->ninsns);
+		return emit_jump_and_link(RV_REG_ZERO, off, true, ctx);
+	}
+
+	ctx->tc_epilog_off = ctx->ninsns;
 	__build_epilogue(true, ctx);
 	return 0;
 }
@@ -405,12 +416,12 @@ static void init_regs(u8 *rd, u8 *rs, const struct bpf_insn *insn,
 		*rs = bpf_to_rv_reg(insn->src_reg, ctx);
 }
 
-static int emit_jump_and_link(u8 rd, s64 rvoff, bool fixed_addr,
+static int emit_jump_and_link(u8 rd, s64 rvoff, bool can_relax,
 			      struct rv_jit_context *ctx)
 {
 	s64 upper, lower;
 
-	if (rvoff && fixed_addr && is_21b_int(rvoff)) {
+	if (can_relax && rvoff && is_21b_int(rvoff)) {
 		emit(rv_jal(rd, rvoff >> 1), ctx);
 		return 0;
 	} else if (in_auipc_jalr_range(rvoff)) {
@@ -431,7 +442,7 @@ static bool is_signed_bpf_cond(u8 cond)
 		cond == BPF_JSGE || cond == BPF_JSLE;
 }
 
-static int emit_call(u64 addr, bool fixed_addr, struct rv_jit_context *ctx)
+static int emit_call(u64 addr, bool can_relax, struct rv_jit_context *ctx)
 {
 	s64 off = 0;
 	u64 ip;
@@ -445,7 +456,7 @@ static int emit_call(u64 addr, bool fixed_addr, struct rv_jit_context *ctx)
 		off = addr - ip;
 	}
 
-	return emit_jump_and_link(RV_REG_RA, off, fixed_addr, ctx);
+	return emit_jump_and_link(RV_REG_RA, off, can_relax, ctx);
 }
 
 static inline void emit_kcfi(u32 hash, struct rv_jit_context *ctx)

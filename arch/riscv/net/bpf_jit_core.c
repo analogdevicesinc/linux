@@ -22,6 +22,8 @@ static int build_body(struct rv_jit_context *ctx, bool extra_pass, int *offset)
 	const struct bpf_prog *prog = ctx->prog;
 	int i;
 
+	/* reset per-pass tailcall epilogue offset */
+	ctx->tc_epilog_off = 0;
 	for (i = 0; i < prog->len; i++) {
 		const struct bpf_insn *insn = &prog->insnsi[i];
 		int start_ninsns = ctx->ninsns;
