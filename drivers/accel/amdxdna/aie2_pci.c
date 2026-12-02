@@ -668,19 +668,19 @@ static int aie2_get_aie_status(struct amdxdna_client *client,
 	ndev = xdna->dev_handle;
 	buf_sz = min(args->buffer_size, sizeof(status));
 	if (copy_from_user(&status, u64_to_user_ptr(args->buffer), buf_sz)) {
-		XDNA_ERR(xdna, "Failed to copy AIE request into kernel");
+		XDNA_DBG(xdna, "Failed to copy AIE request into kernel");
 		return -EFAULT;
 	}
 
 	ret = aie2_query_status(ndev, u64_to_user_ptr(status.buffer),
 				status.buffer_size, &status.cols_filled);
 	if (ret) {
-		XDNA_ERR(xdna, "Failed to get AIE status info. Ret: %d", ret);
+		XDNA_DBG(xdna, "Failed to get AIE status info. Ret: %d", ret);
 		return ret;
 	}
 
 	if (copy_to_user(u64_to_user_ptr(args->buffer), &status, buf_sz)) {
-		XDNA_ERR(xdna, "Failed to copy AIE request info to user space");
+		XDNA_DBG(xdna, "Failed to copy AIE request info to user space");
 		return -EFAULT;
 	}
 
@@ -921,7 +921,7 @@ static int aie2_get_telemetry(struct amdxdna_client *client,
 	elem_num = xdna->dev_handle->priv->hwctx_limit;
 	header_sz = struct_size(header, map, elem_num);
 	if (args->buffer_size <= header_sz) {
-		XDNA_ERR(xdna, "Invalid buffer size");
+		XDNA_DBG(xdna, "Invalid buffer size");
 		return -EINVAL;
 	}
 	telemetry_data_sz = args->buffer_size - header_sz;
@@ -931,7 +931,7 @@ static int aie2_get_telemetry(struct amdxdna_client *client,
 		return -ENOMEM;
 
 	if (copy_from_user(header, u64_to_user_ptr(args->buffer), sizeof(*header))) {
-		XDNA_ERR(xdna, "Failed to copy telemetry header from user");
+		XDNA_DBG(xdna, "Failed to copy telemetry header from user");
 		return -EFAULT;
 	}
 
@@ -947,12 +947,12 @@ static int aie2_get_telemetry(struct amdxdna_client *client,
 				   u64_to_user_ptr(args->buffer + header_sz),
 				   telemetry_data_sz, header);
 	if (ret) {
-		XDNA_ERR(xdna, "Query telemetry failed ret %d", ret);
+		XDNA_DBG(xdna, "Query telemetry failed ret %d", ret);
 		return ret;
 	}
 
 	if (copy_to_user(u64_to_user_ptr(args->buffer), header, header_sz)) {
-		XDNA_ERR(xdna, "Copy header failed");
+		XDNA_DBG(xdna, "Copy header failed");
 		return -EFAULT;
 	}
 
@@ -1029,7 +1029,7 @@ static int aie2_get_info(struct amdxdna_client *client, struct amdxdna_drm_get_i
 		ret = aie2_get_preempt_state(client, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 	}
 
@@ -1100,7 +1100,7 @@ static int aie2_get_array(struct amdxdna_client *client,
 		ret = amdxdna_drm_get_bo_usage(&xdna->ddev, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 	}
 
@@ -1121,7 +1121,7 @@ static int aie2_set_power_mode(struct amdxdna_client *client,
 
 	if (copy_from_user(&power_state, u64_to_user_ptr(args->buffer),
 			   sizeof(power_state))) {
-		XDNA_ERR(xdna, "Failed to copy power mode request into kernel");
+		XDNA_DBG(xdna, "Failed to copy power mode request into kernel");
 		return -EFAULT;
 	}
 
@@ -1130,7 +1130,7 @@ static int aie2_set_power_mode(struct amdxdna_client *client,
 
 	power_mode = power_state.power_mode;
 	if (power_mode > POWER_MODE_TURBO) {
-		XDNA_ERR(xdna, "Invalid power mode %d", power_mode);
+		XDNA_DBG(xdna, "Invalid power mode %d", power_mode);
 		return -EINVAL;
 	}
 
@@ -1191,7 +1191,7 @@ static int aie2_set_state(struct amdxdna_client *client,
 		ret = aie2_set_preempt_state(client, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 		break;
 	}

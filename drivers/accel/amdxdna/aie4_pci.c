@@ -964,7 +964,7 @@ static int aie4_get_info(struct amdxdna_client *client, struct amdxdna_drm_get_i
 		ret = aie4_query_resource_info(client, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 	}
 
@@ -990,7 +990,7 @@ static int aie4_set_power_mode(struct amdxdna_client *client,
 
 	if (copy_from_user(&power_state, u64_to_user_ptr(args->buffer),
 			   sizeof(power_state))) {
-		XDNA_ERR(xdna, "Failed to copy power mode request into kernel");
+		XDNA_DBG(xdna, "Failed to copy power mode request into kernel");
 		return -EFAULT;
 	}
 
@@ -999,7 +999,7 @@ static int aie4_set_power_mode(struct amdxdna_client *client,
 
 	power_mode = power_state.power_mode;
 	if (power_mode > POWER_MODE_TURBO) {
-		XDNA_ERR(xdna, "Invalid power mode %d", power_mode);
+		XDNA_DBG(xdna, "Invalid power mode %d", power_mode);
 		return -EINVAL;
 	}
 
@@ -1031,7 +1031,7 @@ static int aie4_set_state(struct amdxdna_client *client,
 		ret = aie4_set_power_mode(client, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 		break;
 	}

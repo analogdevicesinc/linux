@@ -223,9 +223,13 @@ int aie4_hwctx_create(struct amdxdna_hwctx *hwctx)
 
 	drm_WARN_ON(&xdna->ddev, !mutex_is_locked(&xdna->dev_lock));
 
-	if (!ndev->partition_id || !hwctx->num_tiles) {
-		XDNA_ERR(xdna, "invalid request partition_id %u, num_tiles %d",
-			 ndev->partition_id, hwctx->num_tiles);
+	if (!ndev->partition_id) {
+		XDNA_ERR(xdna, "invalid partition_id %u", ndev->partition_id);
+		return -EINVAL;
+	}
+
+	if (!hwctx->num_tiles) {
+		XDNA_DBG(xdna, "invalid request num_tiles %d", hwctx->num_tiles);
 		return -EINVAL;
 	}
 
@@ -366,14 +370,14 @@ static int aie4_hwctx_umq_init(struct amdxdna_hwctx *hwctx)
 	/* Queue lives in user-allocated BO so device can access it under PASID. */
 	umq_bo = amdxdna_gem_get_obj(hwctx->client, hwctx->umq_bo_hdl, AMDXDNA_BO_SHARE);
 	if (!umq_bo) {
-		XDNA_ERR(xdna, "cannot find umq_bo handle %d", hwctx->umq_bo_hdl);
+		XDNA_DBG(xdna, "cannot find umq_bo handle %d", hwctx->umq_bo_hdl);
 		return -ENOENT;
 	}
 
 	/* Ensure user BO can hold queue header and direct/indirect packet arrays. */
 	if (umq_bo->mem.size < sizeof(*qhdr) ||
 	    (umq_bo->mem.size < sizeof(*qhdr) + pkts_sz + indir_pkts_sz)) {
-		XDNA_ERR(xdna, "umq_bo size %zu is too small",
+		XDNA_DBG(xdna, "umq_bo size %zu is too small",
 			 (size_t)umq_bo->mem.size);
 		ret = -EINVAL;
 		goto put_umq_bo;
@@ -728,7 +732,7 @@ static int fill_indirect_pkt(struct amdxdna_hwctx_priv *priv, u64 slot_idx,
 	u16 i;
 
 	if (!entries || entries > HSA_MAX_LEVEL1_INDIRECT_ENTRIES) {
-		XDNA_ERR(priv->hwctx->client->xdna, "Invalid indirect entries %u", entries);
+		XDNA_DBG(priv->hwctx->client->xdna, "Invalid indirect entries %u", entries);
 		return -EINVAL;
 	}
 
@@ -742,11 +746,11 @@ static int fill_indirect_pkt(struct amdxdna_hwctx_priv *priv, u64 slot_idx,
 
 		/* Validate uc_index against indirect packet bounds before publication. */
 		if (uci >= HSA_MAX_LEVEL1_INDIRECT_ENTRIES) {
-			XDNA_ERR(priv->hwctx->client->xdna, "Invalid uc index %d", uci);
+			XDNA_DBG(priv->hwctx->client->xdna, "Invalid uc index %d", uci);
 			return -EINVAL;
 		}
 		if (upper_32_bits(dtrace_buf) > U16_MAX) {
-			XDNA_ERR(priv->hwctx->client->xdna,
+			XDNA_DBG(priv->hwctx->client->xdna,
 				 "Invalid dtrace buffer address 0x%llx", dtrace_buf);
 			return -EINVAL;
 		}
@@ -786,7 +790,7 @@ static int fill_direct_pkt(struct amdxdna_hwctx_priv *priv, u64 slot_idx,
 	u64 inst_buf = READ_ONCE(dpu->instruction_buffer);
 
 	if (upper_32_bits(dtrace_buf) > U16_MAX) {
-		XDNA_ERR(priv->hwctx->client->xdna,
+		XDNA_DBG(priv->hwctx->client->xdna,
 			 "Invalid dtrace buffer address 0x%llx", dtrace_buf);
 		return -EINVAL;
 	}
@@ -813,19 +817,19 @@ static int validate_cmd_abo(struct amdxdna_dev *xdna, struct amdxdna_gem_obj *cm
 
 	op = amdxdna_cmd_get_op(cmd_abo);
 	if (op != ERT_START_DPU) {
-		XDNA_ERR(xdna, "Invalid exec buf op, %d", op);
+		XDNA_DBG(xdna, "Invalid exec buf op, %d", op);
 		return -EINVAL;
 	}
 
 	dpu = amdxdna_cmd_get_payload(cmd_abo, &payload_size);
 	if (!dpu || payload_size < sizeof(*dpu)) {
-		XDNA_ERR(xdna, "Invalid DPU payload, size %u", payload_size);
+		XDNA_DBG(xdna, "Invalid DPU payload, size %u", payload_size);
 		return -EINVAL;
 	}
 	chained = READ_ONCE(dpu->chained);
 	if (chained >= HSA_MAX_LEVEL1_INDIRECT_ENTRIES ||
 	    payload_size < (u32)(chained + 1) * sizeof(*dpu)) {
-		XDNA_ERR(xdna, "Invalid DPU chained entries %u, payload %u",
+		XDNA_DBG(xdna, "Invalid DPU chained entries %u, payload %u",
 			 chained, payload_size);
 		return -EINVAL;
 	}
@@ -834,7 +838,7 @@ static int validate_cmd_abo(struct amdxdna_dev *xdna, struct amdxdna_gem_obj *cm
 		u64 dtrace_buf = READ_ONCE(dpu->dtrace_buffer);
 
 		if (upper_32_bits(dtrace_buf) > U16_MAX) {
-			XDNA_ERR(xdna, "Invalid dtrace buffer address 0x%llx", dtrace_buf);
+			XDNA_DBG(xdna, "Invalid dtrace buffer address 0x%llx", dtrace_buf);
 			return -EINVAL;
 		}
 	} else {
@@ -843,11 +847,11 @@ static int validate_cmd_abo(struct amdxdna_dev *xdna, struct amdxdna_gem_obj *cm
 			u64 dtrace_buf = READ_ONCE(dpu[i].dtrace_buffer);
 
 			if (uci >= HSA_MAX_LEVEL1_INDIRECT_ENTRIES) {
-				XDNA_ERR(xdna, "Invalid uc index %u", uci);
+				XDNA_DBG(xdna, "Invalid uc index %u", uci);
 				return -EINVAL;
 			}
 			if (upper_32_bits(dtrace_buf) > U16_MAX) {
-				XDNA_ERR(xdna, "Invalid dtrace buffer address 0x%llx", dtrace_buf);
+				XDNA_DBG(xdna, "Invalid dtrace buffer address 0x%llx", dtrace_buf);
 				return -EINVAL;
 			}
 		}
@@ -1273,14 +1277,14 @@ static int get_cmd_bos(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *jo
 
 	payload = amdxdna_cmd_get_payload(job->cmd_bo, &payload_len);
 	if (!payload) {
-		XDNA_ERR(xdna, "Invalid cmd payload for chained cmd");
+		XDNA_DBG(xdna, "Invalid cmd payload for chained cmd");
 		return -EINVAL;
 	}
 	ccnt = READ_ONCE(payload->command_count);
 	/* A command chain cannot exceed queue capacity. */
 	if (!ccnt || ccnt > CTX_MAX_CMDS ||
 	    payload_len < struct_size(payload, data, ccnt)) {
-		XDNA_ERR(xdna, "Invalid command count %u", ccnt);
+		XDNA_DBG(xdna, "Invalid command count %u", ccnt);
 		return -EINVAL;
 	}
 
@@ -1293,7 +1297,7 @@ static int get_cmd_bos(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *jo
 
 		abo = amdxdna_gem_get_obj(hwctx->client, boh, AMDXDNA_BO_SHARE);
 		if (!abo) {
-			XDNA_ERR(xdna, "Failed to find cmd BO %u at index %u", boh, i);
+			XDNA_DBG(xdna, "Failed to find cmd BO %u at index %u", boh, i);
 			ret = -ENOENT;
 			goto put_bos;
 		}
@@ -1483,13 +1487,13 @@ int aie4_cmd_submit(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *job, 
 	XDNA_DBG(xdna, "ctx %s job %p received", hwctx->name, job);
 
 	if (!job->cmd_bo) {
-		XDNA_ERR(xdna, "No command BO in job");
+		XDNA_DBG(xdna, "No command BO in job");
 		return -EINVAL;
 	}
 
 	op = amdxdna_cmd_get_op(job->cmd_bo);
 	if (op != ERT_START_DPU && op != ERT_CMD_CHAIN) {
-		XDNA_ERR(xdna, "Invalid cmd opcode %d", op);
+		XDNA_DBG(xdna, "Invalid cmd opcode %d", op);
 		return -EINVAL;
 	}
 
