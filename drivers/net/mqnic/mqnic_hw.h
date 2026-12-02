@@ -111,6 +111,16 @@
 #define MQNIC_RB_GECKO_BMC_REG_DATA    0x10
 #define MQNIC_RB_GECKO_BMC_REG_CMD     0x14
 
+// F-tile PTP routing delay adjust, written into the bitstream after place and
+// route; an ADI register block type outside Corundum's numbering
+#define MQNIC_RB_FTILE_PTP_ADJ_TYPE        0x0000C1A0
+#define MQNIC_RB_FTILE_PTP_ADJ_VER         0x00000100
+#define MQNIC_RB_FTILE_PTP_ADJ_REG_MARKER  0x20
+#define MQNIC_RB_FTILE_PTP_ADJ_REG_LANES   0x24
+#define MQNIC_RB_FTILE_PTP_ADJ_REG_TX(n)   (0x28 + 4 * (n))
+#define MQNIC_RB_FTILE_PTP_ADJ_REG_RX(n)   (0x38 + 4 * (n))
+#define MQNIC_RB_FTILE_PTP_ADJ_MARKER      0x46545241
+
 #define MQNIC_RB_STATS_TYPE        0x0000C006
 #define MQNIC_RB_STATS_VER         0x00000100
 #define MQNIC_RB_STATS_REG_OFFSET  0x0C

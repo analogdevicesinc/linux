@@ -18,6 +18,7 @@ mqnic-y += mqnic_sched_block.o
 mqnic-y += mqnic_sched_port.o
 mqnic-y += mqnic_scheduler.o
 mqnic-y += mqnic_ptp.o
+mqnic-y += mqnic_ftile_ptp.o
 mqnic-y += mqnic_i2c.o
 mqnic-y += mqnic_board.o
 mqnic-y += mqnic_clk_info.o

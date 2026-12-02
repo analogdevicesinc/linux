@@ -813,6 +813,10 @@ static int mqnic_platform_probe(struct platform_device *pdev)
 		mqnic->ram_hw_addr = hw_addr;
 	}
 
+	ret = mqnic_ftile_ptp_probe(mqnic);
+	if (ret)
+		goto fail;
+
 	// Set up interrupts
 	ret = mqnic_irq_init_platform(mqnic);
 	if (ret) {
@@ -824,6 +828,8 @@ static int mqnic_platform_probe(struct platform_device *pdev)
 	ret = mqnic_common_probe(mqnic);
 	if (ret)
 		goto fail;
+
+	mqnic_ftile_ptp_start(mqnic);
 
 	// probe complete
 	return 0;
@@ -842,6 +848,7 @@ static void mqnic_platform_remove(struct platform_device *pdev)
 
 	dev_info(&pdev->dev, DRIVER_NAME " platform remove");
 
+	mqnic_ftile_ptp_stop(mqnic);
 	mqnic_common_remove(mqnic);
 
 	mqnic_free_id(mqnic);

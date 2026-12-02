@@ -49,6 +49,7 @@ extern unsigned int mqnic_link_status_poll;
 
 struct mqnic_dev;
 struct mqnic_if;
+struct mqnic_ftile_ptp;
 
 struct mqnic_res {
 	unsigned int count;
@@ -126,6 +127,8 @@ struct mqnic_dev {
 	resource_size_t ram_hw_regs_size;
 	phys_addr_t ram_hw_regs_phys;
 	u8 __iomem *ram_hw_addr;
+
+	struct mqnic_ftile_ptp *ftile_ptp;
 
 	// protects device state
 	struct mutex state_lock;
@@ -613,6 +616,11 @@ void mqnic_register_phc(struct mqnic_dev *mdev);
 void mqnic_unregister_phc(struct mqnic_dev *mdev);
 ktime_t mqnic_read_cpl_ts(struct mqnic_dev *mdev, struct mqnic_ring *ring,
 			  const struct mqnic_cpl *cpl);
+
+// mqnic_ftile_ptp.c, F-tile and GTS Ethernet
+int mqnic_ftile_ptp_probe(struct mqnic_dev *mqnic);
+void mqnic_ftile_ptp_start(struct mqnic_dev *mqnic);
+void mqnic_ftile_ptp_stop(struct mqnic_dev *mqnic);
 
 // mqnic_i2c.c
 struct mqnic_i2c_bus *mqnic_i2c_bus_create(struct mqnic_dev *mqnic, int index);
