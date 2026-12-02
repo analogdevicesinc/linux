@@ -267,6 +267,14 @@ struct xe_vm {
 	/** @lru_bulk_move: Bulk LRU move list for this VM's BOs */
 	struct ttm_lru_bulk_move lru_bulk_move;
 
+	/**
+	 * @lru_stamp: jiffies at the last xe_vm_bump_lru(), which is where
+	 * @lru_bulk_move is moved to the LRU tail. Ages every BO in that
+	 * bulk move for the shrinker's minimum age gate. Protected by VM's
+	 * dma-resv lock.
+	 */
+	unsigned long lru_stamp;
+
 	u64 size;
 
 	struct xe_pt *pt_root[XE_MAX_TILES_PER_DEVICE];

@@ -322,7 +322,7 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 	}
 
 	/* User policy set to disable page offlining */
-	if (xe_ras_get_disable_vram_page_offline(xe)) {
+	if (!xe_ras_get_enable_vram_page_offline(xe)) {
 		action = XE_RAS_PAGE_ACTION_REMOVE;
 		xe_dbg(xe, "[RAS]: User policy set to disable page offlining\n");
 		goto notify;
@@ -764,7 +764,9 @@ int xe_ras_get_counter_response(struct xe_device *xe, const struct xe_ras_error_
 {
 	struct xe_ras_get_counter_request request = {0};
 	struct xe_sysctrl_mailbox_command command = {0};
+	const struct xe_ras_error_product product = {0};
 	struct xe_ras_error_common *common;
+	bool detailed;
 	size_t rlen;
 	int ret;
 
@@ -789,9 +791,11 @@ int xe_ras_get_counter_response(struct xe_device *xe, const struct xe_ras_error_
 		return -EBADMSG;
 
 	common = &response->counter.common;
+	detailed = memcmp(&response->counter.product, &product, sizeof(product));
 
-	xe_dbg(xe, "[RAS]: get counter %u for %s %s\n", response->value,
-	       comp_to_str(common->component), sev_to_str(common->severity));
+	xe_dbg(xe, "[RAS]: get %s counter %u for %s %s %s info queue\n",
+	       detailed ? "detailed" : "aggregate", response->value, comp_to_str(common->component),
+	       sev_to_str(common->severity), response->has_info_queue ? "with" : "without");
 
 	return 0;
 }
@@ -888,6 +892,11 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 			case XE_RAS_COMP_DEVICE_MEMORY:
 				action = handle_device_memory_errors(xe, arr);
 				break;
+			case XE_RAS_COMP_FABRIC:
+				xe_log_comp(xe, ras_sev_to_cper_sev(severity), FABRIC,
+					    &arr->counter, sizeof(arr->counter),
+					    "error detected\n");
+				fallthrough;
 			default:
 				/* For any other component, reset */
 				action = XE_RAS_RECOVERY_ACTION_RESET;
@@ -1298,6 +1307,9 @@ static ssize_t gpu_health_show(struct device *dev, struct device_attribute *attr
 	size_t rlen;
 	int ret;
 
+	if (xe_wedged(xe) && !xe_wedge_mode_is_no_reset(xe))
+		return -ECANCELED;
+
 	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_GET_HEALTH,
 				  &request, sizeof(request), &response, sizeof(response));
 	guard(xe_pm_runtime)(xe);
@@ -1340,6 +1352,9 @@ static ssize_t gpu_health_store(struct device *dev, struct device_attribute *att
 	state = sysfs_match_string(gpu_health_states, buf);
 	if (state < 0)
 		return -EINVAL;
+
+	if (xe_wedged(xe) && !xe_wedge_mode_is_no_reset(xe))
+		return -ECANCELED;
 
 	request.health = state;
 
@@ -1429,14 +1444,14 @@ static void ras_fini(void *arg)
 }
 
 /**
- * xe_ras_get_disable_vram_page_offline - Get the vram page offline user policy
+ * xe_ras_get_enable_vram_page_offline - Get the vram page offline user policy
  * @xe: xe device instance
  *
- * Return: true if the vram page offline policy is disabled, false otherwise.
+ * Return: true if the vram page offline policy is enabled, false otherwise.
  */
-bool xe_ras_get_disable_vram_page_offline(struct xe_device *xe)
+bool xe_ras_get_enable_vram_page_offline(struct xe_device *xe)
 {
-	return xe->ras.state.disable_vram_page_offline;
+	return xe->ras.state.enable_vram_page_offline;
 }
 
 /**
@@ -1483,17 +1498,19 @@ int xe_ras_init(struct xe_device *xe)
 	struct xe_ras_state *state = &xe->ras.state;
 	int ret;
 
+	state->enable_vram_page_offline = true;
+
 	xe_drm_ras_init(xe);
 
 	if (!xe->info.has_sysctrl)
 		return 0;
 
 	/*
-	 * TODO: Replace with xe->info.has_disable_vram_page_offline once the feature flag is
+	 * TODO: Replace with xe->info.has_vram_page_offline once the feature flag is
 	 * plumbed through device info.
 	 */
-	xe->ras.state.disable_vram_page_offline =
-		xe_configfs_get_disable_vram_page_offline(to_pci_dev(xe->drm.dev));
+	xe->ras.state.enable_vram_page_offline =
+		xe_configfs_get_enable_vram_page_offline(to_pci_dev(xe->drm.dev));
 
 	if (IS_ENABLED(CONFIG_PCIEAER))
 		ras_usp_aer_init(xe);

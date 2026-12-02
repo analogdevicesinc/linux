@@ -466,13 +466,17 @@ void xe_vm_bump_lru(struct xe_vm *vm, struct drm_exec *exec)
 	spinlock_t *lru_lock = &vm->xe->ttm.lru_lock;
 	struct drm_gem_object *obj;
 
+	xe_vm_assert_held(vm);
+
+	vm->lru_stamp = jiffies;
+
 	spin_lock(lru_lock);
 	ttm_lru_bulk_move_tail(&vm->lru_bulk_move);
 	drm_exec_for_each_locked_object(exec, obj) {
 		if (!drm_gpuvm_is_extobj(&vm->gpuvm, obj))
 			continue;
 
-		ttm_bo_move_to_lru_tail(&gem_to_xe_bo(obj)->ttm);
+		xe_bo_bump_lru_locked(gem_to_xe_bo(obj));
 		cond_resched_lock(lru_lock);
 	}
 	spin_unlock(lru_lock);
