@@ -40,7 +40,11 @@ use crate::{
         GenericBootloader, //
     },
     gsp::{
-        cmdq::gmc::MessageFromGsp,
+        cmdq::gmc::{
+            GmcMessage,
+            MessageFromGsp, //
+        },
+        fw::GmcCommandId,
         GspBootContext, //
     },
     sbuffer::SBufferIter, //
@@ -48,6 +52,9 @@ use crate::{
 
 /// DMEM virtual address value that means "no virtual address assigned".
 const FLCN_DMEM_VA_INVALID: u32 = 0xffff_ffff;
+
+/// `MAILBOX0` value that means a falcon binary succeeded.
+const FLCN_OK: u32 = 0x00;
 
 /// `MAILBOX0` value that means that a falcon binary has not started.
 ///
@@ -113,6 +120,88 @@ pub(super) fn resume_gsp_rm(
 }
 
 impl GspBootContext<'_, '_> {
+    /// Runs the handler of the load-and-execute event `event`.
+    ///
+    /// The command ID of `event` selects the handler, and the payload of `event`
+    /// holds the parameters of that handler. Each handler is followed by
+    /// [`resume_gsp_rm`], which receives `libos_dma_address` and
+    /// `bootloader_app_version`.
+    ///
+    /// # Errors
+    ///
+    /// - `EINVAL` if the command ID of `event` is not that of a load-and-execute
+    ///   event, or if the payload of `event` is shorter than the parameters of
+    ///   the handler.
+    /// - `EIO` if the binary did not start or reported a non-zero status in
+    ///   `MAILBOX0`.
+    ///
+    /// Errors from the handlers and from the resume of GSP-RM are propagated
+    /// as-is.
+    #[expect(dead_code)]
+    pub(super) fn handle_load_exec_event(
+        &self,
+        libos_dma_address: DmaAddress,
+        bootloader_app_version: u32,
+        event: &GmcMessage<'_>,
+    ) -> Result {
+        let dev = self.dev();
+        let command = event.header().command();
+        let (slice_1, slice_2) = event.payload();
+        let mut payload = SBufferIter::new_reader([slice_1, slice_2]);
+
+        let (id, result) = match command.id() {
+            Ok(id @ GmcCommandId::ExecGenericBootloader) => (
+                id,
+                GenericBootloaderParams::read(&mut payload)
+                    .and_then(|params| self.handle_generic_bootloader(&params)),
+            ),
+            Ok(id @ GmcCommandId::ExecHsBinary) => (
+                id,
+                HsBinaryParams::read(&mut payload)
+                    .and_then(|params| self.handle_hs_binary(&params)),
+            ),
+            _ => {
+                dev_err!(dev, "Not a load-and-execute event: {:?}\n", command);
+                return Err(EINVAL);
+            }
+        };
+
+        result
+            .and_then(|mbox0| match mbox0 {
+                FLCN_OK => {
+                    dev_dbg!(dev, "Binary of load-and-execute event {:?} succeeded\n", id);
+
+                    resume_gsp_rm(
+                        dev,
+                        self.gsp_falcon,
+                        self.sec2_falcon,
+                        libos_dma_address,
+                        bootloader_app_version,
+                    )
+                }
+                FLCN_ERR_BINARY_NOT_STARTED => {
+                    dev_err!(
+                        dev,
+                        "Binary of load-and-execute event {:?} did not start\n",
+                        id
+                    );
+                    Err(EIO)
+                }
+                err => {
+                    dev_err!(
+                        dev,
+                        "Binary of load-and-execute event {:?} failed with error {:#x}\n",
+                        id,
+                        err
+                    );
+                    Err(EIO)
+                }
+            })
+            .inspect_err(|e| {
+                dev_err!(dev, "Load-and-execute event {:?} failed: {:?}\n", id, e);
+            })
+    }
+
     /// Waits until GSP-RM has suspended the RISC-V core, and then resets the GSP
     /// falcon.
     fn reset_gsp_falcon_after_suspend(&self) -> Result {
@@ -157,7 +246,6 @@ impl GspBootContext<'_, '_> {
     ///
     /// Errors from the reset of the GSP falcon and the DMA transfers are
     /// propagated as-is.
-    #[expect(dead_code)]
     fn handle_hs_binary(&self, params: &HsBinaryParams) -> Result<u32> {
         let dev = self.dev();
         let gsp_falcon = self.gsp_falcon;
@@ -210,7 +298,6 @@ impl GspBootContext<'_, '_> {
     ///
     /// Errors from loading the bootloader, the reset of the GSP falcon, and the
     /// run of the bootloader are propagated as-is.
-    #[expect(dead_code)]
     fn handle_generic_bootloader(&self, params: &GenericBootloaderParams) -> Result<u32> {
         /// Expected size of the descriptor, in bytes.
         const DMEM_DESC_SIZE: u32 = cv!(size_of::<BootloaderDmemDescV2>());
