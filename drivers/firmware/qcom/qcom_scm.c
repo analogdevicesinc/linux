@@ -65,6 +65,10 @@ struct qcom_scm {
 	unsigned int wq_cnt;
 };
 
+struct qcom_scm_match_data {
+	u32 cpu_ctx_size;
+};
+
 struct qcom_scm_current_perm_info {
 	__le32 vmid;
 	__le32 perm;
@@ -521,6 +525,43 @@ static int qcom_scm_disable_sdi(void)
 	ret = qcom_scm_call(__scm->dev, &desc, &res);
 
 	return ret ? : res.result[0];
+}
+
+static int qcom_scm_setup_cpu_ctx(struct qcom_scm *scm, u32 size)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_UTIL,
+		.cmd = QCOM_SCM_UTIL_SET_REGSAVE,
+		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
+		.args[1] = size,
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+	struct qcom_scm_res res;
+	dma_addr_t buf_phys;
+	void *buf;
+	int ret;
+
+	buf = dma_alloc_coherent(scm->dev, size, &buf_phys, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+	desc.args[0] = buf_phys;
+
+	ret = qcom_scm_clk_enable();
+	if (ret)
+		goto free_buf;
+
+	ret = qcom_scm_call(scm->dev, &desc, &res);
+	qcom_scm_clk_disable();
+	ret = ret ? : res.result[0];
+	if (ret)
+		goto free_buf;
+
+	return ret;
+
+free_buf:
+	dma_free_coherent(scm->dev, size, buf, buf_phys);
+	return ret;
 }
 
 static int __qcom_scm_set_dload_mode(struct device *dev, bool enable)
@@ -2695,6 +2736,7 @@ MODULE_PARM_DESC(minidump_dest, "Minidump SRAM destination: usb (default) or sto
 static int qcom_scm_probe(struct platform_device *pdev)
 {
 	struct qcom_tzmem_pool_config pool_config;
+	const struct qcom_scm_match_data *data;
 	struct qcom_scm *scm;
 	int irq, ret;
 	int i;
@@ -2814,6 +2856,21 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	qcom_scm_set_download_mode(scm, download_mode);
 
 	/*
+	 * The CPU context saved by TZ is only retrievable through a RAM dump,
+	 * so register the buffer only when download mode is enabled at boot.
+	 * Enabling download mode later through the module parameter does not
+	 * register the buffer.
+	 */
+	data = of_device_get_match_data(&pdev->dev);
+	if (download_mode && data && data->cpu_ctx_size) {
+		ret = qcom_scm_setup_cpu_ctx(scm, data->cpu_ctx_size);
+		if (ret)
+			dev_warn(scm->dev,
+				 "failed to set up CPU context save buffer, CPU context won't be saved on crash: %d\n",
+				 ret);
+	}
+
+	/*
 	 * Disable SDI if indicated by DT that it is enabled by default.
 	 */
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,sdi-enabled") || !download_mode)
@@ -2848,7 +2905,24 @@ static void qcom_scm_shutdown(struct platform_device *pdev)
 	qcom_pas_ops_unregister();
 }
 
+static const struct qcom_scm_match_data qcom_scm_ipq5210_data = {
+	.cpu_ctx_size = SZ_64K,
+};
+
+static const struct qcom_scm_match_data qcom_scm_ipq9574_data = {
+	.cpu_ctx_size = SZ_512K,
+};
+
+static const struct qcom_scm_match_data qcom_scm_ipq9650_data = {
+	.cpu_ctx_size = SZ_256K,
+};
+
 static const struct of_device_id qcom_scm_dt_match[] = {
+	{ .compatible = "qcom,scm-ipq5210", .data = &qcom_scm_ipq5210_data },
+	{ .compatible = "qcom,scm-ipq5332", .data = &qcom_scm_ipq9574_data },
+	{ .compatible = "qcom,scm-ipq5424", .data = &qcom_scm_ipq9574_data },
+	{ .compatible = "qcom,scm-ipq9574", .data = &qcom_scm_ipq9574_data },
+	{ .compatible = "qcom,scm-ipq9650", .data = &qcom_scm_ipq9650_data },
 	{ .compatible = "qcom,scm" },
 
 	/* Legacy entries kept for backwards compatibility */
