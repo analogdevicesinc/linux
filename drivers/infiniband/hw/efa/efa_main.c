@@ -300,6 +300,22 @@ static void efa_set_host_info(struct efa_dev *dev)
 	dma_free_coherent(&dev->pdev->dev, bufsz, hinf, hinf_dma);
 }
 
+static void efa_get_node_desc(struct efa_dev *dev)
+{
+	struct efa_com_get_node_desc_result result;
+
+	BUILD_BUG_ON(sizeof(result.node_desc) > sizeof(dev->ibdev.node_desc));
+
+	if (!efa_com_check_supported_feature_id(&dev->edev, EFA_ADMIN_NODE_DESC))
+		return;
+
+	/* Failures in node description get shall not disturb probe */
+	if (efa_com_get_node_desc(&dev->edev, &result))
+		return;
+
+	memcpy(dev->ibdev.node_desc, result.node_desc, sizeof(result.node_desc));
+}
+
 static void efa_destroy_eq(struct efa_dev *dev, struct efa_eq *eq)
 {
 	efa_free_irq(dev, &eq->irq);
@@ -445,6 +461,7 @@ static int efa_ib_device_add(struct efa_dev *dev)
 		goto err_release_doorbell_bar;
 
 	efa_set_host_info(dev);
+	efa_get_node_desc(dev);
 
 	dev->ibdev.node_type = RDMA_NODE_UNSPECIFIED;
 	dev->ibdev.node_guid = dev->dev_attr.guid;

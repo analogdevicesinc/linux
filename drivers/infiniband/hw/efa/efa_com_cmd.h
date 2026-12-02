@@ -161,6 +161,10 @@ struct efa_com_get_hw_hints_result {
 	u32 reserved[4];
 };
 
+struct efa_com_get_node_desc_result {
+	u8 node_desc[64];
+};
+
 struct efa_com_mem_addr {
 	u32 mem_addr_low;
 	u32 mem_addr_high;
@@ -370,6 +374,8 @@ int efa_com_get_device_attr(struct efa_com_dev *edev,
 			    struct efa_com_get_device_attr_result *result);
 int efa_com_get_hw_hints(struct efa_com_dev *edev,
 			 struct efa_com_get_hw_hints_result *result);
+int efa_com_get_node_desc(struct efa_com_dev *edev,
+			  struct efa_com_get_node_desc_result *result);
 bool
 efa_com_check_supported_feature_id(struct efa_com_dev *edev,
 				   enum efa_admin_aq_feature_id feature_id);

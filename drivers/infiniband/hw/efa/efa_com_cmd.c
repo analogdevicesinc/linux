@@ -599,6 +599,37 @@ int efa_com_get_hw_hints(struct efa_com_dev *edev,
 	return 0;
 }
 
+int efa_com_get_node_desc(struct efa_com_dev *edev,
+			  struct efa_com_get_node_desc_result *result)
+{
+	struct efa_admin_get_feature_resp resp;
+	struct efa_admin_feature_node_desc *nd;
+	u32 buf_size = sizeof(*nd);
+	dma_addr_t nd_dma;
+	int err;
+
+	BUILD_BUG_ON(sizeof(nd->node_desc) > sizeof(result->node_desc));
+
+	nd = dma_alloc_coherent(edev->dmadev, buf_size, &nd_dma, GFP_KERNEL);
+	if (!nd)
+		return -ENOMEM;
+
+	err = efa_com_get_feature_ex(edev, &resp, EFA_ADMIN_NODE_DESC, nd_dma,
+				     buf_size);
+	if (err) {
+		ibdev_err_ratelimited(edev->efa_dev,
+				      "Failed to get node description %d\n",
+				      err);
+		goto out;
+	}
+
+	memcpy(result->node_desc, nd->node_desc, sizeof(nd->node_desc));
+
+out:
+	dma_free_coherent(edev->dmadev, buf_size, nd, nd_dma);
+	return err;
+}
+
 int efa_com_set_feature_ex(struct efa_com_dev *edev,
 			   struct efa_admin_set_feature_resp *set_resp,
 			   struct efa_admin_set_feature_cmd *set_cmd,
