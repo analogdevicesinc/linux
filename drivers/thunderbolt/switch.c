@@ -21,6 +21,8 @@
 
 /* How long a hop is given to drain when a path is deactivated */
 #define TB_PORT_PENDING_TIMEOUT		500 /* ms */
+/* Maximum time we wait after link reset */
+#define TB_RESET_LINK_TIMEOUT		5000 /* ms */
 
 /* Switch NVM support */
 
@@ -457,6 +459,8 @@ static void tb_dump_port(struct tb *tb, const struct tb_port *port)
 	tb_dbg(tb, "  NFC Credits: %#x\n", regs->nfc_credits);
 	tb_dbg(tb, "  Credits (total/control): %u/%u\n", port->total_credits,
 	       port->ctl_credits);
+	tb_dbg(tb, "  Shared buffering: %s\n",
+	       str_yes_no(port->shared_buffering));
 }
 
 /**
@@ -479,6 +483,25 @@ int tb_port_state(struct tb_port *port)
 	if (res)
 		return res;
 	return phy.state;
+}
+
+static bool tb_port_state_is_up(enum tb_port_state state)
+{
+	switch (state) {
+	case TB_PORT_UP:
+	case TB_PORT_TX_CL0S:
+	case TB_PORT_RX_CL0S:
+	case TB_PORT_CL1:
+	case TB_PORT_CL2:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static inline bool tb_port_link_is_up(struct tb_port *port)
+{
+	return tb_port_state_is_up(tb_port_state(port));
 }
 
 /**
@@ -529,15 +552,12 @@ int tb_wait_for_port(struct tb_port *port, bool wait_if_unplugged)
 			tb_port_dbg(port, "is unplugged (state: 7)\n");
 			return 0;
 
-		case TB_PORT_UP:
-		case TB_PORT_TX_CL0S:
-		case TB_PORT_RX_CL0S:
-		case TB_PORT_CL1:
-		case TB_PORT_CL2:
-			tb_port_dbg(port, "is connected, link is up (state: %d)\n", state);
-			return 1;
-
 		default:
+			if (tb_port_state_is_up(state)) {
+				tb_port_dbg(port, "is connected, link is up (state: %d)\n",
+					    state);
+				return 1;
+			}
 			if (state < 0)
 				return state;
 
@@ -569,7 +589,8 @@ int tb_wait_for_port(struct tb_port *port, bool wait_if_unplugged)
  */
 int tb_port_add_nfc_credits(struct tb_port *port, int credits)
 {
-	u32 nfc_credits;
+	u32 nfc_credits, val;
+	int ret;
 
 	if (credits == 0 || port->sw->is_unplugged)
 		return 0;
@@ -590,11 +611,78 @@ int tb_port_add_nfc_credits(struct tb_port *port, int credits)
 	tb_port_dbg(port, "adding %d NFC credits to %lu", credits,
 		    port->config.nfc_credits & ADP_CS_4_NFC_BUFFERS_MASK);
 
-	port->config.nfc_credits &= ~ADP_CS_4_NFC_BUFFERS_MASK;
-	port->config.nfc_credits |= nfc_credits;
+	val = port->config.nfc_credits & ~ADP_CS_4_NFC_BUFFERS_MASK;
+	val |= nfc_credits;
 
-	return tb_port_write(port, &port->config.nfc_credits,
-			     TB_CFG_PORT, ADP_CS_4, 1);
+	ret = tb_port_write(port, &val, TB_CFG_PORT, ADP_CS_4, 1);
+	if (ret)
+		return ret;
+
+	port->config.nfc_credits = val;
+	return 0;
+}
+
+static int tb_port_set_shared_credits(struct tb_port *port,
+				      unsigned int credits)
+{
+	u32 val, lca;
+	int ret;
+
+	ret = tb_port_read(port, &val, TB_CFG_PORT, ADP_CS_5, 1);
+	if (ret)
+		return ret;
+
+	lca = FIELD_GET(ADP_CS_5_LCA_MASK, val);
+	if (lca == credits)
+		return 0;
+
+	val &= ~ADP_CS_5_LCA_MASK;
+	val |= FIELD_PREP(ADP_CS_5_LCA_MASK, credits);
+
+	return tb_port_write(port, &val, TB_CFG_PORT, ADP_CS_5, 1);
+}
+
+/**
+ * tb_port_enable_shared_buffering() - Enable/disable shared buffering
+ * @port: Ingress lane adapter to enable shared buffering
+ * @enable: Enable or disable shared buffering
+ *
+ * Enables/disables shared buffering for an ingress lane adapter. The
+ * credits should be set in @port->shared_credits before this is called.
+ * Can be called several times, the actual enable/disable happens only
+ * on first/last caller.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int tb_port_enable_shared_buffering(struct tb_port *port, bool enable)
+{
+	int ret;
+
+	if (port->sw->is_unplugged)
+		return 0;
+
+	if (enable) {
+		if (WARN_ON(!port->shared_credits))
+			return -EINVAL;
+		ret = tb_port_set_shared_credits(port, port->shared_credits);
+		if (ret) {
+			tb_port_warn(port, "failed to set shared buffers\n");
+			return ret;
+		}
+		port->shared_paths++;
+	} else {
+		if (WARN_ON(!port->shared_paths))
+			return -EINVAL;
+		if (--port->shared_paths)
+			return 0;
+		ret = tb_port_set_shared_credits(port, 0);
+		if (ret) {
+			tb_port_warn(port, "failed to clear shared buffers\n");
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 /**
@@ -752,9 +840,12 @@ static int tb_init_port(struct tb_port *port)
 		 */
 		if (port->cap_usb4) {
 			struct tb_regs_hop hop;
+			u32 val;
 
 			if (!tb_port_read(port, &hop, TB_CFG_HOPS, 0, 2))
 				port->ctl_credits = hop.initial_credits;
+			if (!tb_port_read(port, &val, TB_CFG_PORT, ADP_CS_3, 1))
+				port->shared_buffering = !!(val & ADP_CS_3_SBC);
 		}
 		if (!port->ctl_credits)
 			port->ctl_credits = 2;
@@ -1253,26 +1344,33 @@ int tb_port_wait_for_link_width(struct tb_port *port, unsigned int width,
 
 static int tb_port_do_update_credits(struct tb_port *port)
 {
-	u32 nfc_credits;
+	u32 nfc_credits, total;
 	int ret;
 
 	ret = tb_port_read(port, &nfc_credits, TB_CFG_PORT, ADP_CS_4, 1);
 	if (ret)
 		return ret;
 
-	if (nfc_credits != port->config.nfc_credits) {
-		u32 total;
+	port->config.nfc_credits = nfc_credits;
 
+	/*
+	 * When the link is bonded the lane 0 holds the total buffers
+	 * (lane 1 total buffers is vendor defined) so reflect that
+	 * here.
+	 */
+	if (port->bonded && port->link_nr)
+		total = 0;
+	else
 		total = (nfc_credits & ADP_CS_4_TOTAL_BUFFERS_MASK) >>
 			ADP_CS_4_TOTAL_BUFFERS_SHIFT;
 
+	if (total != port->total_credits) {
 		tb_port_dbg(port, "total credits changed %u -> %u\n",
 			    port->total_credits, total);
-
-		port->config.nfc_credits = nfc_credits;
 		port->total_credits = total;
 	}
 
+	usb4_port_update_credit_pools(port);
 	return 0;
 }
 
@@ -1598,53 +1696,163 @@ static void tb_dump_switch(const struct tb *tb, const struct tb_switch *sw)
 	       regs->__unknown1, regs->__unknown4);
 }
 
+/*
+ * tb_plug_events_active() - enable/disable plug events on a switch
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+static int tb_plug_events_active(struct tb_switch *sw, bool active)
+{
+	u32 data;
+	int res;
+
+	if (tb_switch_is_icm(sw) || tb_switch_is_usb4(sw))
+		return 0;
+
+	res = tb_sw_read(sw, &data, TB_CFG_SWITCH, sw->cap_plug_events + 1, 1);
+	if (res)
+		return res;
+
+	if (active) {
+		data = data & 0xFFFFFF83;
+		switch (sw->config.device_id) {
+		case PCI_DEVICE_ID_INTEL_LIGHT_RIDGE:
+		case PCI_DEVICE_ID_INTEL_EAGLE_RIDGE:
+		case PCI_DEVICE_ID_INTEL_PORT_RIDGE:
+			break;
+		default:
+			/*
+			 * Skip Alpine Ridge, it needs to have vendor
+			 * specific USB hotplug event enabled for the
+			 * internal xHCI to work.
+			 */
+			if (!tb_switch_is_alpine_ridge(sw))
+				data |= TB_PLUG_EVENTS_USB_DISABLE;
+		}
+	} else {
+		data = data | 0x7c;
+	}
+	return tb_sw_write(sw, &data, TB_CFG_SWITCH,
+			   sw->cap_plug_events + 1, 1);
+}
+
+/*
+ * USB4 ports whose link is expected to come back after host reset
+ * because something was connected before.
+ */
+static bool tb_port_should_reconnect(const struct tb_port *port)
+{
+	return tb_port_has_remote(port) || (port->xdomain && port->usb4);
+}
+
+static int tb_switch_reset_host_ports(struct tb_switch *sw)
+{
+	struct tb_port *port;
+
+	tb_switch_for_each_port(sw, port) {
+		int i, ret;
+
+		/*
+		 * For lane adapters we issue downstream port reset and
+		 * clear up path config spaces.
+		 *
+		 * For protocol adapters we disable the path and clear
+		 * path config space one by one (from 8 to Max Input
+		 * HopID of the adapter).
+		 */
+		if (tb_port_is_null(port) && !tb_is_upstream_port(port)) {
+			ret = tb_port_reset(port);
+			if (ret)
+				return ret;
+			/*
+			 * USB4 Lane 1 adapters do not have accessible
+			 * path config space.
+			 */
+			if (tb_switch_is_usb4(sw) && !port->usb4)
+				continue;
+		} else if (tb_port_is_usb3_down(port) ||
+			   tb_port_is_usb3_up(port)) {
+			tb_usb3_port_enable(port, false);
+		} else if (tb_port_is_dpin(port) || tb_port_is_dpout(port)) {
+			tb_dp_port_enable(port, false);
+		} else if (tb_port_is_pcie_down(port) ||
+			   tb_port_is_pcie_up(port)) {
+			tb_pci_port_enable(port, false);
+		} else {
+			continue;
+		}
+
+		/* Cleanup path config space of protocol adapter */
+		for (i = TB_PATH_MIN_HOPID;
+		     i <= port->config.max_in_hop_id; i++) {
+			ret = tb_path_deactivate_hop(port, i);
+			if (ret)
+				return ret;
+		}
+	}
+
+	return 0;
+}
+
+static void tb_switch_wait_for_reconnect(struct tb_switch *sw)
+{
+	ktime_t timeout = ktime_add_ms(ktime_get(), TB_RESET_LINK_TIMEOUT);
+	struct tb_port *port;
+
+	tb_switch_for_each_port(sw, port) {
+		if (!tb_port_should_reconnect(port))
+			continue;
+
+		/*
+		 * It's fine to wait just for one port. The others train
+		 * in parallel.
+		 */
+		while (!tb_port_link_is_up(port)) {
+			if (ktime_after(ktime_get(), timeout)) {
+				tb_port_dbg(port, "link not up after reset\n");
+				break;
+			}
+			msleep(20);
+		}
+	}
+}
+
+static void tb_switch_hotplug_disable(struct tb_switch *sw)
+{
+	struct tb_port *port;
+
+	tb_plug_events_active(sw, false);
+	tb_switch_for_each_port(sw, port) {
+		if (!port->cap_usb4 || !tb_port_should_reconnect(port))
+			continue;
+		usb4_port_hotplug_disable(port);
+	}
+}
+
+static void tb_switch_hotplug_enable(struct tb_switch *sw)
+{
+	struct tb_port *port;
+
+	tb_switch_for_each_port(sw, port) {
+		if (!port->cap_usb4 || !tb_port_should_reconnect(port))
+			continue;
+		usb4_port_hotplug_enable(port);
+	}
+	tb_plug_events_active(sw, true);
+}
+
 static int tb_switch_reset_host(struct tb_switch *sw)
 {
 	if (sw->generation > 1) {
-		struct tb_port *port;
+		int ret;
 
-		tb_switch_for_each_port(sw, port) {
-			int i, ret;
-
-			/*
-			 * For lane adapters we issue downstream port
-			 * reset and clear up path config spaces.
-			 *
-			 * For protocol adapters we disable the path and
-			 * clear path config space one by one (from 8 to
-			 * Max Input HopID of the adapter).
-			 */
-			if (tb_port_is_null(port) && !tb_is_upstream_port(port)) {
-				ret = tb_port_reset(port);
-				if (ret)
-					return ret;
-				/*
-				 * USB4 Lane 1 adapters do not have accessible
-				 * path config space.
-				 */
-				if (tb_switch_is_usb4(sw) && !port->usb4)
-					continue;
-			} else if (tb_port_is_usb3_down(port) ||
-				   tb_port_is_usb3_up(port)) {
-				tb_usb3_port_enable(port, false);
-			} else if (tb_port_is_dpin(port) ||
-				   tb_port_is_dpout(port)) {
-				tb_dp_port_enable(port, false);
-			} else if (tb_port_is_pcie_down(port) ||
-				   tb_port_is_pcie_up(port)) {
-				tb_pci_port_enable(port, false);
-			} else {
-				continue;
-			}
-
-			/* Cleanup path config space of protocol adapter */
-			for (i = TB_PATH_MIN_HOPID;
-			     i <= port->config.max_in_hop_id; i++) {
-				ret = tb_path_deactivate_hop(port, i);
-				if (ret)
-					return ret;
-			}
-		}
+		tb_switch_hotplug_disable(sw);
+		ret = tb_switch_reset_host_ports(sw);
+		if (!ret)
+			tb_switch_wait_for_reconnect(sw);
+		tb_switch_hotplug_enable(sw);
+		if (ret)
+			return ret;
 	} else {
 		struct tb_cfg_result res;
 
@@ -1760,46 +1968,6 @@ int tb_switch_wait_for_bit(struct tb_switch *sw, u32 offset, u32 bit,
 	} while (ktime_before(ktime_get(), timeout));
 
 	return -ETIMEDOUT;
-}
-
-/*
- * tb_plug_events_active() - enable/disable plug events on a switch
- *
- * Return: %0 on success, negative errno otherwise.
- */
-static int tb_plug_events_active(struct tb_switch *sw, bool active)
-{
-	u32 data;
-	int res;
-
-	if (tb_switch_is_icm(sw) || tb_switch_is_usb4(sw))
-		return 0;
-
-	res = tb_sw_read(sw, &data, TB_CFG_SWITCH, sw->cap_plug_events + 1, 1);
-	if (res)
-		return res;
-
-	if (active) {
-		data = data & 0xFFFFFF83;
-		switch (sw->config.device_id) {
-		case PCI_DEVICE_ID_INTEL_LIGHT_RIDGE:
-		case PCI_DEVICE_ID_INTEL_EAGLE_RIDGE:
-		case PCI_DEVICE_ID_INTEL_PORT_RIDGE:
-			break;
-		default:
-			/*
-			 * Skip Alpine Ridge, it needs to have vendor
-			 * specific USB hotplug event enabled for the
-			 * internal xHCI to work.
-			 */
-			if (!tb_switch_is_alpine_ridge(sw))
-				data |= TB_PLUG_EVENTS_USB_DISABLE;
-		}
-	} else {
-		data = data | 0x7c;
-	}
-	return tb_sw_write(sw, &data, TB_CFG_SWITCH,
-			   sw->cap_plug_events + 1, 1);
 }
 
 static ssize_t authorized_show(struct device *dev,
@@ -2311,6 +2479,8 @@ static void tb_switch_release(struct device *dev)
 	struct tb_port *port;
 
 	dma_port_free(sw->dma_port);
+
+	usb4_switch_free_credit_pools(sw);
 
 	tb_switch_for_each_port(sw, port) {
 		ida_destroy(&port->in_hopids);
@@ -3400,6 +3570,8 @@ int tb_switch_add(struct tb_switch *sw)
 				 sw->device_name);
 	}
 
+	usb4_switch_alloc_credit_pools(sw);
+
 	ret = usb4_switch_add_ports(sw);
 	if (ret) {
 		dev_err(&sw->dev, "failed to add USB4 ports\n");
@@ -3434,6 +3606,7 @@ int tb_switch_add(struct tb_switch *sw)
 err_ports:
 	usb4_switch_remove_ports(sw);
 err_del:
+	usb4_switch_free_credit_pools(sw);
 	device_del(&sw->dev);
 
 	return ret;
@@ -3596,6 +3769,15 @@ int tb_switch_resume(struct tb_switch *sw, bool runtime)
 
 	/* Disable wakes */
 	tb_switch_set_wake(sw, 0, true);
+
+	/*
+	 * Restore link back to dual if it was asymmetric. This will be
+	 * updated once DP tunnels are created.
+	 */
+	if (sw->link_width > TB_LINK_WIDTH_DUAL)
+		sw->link_width = TB_LINK_WIDTH_DUAL;
+
+	tb_switch_clx_init(sw);
 
 	err = tb_switch_tmu_init(sw);
 	if (err)
