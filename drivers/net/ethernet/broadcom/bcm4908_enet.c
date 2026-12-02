@@ -357,6 +357,18 @@ static void bcm4908_enet_dma_uninit(struct bcm4908_enet *enet)
 	}
 }
 
+/* Let go of the RX buffers without unmapping or freeing them, for when the
+ * DMA may still write to them: they are leaked, and nothing frees them later
+ */
+static void bcm4908_enet_dma_rx_leak(struct bcm4908_enet *enet)
+{
+	struct bcm4908_enet_dma_ring *rx_ring = &enet->rx_ring;
+	int i;
+
+	for (i = 0; i < rx_ring->length; i++)
+		rx_ring->slots[i].buf = NULL;
+}
+
 static int bcm4908_enet_dma_init(struct bcm4908_enet *enet)
 {
 	struct bcm4908_enet_dma_ring *rx_ring = &enet->rx_ring;
@@ -409,24 +421,32 @@ static void bcm4908_enet_dma_rx_ring_enable(struct bcm4908_enet *enet,
 	enet_set(enet, ring->cfg_block + ENET_DMA_CH_CFG, ENET_DMA_CH_CFG_ENABLE);
 }
 
-static void bcm4908_enet_dma_rx_ring_disable(struct bcm4908_enet *enet,
-					     struct bcm4908_enet_dma_ring *ring)
+/* Read the RX channel config and clear ENABLE again while it is still set */
+static u32 bcm4908_enet_dma_rx_ring_stop(struct bcm4908_enet *enet, u16 offset)
 {
-	unsigned long deadline;
+	u32 tmp = enet_read(enet, offset);
+
+	if (tmp & ENET_DMA_CH_CFG_ENABLE)
+		enet_maskset(enet, offset, ENET_DMA_CH_CFG_ENABLE, 0);
+
+	return tmp;
+}
+
+static int bcm4908_enet_dma_rx_ring_disable(struct bcm4908_enet *enet,
+					    struct bcm4908_enet_dma_ring *ring)
+{
 	u32 tmp;
+	int err;
 
 	enet_maskset(enet, ring->cfg_block + ENET_DMA_CH_CFG, ENET_DMA_CH_CFG_ENABLE, 0);
 
-	deadline = jiffies + usecs_to_jiffies(2000);
-	do {
-		tmp = enet_read(enet, ring->cfg_block + ENET_DMA_CH_CFG);
-		if (!(tmp & ENET_DMA_CH_CFG_ENABLE))
-			return;
-		enet_maskset(enet, ring->cfg_block + ENET_DMA_CH_CFG, ENET_DMA_CH_CFG_ENABLE, 0);
-		usleep_range(10, 30);
-	} while (!time_after_eq(jiffies, deadline));
+	err = read_poll_timeout(bcm4908_enet_dma_rx_ring_stop, tmp,
+				!(tmp & ENET_DMA_CH_CFG_ENABLE), 10, 2000,
+				false, enet, ring->cfg_block + ENET_DMA_CH_CFG);
+	if (err)
+		dev_warn(enet->dev, "Timeout waiting for DMA RX stop\n");
 
-	dev_warn(enet->dev, "Timeout waiting for DMA RX stop\n");
+	return err;
 }
 
 /***
@@ -555,6 +575,7 @@ static int bcm4908_enet_stop(struct net_device *netdev)
 	struct bcm4908_enet *enet = netdev_priv(netdev);
 	struct bcm4908_enet_dma_ring *tx_ring = &enet->tx_ring;
 	struct bcm4908_enet_dma_ring *rx_ring = &enet->rx_ring;
+	int rx_err;
 
 	netif_stop_queue(netdev);
 	netif_carrier_off(netdev);
@@ -562,12 +583,17 @@ static int bcm4908_enet_stop(struct net_device *netdev)
 	napi_disable(&tx_ring->napi);
 	netdev_reset_queue(netdev);
 
-	bcm4908_enet_dma_rx_ring_disable(enet, &enet->rx_ring);
+	rx_err = bcm4908_enet_dma_rx_ring_disable(enet, &enet->rx_ring);
 
 	/* Leave the TX buffers alone if the channel may still read them */
 	if (!bcm4908_enet_dma_tx_ring_disable(enet, &enet->tx_ring))
 		bcm4908_enet_tx_ring_clean(enet);
-	bcm4908_enet_dma_uninit(enet);
+
+	/* Likewise for the RX buffers, which the channel may still write to */
+	if (rx_err)
+		bcm4908_enet_dma_rx_leak(enet);
+	else
+		bcm4908_enet_dma_uninit(enet);
 
 	free_irq(enet->irq_tx, enet);
 	free_irq(enet->netdev->irq, enet);
