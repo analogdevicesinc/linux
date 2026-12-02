@@ -69,6 +69,38 @@ static unsigned long may_unwind(void)
 	);
 }
 
+/* The patches of the divisions push the pad out of the 16-bit range */
+#define FAR_PAD(name, sub)					\
+__naked void name(void)						\
+{								\
+	asm volatile (						\
+		"r6 = *(u32 *)(r1 + 0);"			\
+		"r1 = r6;"					\
+		"r1 -= " #sub ";"				\
+		"call may_unwind;"				\
+		unwind_goto(8202)				\
+		"r7 = 1;"					\
+		".rept 8200; r7 /= r6; .endr;"			\
+		"exit;"						\
+		"r0 += 100;"					\
+		"exit;"						\
+		:						\
+		: __imm_unwind_goto(8202)			\
+		: __clobber_all);				\
+}
+
+SEC("tc")
+__arch_x86_64 __arch_arm64
+__success __retval(7)
+__load_if_JITed()
+FAR_PAD(far_pad_returns, 64)
+
+SEC("tc")
+__arch_x86_64 __arch_arm64
+__success __retval(105)
+__load_if_JITed()
+FAR_PAD(far_pad_unwinds, 0)
+
 /* owns nothing: its pad only carries on */
 __naked __noinline __used
 static unsigned long passes_on(void)
@@ -1165,9 +1197,9 @@ static unsigned long may_unwind_big_stack(void)
  * x86-64 keeps the pointer to the private stack in r9 and saves it around a call.
  * The value that is read back in the pad is there only when r9 is restored.
  */
-SEC("raw_tp")
+SEC("kprobe.multi")
 __description("unwind: private stack, the callee unwinds")
-__success __retval(47)
+__success
 __load_if_JITed()
 __arch_x86_64
 __jited("	movl	$0x1234, %esi") /* past the load, see above */
@@ -1200,12 +1232,37 @@ __naked int private_stack_unwinds(void)
 }
 
 SEC("raw_tp")
-__description("unwind: private stack, the callee returns")
+__description("unwind: big stack, the callee unwinds")
+__success __retval(47)
+__load_if_JITed()
+__arch_x86_64
+__arch_arm64
+__naked int big_stack_unwinds(void)
+{
+	asm volatile (
+		"*(u64 *)(r10 - 200) = 42;"
+		"r1 = %[one] ll;"
+		"r1 = *(u64 *)(r1 + 0);"
+		"call may_unwind_big_stack;"
+		unwind_goto(1)
+		"exit;"
+		"r1 = *(u64 *)(r10 - 200);"
+		"r0 += r1;"
+		"exit;"
+		:
+		: __imm_addr(one),
+		  __imm_unwind_goto(1)
+		: __clobber_all
+	);
+}
+
+SEC("raw_tp")
+__description("unwind: big stack, the callee returns")
 __success __retval(49)
 __load_if_JITed()
 __arch_x86_64
 __arch_arm64
-__naked int private_stack_returns(void)
+__naked int big_stack_returns(void)
 {
 	asm volatile (
 		"*(u64 *)(r10 - 200) = 42;"
