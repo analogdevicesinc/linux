@@ -1614,6 +1614,12 @@ struct bpf_subprog_info {
 	bool bail_unwinds: 1;
 	/* bail_unwinds as it was before the first pass, see check_funcs() */
 	bool bail_unwinds_at_first: 1;
+	/* a main prog that is not checked again gets to it, see check_proven_mains() */
+	bool proven: 1;
+	/* a call of the global subprog took it for one that does not unwind, or is not cancelled */
+	bool call_skips_unwind: 1;
+	bool call_skips_cancel: 1;
+	bool leaves_unexpected: 1; /* and it does */
 	/*
 	 * It has an unwind_exit, or a state left it with unwind_exit in this pass, or is expected
 	 * to, see mark_unwind_above(). For a global subprog the bit goes to the next pass.
@@ -1749,6 +1755,7 @@ static inline u32 bpf_stack_depth_of_prog(const struct bpf_subprog_info *sub)
 struct bpf_main_prog {
 	struct bpf_prog *prog;
 	u32 subprog; /* until dead code is removed */
+	int cancelled_retval;
 };
 
 static inline u16 bpf_in_stack_arg_cnt(const struct bpf_subprog_info *sub)
@@ -2526,7 +2533,7 @@ void bpf_pad_note_section(struct bpf_verifier_env *env, enum bpf_pad_class class
 void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 			 const struct bpf_func_state *caller, int call_idx, bool plain);
 size_t bpf_pad_plans_free(struct bpf_insn_aux_data *aux);
-void bpf_pads_new_round(struct bpf_verifier_env *env);
+void bpf_pads_keep(struct bpf_verifier_env *env, struct bpf_pads_moved *kept);
 void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, bool save);
 size_t bpf_pads_free_moved(struct bpf_pads_moved *moved, u32 cnt);
 struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,

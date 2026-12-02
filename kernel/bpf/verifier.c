@@ -12685,10 +12685,12 @@ static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 		 * known to leave without returning: with unwind_exit and with cancel_exit.
 		 */
 		for (i = 0; i < 2; i++) {
-			const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+			struct bpf_subprog_info *sub = &env->subprog_info[subprog];
 			struct bpf_verifier_state *branch;
 			bool kernel = i;
 
+			sub->call_skips_unwind |= !sub->did_unwind;
+			sub->call_skips_cancel |= !sub->did_cancel;
 			if (!(kernel ? sub->did_cancel : sub->did_unwind) || !sub->bail_unwinds)
 				continue;
 			err = check_unwound_return(env, *insn_idx, subprog, kernel);
@@ -24814,6 +24816,7 @@ static int do_check_main(struct bpf_verifier_env *env)
 	int ret;
 
 	enter_main(env, env->pass_main);
+	env->mains[env->pass_main].cancelled_retval = bpf_cancelled_retval(env);
 	env->insn_idx = sub->start;
 	ret = do_check_common(env, sub - env->subprog_info, env->prog->sleepable) ?:
 	      do_check_subprogs(env);
@@ -25016,15 +25019,36 @@ static int settle_late_unwinds(struct bpf_verifier_env *env, const struct bpf_sn
  */
 static int mark_used_sites(struct bpf_verifier_env *env, const struct bpf_snapshot *initial)
 {
+	struct bpf_subprog_info *sub = env->subprog_info;
 	int s, err;
 
 	bpf_flow_drop_guards(env);
 	err = bpf_mark_subprogs_that_unwind(env, true);
 	bpf_pads_mark_used(env);
-	for (s = 0; s < env->subprog_cnt; s++) {
-		env->subprog_info[s].can_unwind = initial->subprogs[s].can_unwind;
-		env->subprog_info[s].can_cancel = initial->subprogs[s].can_cancel;
+	for (s = 0; s < env->subprog_cnt; s++, sub++) {
+		sub->leaves_unexpected = (sub->can_unwind && sub->call_skips_unwind) ||
+					 (sub->can_cancel && sub->call_skips_cancel);
+		sub->can_unwind = initial->subprogs[s].can_unwind;
+		sub->can_cancel = initial->subprogs[s].can_cancel;
 	}
+	return err;
+}
+
+/* The next main prog adds to the records. See if they can be settled, and put them back. */
+static int try_pads_settle(struct bpf_verifier_env *env)
+{
+	struct bpf_snapshot *unsettled = save_snapshot(env, NULL);
+	int err;
+
+	env->no_mem |= !unsettled;
+	if (!unsettled)
+		return -ENOMEM;
+	restore_snapshot(env, unsettled);
+	bpf_pads_keep(env, unsettled->pads);
+	err = bpf_check_limits(env) ?: bpf_pads_settle(env);
+	if (!err && !pass_needs_restart(env))
+		restore_snapshot(env, unsettled);
+	free_snapshot(env, unsettled);
 	return err;
 }
 
@@ -25067,7 +25091,7 @@ static int check_funcs(struct bpf_verifier_env *env, struct bpf_snapshot *initia
 	kvfree(env->callx_index.slots);
 	env->callx_index = (struct bpf_index){};
 	bpf_flow_new_pass(env);
-	bpf_pads_new_round(env);
+	bpf_pads_keep(env, initial->pads);
 	ret = do_check_main(env) ?: bpf_check_limits(env);
 	if (env->pads_late) {
 		err = settle_late_unwinds(env, initial);
@@ -25096,7 +25120,7 @@ static int check_pass(struct bpf_verifier_env *env, struct bpf_snapshot *initial
 	 * Only the sites that the program keeps count. Hidden slots add to the stack of a
 	 * function, so the landing pads are settled before the stack is checked.
 	 */
-	ret = mark_used_sites(env, initial) ?: bpf_pads_settle(env);
+	ret = mark_used_sites(env, initial) ?: last ? bpf_pads_settle(env) : try_pads_settle(env);
 	/* The limit on cost or a signal is no error of the program, see do_check_all(). */
 	if (ret == -EINTR || (ret && env->over_limit))
 		return ret;
@@ -25243,6 +25267,8 @@ static bool hand_over_more(struct bpf_verifier_env *env, struct bpf_snapshot *in
 	int s;
 
 	for (s = 1; s < env->subprog_cnt; s++) {
+		if (initial->subprogs[s].proven)
+			continue;
 		args = env->subprog_info[s].asks_args & ~initial->subprogs[s].owns_args;
 		initial->subprogs[s].owns_args |= args;
 		more |= args;
@@ -25286,6 +25312,8 @@ static bool try_more(struct bpf_verifier_env *env, struct bpf_snapshot *initial)
 		return false;
 	env->handed_back = true;
 	for (s = 1; s < env->subprog_cnt; s++) {
+		if (initial->subprogs[s].proven)
+			continue;
 		owned |= initial->subprogs[s].owns_args;
 		initial->subprogs[s].owns_args = 0;
 	}
@@ -25491,13 +25519,34 @@ reject:
 static int check_proven_mains(struct bpf_verifier_env *env)
 {
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	struct bpf_subprog_info *sub = env->subprog_info;
 	int i;
 
+	/* the pads of the callers pass on the value that a shared function leaves with */
+	if (env->has_throw &&
+	    env->mains[env->pass_main].cancelled_retval != env->mains[0].cancelled_retval) {
+		verbose(env, "programs with bpf_throw return different values when cancelled\n");
+		return -EINVAL;
+	}
 	for (i = 0; i < env->prog->len; i++) {
 		if (aux[i].needs_guard && aux[i].no_guard_edges) {
 			verbose(env, "loop at insn %d needs may_goto for some programs only\n", i);
 			return -EINVAL;
 		}
+		if (aux[i].fault_empty && bpf_pad_plan(&aux[i], BPF_SITE_FAULT)) {
+			verbose(env, "insn %d needs a landing pad for some programs only\n", i);
+			return -EINVAL;
+		}
+	}
+	for (i = 0; i < env->subprog_cnt; i++, sub++) {
+		if (sub->leaves_unexpected || (sub->stuck && sub->soft_unwinds) ||
+		    (sub->proven && sub->bail_unwinds != sub->bail_unwinds_at_first)) {
+			verbose(env, "%s() can be cancelled for some programs only\n",
+				bpf_subprog_name(env, i));
+			return -EINVAL;
+		}
+		sub->bail_unwinds_at_first = sub->bail_unwinds;
+		sub->proven = aux[sub->start].seen;
 	}
 	return 0;
 }
@@ -25513,6 +25562,7 @@ static int do_check_mains(struct bpf_verifier_env *env)
 		env->max_cost = max_cost;
 		env->max_mem = max_mem;
 		bpf_flow_new_main(env);
+		env->handed_back = false;
 		err = do_check_all(env);
 		if (!err && env->main_cnt > 1)
 			err = check_proven_mains(env);
@@ -26762,6 +26812,7 @@ static int finish_entry(struct bpf_verifier_env *env, int s)
 	aux->max_tp_access = sub->max_tp_access;
 	aux->changes_pkt_data = sub->changes_pkt_data;
 	aux->might_sleep = sub->might_sleep;
+	aux->can_unwind = func->aux->can_unwind;
 	aux->stack_depth = sub->stack_depth;
 	aux->verified_insns = sub->insns_total;
 	aux->subprog_start = start;
