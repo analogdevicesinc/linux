@@ -190,7 +190,7 @@ static const struct drm_display_mode sharp_ls068b3sx02_timing = {
 	.vdisplay = 1280,
 	.vsync_start = 1280 + 2,
 	.vsync_end = 1280 + 2 + 4,
-	.vtotal = 1280 + 2 + 4 + 0,
+	.vtotal = 1280 + 2 + 4 + 1,
 };
 
 static int r63353_panel_get_modes(struct drm_panel *panel,
