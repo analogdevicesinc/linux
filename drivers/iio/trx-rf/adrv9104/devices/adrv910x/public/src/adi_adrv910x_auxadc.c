@@ -18,6 +18,7 @@
 /* System header files */
 #ifdef __KERNEL__
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #else
 #include <stdlib.h>
 #include <math.h>
@@ -180,7 +181,11 @@ int32_t adi_adrv910x_AuxAdc_Voltage_Get(adi_adrv910x_Device_t *device,
 	 * single 64-bit division so that neither the clock divider nor the decimator
 	 * truncates an intermediate result. Derived once here so both AuxADC branches
 	 * below share the same bounded arithmetic. */
+#ifdef __KERNEL__
+	auxAdcWaitCalc = div_u64((uint64_t)2000000U * auxadcClkDiv * decimator, auxAdcClk_Hz);
+#else
 	auxAdcWaitCalc = ((uint64_t)2000000U * auxadcClkDiv * decimator) / auxAdcClk_Hz;
+#endif
 	if (auxAdcWaitCalc > (uint64_t)AUXADC_WAIT_MAX_US)
 	{
 		ADI_ERROR_REPORT(&device->common,
