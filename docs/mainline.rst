@@ -16,6 +16,11 @@ Additionally, the Civil Infrastructure Platform (CIP) continues to maintain LTS
 releases once mainline support ends. [#cip]_ This is done to meet industrial grade
 requirements.
 
+Greg Kroah-Hartman, who maintains the stable and LTS releases, recommends that
+devices relying on out-of-tree changes, like most embedded devices, use the
+latest LTS release, since older LTS releases receive fewer security fixes and
+less community support. [#what-stable]_
+
 The latest releases are listed on kernel.org_. The `Linux kernel version
 history`_ article on Wikipedia provides helpful diagrams for understanding the
 various Linux kernel releases. For example, the following diagram shows all
@@ -54,9 +59,9 @@ Mainline
 
 On February 13, 2024 kernel.org was added as a CVE Numbering Authority, giving
 the Linux development community more control over how CVEs are issued.
-[#cna-announcement]_ Greg K-H provided context to that announcement in his blog
-post, `Linux is a CNA`_, and it was covered by LWN in `A turning point for CVE
-numbers`_.
+[#cna-announcement]_ Greg Kroah-Hartman provided context to that announcement
+in his blog post, `Linux is a CNA`_, and it was covered by LWN in `A turning
+point for CVE numbers`_.
 
 .. pull-quote::
 
@@ -80,4 +85,5 @@ scripts to parse the data.
 ----
 
 .. [#cip] https://wiki.linuxfoundation.org/civilinfrastructureplatform/cipkernelmaintenance
+.. [#what-stable] http://www.kroah.com/log/blog/2018/08/24/what-stable-kernel-should-i-use/
 .. [#cna-announcement] https://www.cve.org/Media/News/item/news/2024/02/13/kernel-org-Added-as-CNA
