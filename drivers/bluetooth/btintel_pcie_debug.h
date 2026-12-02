@@ -63,6 +63,7 @@ bool btintel_pcie_fatal_err_testmode_active(struct btintel_pcie_data *data);
 #define BTINTEL_PCIE_CONFIG_SET_TLV_VERSION	1
 #define BTINTEL_PCIE_REGION_TLV_VERSION		3
 #define BTINTEL_PCIE_HCMD_TLV_VERSION		1
+#define BTINTEL_PCIE_TRIGGER_TLV_VERSION	1
 
 /* Debug Info TLV */
 #define BTINTEL_PCIE_CONFIG_NAME_LEN		64
@@ -76,6 +77,7 @@ bool btintel_pcie_fatal_err_testmode_active(struct btintel_pcie_data *data);
 /* Region Tlv */
 #define BTINTEL_PCIE_REGION_ID_MAX		63
 #define BTINTEL_PCIE_REGION_NAME_LEN		32
+#define BTINTEL_PCIE_REGION_LIST_SIZE		2
 
 enum btintel_pcie_image_tlv_type {
 	BTINTEL_PCIE_IMAGE_TLV_TYPE_EXTERNAL	= 0x1,
@@ -354,7 +356,42 @@ struct btintel_pcie_tlv_hcmd {
 	u8     cmd_data[];
 } __packed;
 
-/* Parsed buffer allocation entry in the YoYo context */
+/*
+ * struct btintel_pcie_tlv_trigger - YoYo debug trigger TLV
+ * @hdr: Common TLV type and payload length
+ * @dbg_hdr: Debug TLV version and domain
+ * @time_point: Timepoint at which to evaluate this trigger
+ * @trigger_reason: Reason code for the trigger
+ * @trigger_policy_mask: Policy flags controlling trigger matching and overrides
+ * @dump_delay_usec: Delay in microseconds before dump collection
+ * @occurrences_limit: Maximum number of times this trigger may fire
+ * @stop_dump_limit: Limit of dump collections before stopping
+ * @ignore_consec_usec: Minimum elapsed time in microseconds between firings
+ * @reset_fw_mode: Firmware reset mode after trigger
+ * @multi_dut_trigger: Multi-DUT trigger flag
+ * @regions_list_mask: Bitmask of debug region IDs to collect
+ * @data: Optional variable-length timepoint-specific trigger data
+ *
+ * Describes a debug trigger in the packed firmware TLV. Multi-byte fields
+ * are stored in little-endian format.
+ */
+struct btintel_pcie_tlv_trigger {
+	struct btintel_pcie_tlv_hdr hdr;
+	struct btintel_pcie_dbg_hdr dbg_hdr;
+	__le32 time_point;
+	__le32 trigger_reason;
+	__le32 trigger_policy_mask;
+	__le32 dump_delay_usec;
+	__le32 occurrences_limit;
+	__le32 stop_dump_limit;
+	__le32 ignore_consec_usec;
+	__le32 reset_fw_mode;
+	__le32 multi_dut_trigger;
+	__le32 regions_list_mask[BTINTEL_PCIE_REGION_LIST_SIZE];
+	__le32 data[];
+} __packed;
+
+/* Parsed buffer allocation entry in yoyo ctx */
 struct btintel_pcie_buf_alloc {
 	u32	alloc_id;
 	u32	buf_location;
@@ -397,6 +434,14 @@ struct btintel_pcie_yoyo_hcmd {
 	u8			*cmd_data;
 };
 
+/* Parsed trigger entry */
+struct btintel_pcie_yoyo_trigger {
+	struct list_head	list;
+	u32			time_point;
+	u32			trigger_reason;
+	u32			regions_mask[BTINTEL_PCIE_REGION_LIST_SIZE];
+};
+
 /*
  * struct btintel_pcie_yoyo_ctx - Runtime state for YoYo debug configuration
  * @enabled: Whether the loaded YoYo configuration passed validation
@@ -436,5 +481,9 @@ int  btintel_pcie_yoyo_load_and_parse(struct btintel_pcie_yoyo_ctx *ctx,
 
 const struct btintel_pcie_buf_alloc *
 btintel_pcie_yoyo_get_buf_alloc(struct btintel_pcie_yoyo_ctx *ctx, u32 alloc_id);
+
+const struct btintel_pcie_yoyo_trigger *
+btintel_pcie_yoyo_find_trigger(struct btintel_pcie_yoyo_ctx *ctx,
+			       enum btintel_pcie_dbg_timepoint tp);
 
 #endif /* __BTINTEL_PCIE_DEBUG_H__ */

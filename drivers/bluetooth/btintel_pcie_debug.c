@@ -702,6 +702,67 @@ static int btintel_pcie_yoyo_parse_hcmd(struct btintel_pcie_yoyo_ctx *ctx,
 	return 0;
 }
 
+static int btintel_pcie_yoyo_parse_trigger(struct btintel_pcie_yoyo_ctx *ctx,
+					   const struct btintel_pcie_tlv_trigger *tlv,
+					   u32 len)
+{
+	u32 fixed_size = sizeof(*tlv) - sizeof(struct btintel_pcie_tlv_hdr);
+	struct btintel_pcie_yoyo_trigger *old_trigger, *trigger;
+	u32 domain, time_point, version;
+
+	if (len < fixed_size) {
+		BT_WARN("YoYo: trigger tlv is too short or Invalid");
+		return -EBADMSG;
+	}
+
+	domain = get_unaligned_le32(&tlv->dbg_hdr.domain);
+	version = get_unaligned_le32(&tlv->dbg_hdr.tlv_data_version);
+	if (domain != BTINTEL_PCIE_DOMAIN_BT ||
+	    version != BTINTEL_PCIE_TRIGGER_TLV_VERSION) {
+		BT_WARN("YoYo: unsupported trigger domain/version (%u/%u), skipping",
+			domain, version);
+		return 0;
+	}
+
+	time_point = get_unaligned_le32(&tlv->time_point);
+	if (time_point <= BTINTEL_PCIE_TP_INVALID ||
+	    time_point >= BTINTEL_PCIE_TP_MAX_NUM) {
+		BT_WARN("YoYo: invalid trigger timepoint %u, skipping",
+			time_point);
+		return 0;
+	}
+
+	trigger = kzalloc_obj(*trigger, GFP_KERNEL);
+	if (!trigger)
+		return -ENOMEM;
+
+	/* Phase 1 consumes only the timepoint, trigger_reason, and the region
+	 * mask. Remaining TLV fields stay unparsed.
+	 */
+	trigger->time_point = time_point;
+	trigger->trigger_reason = get_unaligned_le32(&tlv->trigger_reason);
+	trigger->regions_mask[0] = get_unaligned_le32(&tlv->regions_list_mask[0]);
+	trigger->regions_mask[1] = get_unaligned_le32(&tlv->regions_list_mask[1]);
+
+	BT_DBG("YoYo: trigger tp=%u reason=%u regions=0x%08x%08x",
+	       trigger->time_point, trigger->trigger_reason,
+	       trigger->regions_mask[1], trigger->regions_mask[0]);
+
+	/* Lookup returns the first match, so a later duplicate must replace
+	 * the earlier entry rather than sit unreachable behind it.
+	 */
+	list_for_each_entry(old_trigger, &ctx->trigger_list, list) {
+		if (old_trigger->time_point == time_point) {
+			list_replace(&old_trigger->list, &trigger->list);
+			kfree(old_trigger);
+			return 0;
+		}
+	}
+
+	list_add_tail(&trigger->list, &ctx->trigger_list);
+	return 0;
+}
+
 /*
  * Parse the optional YoYo firmware TLV stream and validate each record.
  * This is the entry point for the runtime debug configuration payload.
@@ -752,6 +813,8 @@ static int btintel_pcie_yoyo_parse_tlv_buffer(struct btintel_pcie_yoyo_ctx *ctx,
 			ret = btintel_pcie_yoyo_parse_hcmd(ctx, (const void *)tlv, len);
 			break;
 		case BTINTEL_PCIE_TLV_TYPE_DBG_TRIGGER:
+			ret = btintel_pcie_yoyo_parse_trigger(ctx, (const void *)tlv, len);
+			break;
 		case BTINTEL_PCIE_TLV_TYPE_DBG_PRESET_OVERRIDE:
 			BT_DBG("YoYo: valid tlv type 0x%x len=%u", type, len);
 			break;
@@ -811,6 +874,7 @@ EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_init);
 void btintel_pcie_yoyo_cleanup(struct btintel_pcie_yoyo_ctx *ctx)
 {
 	struct btintel_pcie_yoyo_config_set *config_set, *config_tmp;
+	struct btintel_pcie_yoyo_trigger *trigger, *trigger_tmp;
 	struct btintel_pcie_yoyo_region *region, *region_tmp;
 	struct btintel_pcie_yoyo_hcmd *hcmd, *hcmd_tmp;
 
@@ -842,6 +906,12 @@ void btintel_pcie_yoyo_cleanup(struct btintel_pcie_yoyo_ctx *ctx)
 		kfree(hcmd->cmd_data);
 		kfree(hcmd);
 	}
+
+	list_for_each_entry_safe(trigger, trigger_tmp, &ctx->trigger_list, list) {
+		list_del(&trigger->list);
+		kfree(trigger);
+	}
+
 	mutex_unlock(&ctx->lock);
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_cleanup);
@@ -902,6 +972,34 @@ int btintel_pcie_yoyo_load_and_parse(struct btintel_pcie_yoyo_ctx *ctx,
 	return 0;
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_load_and_parse);
+
+/**
+ * btintel_pcie_yoyo_find_trigger - Look up the trigger configured for a timepoint
+ * @ctx: YoYo context holding the parsed trigger list
+ * @tp: timepoint to resolve
+ *
+ * Caller must hold @ctx->lock to serialize against btintel_pcie_yoyo_cleanup()
+ * and ensure the returned pointer remains valid during use.
+ *
+ * Return: the first matching trigger, or NULL when none is configured or YoYo
+ * is disabled.
+ */
+const struct btintel_pcie_yoyo_trigger *
+btintel_pcie_yoyo_find_trigger(struct btintel_pcie_yoyo_ctx *ctx,
+			       enum btintel_pcie_dbg_timepoint tp)
+{
+	struct btintel_pcie_yoyo_trigger *t;
+
+	if (!ctx || !ctx->enabled)
+		return NULL;
+
+	list_for_each_entry(t, &ctx->trigger_list, list) {
+		if (t->time_point == tp)
+			return t;
+	}
+	return NULL;
+}
+EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_find_trigger);
 
 /**
  * btintel_pcie_yoyo_get_buf_alloc - Query buffer allocation config for a DBGC
