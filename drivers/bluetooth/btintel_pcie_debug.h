@@ -129,25 +129,24 @@ enum btintel_pcie_dbg_config_set_type {
 	BTINTEL_PCIE_CFGSET_MAX,
 };
 
-/* Types of Timepoints */
+/* Types of Timepoints. Numbering follows FW_TLV_DEBUG_TIME_POINT_API_E, as
+ * the values are matched against the time_point field of the TLVs.
+ */
 enum btintel_pcie_dbg_timepoint {
 	BTINTEL_PCIE_TP_INVALID			= 0,
 	BTINTEL_PCIE_TP_EARLY			= 1,
 	BTINTEL_PCIE_TP_AFTER_ALIVE		= 2,
-	BTINTEL_PCIE_TP_POST_INIT		= 3,
-	BTINTEL_PCIE_TP_FW_ASSERT		= 4,
-	BTINTEL_PCIE_TP_FW_HW_ERROR		= 5,
-	BTINTEL_PCIE_TP_FW_TFD_Q_HANG		= 6,
-	BTINTEL_PCIE_TP_FW_DHC_NOTIF		= 7,
-	BTINTEL_PCIE_TP_FW_RSP_OR_NOTIF		= 8,
-	BTINTEL_PCIE_TP_USER_TRIGGER		= 9,
-	BTINTEL_PCIE_TP_PERIODIC		= 10,
-	BTINTEL_PCIE_TP_RESERVED		= 11,
-	BTINTEL_PCIE_TP_HOST_ASSERT		= 12,
-	BTINTEL_PCIE_TP_HOST_ALIVE_TIMEOUT	= 13,
-	BTINTEL_PCIE_TP_HOST_DEVICE_DISABLE	= 15,
-	BTINTEL_PCIE_TP_HOST_D3_START		= 16,
-	BTINTEL_PCIE_TP_HOST_D3_END		= 17,
+	BTINTEL_PCIE_TP_FW_ASSERT		= 3,
+	BTINTEL_PCIE_TP_FW_HW_ERROR		= 4,
+	BTINTEL_PCIE_TP_FW_RSP_OR_NOTIF		= 5,
+	BTINTEL_PCIE_TP_USER_TRIGGER		= 6,
+	BTINTEL_PCIE_TP_PERIODIC		= 7,
+	BTINTEL_PCIE_TP_HOST_ASSERT		= 8,
+	BTINTEL_PCIE_TP_HOST_ALIVE_TIMEOUT	= 9,
+	BTINTEL_PCIE_TP_HOST_DEVICE_ENABLE	= 10,
+	BTINTEL_PCIE_TP_HOST_DEVICE_DISABLE	= 11,
+	BTINTEL_PCIE_TP_HOST_D3_START		= 12,
+	BTINTEL_PCIE_TP_HOST_D3_END		= 13,
 	BTINTEL_PCIE_TP_MAX_NUM,
 };
 
@@ -466,7 +465,12 @@ struct btintel_pcie_yoyo_trigger {
  * @buf_alloc: Parsed buffer allocation entries
  * @num_buf_allocs: Number of parsed buffer allocation entries
  * @hdev: Associated HCI device; NULL until successful HCI registration
- * @lock: Serializes HCI command dispatch against YoYo cleanup
+ * @lock: Serializes parsed-list, staged-mask access
+ * and other concurrent access to the YoYo context
+ * @active_regions_mask: Region mask staged by the last fired trigger, consumed
+ *			 by the next dump
+ * @active_regions_valid: Whether @active_regions_mask holds a staged mask; a
+ *			  dump with no staged mask collects all regions
  *
  * Stores the validation state and parsed TLV data for the optional YoYo
  * firmware configuration.
@@ -481,8 +485,13 @@ struct btintel_pcie_yoyo_ctx {
 	struct btintel_pcie_buf_alloc buf_alloc[BTINTEL_PCIE_MAX_BUF_ALLOC];
 	int			 num_buf_allocs;
 	struct hci_dev		 *hdev;
-	/* Serializes HCI command dispatch against YoYo cleanup */
+	/* Guards enabled and the staged region mask. The parsed lists are
+	 * built at probe and freed only on the probe error path or in
+	 * remove(), after the dump workers are drained.
+	 */
 	struct mutex		 lock;
+	u32			 active_regions_mask[BTINTEL_PCIE_REGION_LIST_SIZE];
+	bool			 active_regions_valid;
 };
 
 int  btintel_pcie_yoyo_init(struct btintel_pcie_yoyo_ctx *ctx);
@@ -498,6 +507,14 @@ btintel_pcie_yoyo_get_buf_alloc(struct btintel_pcie_yoyo_ctx *ctx, u32 alloc_id)
 const struct btintel_pcie_yoyo_trigger *
 btintel_pcie_yoyo_find_trigger(struct btintel_pcie_yoyo_ctx *ctx,
 			       enum btintel_pcie_dbg_timepoint tp);
+
+void btintel_pcie_yoyo_get_dram_regions_mask(struct btintel_pcie_yoyo_ctx *ctx,
+					     u32 *mask);
+
+const char *btintel_pcie_yoyo_tp_str(enum btintel_pcie_dbg_timepoint tp);
+
+bool btintel_pcie_yoyo_region_active(const u32 *dump_regions, u32 region_id);
+bool btintel_pcie_yoyo_is_fixed_region(u32 region_id);
 
 bool btintel_pcie_yoyo_region_configured(struct btintel_pcie_yoyo_ctx *ctx,
 					 u32 region_id);

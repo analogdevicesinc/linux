@@ -93,7 +93,12 @@ struct btintel_pcie_dev_recovery {
 #define BTINTEL_PCIE_MAGIC_NUM	0xA5A5A5A5
 
 #define BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER	0x17A2
+#define BTINTEL_PCIE_TRIGGER_REASON_D0_EXIT		0x1B94
+#define BTINTEL_PCIE_TRIGGER_REASON_FW_SOFT_TRIG	0x1B9E
 #define BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT		0x1E61
+
+/* Wait for the firmware to answer the D3 entry (D3_START) dump doorbell */
+#define BTINTEL_PCIE_D3_COREDUMP_TIMEOUT_MS	2000
 
 #define BTINTEL_PCIE_RESET_WINDOW_SECS		5
 #define BTINTEL_PCIE_FLR_MAX_RETRY	1
@@ -920,9 +925,11 @@ static void btintel_pcie_release_mac_access(struct btintel_pcie_data *data)
 
 /* btintel_pcie_yoyo_send_hcmds - Send all HCI commands configured for a timepoint */
 static void btintel_pcie_yoyo_send_hcmds(struct btintel_pcie_data *data,
-					 enum btintel_pcie_dbg_timepoint tp)
+					 enum btintel_pcie_dbg_timepoint tp,
+					 bool req_locked)
 {
 	struct btintel_pcie_yoyo_hcmd *hcmd;
+	struct hci_dev *hdev;
 	struct sk_buff *skb;
 	u8 plen;
 	u16 opcode;
@@ -930,11 +937,51 @@ static void btintel_pcie_yoyo_send_hcmds(struct btintel_pcie_data *data,
 	if (!data)
 		return;
 
+	hdev = data->hdev;
+	if (!hdev)
+		return;
+
+	/* __hci_cmd_sync() requires req_lock, taken before yoyo.lock to match
+	 * the order setup established. Suspend and resume do not hold it, so
+	 * take it only when the timepoint has commands to send.
+	 */
+	if (!req_locked) {
+		bool found = false;
+
+		mutex_lock(&data->yoyo.lock);
+		if (data->yoyo.enabled) {
+			list_for_each_entry(hcmd, &data->yoyo.hcmd_list, list) {
+				if (hcmd->time_point == tp) {
+					found = true;
+					break;
+				}
+			}
+		}
+		mutex_unlock(&data->yoyo.lock);
+
+		if (!found)
+			return;
+
+		hci_req_sync_lock(hdev);
+
+		/* A closed device rejects the commands and a user channel
+		 * consumes their completion, so __hci_cmd_sync() would only
+		 * fail or time out into a controller reset.
+		 */
+		if (!test_bit(HCI_UP, &hdev->flags) ||
+		    hci_dev_test_flag(hdev, HCI_USER_CHANNEL)) {
+			bt_dev_dbg(hdev, "YoYo: hdev down or user channel, tp %u commands skipped",
+				   tp);
+			hci_req_sync_unlock(hdev);
+			return;
+		}
+	}
+
 	/* Held across __hci_cmd_sync() so cleanup cannot free entries in use */
 	mutex_lock(&data->yoyo.lock);
-	if (!data->yoyo.enabled || !data->hdev) {
+	if (!data->yoyo.enabled) {
 		mutex_unlock(&data->yoyo.lock);
-		return;
+		goto unlock;
 	}
 
 	list_for_each_entry(hcmd, &data->yoyo.hcmd_list, list) {
@@ -997,6 +1044,9 @@ static void btintel_pcie_yoyo_send_hcmds(struct btintel_pcie_data *data,
 	}
 
 	mutex_unlock(&data->yoyo.lock);
+unlock:
+	if (!req_locked)
+		hci_req_sync_unlock(hdev);
 }
 
 static void
@@ -1114,23 +1164,77 @@ btintel_pcie_apply_yoyo_config_sets(struct btintel_pcie_data *data,
 	}
 }
 
+/*
+ * Resolve the trigger configured for @tp and stage its region mask for the
+ * dump that follows.
+ */
+static void btintel_pcie_yoyo_handle_trigger(struct btintel_pcie_data *data,
+					     enum btintel_pcie_dbg_timepoint tp)
+{
+	const struct btintel_pcie_yoyo_trigger *trigger;
+	u32 mask[BTINTEL_PCIE_REGION_LIST_SIZE];
+
+	/* These two collect no dump, so a mask staged here would be latched by
+	 * an unrelated later dump. Any new non-dumping timepoint belongs here.
+	 */
+	if (tp == BTINTEL_PCIE_TP_EARLY || tp == BTINTEL_PCIE_TP_AFTER_ALIVE)
+		return;
+
+	/* Taken under the lock, which is also where cleanup clears it */
+	mutex_lock(&data->yoyo.lock);
+	if (!data->yoyo.enabled) {
+		mutex_unlock(&data->yoyo.lock);
+		return;
+	}
+
+	trigger = btintel_pcie_yoyo_find_trigger(&data->yoyo, tp);
+	if (trigger) {
+		mask[0] = trigger->regions_mask[0];
+		mask[1] = trigger->regions_mask[1];
+		BT_DBG("YoYo: trigger fired tp=%u regions=0x%08x%08x",
+		       tp, mask[1], mask[0]);
+	} else if (tp == BTINTEL_PCIE_TP_FW_RSP_OR_NOTIF) {
+		/* An unconfigured smart trigger collects the DBGC buffers and
+		 * nothing else. Leaving the mask unstaged would instead make
+		 * btintel_pcie_yoyo_region_active() read it as "no trigger,
+		 * dump all" and evacuate every fixed region on a routine
+		 * firmware notification.
+		 */
+		btintel_pcie_yoyo_get_dram_regions_mask(&data->yoyo, mask);
+		BT_DBG("YoYo: no smart trigger configured, dbgc regions=0x%08x%08x",
+		       mask[1], mask[0]);
+	} else {
+		mutex_unlock(&data->yoyo.lock);
+		BT_DBG("YoYo: No trigger for TP (%u)", tp);
+		return;
+	}
+
+	data->yoyo.active_regions_mask[0] = mask[0];
+	data->yoyo.active_regions_mask[1] = mask[1];
+	data->yoyo.active_regions_valid = true;
+
+	mutex_unlock(&data->yoyo.lock);
+}
+
 static void btintel_pcie_yoyo_handle_timepoint(struct btintel_pcie_data *data,
 					       enum btintel_pcie_dbg_timepoint tp)
 {
 	if (!data || !data->yoyo.enabled)
 		return;
 
-	BT_DBG("YoYo: Handling timepoint %u", tp);
-
 	if (tp <= BTINTEL_PCIE_TP_INVALID || tp >= BTINTEL_PCIE_TP_MAX_NUM) {
 		BT_WARN("YoYo: invalid timepoint %u", tp);
 		return;
 	}
 
+	BT_DBG("YoYo: timepoint %s (%u) enter", btintel_pcie_yoyo_tp_str(tp), tp);
+
 	/* PRE-DUMP phase: send HCMDs and apply config sets */
-	btintel_pcie_yoyo_send_hcmds(data, tp);
+	btintel_pcie_yoyo_send_hcmds(data, tp, true);
 
 	btintel_pcie_apply_yoyo_config_sets(data, tp);
+
+	BT_DBG("YoYo: timepoint %s (%u) done", btintel_pcie_yoyo_tp_str(tp), tp);
 }
 
 static struct scatterlist *btintel_pcie_alloc_sgtable(ssize_t size)
@@ -1489,9 +1593,17 @@ static int btintel_pcie_dump_info(struct btintel_pcie_data *data,
 		dump->time_point =
 			cpu_to_le32(BTINTEL_PCIE_TIME_POINT_FW_ASSERT);
 	else if (data->dmp_hdr.trigger_reason ==
+		 BTINTEL_PCIE_TRIGGER_REASON_FW_SOFT_TRIG)
+		dump->time_point =
+			cpu_to_le32(BTINTEL_PCIE_TIME_POINT_FW_RSP_OR_NOTIF);
+	else if (data->dmp_hdr.trigger_reason ==
 		 BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER)
 		dump->time_point =
 			cpu_to_le32(BTINTEL_PCIE_TIME_POINT_USER_TRIGGER);
+	else if (data->dmp_hdr.trigger_reason ==
+		 BTINTEL_PCIE_TRIGGER_REASON_D0_EXIT)
+		dump->time_point =
+			cpu_to_le32(BTINTEL_PCIE_TIME_POINT_HOST_D3_START);
 
 	dump->hw_type = cpu_to_le32(INTEL_CNVX_TOP_TYPE(data->dmp_hdr.cnvi_top));
 	dump->hw_step = cpu_to_le32(INTEL_CNVX_TOP_STEP(data->dmp_hdr.cnvi_top));
@@ -1620,9 +1732,11 @@ static bool btintel_pcie_get_dbgc_buf_set(struct btintel_pcie_data *data,
 static void btintel_pcie_dump_mem_range(struct btintel_pcie_data *data,
 					struct list_head *list, u32 region_id,
 					const char *name, u32 addr_start,
-					u32 region_size, u64 *regions_mask)
+					u32 region_size, const u32 *dump_regions,
+					u64 *regions_mask)
 {
 	if (!region_size ||
+	    !btintel_pcie_yoyo_region_active(dump_regions, region_id) ||
 	    btintel_pcie_yoyo_region_configured(&data->yoyo, region_id)) {
 		return;
 	}
@@ -1696,9 +1810,13 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 {
 	struct btintel_pcie_dump_mem_info *dump_info = &data->dump_info;
 	struct hci_dev *hdev = data->hdev;
+	struct device *dump_dev = &hdev->dev;
 	struct btintel_pcie_dump_entry *entry;
 	struct btintel_pcie_dump_file_hdr *file_hdr;
 	struct btintel_pcie_yoyo_region *region;
+	u32 mask_buf[BTINTEL_PCIE_REGION_LIST_SIZE];
+	const u32 *dump_regions = NULL;
+	const u32 *fixed_regions;
 	struct scatterlist *sg_dump_data;
 	u32 status_reg, wrap_reg;
 	u32 dumped_dram_allocs = 0;
@@ -1712,6 +1830,33 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 
 	if (!IS_ENABLED(CONFIG_DEV_COREDUMP))
 		return -EOPNOTSUPP;
+
+	/* Latch the staged mask once so every region decision below sees the
+	 * same trigger, even if another timepoint fires during this dump. The
+	 * staging is consumed here, so a later dump that never staged a mask
+	 * falls back to dump-all instead of inheriting this one.
+	 */
+	mutex_lock(&data->yoyo.lock);
+	if (data->yoyo.active_regions_valid) {
+		memcpy(mask_buf, data->yoyo.active_regions_mask,
+		       sizeof(mask_buf));
+		data->yoyo.active_regions_valid = false;
+		dump_regions = mask_buf;
+	}
+	mutex_unlock(&data->yoyo.lock);
+
+	/* On an assert the fixed regions are the primary evidence, so they are
+	 * collected regardless of the trigger mask, as on Windows.
+	 */
+	fixed_regions = dump_regions;
+	if (data->dmp_hdr.trigger_reason == BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT)
+		fixed_regions = NULL;
+
+	if (dump_regions)
+		bt_dev_dbg(hdev, "YoYo: dump start: trigger mask=0x%08x%08x",
+			   dump_regions[1], dump_regions[0]);
+	else
+		bt_dev_dbg(hdev, "YoYo: dump start: no trigger, dump all");
 
 	hw_variant = INTEL_HW_VARIANT(data->cnvi);
 
@@ -1729,12 +1874,22 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 		return -EINVAL;
 	}
 
-	/* Collect the debug regions into a devcoredump. With YoYo enabled the
-	 * REGION TLVs declare them, otherwise the built-in DRAM monitors are
-	 * used.
+	/* Collect the enabled debug regions into a devcoredump.
+	 *   YoYo off                     -> dump all (legacy)
+	 *   YoYo on, no trigger for TP   -> dump all
+	 *   YoYo on, mask non-zero       -> dump only the masked regions
+	 *   YoYo on, mask all-zero       -> dump nothing
 	 */
 	if (data->yoyo.enabled) {
 		list_for_each_entry(region, &data->yoyo.region_list, list) {
+			const u32 *mask =
+				btintel_pcie_yoyo_is_fixed_region(region->region_id) ?
+				fixed_regions : dump_regions;
+
+			if (!btintel_pcie_yoyo_region_active(mask,
+							     region->region_id))
+				continue;
+
 			alloc_id = 0;
 			/* Several regions may name the same allocation; copy
 			 * its buffers once.
@@ -1796,6 +1951,8 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 	}
 
 	if (dump_info->smem_size &&
+	    btintel_pcie_yoyo_region_active(fixed_regions,
+					    BTINTEL_PCIE_INI_ID_SMEM) &&
 	    !btintel_pcie_yoyo_region_configured(&data->yoyo,
 						 BTINTEL_PCIE_INI_ID_SMEM)) {
 		if (!btintel_pcie_dump_smem_monitor_region(data, &dump_list,
@@ -1807,6 +1964,8 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 	}
 
 	if (dump_info->exception_dump_addr && dump_info->exception_dump_len &&
+	    btintel_pcie_yoyo_region_active(fixed_regions,
+					    BTINTEL_PCIE_INI_ID_EXCEPTION_EVT) &&
 	    !btintel_pcie_yoyo_region_configured(&data->yoyo,
 						 BTINTEL_PCIE_INI_ID_EXCEPTION_EVT)) {
 		ret = btintel_pcie_dump_target_region(data, &dump_list,
@@ -1822,25 +1981,32 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 				    BTINTEL_PCIE_INI_ID_DCCM, "DCCM",
 				    dump_info->dccm_addr_start,
 				    dump_info->dccm_size,
-				    &regions_mask);
+				    fixed_regions, &regions_mask);
 
 	btintel_pcie_dump_mem_range(data, &dump_list,
 				    BTINTEL_PCIE_INI_ID_SDS, "SDS",
 				    dump_info->sds_start_addr_start,
 				    dump_info->sds_start_size,
-				    &regions_mask);
+				    fixed_regions, &regions_mask);
 
 	btintel_pcie_dump_mem_range(data, &dump_list,
 				    BTINTEL_PCIE_INI_ID_SDS_IOSF, "SDS_IOSF",
 				    dump_info->sds_iosf_data_addr_start,
 				    dump_info->sds_iosf_data_size,
-				    &regions_mask);
+				    fixed_regions, &regions_mask);
 
 	btintel_pcie_dump_mem_range(data, &dump_list,
 				    BTINTEL_PCIE_INI_ID_ECL, "ECL_REGION",
 				    dump_info->ecl_addr_start,
 				    dump_info->ecl_size,
-				    &regions_mask);
+				    fixed_regions, &regions_mask);
+
+	/* A trigger that selected no region has nothing to report */
+	if (dump_regions && !regions_mask) {
+		bt_dev_dbg(hdev, "YoYo: trigger selected no region, no dump");
+		btintel_pcie_dump_list_free(&dump_list);
+		return 0;
+	}
 
 	ret = btintel_pcie_dump_info(data, &dump_list, regions_mask);
 	if (ret) {
@@ -1872,8 +2038,15 @@ static int btintel_pcie_read_debug_regions(struct btintel_pcie_data *data)
 			offs += entry->size;
 		}
 
+		/* A D3 entry dump is read only after resume, when the restore
+		 * path has re-registered hdev; attach it to the PCI device so
+		 * it does not pin the old hci index.
+		 */
+		if (data->dmp_hdr.yoyo_timepoint == BTINTEL_PCIE_TP_HOST_D3_START)
+			dump_dev = &data->pdev->dev;
+
 		bt_dev_dbg(hdev, "triggering dev_coredumpsg()");
-		dev_coredumpsg(&hdev->dev, sg_dump_data, file_len, GFP_KERNEL);
+		dev_coredumpsg(dump_dev, sg_dump_data, file_len, GFP_KERNEL);
 	} else {
 		bt_dev_err(hdev, "Failed to allocate scatter-gather table for coredump");
 		ret = -ENOMEM;
@@ -1894,7 +2067,7 @@ static void btintel_pcie_dump_traces(struct hci_dev *hdev)
 		bt_dev_err(hdev, "Failed to get mac access: (%d)", ret);
 		btintel_pcie_release_mac_access(data);
 		mutex_unlock(&data->mac_access_lock);
-		return;
+		goto discard_regions;
 	}
 
 	ret = btintel_pcie_read_debug_regions(data);
@@ -1904,6 +2077,12 @@ static void btintel_pcie_dump_traces(struct hci_dev *hdev)
 
 	if (ret)
 		bt_dev_err(hdev, "Failed to dump traces: (%d)", ret);
+
+discard_regions:
+
+	mutex_lock(&data->yoyo.lock);
+	data->yoyo.active_regions_valid = false;
+	mutex_unlock(&data->yoyo.lock);
 }
 
 static bool btintel_pcie_is_blazariw(struct pci_dev *pdev)
@@ -2963,12 +3142,13 @@ exit_on_error:
  * consumes it.
  */
 static bool btintel_pcie_queue_coredump(struct btintel_pcie_data *data,
-					u16 trigger_reason)
+					u16 trigger_reason, u32 yoyo_tp)
 {
 	if (test_and_set_bit(BTINTEL_PCIE_COREDUMP_INPROGRESS, &data->flags))
 		return false;
 
 	data->dmp_hdr.trigger_reason = trigger_reason;
+	data->dmp_hdr.yoyo_timepoint = yoyo_tp;
 
 	if (queue_work(data->dump_workqueue, &data->coredump_work))
 		return true;
@@ -2997,7 +3177,22 @@ static bool btintel_pcie_consume_user_dump(struct btintel_pcie_data *data)
 		return false;
 
 	cancel_delayed_work(&data->user_dump_work);
+	wake_up(&data->user_dump_wait_q);
 	return true;
+}
+
+/* Queue the dump a consumed doorbell request asked for. D3 entry borrows the
+ * user-trigger doorbell, so its dump carries the D3 reason and timepoint.
+ */
+static bool btintel_pcie_queue_user_dump(struct btintel_pcie_data *data)
+{
+	u32 tp = READ_ONCE(data->user_dump_tp);
+	u16 reason = BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER;
+
+	if (tp == BTINTEL_PCIE_TP_HOST_D3_START)
+		reason = BTINTEL_PCIE_TRIGGER_REASON_D0_EXIT;
+
+	return btintel_pcie_queue_coredump(data, reason, tp);
 }
 
 static void btintel_pcie_msix_fw_trigger_handler(struct btintel_pcie_data *data)
@@ -3048,8 +3243,7 @@ static void btintel_pcie_msix_fw_trigger_handler(struct btintel_pcie_data *data)
 	 * fwtrigger_work and release the guard here.
 	 */
 	if (btintel_pcie_consume_user_dump(data)) {
-		if (!btintel_pcie_queue_coredump(data,
-						 BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER))
+		if (!btintel_pcie_queue_user_dump(data))
 			bt_dev_warn(data->hdev,
 				    "user-triggered dump dropped: coredump not queued");
 		clear_bit(BTINTEL_PCIE_FWTRIGGER_DUMP_INPROGRESS, &data->flags);
@@ -3061,7 +3255,8 @@ static void btintel_pcie_msix_fw_trigger_handler(struct btintel_pcie_data *data)
 		return;
 	}
 
-	btintel_pcie_queue_coredump(data, BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT);
+	btintel_pcie_queue_coredump(data, BTINTEL_PCIE_TRIGGER_REASON_FW_SOFT_TRIG,
+				    BTINTEL_PCIE_TP_FW_RSP_OR_NOTIF);
 }
 
 static void btintel_pcie_msix_hw_exp_handler(struct btintel_pcie_data *data)
@@ -3083,7 +3278,8 @@ static void btintel_pcie_msix_hw_exp_handler(struct btintel_pcie_data *data)
 	 * on the ordered @dump_workqueue (preserves the original
 	 * coredump-then-hwexp ordering).
 	 */
-	btintel_pcie_queue_coredump(data, BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT);
+	btintel_pcie_queue_coredump(data, BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT,
+				    BTINTEL_PCIE_TP_FW_ASSERT);
 
 	queue_work(data->dump_workqueue, &data->hwexp_work);
 }
@@ -3108,6 +3304,11 @@ static void btintel_pcie_coredump_worker(struct work_struct *work)
 			    "Skipping coredump: debug traces routed to WiFi DBGC");
 		goto out;
 	}
+
+	/* Stage the region mask of the trigger configured for this dump's
+	 * timepoint. Dump timepoints carry no HCI commands or config sets.
+	 */
+	btintel_pcie_yoyo_handle_trigger(data, data->dmp_hdr.yoyo_timepoint);
 
 	btintel_pcie_dump_traces(data->hdev);
 	/* 0 means no dump yet, so never store it */
@@ -3175,9 +3376,10 @@ static void btintel_pcie_user_dump_worker(struct work_struct *work)
 	    !test_and_clear_bit(BTINTEL_PCIE_USER_TRIGGERED_DUMP, &data->flags))
 		return;
 
+	wake_up(&data->user_dump_wait_q);
+
 	if (btintel_pcie_dump_rate_limited(data) ||
-	    !btintel_pcie_queue_coredump(data,
-					 BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER)) {
+	    !btintel_pcie_queue_user_dump(data)) {
 		bt_dev_warn(data->hdev,
 			    "DBGC flush doorbell timed out, dump dropped: busy or rate-limited");
 		return;
@@ -4554,6 +4756,12 @@ static int btintel_pcie_setup(struct hci_dev *hdev)
 		/* Once per setup, before the HCI init reset, as on Windows */
 		btintel_pcie_yoyo_handle_timepoint(data,
 						   BTINTEL_PCIE_TP_AFTER_ALIVE);
+
+		/* A power-off resume reaches the device through FLR and setup,
+		 * so D3_END commands are sent here as well as on resume.
+		 */
+		btintel_pcie_yoyo_send_hcmds(data, BTINTEL_PCIE_TP_HOST_D3_END,
+					     true);
 	}
 	return err;
 }
@@ -5121,6 +5329,8 @@ static int btintel_pcie_probe(struct pci_dev *pdev,
 	init_waitqueue_head(&data->rfkill_wait_q);
 	data->rfkill_wait_done = false;
 
+	init_waitqueue_head(&data->user_dump_wait_q);
+
 	data->workqueue = alloc_ordered_workqueue(KBUILD_MODNAME, WQ_HIGHPRI);
 	if (!data->workqueue)
 		return -ENOMEM;
@@ -5356,7 +5566,8 @@ static void btintel_pcie_user_dump_req_worker(struct work_struct *work)
 	 */
 	if (test_bit(BTINTEL_PCIE_CORE_HALTED, &data->flags)) {
 		btintel_pcie_queue_coredump(data,
-					    BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER);
+					    BTINTEL_PCIE_TRIGGER_REASON_USER_TRIGGER,
+					    BTINTEL_PCIE_TP_USER_TRIGGER);
 		return;
 	}
 
@@ -5374,6 +5585,9 @@ static void btintel_pcie_user_dump_req_worker(struct work_struct *work)
 	 * the user-dump reason. This is rare and does not affect the dump
 	 * contents.
 	 */
+	WRITE_ONCE(data->user_dump_tp, BTINTEL_PCIE_TP_USER_TRIGGER);
+	/* Order the label before the flag the interrupt handler consumes */
+	smp_mb__before_atomic();
 	set_bit(BTINTEL_PCIE_USER_TRIGGERED_DUMP, &data->flags);
 	if (!queue_delayed_work(data->dump_workqueue, &data->user_dump_work,
 				secs_to_jiffies(BTINTEL_PCIE_USER_DUMP_TIMEOUT_SEC))) {
@@ -5490,6 +5704,71 @@ static int btintel_pcie_set_dxstate(struct btintel_pcie_data *data, u32 dxstate)
 	return -EBUSY;
 }
 
+/* Run the D3_START actions while the controller is still in D0: send its HCI
+ * commands, then flush the DBGC through the user-trigger doorbell if a D3_START
+ * trigger is configured. The suspend path that follows drains the dump.
+ */
+static void btintel_pcie_yoyo_at_d3_entry(struct btintel_pcie_data *data)
+{
+	bool have_trigger;
+
+	if (!data->yoyo.enabled || !btintel_pcie_fw_operational(data) ||
+	    test_bit(BTINTEL_PCIE_CORE_HALTED, &data->flags))
+		return;
+
+	bt_dev_dbg(data->hdev, "YoYo: handle D3 entry timepoint");
+
+	/* A queued sysfs request or the timeout of an earlier one would
+	 * compete for the doorbell and the label; suspend drops both anyway.
+	 */
+	cancel_work_sync(&data->user_dump_req_work);
+	cancel_delayed_work_sync(&data->user_dump_work);
+
+	btintel_pcie_yoyo_send_hcmds(data, BTINTEL_PCIE_TP_HOST_D3_START, false);
+
+	mutex_lock(&data->yoyo.lock);
+	have_trigger = !!btintel_pcie_yoyo_find_trigger(&data->yoyo,
+							BTINTEL_PCIE_TP_HOST_D3_START);
+	mutex_unlock(&data->yoyo.lock);
+
+	if (!have_trigger || btintel_pcie_dbg_to_wifi(data))
+		return;
+
+	/* An HCMD timeout above may have halted the core or started recovery */
+	if (!btintel_pcie_fw_operational(data) ||
+	    test_bit(BTINTEL_PCIE_CORE_HALTED, &data->flags))
+		return;
+
+	if (btintel_pcie_dump_rate_limited(data)) {
+		bt_dev_warn(data->hdev, "YoYo: D3 entry dump skipped, rate-limited");
+		return;
+	}
+
+	if (test_bit(BTINTEL_PCIE_COREDUMP_INPROGRESS, &data->flags) ||
+	    test_bit(BTINTEL_PCIE_FWTRIGGER_DUMP_INPROGRESS, &data->flags) ||
+	    test_bit(BTINTEL_PCIE_USER_TRIGGERED_DUMP, &data->flags)) {
+		bt_dev_warn(data->hdev,
+			    "YoYo: D3 entry dump skipped, collection already in progress");
+		return;
+	}
+
+	WRITE_ONCE(data->user_dump_tp, BTINTEL_PCIE_TP_HOST_D3_START);
+	/* Order the label before the flag the interrupt handler consumes */
+	smp_mb__before_atomic();
+	set_bit(BTINTEL_PCIE_USER_TRIGGERED_DUMP, &data->flags);
+
+	btintel_pcie_trigger_fw_dump_collect(data);
+
+	/* No timeout worker is armed; suspend drops an unanswered request */
+	if (!wait_event_timeout(data->user_dump_wait_q,
+				!test_bit(BTINTEL_PCIE_USER_TRIGGERED_DUMP,
+					  &data->flags),
+				msecs_to_jiffies(BTINTEL_PCIE_D3_COREDUMP_TIMEOUT_MS)))
+		bt_dev_warn(data->hdev,
+			    "YoYo: D3 entry dump not acknowledged within %d ms",
+			    BTINTEL_PCIE_D3_COREDUMP_TIMEOUT_MS);
+}
+
 static int btintel_pcie_suspend_late(struct device *dev, pm_message_t mesg)
 {
 	struct pci_dev *pdev = to_pci_dev(dev);
@@ -5499,6 +5778,20 @@ static int btintel_pcie_suspend_late(struct device *dev, pm_message_t mesg)
 	int err;
 
 	data = pci_get_drvdata(pdev);
+
+	/* S0ix (s2idle) uses D3_HOT; S3, freeze and hibernate use D3_COLD. */
+	if (mesg.event == PM_EVENT_SUSPEND &&
+	    pm_suspend_target_state == PM_SUSPEND_TO_IDLE)
+		dxstate = BTINTEL_PCIE_STATE_D3_HOT;
+	else
+		dxstate = BTINTEL_PCIE_STATE_D3_COLD;
+
+	/* The D3_START dump is answered through the firmware trigger
+	 * interrupt, so it runs before that is masked. S0ix enters D3 on every
+	 * runtime idle, so only a real power-off collects it.
+	 */
+	if (dxstate == BTINTEL_PCIE_STATE_D3_COLD)
+		btintel_pcie_yoyo_at_d3_entry(data);
 
 	btintel_pcie_mask_hw_rfkill(data);
 	btintel_pcie_mask_fwtrig(data);
@@ -5514,13 +5807,6 @@ static int btintel_pcie_suspend_late(struct device *dev, pm_message_t mesg)
 	cancel_delayed_work_sync(&data->user_dump_work);
 	flush_work(&data->fwtrigger_work);
 	flush_work(&data->coredump_work);
-
-	/* S0ix (s2idle) uses D3_HOT; S3, freeze and hibernate use D3_COLD. */
-	if (mesg.event == PM_EVENT_SUSPEND &&
-	    pm_suspend_target_state == PM_SUSPEND_TO_IDLE)
-		dxstate = BTINTEL_PCIE_STATE_D3_HOT;
-	else
-		dxstate = BTINTEL_PCIE_STATE_D3_COLD;
 
 	if (data->log_mask & BTINTEL_PCIE_LOG_SX)
 		bt_dev_info(data->hdev,
@@ -5614,6 +5900,17 @@ static int btintel_pcie_resume_event(struct device *dev, pm_message_t mesg)
 		bt_dev_dbg(data->hdev,
 			   "device entered into d0 state from d3 in %lld us",
 			   ktime_to_us(ktime_get() - start));
+		/* Freeze resumes here without re-running setup(), which is
+		 * where the other D0-entry paths send this timepoint. S0ix never
+		 * sent D3_START, so it gets no D3_END either. The event is part
+		 * of the test because pm_suspend_target_state is stale on thaw.
+		 */
+		if (test_bit(BTINTEL_PCIE_SETUP_DONE, &data->flags) &&
+		    !(mesg.event == PM_EVENT_RESUME &&
+		      pm_suspend_target_state == PM_SUSPEND_TO_IDLE))
+			btintel_pcie_yoyo_send_hcmds(data,
+						     BTINTEL_PCIE_TP_HOST_D3_END,
+						     false);
 		return err;
 	}
 
@@ -5628,7 +5925,8 @@ static int btintel_pcie_resume_event(struct device *dev, pm_message_t mesg)
 			btintel_pcie_in_device_halt(data)) {
 		bt_dev_err(data->hdev, "Controller in error state for D0 entry");
 		btintel_pcie_queue_coredump(data,
-					    BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT);
+					    BTINTEL_PCIE_TRIGGER_REASON_FW_ASSERT,
+					    BTINTEL_PCIE_TP_FW_ASSERT);
 		set_bit(BTINTEL_PCIE_CORE_HALTED, &data->flags);
 		btintel_pcie_request_reset(data, BTINTEL_PCIE_IOSF_PRR_FLR);
 	}

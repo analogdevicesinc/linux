@@ -670,7 +670,9 @@ static int btintel_pcie_yoyo_parse_hcmd(struct btintel_pcie_yoyo_ctx *ctx,
 	}
 
 	time_point = get_unaligned_le32(&tlv->time_point);
-	if (time_point != BTINTEL_PCIE_TP_AFTER_ALIVE) {
+	if (time_point != BTINTEL_PCIE_TP_AFTER_ALIVE &&
+	    time_point != BTINTEL_PCIE_TP_HOST_D3_START &&
+	    time_point != BTINTEL_PCIE_TP_HOST_D3_END) {
 		BT_WARN("YoYo: skipping hcmd for timepoint %u", time_point);
 		return 0;
 	}
@@ -919,6 +921,9 @@ void btintel_pcie_yoyo_cleanup(struct btintel_pcie_yoyo_ctx *ctx)
 		kfree(trigger);
 	}
 
+	ctx->active_regions_valid = false;
+	memset(ctx->active_regions_mask, 0, sizeof(ctx->active_regions_mask));
+
 	mutex_unlock(&ctx->lock);
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_cleanup);
@@ -980,17 +985,7 @@ int btintel_pcie_yoyo_load_and_parse(struct btintel_pcie_yoyo_ctx *ctx,
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_load_and_parse);
 
-/**
- * btintel_pcie_yoyo_find_trigger - Look up the trigger configured for a timepoint
- * @ctx: YoYo context holding the parsed trigger list
- * @tp: timepoint to resolve
- *
- * Caller must hold @ctx->lock to serialize against btintel_pcie_yoyo_cleanup()
- * and ensure the returned pointer remains valid during use.
- *
- * Return: the first matching trigger, or NULL when none is configured or YoYo
- * is disabled.
- */
+/* Look up the trigger configured for a timepoint */
 const struct btintel_pcie_yoyo_trigger *
 btintel_pcie_yoyo_find_trigger(struct btintel_pcie_yoyo_ctx *ctx,
 			       enum btintel_pcie_dbg_timepoint tp)
@@ -1007,6 +1002,30 @@ btintel_pcie_yoyo_find_trigger(struct btintel_pcie_yoyo_ctx *ctx,
 	return NULL;
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_find_trigger);
+
+/* select the configured DBGC regions */
+void btintel_pcie_yoyo_get_dram_regions_mask(struct btintel_pcie_yoyo_ctx *ctx,
+					     u32 *mask)
+{
+	struct btintel_pcie_yoyo_region *region;
+
+	mask[0] = 0;
+	mask[1] = 0;
+
+	if (!ctx || !ctx->enabled)
+		return;
+
+	list_for_each_entry(region, &ctx->region_list, list) {
+		if (region->type != BTINTEL_PCIE_REGION_DRAM_BUF)
+			continue;
+
+		if (region->region_id >= BTINTEL_PCIE_REGION_LIST_SIZE * 32)
+			continue;
+
+		mask[region->region_id / 32] |= BIT(region->region_id % 32);
+	}
+}
+EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_get_dram_regions_mask);
 
 /* Region types the dump path can emit. The parser accepts every type the
  * file may carry, so a region of any other type must not claim its ID.
@@ -1034,6 +1053,67 @@ bool btintel_pcie_yoyo_region_configured(struct btintel_pcie_yoyo_ctx *ctx,
 	return false;
 }
 EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_region_configured);
+
+/*
+ * Check if a region should be dumped.
+ * A NULL dump_regions means no trigger was latched and dump all.
+ * A non-NULL all-zero mask is a trigger that selected nothing, and collects no region.
+ * ex: DRAM_MONITOR3 (DBGC3): word 1 and bit 29 : (mask[1] & 0x20000000)
+ */
+bool btintel_pcie_yoyo_region_active(const u32 *dump_regions, u32 region_id)
+{
+	u32 word = region_id / 32;
+	u32 bit = region_id % 32;
+
+	/* If no trigger was latched, consider the region active by default */
+	if (!dump_regions)
+		return true;
+
+	return !!(dump_regions[word] & BIT(bit));
+}
+EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_region_active);
+
+/* Regions the firmware reports through the mailbox TLVs. On an assert these
+ * are the primary evidence, so they are collected regardless of the trigger
+ * mask, whether the definition comes from a REGION TLV or the mailbox.
+ */
+bool btintel_pcie_yoyo_is_fixed_region(u32 region_id)
+{
+	switch (region_id) {
+	case BTINTEL_PCIE_INI_ID_EXCEPTION_EVT:
+	case BTINTEL_PCIE_INI_ID_SMEM:
+	case BTINTEL_PCIE_INI_ID_DCCM:
+	case BTINTEL_PCIE_INI_ID_SDS:
+	case BTINTEL_PCIE_INI_ID_SDS_IOSF:
+	case BTINTEL_PCIE_INI_ID_ECL:
+		return true;
+	default:
+		return false;
+	}
+}
+EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_is_fixed_region);
+
+/* convert timepoint enum to string */
+const char *btintel_pcie_yoyo_tp_str(enum btintel_pcie_dbg_timepoint tp)
+{
+	switch (tp) {
+	case BTINTEL_PCIE_TP_EARLY:			return "EARLY";
+	case BTINTEL_PCIE_TP_AFTER_ALIVE:		return "AFTER_ALIVE";
+	case BTINTEL_PCIE_TP_FW_ASSERT:			return "FW_ASSERT";
+	case BTINTEL_PCIE_TP_FW_HW_ERROR:		return "FW_HW_ERROR";
+	case BTINTEL_PCIE_TP_FW_RSP_OR_NOTIF:		return "FW_RSP_OR_NOTIF";
+	case BTINTEL_PCIE_TP_USER_TRIGGER:		return "USER_TRIGGER";
+	case BTINTEL_PCIE_TP_PERIODIC:			return "PERIODIC";
+	case BTINTEL_PCIE_TP_HOST_ASSERT:		return "HOST_ASSERT";
+	case BTINTEL_PCIE_TP_HOST_ALIVE_TIMEOUT:	return "HOST_ALIVE_TIMEOUT";
+	case BTINTEL_PCIE_TP_HOST_DEVICE_ENABLE:	return "HOST_DEVICE_ENABLE";
+	case BTINTEL_PCIE_TP_HOST_DEVICE_DISABLE:	return "HOST_DEVICE_DISABLE";
+	case BTINTEL_PCIE_TP_HOST_D3_START:		return "HOST_D3_START";
+	case BTINTEL_PCIE_TP_HOST_D3_END:		return "HOST_D3_END";
+	default:					return "UNKNOWN";
+	}
+}
+EXPORT_SYMBOL_GPL(btintel_pcie_yoyo_tp_str);
 
 /**
  * btintel_pcie_yoyo_get_buf_alloc - Query buffer allocation config for a DBGC

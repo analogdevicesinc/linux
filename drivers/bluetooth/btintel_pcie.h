@@ -598,6 +598,7 @@ struct btintel_pcie_dump_header {
 	u32		write_ptr;
 	u32		wrap_ctr;
 	u16		trigger_reason;
+	u32		yoyo_timepoint;
 	int		state;
 };
 
@@ -697,7 +698,9 @@ struct btintel_pcie_error_dump_data {
 
 /* Time point values matching iwl_fw_ini_time_point for fwdump parser */
 #define BTINTEL_PCIE_TIME_POINT_FW_ASSERT	4
+#define BTINTEL_PCIE_TIME_POINT_FW_RSP_OR_NOTIF	8
 #define BTINTEL_PCIE_TIME_POINT_USER_TRIGGER	9
+#define BTINTEL_PCIE_TIME_POINT_HOST_D3_START	16
 
 /*
  * Dump info struct - single TLV containing all metadata.
@@ -817,6 +820,8 @@ struct btintel_pcie_page_table {
  * @txq: TX Queue struct
  * @rxq: RX Queue struct
  * @alive_intr_ctxt: Alive interrupt context
+ * @user_dump_tp: Timepoint the pending doorbell request is dumped under
+ * @user_dump_wait_q: Woken when the pending doorbell request is consumed
  */
 struct btintel_pcie_data {
 	struct pci_dev	*pdev;
@@ -884,6 +889,8 @@ struct btintel_pcie_data {
 	struct work_struct	mbox_work;
 	struct delayed_work	user_dump_work;
 	struct work_struct	user_dump_req_work;
+	u32			user_dump_tp;
+	wait_queue_head_t	user_dump_wait_q;
 
 	struct dma_pool	*dma_pool;
 	dma_addr_t	dma_p_addr;
