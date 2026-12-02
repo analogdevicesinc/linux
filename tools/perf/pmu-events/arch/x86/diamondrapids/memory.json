@@ -176,7 +176,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_MISS",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFFFFF000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_MISS Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -187,7 +186,6 @@
         "EventName": "OMR.DEMAND_RFO.L3_MISS",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFFFFF000000002",
-        "PublicDescription": "OMR.DEMAND_RFO.L3_MISS Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -198,7 +196,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_MISS",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFFFFF000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_MISS Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },

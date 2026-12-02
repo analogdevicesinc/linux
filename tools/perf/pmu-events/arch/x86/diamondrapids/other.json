@@ -169,7 +169,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.ANY_MEMORY",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5FF0000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.ANY_MEMORY Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -180,7 +179,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.ANY_RESPONSE",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0x4000000000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.ANY_RESPONSE Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -191,7 +189,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_ANY_CBB.HITM",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFB002400000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_ANY_CBB.HITM Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -202,7 +199,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HIT.ANY_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFF002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HIT.ANY_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -213,7 +209,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HIT.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFD002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HIT.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -224,7 +219,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HIT.REMOTE_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFE002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HIT.REMOTE_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -235,7 +229,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITESF.ANY_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF7002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITESF.ANY_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -246,7 +239,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITESF.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITESF.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -257,7 +249,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITESF.REMOTE_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF6002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITESF.REMOTE_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -268,7 +259,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITM.ANY_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFB002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITM.ANY_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -279,7 +269,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITM.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF9002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITM.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -290,7 +279,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITM.REMOTE_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFA002000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_OTHER_CBB.HITM.REMOTE_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -301,7 +289,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HIT",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xED000400000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HIT Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -312,7 +299,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HIT.SNP_HIT_NO_FWD",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0x4D000400000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HIT.SNP_HIT_NO_FWD Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -323,7 +309,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HITESF",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE5000400000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HITESF Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -334,7 +319,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HITM",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE9000400000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.L3_SAME_CBB.HITM Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -345,7 +329,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.MEM_REGION_0",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5010000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.MEM_REGION_0 Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -356,7 +339,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.MEM_REGION_1",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5020000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.MEM_REGION_1 Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -367,7 +349,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.MEM_REGION_2",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5040000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.MEM_REGION_2 Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -378,7 +359,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.MEM_REGION_3",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5080000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.MEM_REGION_3 Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -389,7 +369,6 @@
         "EventName": "OMR.DEMAND_DATA_RD.MEM_REGION_4",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5100000000001",
-        "PublicDescription": "OMR.DEMAND_DATA_RD.MEM_REGION_4 Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -400,7 +379,6 @@
         "EventName": "OMR.DEMAND_RFO.L3_ANY_CBB.HITM",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFB002400000002",
-        "PublicDescription": "OMR.DEMAND_RFO.L3_ANY_CBB.HITM Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -411,7 +389,6 @@
         "EventName": "OMR.DEMAND_RFO.L3_OTHER_CBB.HITM.ANY_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFB002000000002",
-        "PublicDescription": "OMR.DEMAND_RFO.L3_OTHER_CBB.HITM.ANY_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -422,7 +399,6 @@
         "EventName": "OMR.DEMAND_RFO.L3_OTHER_CBB.HITM.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF9002000000002",
-        "PublicDescription": "OMR.DEMAND_RFO.L3_OTHER_CBB.HITM.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -433,7 +409,6 @@
         "EventName": "OMR.DEMAND_RFO.L3_OTHER_CBB.HITM.REMOTE_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xFA002000000002",
-        "PublicDescription": "OMR.DEMAND_RFO.L3_OTHER_CBB.HITM.REMOTE_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -444,7 +419,6 @@
         "EventName": "OMR.DEMAND_RFO.L3_SAME_CBB.HITM",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE9000400000002",
-        "PublicDescription": "OMR.DEMAND_RFO.L3_SAME_CBB.HITM Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -455,7 +429,6 @@
         "EventName": "OMR.MODIFIED_WRITE.ANY_RESPONSE",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0x4000000000000808",
-        "PublicDescription": "OMR.MODIFIED_WRITE.ANY_RESPONSE Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -466,7 +439,6 @@
         "EventName": "OMR.READS_TO_CORE.ANY_MEMORY",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5FF0000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.ANY_MEMORY Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -477,7 +449,6 @@
         "EventName": "OMR.READS_TO_CORE.ANY_RESPONSE",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0x4000000000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.ANY_RESPONSE Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -488,7 +459,6 @@
         "EventName": "OMR.READS_TO_CORE.L2_HITESF_OTHER_CBB_LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE5004000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L2_HITESF_OTHER_CBB_LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -499,7 +469,6 @@
         "EventName": "OMR.READS_TO_CORE.L2_HITM_OTHER_CBB_LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE9004000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L2_HITM_OTHER_CBB_LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -510,7 +479,6 @@
         "EventName": "OMR.READS_TO_CORE.L2_OTHER_CBB.HITESF.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE5004000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L2_OTHER_CBB.HITESF.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -521,7 +489,6 @@
         "EventName": "OMR.READS_TO_CORE.L2_OTHER_CBB.HITM.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE9004000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L2_OTHER_CBB.HITM.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -532,7 +499,6 @@
         "EventName": "OMR.READS_TO_CORE.L2_OTHER_MODULE.SAME_CBB.HITESF",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xC5000800004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L2_OTHER_MODULE.SAME_CBB.HITESF Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -543,7 +509,6 @@
         "EventName": "OMR.READS_TO_CORE.L2_OTHER_MODULE.SAME_CBB.HITM",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xC9000800004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L2_OTHER_MODULE.SAME_CBB.HITM Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -554,7 +519,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_HITESF_OTHER_CBB_LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5002000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_HITESF_OTHER_CBB_LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -565,7 +529,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_HITESF_SAME_CBB",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE5000400004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_HITESF_SAME_CBB Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -576,7 +539,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_HITM_OTHER_CBB_LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF9002000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_HITM_OTHER_CBB_LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -587,7 +549,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_HITM_SAME_CBB",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE9000400004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_HITM_SAME_CBB Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -598,7 +559,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_OTHER_CBB.HITESF.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF5002000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_OTHER_CBB.HITESF.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -609,7 +569,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_OTHER_CBB.HITM.LOCAL_SOCKET",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xF9002000004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_OTHER_CBB.HITM.LOCAL_SOCKET Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -620,7 +579,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_SAME_CBB.HITESF",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE5000400004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_SAME_CBB.HITESF Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -631,7 +589,6 @@
         "EventName": "OMR.READS_TO_CORE.L3_SAME_CBB.HITM",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xE9000400004477",
-        "PublicDescription": "OMR.READS_TO_CORE.L3_SAME_CBB.HITM Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -642,7 +599,6 @@
         "EventName": "OMR.READS_TO_CORE.OTHER_MODULE_L2_HITESF_SAME_CBB",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xC5000800004477",
-        "PublicDescription": "OMR.READS_TO_CORE.OTHER_MODULE_L2_HITESF_SAME_CBB Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -653,7 +609,6 @@
         "EventName": "OMR.READS_TO_CORE.OTHER_MODULE_L2_HITM_SAME_CBB",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0xC9000800004477",
-        "PublicDescription": "OMR.READS_TO_CORE.OTHER_MODULE_L2_HITM_SAME_CBB Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
@@ -664,7 +619,6 @@
         "EventName": "OMR.STREAMING_WR.ANY_RESPONSE",
         "MSRIndex": "0x3E0,0x3E1,0x3E2,0x3E3",
         "MSRValue": "0x4000000000000800",
-        "PublicDescription": "OMR.STREAMING_WR.ANY_RESPONSE Available PDIST counters: 0",
         "SampleAfterValue": "100003",
         "UMask": "0x1"
     },
