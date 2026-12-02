@@ -1064,14 +1064,18 @@ static uint64_t adrv910x_CalStatus_Rd64(const uint8_t *raw, uint32_t offset)
     return value;
 }
 
-static float adrv910x_CalStatus_RdFloat(const uint8_t *raw, uint32_t offset)
+static adi_adrv910x_CalFloat_t adrv910x_CalStatus_RdFloat(const uint8_t *raw, uint32_t offset)
 {
+#ifdef __KERNEL__
+    return adrv910x_CalStatus_Rd32(raw, offset);
+#else
     uint32_t bits = adrv910x_CalStatus_Rd32(raw, offset);
     float value = 0.0f;
 
     (void)memcpy(&value, &bits, sizeof(value));
 
     return value;
+#endif
 }
 
 /*----------------------------------------------------------------------------

@@ -20,6 +20,13 @@
 
 #include "adi_adrv910x_types.h"
 
+#ifdef __KERNEL__
+/* No floating point in the kernel: hold the raw IEEE-754 single precision bits */
+typedef uint32_t adi_adrv910x_CalFloat_t;
+#else
+typedef float adi_adrv910x_CalFloat_t;
+#endif
+
 /**
  * \brief Enum to select single or differential mode settings for Lo interface calibration
  */
@@ -146,12 +153,12 @@ typedef struct adi_adrv910x_TxLolInitStatus
 {
     adi_adrv910x_CalStatusHdr_t hdr;                            /*!< Common calibration status header */
     uint32_t saturationCount;                                   /*!< Number of saturated captures */
-    float gain;                                                 /*!< Estimated loopback gain */
-    float phase;                                                /*!< Estimated loopback phase */
-    float lolStatMean;                                          /*!< Running mean of the LOL statistic */
-    float lolStatM2;                                            /*!< Running sum of squared deviations */
-    float lolStatCount;                                         /*!< Number of samples in the running statistic */
-    float lolStatVariance;                                      /*!< Variance of the LOL statistic */
+    adi_adrv910x_CalFloat_t gain;                                                 /*!< Estimated loopback gain */
+    adi_adrv910x_CalFloat_t phase;                                                /*!< Estimated loopback phase */
+    adi_adrv910x_CalFloat_t lolStatMean;                                          /*!< Running mean of the LOL statistic */
+    adi_adrv910x_CalFloat_t lolStatM2;                                            /*!< Running sum of squared deviations */
+    adi_adrv910x_CalFloat_t lolStatCount;                                         /*!< Number of samples in the running statistic */
+    adi_adrv910x_CalFloat_t lolStatVariance;                                      /*!< Variance of the LOL statistic */
     int32_t perturbationScaler;                                 /*!< Perturbation scaling applied by the algorithm */
     uint32_t batchSetCount;                                     /*!< Number of batch sets processed */
     uint16_t startCnt;                                          /*!< Cal start count */
@@ -184,7 +191,7 @@ typedef struct adi_adrv910x_TxBbafGdInitStatus
     int16_t gdNeg[ADI_ADRV910X_TXBBAF_GD_ESTIMATES];                                                    /*!< Group delay estimates from the negative tone */
     int16_t gdPos[ADI_ADRV910X_TXBBAF_GD_ESTIMATES];                                                    /*!< Group delay estimates from the positive tone */
     int16_t gdAvg[ADI_ADRV910X_TXBBAF_GD_ESTIMATES];                                                    /*!< Averaged group delay estimates */
-    float gdImageMeas[ADI_ADRV910X_TXBBAF_GD_ESTIMATES][ADI_ADRV910X_TXBBAF_GD_MEAS_TYPES];             /*!< Image measurements per estimate and measurement type */
+    adi_adrv910x_CalFloat_t gdImageMeas[ADI_ADRV910X_TXBBAF_GD_ESTIMATES][ADI_ADRV910X_TXBBAF_GD_MEAS_TYPES];             /*!< Image measurements per estimate and measurement type */
     int16_t gd[ADI_ADRV910X_TXBBAF_GD_ESTIMATES];                                                       /*!< Final gd1 and gd2 estimates */
     uint32_t gdSelected;                                                                                /*!< Measurement type selected by the algorithm */
     uint16_t gdMeasCnt[ADI_ADRV910X_TXBBAF_GD_MEAS_TYPES];                                              /*!< Measurement count per measurement type */
@@ -231,8 +238,8 @@ typedef struct adi_adrv910x_RxTiaCutoffInitStatus
     bool calConverged;                                                      /*!< Calibration converged */
     uint16_t beforeCalC1[ADI_ADRV910X_TIA_CUTOFF_NUM_LPF_VALS];             /*!< C1 capacitor code before calibration, per LPF gain */
     uint16_t afterCalC1[ADI_ADRV910X_TIA_CUTOFF_NUM_LPF_VALS];              /*!< C1 capacitor code after calibration, per LPF gain */
-    float beforeCalPowerDiffC1[ADI_ADRV910X_TIA_CUTOFF_NUM_LPF_VALS];       /*!< Power difference at C1 before calibration, per LPF gain */
-    float afterCalPowerDiffC1[ADI_ADRV910X_TIA_CUTOFF_NUM_LPF_VALS];        /*!< Power difference at C1 after calibration, per LPF gain */
+    adi_adrv910x_CalFloat_t beforeCalPowerDiffC1[ADI_ADRV910X_TIA_CUTOFF_NUM_LPF_VALS];       /*!< Power difference at C1 before calibration, per LPF gain */
+    adi_adrv910x_CalFloat_t afterCalPowerDiffC1[ADI_ADRV910X_TIA_CUTOFF_NUM_LPF_VALS];        /*!< Power difference at C1 after calibration, per LPF gain */
 } adi_adrv910x_RxTiaCutoffInitStatus_t;
 
 /**
@@ -250,8 +257,8 @@ typedef struct adi_adrv910x_RxTcalInitStatus
     int32_t loc;                                                            /*!< Leakage of carrier estimate */
     int32_t hd[ADI_ADRV910X_TCAL_HD_LEN];                                   /*!< Harmonic distortion bins */
     int32_t cfirAllPass;                                                    /*!< Correction FIR all-pass indicator */
-    float cfirCoeffRe[ADI_ADRV910X_RXQEC_CFIR_NTAPS];                       /*!< Correction FIR real coefficients */
-    float cfirCoeffIm[ADI_ADRV910X_RXQEC_CFIR_NTAPS];                       /*!< Correction FIR imaginary coefficients */
+    adi_adrv910x_CalFloat_t cfirCoeffRe[ADI_ADRV910X_RXQEC_CFIR_NTAPS];                       /*!< Correction FIR real coefficients */
+    adi_adrv910x_CalFloat_t cfirCoeffIm[ADI_ADRV910X_RXQEC_CFIR_NTAPS];                       /*!< Correction FIR imaginary coefficients */
     uint8_t loDelayCalIq[ADI_ADRV910X_RX_LODELAY_LO_TABLE_SIZE][ADI_ADRV910X_RX_LODELAY_NUM_PLL][ADI_ADRV910X_RX_LODELAY_GAIN_TABLE_SIZE][ADI_ADRV910X_LO_DELAY_NUM]; /*!< Calibrated LO delay per LO, PLL, gain and I/Q */
     uint8_t freqId;                                                         /*!< Frequency identifier of the reported profile */
 } adi_adrv910x_RxTcalInitStatus_t;
