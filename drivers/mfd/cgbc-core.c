@@ -380,6 +380,13 @@ static struct platform_driver cgbc_driver = {
 
 static const struct dmi_system_id cgbc_dmi_table[] __initconst = {
 	{
+		.ident = "PA7",
+		.matches = {
+			DMI_MATCH(DMI_BOARD_VENDOR, "congatec"),
+			DMI_MATCH(DMI_BOARD_NAME, "conga-PA7"),
+		},
+	},
+	{
 		.ident = "SA7",
 		.matches = {
 			DMI_MATCH(DMI_BOARD_VENDOR, "congatec"),
