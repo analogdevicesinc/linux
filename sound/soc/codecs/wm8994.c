@@ -4703,6 +4703,13 @@ static const struct snd_soc_component_driver soc_component_dev_wm8994 = {
 	.endianness		= 1,
 };
 
+static void wm8994_put_mclk(void *data)
+{
+	struct wm8994_priv *wm8994 = data;
+
+	clk_bulk_put(ARRAY_SIZE(wm8994->mclk), wm8994->mclk);
+}
+
 static int wm8994_probe(struct platform_device *pdev)
 {
 	struct wm8994_priv *wm8994;
@@ -4720,12 +4727,16 @@ static int wm8994_probe(struct platform_device *pdev)
 	wm8994->mclk[WM8994_MCLK1].id = "MCLK1";
 	wm8994->mclk[WM8994_MCLK2].id = "MCLK2";
 
-	ret = devm_clk_bulk_get_optional(pdev->dev.parent, ARRAY_SIZE(wm8994->mclk),
-					 wm8994->mclk);
+	ret = clk_bulk_get_optional(pdev->dev.parent, ARRAY_SIZE(wm8994->mclk),
+				    wm8994->mclk);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to get clocks: %d\n", ret);
 		return ret;
 	}
+
+	ret = devm_add_action_or_reset(&pdev->dev, wm8994_put_mclk, wm8994);
+	if (ret < 0)
+		return ret;
 
 	pm_runtime_enable(&pdev->dev);
 	pm_runtime_idle(&pdev->dev);

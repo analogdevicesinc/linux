@@ -51,6 +51,8 @@ struct pcm512x_priv {
 	struct mutex mutex;
 	unsigned int bclk_ratio;
 	int force_pll_on;
+	struct snd_ratnum rats_no_pll;
+	struct snd_pcm_hw_constraint_ratnums constraints_no_pll;
 };
 
 /*
@@ -586,8 +588,9 @@ static int pcm512x_dai_startup_master(struct snd_pcm_substream *substream,
 	struct snd_soc_component *component = dai->component;
 	struct pcm512x_priv *pcm512x = snd_soc_component_get_drvdata(component);
 	struct device *dev = dai->dev;
-	struct snd_pcm_hw_constraint_ratnums *constraints_no_pll;
-	struct snd_ratnum *rats_no_pll;
+	struct snd_pcm_hw_constraint_ratnums *constraints_no_pll =
+		&pcm512x->constraints_no_pll;
+	struct snd_ratnum *rats_no_pll = &pcm512x->rats_no_pll;
 
 	if (IS_ERR(pcm512x->sclk)) {
 		dev_err(dev, "Need SCLK for master mode: %ld\n",
@@ -603,13 +606,7 @@ static int pcm512x_dai_startup_master(struct snd_pcm_substream *substream,
 					   SNDRV_PCM_HW_PARAM_FRAME_BITS,
 					   SNDRV_PCM_HW_PARAM_CHANNELS, -1);
 
-	constraints_no_pll = devm_kzalloc_obj(dev, *constraints_no_pll);
-	if (!constraints_no_pll)
-		return -ENOMEM;
 	constraints_no_pll->nrats = 1;
-	rats_no_pll = devm_kzalloc_obj(dev, *rats_no_pll);
-	if (!rats_no_pll)
-		return -ENOMEM;
 	constraints_no_pll->rats = rats_no_pll;
 	rats_no_pll->num = clk_get_rate(pcm512x->sclk) / 64;
 	rats_no_pll->den_min = 1;
