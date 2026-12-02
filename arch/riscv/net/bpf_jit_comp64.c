@@ -9,14 +9,20 @@
 #include <linux/bpf.h>
 #include <linux/filter.h>
 #include <linux/memory.h>
+#include <linux/smp.h>
 #include <linux/stop_machine.h>
 #include <asm/text-patching.h>
 #include <asm/cfi.h>
 #include <asm/percpu.h>
 #include "bpf_jit.h"
 
+/*
+ * fentry slot layout:
+ *   +0: auipc t1, %pcrel_hi(plt)            (fixed at JIT compile time)
+ *   +4: nop | jal | jalr t0, %pcrel_lo(t1)  (atomically patched at RV_FENTRY_POKE_OFF)
+ */
 #define RV_FENTRY_NINSNS 2
-#define RV_FENTRY_NBYTES (RV_FENTRY_NINSNS * 4)
+#define RV_FENTRY_POKE_OFF 4
 /* imm that allows emit_imm to emit max count insns */
 #define RV_MAX_COUNT_IMM 0x7FFF7FF7FF7FF7FF
 /* fentry and TCC init insns will be skipped on tailcall */
@@ -27,6 +33,18 @@
 
 static int emit_jump_and_link(u8 rd, s64 rvoff, bool can_relax,
 			      struct rv_jit_context *ctx);
+
+/*
+ * Per-image PLT stub for long jumps:
+ *   auipc t1, 0
+ *   ld    t1, 12(t1)
+ *   jr    t1
+ *   .quad target
+ */
+struct bpf_plt {
+	u32 insns[3];
+	u64 target;
+} __packed;
 
 static const int regmap[] = {
 	[BPF_REG_0] =	RV_REG_T6,
@@ -865,22 +883,39 @@ static int add_exception_handler(const struct bpf_insn *insn, int dst_reg,
 	return 0;
 }
 
-static int gen_jump_or_nops(void *target, void *ip, u32 *insns, bool is_call)
+static int gen_poke_insn(void *target, void *ip, void *plt_slot, u32 *insn,
+			 u64 *plt_target, enum bpf_text_poke_type t)
 {
-	s64 rvoff;
-	struct rv_jit_context ctx;
-
-	ctx.ninsns = 0;
-	ctx.insns = (u16 *)insns;
+	s64 off, upper, lower;
+	u32 auipc_insn;
 
 	if (!target) {
-		emit(rv_nop(), &ctx);
-		emit(rv_nop(), &ctx);
+		*insn = rv_nop();
 		return 0;
 	}
 
-	rvoff = (s64)(target - ip);
-	return emit_jump_and_link(is_call ? RV_REG_T0 : RV_REG_ZERO, rvoff, false, &ctx);
+	off = (s64)(target - ip);
+	if (is_21b_int(off)) {
+		*insn = rv_jal((t == BPF_MOD_CALL) ? RV_REG_T0 : RV_REG_ZERO, off >> 1);
+		return 0;
+	}
+
+	/* long jumps must go via PLT */
+	if (!plt_slot)
+		return -EFAULT;
+
+	off = (s64)(plt_slot - ip + RV_FENTRY_POKE_OFF);
+	upper = (off + (1 << 11)) >> 12;
+	lower = off & 0xfff;
+
+	auipc_insn = rv_auipc(RV_REG_T1, upper);
+	if (memcmp(ip - RV_FENTRY_POKE_OFF, &auipc_insn, sizeof(auipc_insn)))
+		return -EFAULT;
+
+	/* link t0 even for JUMP so PLT switches to CALL stay safe */
+	*insn = rv_jalr(RV_REG_T0, RV_REG_T1, lower);
+	*plt_target = (u64)target;
+	return 0;
 }
 
 int arch_bpf_trampoline_skip(void *nop, void *target)
@@ -905,35 +940,92 @@ int bpf_arch_text_poke(void *ip, enum bpf_text_poke_type old_t,
 		       enum bpf_text_poke_type new_t, void *old_addr,
 		       void *new_addr)
 {
-	u32 old_insns[RV_FENTRY_NINSNS], new_insns[RV_FENTRY_NINSNS];
-	bool is_call;
+	u64 old_plt = 0ULL, new_plt = 0ULL;
+	u32 old_insn, new_insn;
+	u64 *plt_target = NULL;
+	void *plt_slot = NULL;
+	struct bpf_prog *prog;
 	int ret;
 
-	if (!is_kernel_text((unsigned long)ip) &&
-	    !is_bpf_text_address((unsigned long)ip))
+	if (!is_bpf_text_address((unsigned long)ip))
 		return -ENOTSUPP;
 
-	is_call = old_t == BPF_MOD_CALL;
-	ret = gen_jump_or_nops(old_addr, ip, old_insns, is_call);
-	if (ret)
-		return ret;
+	scoped_guard(rcu) {
+		prog = bpf_prog_ksym_find((unsigned long)ip);
+		/* prog entry is the fentry slot */
+		if (prog && ip == prog->bpf_func) {
+			plt_target = (u64 *)(ip + prog->jited_len);
+			if (!IS_ALIGNED((unsigned long)plt_target, sizeof(u64)))
+				return -EFAULT;
+			plt_slot = (void *)plt_target - offsetof(struct bpf_plt, target);
+			ip += RV_FENTRY_POKE_OFF;
+		}
+	}
 
-	if (memcmp(ip, old_insns, RV_FENTRY_NBYTES))
+	if (!IS_ALIGNED((unsigned long)ip, sizeof(u32)))
 		return -EFAULT;
 
-	is_call = new_t == BPF_MOD_CALL;
-	ret = gen_jump_or_nops(new_addr, ip, new_insns, is_call);
+	ret = gen_poke_insn(old_addr, ip, plt_slot, &old_insn, &old_plt, old_t);
 	if (ret)
 		return ret;
 
-	cpus_read_lock();
-	mutex_lock(&text_mutex);
-	if (memcmp(ip, new_insns, RV_FENTRY_NBYTES))
-		ret = patch_text(ip, new_insns, RV_FENTRY_NBYTES);
-	mutex_unlock(&text_mutex);
-	cpus_read_unlock();
+	ret = gen_poke_insn(new_addr, ip, plt_slot, &new_insn, &new_plt, new_t);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&text_mutex);
+
+	if (old_plt && *plt_target != old_plt)
+		return -EFAULT;
+
+	if (memcmp(ip, &old_insn, sizeof(old_insn)))
+		return -EFAULT;
+
+	if (new_plt && *plt_target != new_plt) {
+		/* 8-byte aligned plt_target ensures an atomic 64-bit store */
+		ret = patch_insn_write(plt_target, &new_plt, sizeof(new_plt));
+		if (ret)
+			return ret;
+
+		/* ensure all CPUs see the new target before patching ip */
+		if (old_insn != new_insn)
+			kick_all_cpus_sync();
+	}
+
+	if (old_insn != new_insn)
+		ret = patch_text_nosync(ip, &new_insn, sizeof(new_insn));
 
 	return ret;
+}
+
+static void emit_plt(struct rv_jit_context *ctx)
+{
+	struct bpf_plt *plt;
+	int plt_off, pad;
+	s64 upper;
+	u32 insn;
+
+	/* make sure plt->target is 8-byte aligned */
+	pad = -(ninsns_rvoff(ctx->ninsns) + offsetof(struct bpf_plt, target)) & 7;
+	if (rvc_enabled() && (pad & 2))
+		emitc(rvc_nop(), ctx);
+	if (pad & 4)
+		emit(rv_nop(), ctx);
+
+	plt_off = ninsns_rvoff(ctx->ninsns);
+	emit(rv_auipc(RV_REG_T1, 0), ctx);
+	emit(rv_ld(RV_REG_T1, offsetof(struct bpf_plt, target), RV_REG_T1), ctx);
+	emit(rv_jalr(RV_REG_ZERO, RV_REG_T1, 0), ctx);
+
+	if (ctx->insns) {
+		plt = (void *)ctx->insns + plt_off;
+		plt->target = 0ULL;
+
+		/* fix up first fentry slot with auipc to the PLT */
+		upper = (plt_off - cfi_get_offset() + (1 << 11)) >> 12;
+		insn = rv_auipc(RV_REG_T1, upper);
+		*(u32 *)((void *)ctx->insns + cfi_get_offset()) = insn;
+	}
 }
 
 static void store_args(int nr_arg_slots, int args_off, int stack_args_off,
@@ -2201,7 +2293,7 @@ void bpf_jit_build_prologue(struct rv_jit_context *ctx, bool is_subprog)
 
 	/* bpf prog starts here as kcfi skipped during prog->bpf_func setup */
 
-	/* nops reserved for auipc+jalr pair */
+	/* fentry slot: auipc (fixed up in emit_plt) + nop/jal/jalr */
 	for (i = 0; i < RV_FENTRY_NINSNS; i++)
 		emit(rv_nop(), ctx);
 
@@ -2270,6 +2362,7 @@ void bpf_jit_build_prologue(struct rv_jit_context *ctx, bool is_subprog)
 void bpf_jit_build_epilogue(struct rv_jit_context *ctx)
 {
 	__build_epilogue(false, ctx);
+	emit_plt(ctx);
 }
 
 bool bpf_jit_supports_kfunc_call(void)
