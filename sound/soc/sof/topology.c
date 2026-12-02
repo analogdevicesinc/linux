@@ -1631,6 +1631,8 @@ free:
 	kfree(swidget->private);
 	kfree(swidget->tuples);
 widget_free:
+	sof_free_pin_binding(swidget, SOF_PIN_TYPE_INPUT);
+	sof_free_pin_binding(swidget, SOF_PIN_TYPE_OUTPUT);
 	kfree(swidget);
 	return ret;
 }
