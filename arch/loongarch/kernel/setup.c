@@ -165,12 +165,7 @@ static void __init smbios_parse(void)
 	dmi_walk(find_tokens, NULL);
 }
 
-#ifdef CONFIG_ARCH_WRITECOMBINE
-bool wc_enabled = true;
-#else
-bool wc_enabled = false;
-#endif
-
+bool wc_enabled;
 EXPORT_SYMBOL(wc_enabled);
 
 static int __init setup_writecombine(char *p)
