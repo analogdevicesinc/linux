@@ -3951,7 +3951,7 @@ Kernel parameters
 			[KNL] Set the initial state for the memory hotplug
 			onlining policy. If not specified, the default value is
 			set according to the
-			CONFIG_MHP_DEFAULT_ONLINE_TYPE kernel config
+			CONFIG_MHP_DEFAULT_ONLINE_TYPE_* kernel config
 			options.
 			See Documentation/admin-guide/mm/memory-hotplug.rst.
 
@@ -7052,6 +7052,10 @@ Kernel parameters
 			in the slab fastpaths but gains more accurate
 			NUMA kernel object placement which helps with slow
 			interconnects in NUMA systems.
+
+	slab_tiny=	[MM, EARLY]
+			Minimize the slab allocator memory footprint at the
+			expense of SMP scalability.
 
 	slram=		[HW,MTD]
 
