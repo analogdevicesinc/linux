@@ -83,7 +83,9 @@ void test_unwind_attach(void)
 						prog == tgt->progs.shared_pad ||
 						prog == tgt->progs.tail_call_in_subprog ||
 						prog == tgt->progs.exception_callback_unwinds);
-	err = verifier_unwind__load(tgt);
+	/* an extension cannot replace a shared function */
+	bpf_program__set_load_strategy(tgt->progs.shared_pad, BPF_PROG_LOAD_STRATEGY_MANUAL);
+	err = verifier_unwind__load(tgt) ?: bpf_program__load(tgt->progs.shared_pad);
 	if (err == -ENOTSUPP) {
 		printf("%s:SKIP:JIT does not support unwinding\n", __func__);
 		test__skip();
