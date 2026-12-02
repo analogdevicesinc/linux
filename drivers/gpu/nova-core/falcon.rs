@@ -211,7 +211,6 @@ pub(crate) enum FalconSegmentSource<'a> {
     /// Bytes in system memory.
     Sysmem(&'a [u8]),
     /// Bytes in the framebuffer.
-    #[expect(dead_code)]
     Framebuffer {
         /// DMA base address in the framebuffer. The falcon adds the segment's
         /// virtual address to it, so the actual segment may not start directly

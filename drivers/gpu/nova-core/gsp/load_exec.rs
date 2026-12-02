@@ -1,18 +1,53 @@
 // SPDX-License-Identifier: GPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
+//! The load-and-execute events of the GSP boot.
+//!
+//! See `Documentation/gpu/nova/core/falcon.rst`:
+//!
+//! - "Falcon security levels" describes the Heavy-Secured (HS) mode of a falcon and the boot ROM
+//!   that verifies an HS binary. The note in "Root of trust establishment" says why the GSP falcon
+//!   stops running GSP-RM, runs an HS binary, and then resumes GSP-RM.
+//! - "Falcon memory subsystem and DMA engine" describes the instruction memory (IMEM) and the data
+//!   memory (DMEM) of a falcon, and the DMA engine that loads a binary into them. The DMA engine
+//!   accesses the framebuffer or system memory through the FBIF (Framebuffer Interface).
+
+use core::array;
+
 use kernel::{
     device,
     dma::DmaAddress,
     prelude::*,
     time::Delta, //
 };
+use zerocopy::FromZeros;
 
-use crate::falcon::{
-    gsp::Gsp,
-    sec2::Sec2,
-    Falcon, //
+use crate::{
+    falcon::{
+        gsp::Gsp,
+        sec2::Sec2,
+        Falcon,
+        FalconBromParams,
+        FalconDmemSegment,
+        FalconFirmware,
+        FalconImage,
+        FalconImemSegment,
+        FalconSegmentSource, //
+    },
+    gsp::{
+        cmdq::gmc::MessageFromGsp,
+        GspBootContext, //
+    },
+    sbuffer::SBufferIter, //
 };
+
+/// DMEM virtual address value that means "no virtual address assigned".
+const FLCN_DMEM_VA_INVALID: u32 = 0xffff_ffff;
+
+/// `MAILBOX0` value that means that a falcon binary has not started.
+///
+/// A binary that reports its status through `MAILBOX0` replaces it.
+const FLCN_ERR_BINARY_NOT_STARTED: u32 = 0xfe;
 
 /// Resumes GSP-RM on the GSP falcon by starting the SEC2 falcon.
 ///
@@ -70,4 +105,189 @@ pub(super) fn resume_gsp_rm(
         return Err(EIO);
     }
     Ok(())
+}
+
+impl GspBootContext<'_, '_> {
+    /// Waits until GSP-RM has suspended the RISC-V core, and then resets the GSP
+    /// falcon.
+    fn reset_gsp_falcon_after_suspend(&self) -> Result {
+        let dev = self.dev();
+        let gsp_falcon = self.gsp_falcon;
+
+        gsp_falcon.wait_for_processor_suspend().inspect_err(|_| {
+            dev_err!(
+                dev,
+                "Timeout waiting for GSP-RM (RISC-V core) to suspend (mbox0={:#x})\n",
+                gsp_falcon.read_mailbox0()
+            );
+        })?;
+
+        gsp_falcon.reset()
+    }
+
+    /// Runs the Heavy-Secured (HS) binary of a `GMCAPI_CMD_EXEC_HS_BINARY` event
+    /// on the falcon core of the GSP falcon, and returns `MAILBOX0` once the
+    /// binary has halted.
+    ///
+    /// `params` describes the binary. The handler:
+    ///
+    /// 1. Waits until GSP-RM has suspended the RISC-V core, for up to five
+    ///    seconds.
+    /// 2. Resets the GSP falcon, which selects the falcon core.
+    /// 3. Loads the code segment into IMEM and the data segment into DMEM, by
+    ///    DMA from the framebuffer.
+    /// 4. Programs the boot ROM parameters and the boot vector, and writes
+    ///    [`FLCN_ERR_BINARY_NOT_STARTED`] to `MAILBOX0`.
+    /// 5. Starts the falcon core, and waits until the falcon core halts, for up
+    ///    to two seconds. The binary halts the falcon core when it is done, so
+    ///    the handler learns from the halt that the binary has finished.
+    ///
+    /// # Errors
+    ///
+    /// - `EINVAL` if the engine ID mask or the ucode ID of `params` does not fit
+    ///   its [`FalconBromParams`] field.
+    /// - `ETIMEDOUT` if GSP-RM has not suspended the RISC-V core within five
+    ///   seconds, or if the falcon core has not halted within two seconds of
+    ///   its start.
+    ///
+    /// Errors from the reset of the GSP falcon and the DMA transfers are
+    /// propagated as-is.
+    #[expect(dead_code)]
+    fn handle_hs_binary(&self, params: &HsBinaryParams) -> Result<u32> {
+        let dev = self.dev();
+        let gsp_falcon = self.gsp_falcon;
+        let hs_binary = HsBinary::try_from(params)?;
+
+        self.reset_gsp_falcon_after_suspend()?;
+
+        gsp_falcon
+            .boot(&hs_binary, Some(FLCN_ERR_BINARY_NOT_STARTED), None)
+            .map(|(mbox0, _)| mbox0)
+            .inspect_err(|e| {
+                dev_err!(
+                    dev,
+                    "Failed to run the HS binary: {:?} (mbox0={:#x})\n",
+                    e,
+                    gsp_falcon.read_mailbox0()
+                );
+            })
+    }
+}
+
+/// Payload of a `GMCAPI_CMD_EXEC_HS_BINARY` event, which describes the HS binary to run.
+#[repr(C)]
+#[derive(FromBytes, IntoBytes)]
+struct HsBinaryParams {
+    /// DMA base of the code segment, a physical address in the framebuffer.
+    ///
+    /// The code segment starts at `imem_dma_base + imem_va`.
+    imem_dma_base: u64,
+    /// DMA base of the data segment, a physical address in the framebuffer.
+    ///
+    /// The data segment starts at `dmem_dma_base + dmem_va`, or at `dmem_dma_base`
+    /// when the data segment has no virtual address.
+    dmem_dma_base: u64,
+    _reserved64: [u64; 2],
+    /// Virtual address of the code segment.
+    ///
+    /// The binary starts executing at this address.
+    imem_va: u32,
+    /// Physical address in IMEM at which the code segment is loaded.
+    imem_pa: u32,
+    /// Size in bytes of the code segment.
+    imem_size: u32,
+    /// Virtual address of the data segment, or [`FLCN_DMEM_VA_INVALID`] if the data
+    /// segment has no virtual address.
+    ///
+    /// The DMA transfer writes no tags in that case.
+    dmem_va: u32,
+    /// Physical address in DMEM at which the data segment is loaded.
+    dmem_pa: u32,
+    /// Size in bytes of the data segment.
+    dmem_size: u32,
+    /// Physical address in DMEM of the signature of the binary.
+    hs_sig_dmem_addr: u32,
+    /// Mask of the falcon engines on which the binary can run, with one bit per engine.
+    engine_id_mask: u32,
+    /// ID number of the binary.
+    ///
+    /// Each ID has a fuse register that holds a version number. The boot ROM uses
+    /// the ID and that version number as inputs of the signature verification.
+    ucode_id: u32,
+    _reserved32: [u32; 3],
+}
+
+impl MessageFromGsp for HsBinaryParams {
+    type InitError = Error;
+
+    fn read(payload: &mut SBufferIter<array::IntoIter<&[u8], 2>>) -> Result<Self> {
+        let mut params = Self::new_zeroed();
+
+        payload.read_exact(params.as_mut_bytes())?;
+
+        Ok(params)
+    }
+}
+
+/// HS binary of a `GMCAPI_CMD_EXEC_HS_BINARY` event, as a [`FalconFirmware`]
+/// loaded from the framebuffer.
+struct HsBinary {
+    /// Code segment, loaded into IMEM as secure code.
+    imem: FalconImemSegment<'static>,
+    /// Data segment, loaded into DMEM.
+    dmem: FalconDmemSegment<'static>,
+    /// Parameters that the boot ROM uses to check the signature of the binary.
+    brom_params: FalconBromParams,
+}
+
+impl TryFrom<&HsBinaryParams> for HsBinary {
+    type Error = Error;
+
+    fn try_from(params: &HsBinaryParams) -> Result<Self> {
+        Ok(Self {
+            imem: FalconImemSegment {
+                source: FalconSegmentSource::Framebuffer {
+                    base: params.imem_dma_base,
+                    len: params.imem_size,
+                },
+                dst_start: params.imem_pa,
+                va: params.imem_va,
+            },
+            dmem: FalconDmemSegment {
+                source: FalconSegmentSource::Framebuffer {
+                    base: params.dmem_dma_base,
+                    len: params.dmem_size,
+                },
+                dst_start: params.dmem_pa,
+                // A data segment with a virtual address is tagged with it. One without starts at
+                // the DMA base.
+                va: (params.dmem_va != FLCN_DMEM_VA_INVALID).then_some(params.dmem_va),
+            },
+            brom_params: FalconBromParams {
+                pkc_data_offset: params.hs_sig_dmem_addr,
+                engine_id_mask: u16::try_from(params.engine_id_mask)?,
+                ucode_id: u8::try_from(params.ucode_id)?,
+            },
+        })
+    }
+}
+
+impl FalconFirmware for HsBinary {
+    type Target = Gsp;
+
+    fn image(&self) -> Result<FalconImage<'_>> {
+        Ok(FalconImage {
+            imem_ns: None,
+            imem_sec: Some(self.imem.clone()),
+            dmem: self.dmem.clone(),
+        })
+    }
+
+    fn brom_params(&self) -> FalconBromParams {
+        self.brom_params.clone()
+    }
+
+    fn boot_addr(&self) -> u32 {
+        self.imem.va
+    }
 }
