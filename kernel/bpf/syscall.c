@@ -2958,7 +2958,7 @@ BTF_ID_LIST_GLOBAL_SINGLE(bpf_multi_func_btf_id, func, bpf_multi_func)
 /* last field in 'union bpf_attr' used by this command */
 #define BPF_PROG_LOAD_LAST_FIELD keyring_id
 
-static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_attr *attr_log)
+static struct bpf_prog *bpf_prog_alloc_attr(union bpf_attr *attr, bpfptr_t uattr)
 {
 	enum bpf_prog_type type = attr->prog_type;
 	struct bpf_prog *prog, *dst_prog = NULL;
@@ -2969,9 +2969,6 @@ static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_at
 	char license[128];
 	bool multi_func;
 
-	if (CHECK_ATTR(BPF_PROG_LOAD))
-		return -EINVAL;
-
 	if (attr->prog_flags & ~(BPF_F_STRICT_ALIGNMENT |
 				 BPF_F_ANY_ALIGNMENT |
 				 BPF_F_TEST_STATE_FREQ |
@@ -2981,14 +2978,14 @@ static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_at
 				 BPF_F_XDP_DEV_BOUND_ONLY |
 				 BPF_F_TEST_REG_INVARIANTS |
 				 BPF_F_TOKEN_FD))
-		return -EINVAL;
+		return ERR_PTR(-EINVAL);
 
 	bpf_prog_load_fixup_attach_type(attr);
 
 	if (attr->prog_flags & BPF_F_TOKEN_FD) {
 		token = bpf_token_get_from_fd(attr->prog_token_fd);
 		if (IS_ERR(token))
-			return PTR_ERR(token);
+			return ERR_CAST(token);
 		/* if current token doesn't grant prog loading permissions,
 		 * then we can't use this token, so ignore it and rely on
 		 * system-wide capabilities checks
@@ -3181,6 +3178,30 @@ static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_at
 	if (err < 0)
 		goto free_prog;
 
+	return prog;
+
+free_prog:
+	free_uid(prog->aux->user);
+	if (prog->aux->attach_btf)
+		btf_put(prog->aux->attach_btf);
+	bpf_prog_free(prog);
+put_token:
+	bpf_token_put(token);
+	return ERR_PTR(err);
+}
+
+static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_attr *attr_log)
+{
+	struct bpf_prog *prog;
+	int err;
+
+	if (CHECK_ATTR(BPF_PROG_LOAD))
+		return -EINVAL;
+
+	prog = bpf_prog_alloc_attr(attr, uattr);
+	if (IS_ERR(prog))
+		return PTR_ERR(prog);
+
 	/* run eBPF verifier */
 	err = bpf_check(&prog, attr, uattr, attr_log);
 	if (err < 0)
@@ -3225,15 +3246,6 @@ free_used_maps:
 	 * are already exposed under kallsyms.
 	 */
 	__bpf_prog_put_noref(prog, prog->aux->func_cnt);
-	return err;
-
-free_prog:
-	free_uid(prog->aux->user);
-	if (prog->aux->attach_btf)
-		btf_put(prog->aux->attach_btf);
-	bpf_prog_free(prog);
-put_token:
-	bpf_token_put(token);
 	return err;
 }
 

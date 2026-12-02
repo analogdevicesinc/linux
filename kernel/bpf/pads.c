@@ -2315,7 +2315,7 @@ static bool pad_reports(const struct bpf_verifier_env *env, int subprog)
 
 	if (!st_ops || !st_ops->cancelled || sub->is_exception_cb)
 		return false;
-	return !subprog || (sub->is_async_cb && !sub->bail_unwinds);
+	return sub->main || (sub->is_async_cb && !sub->bail_unwinds);
 }
 
 /*
@@ -2354,7 +2354,7 @@ int bpf_pad_insns(struct bpf_verifier_env *env, const struct bpf_pad_plan *plan,
 	int class, i, n = 0;
 
 	/* the main program hands the value to the exception callback */
-	if (!subprog && env->exception_callback_subprog)
+	if (bpf_subprog_is_main(env, subprog) && env->exception_callback_subprog)
 		dst = BPF_REG_1;
 	if (plan_saves_value(env, plan, subprog)) {
 		buf[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_FP, src, value_off);
@@ -2573,7 +2573,7 @@ static int sites_of_subprogs(struct bpf_verifier_env *env)
 
 	for (s = 0; s < env->subprog_cnt; s++) {
 		sub = &env->subprog_info[s];
-		sub->left_at = sub->can_unwind && s ? LEFT_AT_UNWIND_EXIT : 0;
+		sub->left_at = sub->can_unwind && !sub->main ? LEFT_AT_UNWIND_EXIT : 0;
 	}
 	do {
 		changed = false;

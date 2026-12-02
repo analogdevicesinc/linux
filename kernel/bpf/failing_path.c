@@ -189,7 +189,7 @@ static bool selects_path_again(struct bpf_verifier_env *env, int idx)
 
 	if (env->insn_aux_data[idx].calls_callback)
 		return true;
-	if (idx < env->subprog_info[1].start && bpf_loop_at_index(env, idx) < 0)
+	if (bpf_find_containing_subprog(env, idx)->main && bpf_loop_at_index(env, idx) < 0)
 		return false;
 	return bpf_insn_is_cond_jump(insn->code) || insn_is_gotox(insn) ||
 	       (bpf_calls_function(env, idx) && !bpf_pseudo_call(insn));

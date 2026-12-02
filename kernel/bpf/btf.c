@@ -8795,6 +8795,8 @@ static void btf_scan_type_tags(const struct btf *btf, u32 type_id, u32 *tags)
 static int btf_validate_return_type(struct bpf_verifier_env *env, struct btf *btf,
 		const struct btf_type *t, int subprog, bool is_global)
 {
+	bool main = bpf_subprog_is_main(env, subprog);
+
 	t = btf_type_skip_modifiers(btf, t->type, NULL);
 
 	/*
@@ -8802,7 +8804,7 @@ static int btf_validate_return_type(struct bpf_verifier_env *env, struct btf *bt
 	 * General arena variables are not allowed, since it makes no sense to return by value
 	 * a variable that's on the heap in the first place.
 	 */
-	if (subprog && btf_type_is_arena_ptr(btf, t))
+	if (!main && btf_type_is_arena_ptr(btf, t))
 		return 0;
 
 	/* We always accept void or scalars. */
@@ -8822,10 +8824,10 @@ static int btf_validate_return_type(struct bpf_verifier_env *env, struct btf *bt
 		 * back into. A local function is verified inline, so its caller
 		 * receives the real register state and any member is fine.
 		 */
-		bool local_func = subprog && !is_global;
+		bool local_func = !main && !is_global;
 		u32 member_kinds = BTF_MEMBER_SCALAR;
 
-		if (subprog)
+		if (!main)
 			member_kinds |= BTF_MEMBER_ARENA_PTR;
 
 		if (local_func || btf_struct_is_composed_of(env, btf, t, member_kinds))
@@ -8931,7 +8933,7 @@ int btf_prepare_func_args(struct bpf_verifier_env *env, int subprog)
 	if (err) {
 		if (is_global) {
 			/* Only a subprogram may return arena pointers. */
-			const char *supported = subprog ?
+			const char *supported = !bpf_subprog_is_main(env, subprog) ?
 				"void, scalar, arena pointer, or a struct/union of "
 				"scalars and arena pointers" :
 				"void, scalar, or a scalar-only struct/union";
