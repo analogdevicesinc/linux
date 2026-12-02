@@ -22,6 +22,7 @@
 #include <linux/overflow.h>
 #include <linux/security.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 #include <uapi/linux/ntfs.h>
 
 #include "lcnalloc.h"
@@ -55,9 +56,14 @@
 int ntfs_file_open(struct inode *vi, struct file *filp)
 {
 	struct ntfs_inode *ni = NTFS_I(vi);
+	int err;
 
-	if (NVolShutdown(ni->vol))
-		return -EIO;
+	if (filp->f_mode & FMODE_WRITE)
+		err = ntfs_emergency_state(ni->vol);
+	else
+		err = NVolShutdown(ni->vol) ? -EIO : 0;
+	if (err)
+		return err;
 
 	if (sizeof(unsigned long) < 8) {
 		if (i_size_read(vi) > MAX_LFS_FILESIZE)
@@ -210,8 +216,9 @@ int ntfs_fileattr_set(const struct mnt_idmap *idmap, struct dentry *dentry,
 	bool forced_immutable;
 	int err;
 
-	if (NVolShutdown(ni->vol))
-		return -EIO;
+	err = ntfs_emergency_state(ni->vol);
+	if (err)
+		return err;
 
 	if (fileattr_has_fsx(fa))
 		return -EOPNOTSUPP;
@@ -230,6 +237,10 @@ int ntfs_fileattr_set(const struct mnt_idmap *idmap, struct dentry *dentry,
 		allowed |= FS_CASEFOLD_FL;
 	if (fa->flags & ~allowed)
 		return -EOPNOTSUPP;
+
+	/* File flag updates would modify $Extend metadata. */
+	if (ni->mft_no == FILE_Extend || NInoExtendSys(ni))
+		return -EPERM;
 
 	forced_immutable = ntfs_is_forced_immutable(vi);
 	if (!(fa->flags & FS_IMMUTABLE_FL) && forced_immutable)
@@ -305,8 +316,9 @@ int ntfs_file_fsync(struct file *filp, loff_t start, loff_t end,
 
 	ntfs_debug("Entering for inode 0x%llx.", ni->mft_no);
 
-	if (NVolShutdown(vol))
-		return -EIO;
+	err = ntfs_emergency_state(vol);
+	if (err)
+		return err;
 
 	err = file_write_and_wait_range(filp, start, end);
 	if (err)
@@ -324,8 +336,8 @@ int ntfs_file_fsync(struct file *filp, loff_t start, loff_t end,
 	write_inode_now(vi, !datasync);
 
 	ctx = ntfs_attr_get_search_ctx(ni, NULL);
-	if (!ctx)
-		return -ENOMEM;
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	mutex_lock_nested(&ni->mrec_lock, NTFS_INODE_MUTEX_NORMAL_CHILD);
 	while (!(err = ntfs_attr_lookup(AT_UNUSED, NULL, 0, 0, 0, NULL, 0, ctx))) {
@@ -454,8 +466,11 @@ int ntfs_setattr_size(struct inode *vi, struct iattr *attr)
 	int err;
 	loff_t old_size = vi->i_size;
 
-	if (stream && NVolShutdown(ni->vol))
-		return -EIO;
+	if (stream) {
+		err = ntfs_emergency_state(ni->vol);
+		if (err)
+			return err;
+	}
 
 	if (NInoCompressed(ni) || NInoEncrypted(ni) || NInoWofCompressed(ni)) {
 		ntfs_warning(
@@ -539,8 +554,9 @@ int ntfs_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 	struct ntfs_inode *ni = NTFS_I(vi);
 	struct ntfs_volume *vol = ni->vol;
 
-	if (NVolShutdown(vol))
-		return -EIO;
+	err = ntfs_emergency_state(vol);
+	if (err)
+		return err;
 
 	err = setattr_prepare(idmap, dentry, attr);
 	if (err)
@@ -761,12 +777,13 @@ static const struct iomap_dio_ops ntfs_write_dio_ops = {
 	.end_io			= ntfs_file_write_dio_end_io,
 };
 
-static ssize_t ntfs_dio_write_iter(struct kiocb *iocb, struct iov_iter *from)
+static ssize_t ntfs_dio_write_iter(struct kiocb *iocb, struct iov_iter *from,
+				   unsigned int dio_flags)
 {
 	ssize_t ret;
 
 	ret = iomap_dio_rw(iocb, from, ntfs_dio_iomap_next,
-			&ntfs_write_dio_ops, 0, NULL, 0);
+			&ntfs_write_dio_ops, dio_flags, NULL, 0);
 	if (ret == -ENOTBLK)
 		ret = 0;
 	else if (ret < 0)
@@ -805,7 +822,7 @@ static ssize_t ntfs_dio_write_iter(struct kiocb *iocb, struct iov_iter *from)
 		ret2 = filemap_write_and_wait_range(iocb->ki_filp->f_mapping,
 				offset, end);
 		if (ret2) {
-			ret = -EIO;
+			ret = ret2;
 			goto out;
 		}
 		invalidate_mapping_pages(iocb->ki_filp->f_mapping,
@@ -843,6 +860,206 @@ static int ntfs_expand_for_write(struct ntfs_inode *ni, loff_t end)
 	return err;
 }
 
+/*
+ * End of the last run of clusters allocated on disk.  Holes and delayed
+ * allocations past it, such as the preallocation of an extending write,
+ * do not count.  Falls back to the allocated size if the runlist is not
+ * fully mapped.
+ */
+static loff_t ntfs_allocated_end_on_disk(struct ntfs_inode *ni)
+{
+	loff_t end = ni->allocated_size;
+	ssize_t i;
+
+	down_read(&ni->runlist.lock);
+	if (NInoFullyMapped(ni) && ni->runlist.rl) {
+		end = 0;
+		for (i = ni->runlist.count - 1; i >= 0; i--) {
+			struct runlist_element *rl = &ni->runlist.rl[i];
+
+			if (rl->length && rl->lcn >= 0) {
+				end = ntfs_cluster_to_bytes(ni->vol,
+						rl->vcn + rl->length);
+				break;
+			}
+		}
+	}
+	up_read(&ni->runlist.lock);
+	return end;
+}
+
+struct ntfs_zero_work {
+	struct work_struct work;
+	struct inode *inode;
+	loff_t pos;
+	loff_t len;
+	int err;
+};
+
+static void ntfs_zero_workfn(struct work_struct *work)
+{
+	struct ntfs_zero_work *zw = container_of(work, struct ntfs_zero_work,
+						 work);
+
+	zw->err = iomap_zero_range(zw->inode, zw->pos, zw->len, NULL,
+				   ntfs_seek_iomap_next, &ntfs_iomap_folio_ops,
+				   NULL);
+}
+
+/*
+ * iomap_zero_range() gives up with -EINTR when the caller has a fatal signal
+ * pending, and a writer killed during its copy is one whose short write must
+ * still be zeroed: zero from a worker then, which has no signal to see.  The
+ * caller holds the invalidate lock, which keeps page faults out meanwhile.
+ */
+static int ntfs_zero_range_unkillable(struct inode *inode, loff_t pos,
+				      loff_t len)
+{
+	struct ntfs_zero_work zw = { .inode = inode, .pos = pos, .len = len };
+	int err;
+
+	if (!fatal_signal_pending(current)) {
+		err = iomap_zero_range(inode, pos, len, NULL,
+				       ntfs_seek_iomap_next,
+				       &ntfs_iomap_folio_ops, NULL);
+		/* the signal may also come while it zeroes */
+		if (err != -EINTR || !fatal_signal_pending(current))
+			return err;
+	}
+
+	INIT_WORK_ONSTACK(&zw.work, ntfs_zero_workfn);
+	queue_work(system_unbound_wq, &zw.work);
+	flush_work(&zw.work);
+	destroy_work_on_stack(&zw.work);
+	return zw.err;
+}
+
+/*
+ * Both sizes were moved to the end of the write before the copy, so a short
+ * write, like a failed one, must take back what it did not write.  @written
+ * is what the write returned, a negative error if it wrote nothing.  The
+ * caller holds the inode lock.
+ */
+static void ntfs_write_rollback(struct kiocb *iocb, ssize_t written,
+				loff_t pos, loff_t end, loff_t old_init_size,
+				loff_t old_data_size, loff_t old_alloc_size)
+{
+	struct inode *vi = iocb->ki_filp->f_mapping->host;
+	struct ntfs_inode *ni = NTFS_I(vi);
+	struct ntfs_volume *vol = ni->vol;
+	loff_t new_init_size = old_init_size;
+	loff_t new_data_size = old_data_size;
+	int init_err = 0;
+	int data_err = 0;
+
+	if (written > 0) {
+		new_init_size = max(old_init_size, pos + written);
+		new_data_size = max(old_data_size, pos + written);
+	}
+
+	/*
+	 * Like ntfs_setattr_size(): __ntfs_attr_truncate_vfs() expects the
+	 * invalidate lock held across the size updates.
+	 */
+	filemap_invalidate_lock(vi->i_mapping);
+
+	/*
+	 * A page fault through a shared mapping may have used the extended
+	 * initialized size while the write was stalled on its source, so keep
+	 * that size and zero what the write did not reach instead.
+	 * [old_init_size, pos) was zeroed before the write.  Past end, zero the
+	 * rest of the block that a buffered copy may have read from disk,
+	 * unless such a fault already moved the initialized size past end and
+	 * zeroed it.
+	 */
+	if (NInoNonResident(ni) && !NInoCompressed(ni) &&
+	    ni->initialized_size > new_init_size) {
+		loff_t zstart = max(pos, new_init_size);
+		loff_t zend = ni->initialized_size > end ? end :
+			      round_up(end, i_blocksize(vi));
+		int err = 0;
+
+		zend = min(zend, new_data_size);
+		if (zend > zstart) {
+			err = ntfs_zero_range_unkillable(vi, zstart,
+							 zend - zstart);
+			/* A direct read must not see the old blocks. */
+			if (!err && iocb->ki_flags & IOCB_DIRECT)
+				err = filemap_write_and_wait_range(
+					vi->i_mapping, zstart, zend - 1);
+		}
+		if (!err)
+			new_init_size = min(ni->initialized_size,
+					    new_data_size);
+		else
+			new_init_size = min3(ni->initialized_size,
+					     zstart, new_data_size);
+	}
+
+	/* ntfs_attr_set_initialized_size() rejects a resident one. */
+	if (ni->initialized_size != new_init_size &&
+	    NInoNonResident(ni)) {
+		struct ntfs_inode *mrec_ni = ntfs_base_inode(ni);
+
+		/*
+		 * Only reached when the zeroing above failed or did not apply.
+		 * Drop what was cached past the new initialized size, as
+		 * __ntfs_extend_initialized_size() does.
+		 */
+		if (ni->initialized_size > new_init_size)
+			truncate_pagecache_range(vi, new_init_size,
+					max_t(loff_t, i_size_read(vi),
+					      ni->initialized_size) - 1);
+		mutex_lock(&mrec_ni->mrec_lock);
+		init_err = ntfs_attr_set_initialized_size(ni,
+				new_init_size);
+		mutex_unlock(&mrec_ni->mrec_lock);
+	}
+	/*
+	 * The shrink clamps the initialized size to the data size, which can
+	 * sit above the old initialized one and expose the uninitialized tail,
+	 * so skip it unless the rollback above restored that size.
+	 */
+	if (ni->data_size != new_data_size && !init_err) {
+		struct ntfs_inode *mrec_ni = ntfs_base_inode(ni);
+
+		truncate_setsize(vi, new_data_size);
+		mutex_lock(&mrec_ni->mrec_lock);
+		if (NInoNonResident(ni) && !NInoCompressed(ni)) {
+			/*
+			 * Only free what the write allocated, not clusters that
+			 * were there before, such as space reserved with
+			 * FALLOC_FL_KEEP_SIZE.
+			 */
+			loff_t keep = max(new_data_size,
+					  old_alloc_size);
+
+			if (ni->allocated_size > keep)
+				data_err = __ntfs_attr_truncate_vfs(ni,
+						keep, keep);
+			if (!data_err && ni->data_size != new_data_size)
+				data_err = ntfs_attr_set_data_size(ni,
+						new_data_size);
+		} else {
+			data_err = __ntfs_attr_truncate_vfs(ni,
+					new_data_size, new_data_size);
+		}
+		mutex_unlock(&mrec_ni->mrec_lock);
+		/* Like ntfs_setattr_size(): stay on the durable size. */
+		if (data_err)
+			i_size_write(vi, ni->data_size);
+	}
+	if (init_err || data_err) {
+		/* The failed sizes stay in the dirty MFT record. */
+		NVolSetErrors(vol);
+		ntfs_error(vi->i_sb,
+			   "Failed to roll back the size update: %d",
+			   init_err ?: data_err);
+	}
+
+	filemap_invalidate_unlock(vi->i_mapping);
+}
+
 ssize_t ntfs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 {
 	struct file *file = iocb->ki_filp;
@@ -853,17 +1070,18 @@ ssize_t ntfs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	ssize_t count;
 	loff_t pos, end;
 	int err;
-	loff_t old_data_size, old_init_size;
+	loff_t old_data_size, old_init_size, old_alloc_size;
 
-	if (NVolShutdown(vol))
-		return -EIO;
+	err = ntfs_emergency_state(vol);
+	if (err)
+		return err;
 
 	if (NInoWofCompressed(ni))
 		return -EOPNOTSUPP;
 
 	if (NInoEncrypted(ni)) {
-		ntfs_error(vi->i_sb, "Writing for %s files is not supported yet",
-			   NInoCompressed(ni) ? "Compressed" : "Encrypted");
+		ntfs_warning(vi->i_sb, "Writing for %s files is not supported yet",
+			     NInoCompressed(ni) ? "Compressed" : "Encrypted");
 		return -EOPNOTSUPP;
 	}
 
@@ -879,6 +1097,21 @@ ssize_t ntfs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	ret = generic_write_checks(iocb, from);
 	if (ret <= 0)
 		goto out_lock;
+
+	/*
+	 * A direct write that moves the initialized size waits for its I/O
+	 * (see ntfs_dio_write_iter() below), which a non-blocking one must
+	 * not do, and a resident attribute is written through the page cache
+	 * or made non-resident first.  Have the caller retry such a write
+	 * blocking before anything is changed, as ext4 does for extending
+	 * direct writes.
+	 */
+	if (iocb->ki_flags & IOCB_NOWAIT && iocb->ki_flags & IOCB_DIRECT &&
+	    (!NInoNonResident(ni) ||
+	     iocb->ki_pos + ret > ni->initialized_size)) {
+		ret = -EAGAIN;
+		goto out_lock;
+	}
 
 	err = ntfs_file_modified(iocb);
 	if (err) {
@@ -901,6 +1134,10 @@ ssize_t ntfs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 
 	old_data_size = ni->data_size;
 	old_init_size = ni->initialized_size;
+	old_alloc_size = ni->allocated_size;
+	if (NInoNonResident(ni) && !NInoCompressed(ni) &&
+	    old_alloc_size > round_up(old_data_size, vol->cluster_size))
+		old_alloc_size = ntfs_allocated_end_on_disk(ni);
 
 	if (end > old_data_size) {
 		ret = ntfs_expand_for_write(ni, end);
@@ -922,61 +1159,24 @@ ssize_t ntfs_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 		goto out;
 	}
 
+	/*
+	 * The sizes were moved to end before the I/O, and only the rollback
+	 * at out: takes them back if the write fails.  An asynchronous write
+	 * returns -EIOCBQUEUED once it has submitted bios and reports a later
+	 * failure, such as a fault on its source or an I/O error, only on
+	 * completion, which would skip the rollback.  Wait for such a write
+	 * to complete.
+	 */
 	if (NInoNonResident(ni) && iocb->ki_flags & IOCB_DIRECT)
-		ret = ntfs_dio_write_iter(iocb, from);
+		ret = ntfs_dio_write_iter(iocb, from, end > old_init_size ?
+					  IOMAP_DIO_FORCE_WAIT : 0);
 	else
 		ret = iomap_file_buffered_write(iocb, from, ntfs_write_iomap_next,
 				&ntfs_iomap_folio_ops, NULL);
 out:
-	if (ret < 0 && ret != -EIOCBQUEUED) {
-		int init_err = 0;
-		int data_err = 0;
-
-		/*
-		 * Like ntfs_setattr_size(): __ntfs_attr_truncate_vfs()
-		 * expects the invalidate lock held across the size
-		 * updates.
-		 */
-		filemap_invalidate_lock(vi->i_mapping);
-
-		/* ntfs_attr_set_initialized_size() rejects a resident one. */
-		if (ni->initialized_size != old_init_size &&
-		    NInoNonResident(ni)) {
-			struct ntfs_inode *mrec_ni = ntfs_base_inode(ni);
-
-			mutex_lock(&mrec_ni->mrec_lock);
-			init_err = ntfs_attr_set_initialized_size(ni,
-					old_init_size);
-			mutex_unlock(&mrec_ni->mrec_lock);
-		}
-		/*
-		 * The shrink clamps the initialized size to the data size,
-		 * which can sit above the old initialized one and expose
-		 * the uninitialized tail, so skip it unless the rollback
-		 * above restored that size.
-		 */
-		if (ni->data_size != old_data_size && !init_err) {
-			struct ntfs_inode *mrec_ni = ntfs_base_inode(ni);
-
-			truncate_setsize(vi, old_data_size);
-			mutex_lock(&mrec_ni->mrec_lock);
-			data_err = __ntfs_attr_truncate_vfs(ni, old_data_size,
-					old_data_size);
-			mutex_unlock(&mrec_ni->mrec_lock);
-			/* Like ntfs_setattr_size(): stay on the durable size. */
-			if (data_err)
-				i_size_write(vi, ni->data_size);
-		}
-		if (init_err || data_err) {
-			/* The failed sizes stay in the dirty MFT record. */
-			NVolSetErrors(vol);
-			ntfs_error(vi->i_sb,
-				   "Failed to roll back the size update: %d",
-				   init_err ?: data_err);
-		}
-
-		filemap_invalidate_unlock(vi->i_mapping);
-	}
+	if (ret < count && ret != -EIOCBQUEUED)
+		ntfs_write_rollback(iocb, ret, pos, end, old_init_size,
+				    old_data_size, old_alloc_size);
 out_lock:
 	inode_unlock(vi);
 	if (ret > 0)
@@ -1032,9 +1232,15 @@ int ntfs_file_mmap_prepare(struct vm_area_desc *desc)
 {
 	struct file *file = desc->file;
 	struct inode *inode = file_inode(file);
+	struct ntfs_volume *vol = NTFS_SB(file->f_mapping->host->i_sb);
+	int ret;
 
-	if (NVolShutdown(NTFS_SB(file->f_mapping->host->i_sb)))
-		return -EIO;
+	if (file->f_mode & FMODE_WRITE)
+		ret = ntfs_emergency_state(vol);
+	else
+		ret = NVolShutdown(vol) ? -EIO : 0;
+	if (ret)
+		return ret;
 
 	if (NInoCompressed(NTFS_I(inode)) || NInoWofCompressed(NTFS_I(inode)))
 		return -EOPNOTSUPP;
@@ -1160,7 +1366,9 @@ static int ntfs_ioctl_set_volume_label(struct file *filp, unsigned long arg)
 	if (ret)
 		goto out;
 
-	ret = ntfs_write_volume_label(vol, label);
+	ret = ntfs_emergency_state(vol);
+	if (!ret)
+		ret = ntfs_write_volume_label(vol, label);
 	mnt_drop_write_file(filp);
 out:
 	kfree(label);
@@ -1176,6 +1384,11 @@ static int ntfs_ioctl_fitrim(struct ntfs_volume *vol, unsigned long arg)
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
+
+	/* Don't trust $Bitmap after an error. */
+	err = ntfs_emergency_state(vol);
+	if (err)
+		return err;
 
 	dev = vol->sb->s_bdev;
 	if (!bdev_max_discard_sectors(dev))
@@ -1473,6 +1686,10 @@ long ntfs_fallocate(struct file *file, int mode, loff_t offset, loff_t len)
 	if (mode & ~(NTFS_FALLOC_FL_SUPPORTED))
 		return -EOPNOTSUPP;
 
+	err = ntfs_emergency_state(vol);
+	if (err)
+		return err;
+
 	if (NInoCompressed(ni) || NInoEncrypted(ni) || NInoWofCompressed(ni))
 		return -EOPNOTSUPP;
 
@@ -1580,7 +1797,7 @@ const struct inode_operations ntfs_file_inode_ops = {
 	.fileattr_get	= ntfs_fileattr_get,
 	.fileattr_set	= ntfs_fileattr_set,
 	.listxattr	= ntfs_listxattr,
-	.get_acl	= ntfs_get_acl,
+	.get_inode_acl	= ntfs_get_acl,
 	.set_acl	= ntfs_set_acl,
 	.fiemap		= ntfs_fiemap,
 };
@@ -1600,7 +1817,7 @@ const struct inode_operations ntfs_special_inode_operations = {
 	.listxattr	= ntfs_listxattr,
 	.fileattr_get	= ntfs_fileattr_get,
 	.fileattr_set	= ntfs_fileattr_set,
-	.get_acl	= ntfs_get_acl,
+	.get_inode_acl	= ntfs_get_acl,
 	.set_acl	= ntfs_set_acl,
 };
 
