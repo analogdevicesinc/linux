@@ -5750,6 +5750,11 @@ static struct regmap *qcom_llcc_init_mmio(struct platform_device *pdev, u8 index
 	return devm_regmap_init_mmio(&pdev->dev, base, &llcc_regmap_config);
 }
 
+static void qcom_llcc_unregister_edac(void *data)
+{
+	platform_device_unregister(data);
+}
+
 static int qcom_llcc_probe(struct platform_device *pdev)
 {
 	u32 num_banks;
@@ -5890,8 +5895,14 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 		llcc_edac = platform_device_register_data(&pdev->dev,
 						"qcom_llcc_edac", -1, drv_data,
 						sizeof(*drv_data));
-		if (IS_ERR(llcc_edac))
+		if (IS_ERR(llcc_edac)) {
 			dev_err(dev, "Failed to register LLCC EDAC driver\n");
+		} else {
+			ret = devm_add_action_or_reset(dev, qcom_llcc_unregister_edac,
+						       llcc_edac);
+			if (ret)
+				goto err;
+		}
 	}
 
 	platform_set_drvdata(pdev, drv_data);
