@@ -56,6 +56,14 @@ static const struct dmi_system_id fwbug_list[] = {
 		}
 	},
 	{
+		.ident = "T14s Gen2 AMD",
+		.driver_data = &quirk_s2idle_spurious_8042,
+		.matches = {
+			DMI_MATCH(DMI_BOARD_VENDOR, "LENOVO"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "20XG"),
+		}
+	},
+	{
 		.ident = "X13 Gen2 AMD",
 		.driver_data = &quirk_s2idle_spurious_8042,
 		.matches = {
@@ -384,6 +392,15 @@ static const struct dmi_system_id fwbug_list[] = {
 		.driver_data = &quirk_spurious_8042,
 		.matches = {
 			DMI_MATCH(DMI_BOARD_NAME, "WUJIE Series-X5SP4NAG"),
+		}
+	},
+	/* https://gitlab.freedesktop.org/drm/amd/-/issues/6021 */
+	{
+		.ident = "LG Ultra PC 16U70Q",
+		.driver_data = &quirk_s2idle_spurious_8042,
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "LG Electronics"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "16U70Q"),
 		}
 	},
 	{}
