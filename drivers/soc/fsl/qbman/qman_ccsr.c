@@ -861,8 +861,10 @@ static int fsl_qman_probe(struct platform_device *pdev)
 		return ret;
 
 	ret = qman_wq_alloc();
-	if (ret)
+	if (ret) {
+		qman_free_fq_table();
 		return ret;
+	}
 
 	__qman_probed = 1;
 
