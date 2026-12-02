@@ -782,13 +782,15 @@ static void spi_dev_set_name(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
 	struct fwnode_handle *fwnode = dev_fwnode(dev);
+	const struct software_node *swnode;
 
 	if (is_acpi_device_node(fwnode)) {
 		dev_set_name(dev, "spi-%s", acpi_dev_name(to_acpi_device_node(fwnode)));
 		return;
 	}
 
-	if (is_software_node(fwnode)) {
+	swnode = to_software_node(fwnode);
+	if (swnode && swnode->name) {
 		dev_set_name(dev, "spi-%pfwP", fwnode);
 		return;
 	}
