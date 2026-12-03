@@ -210,21 +210,4 @@ static inline void gf128mul_x_ble(le128 *r, const le128 *x)
 
 void gf128mul_x8_ble(le128 *r, const le128 *x);
 
-/* 64k table optimization, implemented for bbe */
-
-struct gf128mul_64k {
-	struct {
-		be128 t[256];
-	} *t[16];
-};
-
-/* First initialize with the constant factor with which you
- * want to multiply and then call gf128mul_64k_bbe with the other
- * factor in the first argument, and the table in the second.
- * Afterwards, the result is stored in *a.
- */
-struct gf128mul_64k *gf128mul_init_64k_bbe(const be128 *g);
-void gf128mul_free_64k(struct gf128mul_64k *t);
-void gf128mul_64k_bbe(be128 *a, const struct gf128mul_64k *t);
-
 #endif /* _CRYPTO_GF128MUL_H */
