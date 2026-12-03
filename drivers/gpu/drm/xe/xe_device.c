@@ -1094,19 +1094,17 @@ int xe_device_probe(struct xe_device *xe)
 	for_each_gt(gt, xe, id)
 		xe_gt_sanitize_freq(gt);
 
-	xe_display_register(xe);
-
 	err = xe_oa_register(xe);
 	if (err)
-		goto err_unregister_display;
+		goto err_unregister_drm;
 
 	err = xe_pmu_register(&xe->pmu);
 	if (err)
-		goto err_unregister_display;
+		goto err_unregister_drm;
 
 	err = xe_device_sysfs_init(xe);
 	if (err)
-		goto err_unregister_display;
+		goto err_unregister_drm;
 
 	xe_vsec_init(xe);
 
@@ -1130,14 +1128,16 @@ int xe_device_probe(struct xe_device *xe)
 	if (err)
 		goto err_unregister_hwmon;
 
+	/* Keep last: audio component bind would capture concurrent devm resources */
+	xe_display_register(xe);
+
 	return 0;
 
 err_unregister_hwmon:
 	xe_hwmon_unregister(xe);
 err_unregister_vsec:
 	xe_vsec_remove(xe);
-err_unregister_display:
-	xe_display_unregister(xe);
+err_unregister_drm:
 	drm_dev_unplug(&xe->drm);
 	xe_device_force_wake_stop(xe);
 
@@ -1146,9 +1146,9 @@ err_unregister_display:
 
 void xe_device_remove(struct xe_device *xe)
 {
+	xe_display_unregister(xe);
 	xe_hwmon_unregister(xe);
 	xe_vsec_remove(xe);
-	xe_display_unregister(xe);
 
 	drm_dev_unplug(&xe->drm);
 	xe_device_force_wake_stop(xe);
