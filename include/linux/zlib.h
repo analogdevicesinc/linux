@@ -32,7 +32,7 @@
 
 #include <linux/zconf.h>
 
-/* zlib deflate based on ZLIB_VERSION "1.2.2.1" */
+/* zlib deflate based on ZLIB_VERSION "1.2.2.2" */
 /* zlib inflate based on ZLIB_VERSION "1.2.3" */
 
 /*
@@ -167,6 +167,7 @@ typedef z_stream *z_streamp;
 #define Z_FILTERED            1
 #define Z_HUFFMAN_ONLY        2
 #define Z_RLE                 3
+#define Z_FIXED               4
 #define Z_DEFAULT_STRATEGY    0
 /* compression strategy; see deflateInit2() below for details */
 
