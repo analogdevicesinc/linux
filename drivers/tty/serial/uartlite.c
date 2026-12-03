@@ -900,9 +900,13 @@ static void ulite_remove(struct platform_device *pdev)
 	struct uart_port *port = dev_get_drvdata(&pdev->dev);
 	struct uartlite_data *pdata = port->private_data;
 
-	clk_disable_unprepare(pdata->clk);
+	pm_runtime_get_sync(&pdev->dev);
 	ulite_release(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
+	if (!pm_runtime_status_suspended(&pdev->dev))
+		clk_disable(pdata->clk);
+	clk_unprepare(pdata->clk);
+	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
 	pm_runtime_dont_use_autosuspend(&pdev->dev);
 }
