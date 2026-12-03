@@ -653,6 +653,13 @@ static const struct dmi_system_id irq1_edge_low_force_override[] = {
 		},
 	},
 	{
+		/* MECHREVO Jiaolong15 Series GM5RGEE */
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "MECHREVO"),
+			DMI_MATCH(DMI_BOARD_NAME, "GM5RGEE"),
+		},
+	},
+	{
 		/* Lunnen Ground 15 / AMD Ryzen 5 5500U */
 		.matches = {
 			DMI_MATCH(DMI_SYS_VENDOR, "Lunnen"),
