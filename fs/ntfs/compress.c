@@ -318,7 +318,9 @@ finalize_page:
 	/* Forward to the first tag in the sub-block. */
 	cb += 2;
 do_next_tag:
-	if (cb == cb_sb_end) {
+	if (cb == cb_sb_end || dp_addr == dp_sb_end) {
+		/* Output full: skip the sub-block's remaining input. */
+		cb = cb_sb_end;
 		/* Check if the decompressed sub-block was not full-length. */
 		if (dp_addr < dp_sb_end) {
 			int nr_bytes = do_sb_end - *dest_ofs;
@@ -351,7 +353,9 @@ do_next_tag:
 		u8 *dp_back_addr;
 
 		/* Check if we are done / still in range. */
-		if (cb >= cb_sb_end || dp_addr >= dp_sb_end)
+		if (cb > cb_sb_end || dp_addr > dp_sb_end)
+			goto return_overflow;
+		if (cb == cb_sb_end || dp_addr == dp_sb_end)
 			break;
 
 		/* Determine token type and parse appropriately.*/
