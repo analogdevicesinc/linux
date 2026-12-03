@@ -2319,6 +2319,9 @@ int ath12k_wmi_send_peer_assoc_cmd(struct ath12k *ar,
 	struct ath12k_wmi_eht_rate_set_params *eht_mcs;
 	struct wmi_peer_assoc_mlo_params *ml_params;
 	struct wmi_peer_assoc_mlo_partner_info_params *partner_info;
+	struct wmi_peer_assoc_msduq_params *msduq_params;
+	struct wmi_peer_assoc_mpduq_params *mpduq_params;
+	struct wmi_peer_assoc_holq_params *holq_params;
 	struct sk_buff *skb;
 	struct wmi_tlv *tlv;
 	void *ptr;
@@ -2345,6 +2348,23 @@ int ath12k_wmi_send_peer_assoc_cmd(struct ath12k *ar,
 		       TLV_HDR_SIZE + (arg->ml.num_partner_links * sizeof(*partner_info));
 	else
 		len += (2 * TLV_HDR_SIZE);
+
+	/* TTLM placeholder TLV (zero-length; non-MLO has no TTLM entries) */
+	len += TLV_HDR_SIZE;
+
+	/* Operating mode dummy TLV */
+	len += TLV_HDR_SIZE;
+
+	if (arg->flowq_args.enabled)
+		len += TLV_HDR_SIZE + sizeof(*mpduq_params) + TLV_HDR_SIZE +
+		       (arg->flowq_args.num_links * sizeof(*msduq_params));
+	else
+		len += (2 * TLV_HDR_SIZE);
+
+	if (arg->holq_args.enabled)
+		len += TLV_HDR_SIZE + sizeof(*holq_params);
+	else
+		len += TLV_HDR_SIZE;
 
 	skb = ath12k_wmi_alloc_skb(wmi->wmi_ab, len);
 	if (!skb)
@@ -2548,39 +2568,116 @@ skip_ml_params:
 	tlv->header = ath12k_wmi_tlv_hdr(WMI_TAG_ARRAY_STRUCT, len);
 	ptr += TLV_HDR_SIZE;
 
-	if (len == 0)
-		goto send;
+	if (len) {
+		for (i = 0; i < arg->ml.num_partner_links; i++) {
+			u32 cmd = WMI_TAG_MLO_PARTNER_LINK_PARAMS_PEER_ASSOC;
 
-	for (i = 0; i < arg->ml.num_partner_links; i++) {
-		u32 cmd = WMI_TAG_MLO_PARTNER_LINK_PARAMS_PEER_ASSOC;
+			partner_info = ptr;
+			partner_info->tlv_header =
+				ath12k_wmi_tlv_cmd_hdr(cmd, sizeof(*partner_info));
+			partner_info->vdev_id =
+				cpu_to_le32(arg->ml.partner_info[i].vdev_id);
+			partner_info->hw_link_id =
+				cpu_to_le32(arg->ml.partner_info[i].hw_link_id);
+			partner_info->flags = cpu_to_le32(ATH12K_WMI_FLAG_MLO_ENABLED);
 
-		partner_info = ptr;
-		partner_info->tlv_header = ath12k_wmi_tlv_cmd_hdr(cmd,
-								  sizeof(*partner_info));
-		partner_info->vdev_id = cpu_to_le32(arg->ml.partner_info[i].vdev_id);
-		partner_info->hw_link_id =
-			cpu_to_le32(arg->ml.partner_info[i].hw_link_id);
-		partner_info->flags = cpu_to_le32(ATH12K_WMI_FLAG_MLO_ENABLED);
+			if (arg->ml.partner_info[i].assoc_link)
+				partner_info->flags |=
+					cpu_to_le32(ATH12K_WMI_FLAG_MLO_ASSOC_LINK);
 
-		if (arg->ml.partner_info[i].assoc_link)
-			partner_info->flags |=
-				cpu_to_le32(ATH12K_WMI_FLAG_MLO_ASSOC_LINK);
+			if (arg->ml.partner_info[i].primary_umac)
+				partner_info->flags |=
+					cpu_to_le32(ATH12K_WMI_FLAG_MLO_PRIMARY_UMAC);
 
-		if (arg->ml.partner_info[i].primary_umac)
-			partner_info->flags |=
-				cpu_to_le32(ATH12K_WMI_FLAG_MLO_PRIMARY_UMAC);
+			if (arg->ml.partner_info[i].logical_link_idx_valid) {
+				v = cpu_to_le32(ATH12K_WMI_FLAG_MLO_LINK_ID_VALID);
+				partner_info->flags |= v;
+			}
 
-		if (arg->ml.partner_info[i].logical_link_idx_valid) {
-			v = cpu_to_le32(ATH12K_WMI_FLAG_MLO_LINK_ID_VALID);
-			partner_info->flags |= v;
+			partner_info->logical_link_idx =
+				cpu_to_le32(arg->ml.partner_info[i].logical_link_idx);
+			ptr += sizeof(*partner_info);
 		}
-
-		partner_info->logical_link_idx =
-			cpu_to_le32(arg->ml.partner_info[i].logical_link_idx);
-		ptr += sizeof(*partner_info);
 	}
 
-send:
+	/* TTLM placeholder (zero-length ARRAY_STRUCT; non-MLO has no TTLM entries) */
+	tlv = ptr;
+	tlv->header = ath12k_wmi_tlv_hdr(WMI_TAG_ARRAY_STRUCT, 0);
+	ptr += TLV_HDR_SIZE;
+
+	/* Operating mode dummy TLV */
+	tlv = ptr;
+	tlv->header = ath12k_wmi_tlv_hdr(WMI_TAG_ARRAY_STRUCT, 0);
+	ptr += TLV_HDR_SIZE;
+
+	len = arg->flowq_args.enabled ? sizeof(*mpduq_params) : 0;
+	tlv = ptr;
+	tlv->header = ath12k_wmi_tlv_hdr(WMI_TAG_ARRAY_STRUCT, len);
+	ptr += TLV_HDR_SIZE;
+	if (arg->flowq_args.enabled) {
+		mpduq_params = ptr;
+		mpduq_params->tlv_header =
+			ath12k_wmi_tlv_cmd_hdr(WMI_TAG_MGMT_MPDU_FLOWQ_PARAMS, len);
+		mpduq_params->mgmt_mpduq_address =
+			cpu_to_le32(arg->flowq_args.mpduq_args.mgmt_mpduq_address);
+		mpduq_params->pn_addr_39_32 =
+			cpu_to_le32(arg->flowq_args.mpduq_args.pn_addr_39_32);
+		mpduq_params->pn_addr_31_0 =
+			cpu_to_le32(arg->flowq_args.mpduq_args.pn_addr_31_0);
+		ptr += sizeof(*mpduq_params);
+	}
+
+	len = arg->flowq_args.enabled ?
+				(arg->flowq_args.num_links * sizeof(*msduq_params)) : 0;
+	tlv = ptr;
+	tlv->header = ath12k_wmi_tlv_hdr(WMI_TAG_ARRAY_STRUCT, len);
+	ptr += TLV_HDR_SIZE;
+	if (arg->flowq_args.enabled) {
+		for (i = 0; i < arg->flowq_args.num_links; i++) {
+			struct ath12k_wmi_peer_assoc_msduq_arg *msduq;
+			u32 cmd_tag = WMI_TAG_MGMT_MSDU_FLOWQ_PARAMS;
+
+			msduq = &arg->flowq_args.msduq_args[i];
+			msduq_params = ptr;
+			msduq_params->tlv_header =
+				ath12k_wmi_tlv_cmd_hdr(cmd_tag, sizeof(*msduq_params));
+			msduq_params->mgmt_msduq_address =
+				cpu_to_le32(msduq->mgmt_msduq_address);
+			msduq_params->msdu_type =
+				le32_encode_bits(msduq->link_id, WMI_MGMTQ_LINK_ID);
+			msduq_params->msdu_type |=
+				le32_encode_bits(msduq->flow_type, WMI_MGMTQ_MSDU_TYPE);
+			ptr += sizeof(*msduq_params);
+		}
+	}
+
+	len = arg->holq_args.enabled ? sizeof(*holq_params) : 0;
+	tlv = ptr;
+	tlv->header = ath12k_wmi_tlv_hdr(WMI_TAG_ARRAY_STRUCT, len);
+	ptr += TLV_HDR_SIZE;
+	if (arg->holq_args.enabled) {
+		holq_params = ptr;
+		holq_params->tlv_header =
+			ath12k_wmi_tlv_cmd_hdr(WMI_TAG_HOL_MSDU_FLOWQ_PARAMS, len);
+		holq_params->mpduq_msduq_number =
+			le32_encode_bits(arg->holq_args.peer_id, WMI_HOLQ_PEER_ID);
+		holq_params->mpduq_msduq_number |=
+			le32_encode_bits(arg->holq_args.tid, WMI_HOLQ_TID);
+		holq_params->mpduq_msduq_number |=
+			le32_encode_bits(arg->holq_args.mpdu_type, WMI_HOLQ_MPDU_TYPE);
+		holq_params->mpduq_msduq_number |=
+			le32_encode_bits(arg->holq_args.msdu_type, WMI_HOLQ_MSDU_TYPE);
+		holq_params->mpduq_address =
+			cpu_to_le32(arg->holq_args.mpduq_address);
+		holq_params->msduq_address =
+			cpu_to_le32(arg->holq_args.msduq_address);
+		holq_params->pn_addr_39_32 =
+			cpu_to_le32(arg->holq_args.pn_addr_39_32);
+		holq_params->pn_addr_31_0 =
+			cpu_to_le32(arg->holq_args.pn_addr_31_0);
+		ptr += sizeof(*holq_params);
+	}
+
 	ath12k_dbg(ar->ab, ATH12K_DBG_WMI,
 		   "wmi peer assoc vdev id %d assoc id %d peer mac %pM peer_flags %x rate_caps %x peer_caps %x listen_intval %d ht_caps %x max_mpdu %d nss %d phymode %d peer_mpdu_density %d vht_caps %x he cap_info %x he ops %x he cap_info_ext %x he phy %x %x %x peer_bw_rxnss_override %x peer_flags_ext %x eht mac_cap %x %x eht phy_cap %x %x %x peer_eht_ops %x\n",
 		   cmd->vdev_id, cmd->peer_associd, arg->peer_mac,

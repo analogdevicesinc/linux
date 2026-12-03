@@ -2042,6 +2042,9 @@ enum wmi_tlv_tag {
 	WMI_TAG_RSSI_DBM_CONVERSION_TEMP_OFFSET_INFO,
 	WMI_TAG_HALPHY_CTRL_PATH_CMD_FIXED_PARAM = 0x442,
 	WMI_TAG_HALPHY_CTRL_PATH_EVENT_FIXED_PARAM,
+	WMI_TAG_MGMT_MPDU_FLOWQ_PARAMS = 0x514,
+	WMI_TAG_MGMT_MSDU_FLOWQ_PARAMS,
+	WMI_TAG_HOL_MSDU_FLOWQ_PARAMS,
 	WMI_TAG_MAC_PHY_CAPABILITIES_EXT2 = 0x526,
 	WMI_TAG_PDEV_SET_CUMAC_DEVICE = 0x57A,
 	WMI_TAG_PDEV_SET_CUMAC_COMPLETE = 0x57B,
@@ -2994,6 +2997,36 @@ struct ath12k_wmi_vdev_txrx_streams_params {
 struct wmi_vdev_create_mlo_params {
 	__le32 tlv_header;
 	struct ath12k_wmi_mac_addr_params mld_macaddr;
+} __packed;
+
+#define WMI_MGMTQ_LINK_ID	GENMASK(2, 0)
+#define WMI_MGMTQ_MSDU_TYPE	GENMASK(7, 3)
+
+struct wmi_peer_assoc_msduq_params {
+	__le32 tlv_header;
+	__le32 msdu_type;
+	__le32 mgmt_msduq_address;
+} __packed;
+
+struct wmi_peer_assoc_mpduq_params {
+	__le32 tlv_header;
+	__le32 mgmt_mpduq_address;
+	__le32 pn_addr_31_0;
+	__le32 pn_addr_39_32;
+} __packed;
+
+#define WMI_HOLQ_PEER_ID	GENMASK(11, 0)
+#define WMI_HOLQ_TID		GENMASK(16, 12)
+#define WMI_HOLQ_MPDU_TYPE	GENMASK(21, 17)
+#define WMI_HOLQ_MSDU_TYPE	GENMASK(26, 22)
+
+struct wmi_peer_assoc_holq_params {
+	__le32 tlv_header;
+	__le32 mpduq_msduq_number;
+	__le32 mpduq_address;
+	__le32 msduq_address;
+	__le32 pn_addr_31_0;
+	__le32 pn_addr_39_32;
 } __packed;
 
 #define ATH12K_WMI_FLAG_MLO_ENABLED			BIT(0)
@@ -3981,6 +4014,37 @@ struct wmi_rate_set_arg {
 	u8 rates[WMI_MAX_SUPPORTED_RATES];
 };
 
+struct ath12k_wmi_peer_assoc_msduq_arg {
+	u32 link_id;
+	u32 flow_type;
+	u32 mgmt_msduq_address;
+};
+
+struct ath12k_wmi_peer_assoc_mpduq_arg {
+	u32 mgmt_mpduq_address;
+	u32 pn_addr_31_0;
+	u32 pn_addr_39_32;
+};
+
+struct ath12k_wmi_peer_assoc_flowq_arg {
+	bool enabled;
+	u8 num_links;
+	struct ath12k_wmi_peer_assoc_msduq_arg msduq_args[ATH12K_WMI_MLO_MAX_LINKS + 1];
+	struct ath12k_wmi_peer_assoc_mpduq_arg mpduq_args;
+};
+
+struct ath12k_wmi_peer_assoc_holq_arg {
+	bool enabled;
+	u32 peer_id;
+	u32 tid;
+	u32 mpdu_type;
+	u32 msdu_type;
+	u32 mpduq_address;
+	u32 msduq_address;
+	u32 pn_addr_31_0;
+	u32 pn_addr_39_32;
+};
+
 struct ath12k_wmi_peer_assoc_arg {
 	u32 vdev_id;
 	u32 peer_new_assoc;
@@ -4053,6 +4117,8 @@ struct ath12k_wmi_peer_assoc_arg {
 	bool is_assoc;
 	struct peer_assoc_mlo_params ml;
 	bool eht_disable_mcs15;
+	struct ath12k_wmi_peer_assoc_flowq_arg flowq_args;
+	struct ath12k_wmi_peer_assoc_holq_arg holq_args;
 };
 
 #define ATH12K_WMI_FLAG_MLO_ENABLED			BIT(0)
