@@ -351,10 +351,8 @@ static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t
 	unsigned long left;
 	int ret;
 
-	/*
-	 * Callers hold @lock, except enable_work, which is disabled before
-	 * client_gone is set.
-	 */
+	lockdep_assert_held(&battmgr->lock);
+
 	if (battmgr->client_gone)
 		return -ENODEV;
 
@@ -1751,7 +1749,9 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
 	};
 	int ret;
 
+	mutex_lock(&battmgr->lock);
 	ret = qcom_battmgr_request(battmgr, &req, sizeof(req));
+	mutex_unlock(&battmgr->lock);
 	if (ret)
 		dev_err(battmgr->dev, "failed to request power notifications\n");
 }
