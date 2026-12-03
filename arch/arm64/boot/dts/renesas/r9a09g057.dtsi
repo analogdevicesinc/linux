@@ -598,16 +598,6 @@
 			status = "disabled";
 		};
 
-		wdt1: watchdog@14400000 {
-			compatible = "renesas,r9a09g057-wdt";
-			reg = <0 0x14400000 0 0x400>;
-			clocks = <&cpg CPG_MOD 0x4d>, <&cpg CPG_MOD 0x4e>;
-			clock-names = "pclk", "oscclk";
-			resets = <&cpg 0x76>;
-			power-domains = <&cpg>;
-			status = "disabled";
-		};
-
 		rtc: rtc@11c00800 {
 			compatible = "renesas,r9a09g057-rtca3", "renesas,rz-rtca3";
 			reg = <0 0x11c00800 0 0x400>;
@@ -1179,6 +1169,16 @@
 				#address-cells = <3>;
 				#size-cells = <2>;
 			};
+		};
+
+		wdt1: watchdog@14400000 {
+			compatible = "renesas,r9a09g057-wdt";
+			reg = <0 0x14400000 0 0x400>;
+			clocks = <&cpg CPG_MOD 0x4d>, <&cpg CPG_MOD 0x4e>;
+			clock-names = "pclk", "oscclk";
+			resets = <&cpg 0x76>;
+			power-domains = <&cpg>;
+			status = "disabled";
 		};
 
 		i2c0: i2c@14400400 {
