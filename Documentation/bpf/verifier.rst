@@ -1153,19 +1153,13 @@ any member, sleepable or not.
 Each main program has passes of its own and the full limit on cost, see
 ``do_check_mains()``. The passes start with no precision, and with the fixups of
 the programs before it. ``enter_main()`` makes ``env->prog`` answer for the
-attach point of the main program. What it calls is checked like this:
+attach point of the main program.
 
-=============================================  ===================================
-function                                       checked
-=============================================  ===================================
-static                                         for each main program that calls it
-global, the type does not convert ctx access   the same
-global, the type converts ctx access           once
-=============================================  ===================================
-
-Main programs of a type that converts ctx access, like tc and XDP, are the same
-to a function. For other types, like struct_ops and tracepoints, the ctx, the
-kfuncs and the valid results depend on the attach point.
+A static function is checked for each main program that calls it. A global
+function is checked once. It is checked again for a main program when it gets
+the ctx, or when it gets to an insn that depends on the attach point, like the
+call of a kfunc, see ``mark_check_again()``. Main programs of a type that
+converts ctx access, like tc and XDP, are the same to a function.
 
 An insn has one fixup, a loop has one ``may_goto`` and a site has one landing
 pad for the states of all main programs. A main program that is proven is not

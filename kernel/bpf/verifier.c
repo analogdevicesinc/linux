@@ -12572,13 +12572,16 @@ static int check_static_func_call(struct bpf_verifier_env *env, int subprog,
 	return 0;
 }
 
-/*
- * Where ctx accesses are converted all main progs are the same to a global subprog.
- * Otherwise the ctx, helpers and kfuncs depend on the attach point, so check it for each.
- */
-static u32 subprog_caller(struct bpf_verifier_env *env)
+enum { SUBPROG_IN_PASS = BIT(0), SUBPROG_CHECK_AGAIN = BIT(1) };
+
+/* A global subprog is checked when this is not the main prog that it's verified for */
+static u32 subprog_caller(struct bpf_verifier_env *env, int subprog, int context)
 {
-	return 1 + (env->ops->convert_ctx_access ? 0 : env->cur_main);
+	u32 verified = subprog_aux(env, subprog)->verified[context];
+
+	if (verified && !(env->calls.marks[subprog] & SUBPROG_CHECK_AGAIN))
+		return verified;
+	return 1 + env->cur_main;
 }
 
 static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
@@ -12640,12 +12643,9 @@ static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 		if (env->log.level & BPF_LOG_LEVEL)
 			verbose(env, "Func#%d ('%s') is global and assumed valid.\n",
 				subprog, sub_name);
-		if (in_sleepable_context(env))
-			sub_aux->called[BPF_FUNC_CTX_SLEEPABLE] = subprog_caller(env);
-		else if (has_rcu_read_lock(env))
-			sub_aux->called[BPF_FUNC_CTX_NON_SLEEPABLE] = subprog_caller(env);
-		else
-			sub_aux->called[BPF_FUNC_CTX_NO_RCU_LOCK] = subprog_caller(env);
+		i = in_sleepable_context(env) ? BPF_FUNC_CTX_SLEEPABLE :
+		    has_rcu_read_lock(env) ? BPF_FUNC_CTX_NON_SLEEPABLE : BPF_FUNC_CTX_NO_RCU_LOCK;
+		sub_aux->called[i] = subprog_caller(env, subprog, i);
 		returns_void = subprog_returns_void(env, subprog);
 		if (env->subprog_info[subprog].changes_pkt_data)
 			clear_all_pkt_pointers(env);
@@ -25567,9 +25567,60 @@ static void mark_pass_subprogs(struct bpf_verifier_env *env)
 	for (s = 0; s < env->subprog_cnt; s++)
 		marks[s] = last || s == env->mains[env->pass_main].subprog ||
 			   sub[s].addr_taken || sub[s].recursive;
-	bpf_call_graph_mark_callees(&env->calls, BIT(0));
+	bpf_call_graph_mark_callees(&env->calls, SUBPROG_IN_PASS);
 	for (s = 0, env->pass_len = 0; s < env->subprog_cnt; s++, sub++)
 		env->pass_len += marks[s] ? sub[1].start - sub->start : 0;
+}
+
+/* Is the insn valid for this main prog, if it is valid for another one? */
+static bool valid_for_main(struct bpf_verifier_env *env, int idx)
+{
+	struct bpf_insn *insn = &env->prog->insnsi[idx];
+	const struct bpf_func_proto *fn;
+
+	/* the value is the result of the main prog */
+	if (env->has_throw && (bpf_is_throw_kfunc(insn) || bpf_is_unwind_exit(insn)))
+		return false;
+	if (bpf_pseudo_kfunc_call(insn))
+		return btf_kfunc_is_allowed(find_kfunc_desc_btf_cached(env, insn->off), insn->imm,
+					    env->prog);
+	if (bpf_helper_call(insn))
+		return !bpf_get_helper_proto(env, insn->imm, &fn) &&
+		       fn == env->ops->get_func_proto(insn->imm, env->prog) &&
+		       (!fn->allowed || fn->allowed(env->prog));
+	if (env->prog->sleepable && bpf_is_ldimm64(insn) &&
+	    (insn->src_reg == BPF_PSEUDO_MAP_FD || insn->src_reg == BPF_PSEUDO_MAP_IDX))
+		return map_needs_no_rcu(env->used_maps[env->insn_aux_data[idx].map_index]);
+	return true;
+}
+
+/*
+ * A global subprog is checked once. Check it again for this main prog when it has the ctx, or gets
+ * to an insn that depends on the attach point. Where ctx accesses are converted it's one for all.
+ */
+static void mark_check_again(struct bpf_verifier_env *env)
+{
+	struct bpf_subprog_info *sub = env->subprog_info;
+	u16 *marks = env->calls.marks;
+	int s, i;
+
+	if (!env->pass_main || env->ops->convert_ctx_access)
+		return;
+	bpf_add_cost(env, env->pass_len, BPF_COST_SCAN);
+	enter_main(env, env->pass_main);
+	for (s = 0; s < env->subprog_cnt; s++)
+		for (i = sub[s].start; i < sub[s + 1].start && marks[s] == SUBPROG_IN_PASS; i++)
+			if (env->insn_aux_data[i].seen && !valid_for_main(env, i))
+				marks[s] |= SUBPROG_CHECK_AGAIN;
+	enter_main(env, 0);
+	bpf_call_graph_mark_callers(&env->calls, SUBPROG_CHECK_AGAIN, 0);
+	for (s = 0; s < env->subprog_cnt; s++) {
+		for (i = 0; i < sub[s].arg_slot_cnt; i++)
+			if (sub[s].args[i].arg_type == ARG_PTR_TO_CTX)
+				marks[s] |= SUBPROG_CHECK_AGAIN;
+		if (!(marks[s] & SUBPROG_IN_PASS))
+			marks[s] = 0;
+	}
 }
 
 /* Each main prog has passes of its own. They start from what the progs before it wrote. */
@@ -25583,6 +25634,7 @@ static int do_check_mains(struct bpf_verifier_env *env)
 		env->max_cost = max_cost;
 		env->max_mem = max_mem;
 		mark_pass_subprogs(env);
+		mark_check_again(env);
 		bpf_flow_new_main(env);
 		env->handed_back = false;
 		err = do_check_all(env);
