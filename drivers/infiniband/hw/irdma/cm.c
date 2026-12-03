@@ -1515,7 +1515,8 @@ irdma_find_listener(struct irdma_cm_core *cm_core, u32 *dst_addr, bool ipv4,
 		if (!memcmp(listen_addr, ip_zero, sizeof(listen_addr)) ||
 		    (!memcmp(listen_addr, dst_addr, sizeof(listen_addr)) &&
 		     vlan_id == listen_node->vlan_id)) {
-			refcount_inc(&listen_node->refcnt);
+			if (!refcount_inc_not_zero(&listen_node->refcnt))
+				continue;
 			spin_unlock_irqrestore(&cm_core->listen_list_lock,
 					       flags);
 			trace_irdma_find_listener(listen_node);
