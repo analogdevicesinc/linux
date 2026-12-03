@@ -964,8 +964,10 @@
 		dai0: audio-controller@310c9000 {
 			compatible = "adi,adsp-sc598-dai";
 			reg = <0x310c9000 0x400>;
-			clocks = <&clk ADSP_SC598_CLK_CGU0_SCLK0>;
-			clock-names = "sclk";
+			#clock-cells = <1>;
+			clocks = <&clk ADSP_SC598_CLK_CGU0_SCLK0>,
+				 <&sys_clkin0>, <&sys_clkin1>;
+			clock-names = "sclk", "sys_clkin0", "sys_clkin1";
 			adi,pads-syscon = <&pads_syscon>;
 			status = "disabled";
 		};
@@ -973,8 +975,10 @@
 		dai1: audio-controller@310ca000 {
 			compatible = "adi,adsp-sc598-dai";
 			reg = <0x310ca000 0x400>;
-			clocks = <&clk ADSP_SC598_CLK_CGU0_SCLK0>;
-			clock-names = "sclk";
+			#clock-cells = <1>;
+			clocks = <&clk ADSP_SC598_CLK_CGU0_SCLK0>,
+				 <&sys_clkin0>, <&sys_clkin1>;
+			clock-names = "sclk", "sys_clkin0", "sys_clkin1";
 			adi,pads-syscon = <&pads_syscon>;
 			status = "disabled";
 		};
