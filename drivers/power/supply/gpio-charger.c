@@ -176,8 +176,8 @@ static enum power_supply_type gpio_charger_get_type(struct device *dev)
 			return POWER_SUPPLY_TYPE_USB;
 		if (!strcmp("usb-aca", chargetype))
 			return POWER_SUPPLY_TYPE_USB;
+		dev_warn(dev, "unknown charger type %s\n", chargetype);
 	}
-	dev_warn(dev, "unknown charger type %s\n", chargetype);
 
 	return POWER_SUPPLY_TYPE_UNKNOWN;
 }
