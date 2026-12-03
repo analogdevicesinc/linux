@@ -45,7 +45,7 @@ properties:
     maxItems: 1
     description: Alert/interrupt pin (active-low)
 
-  adi,rsense-microohm:
+  shunt-resistor-micro-ohms:
     $ref: /schemas/types.yaml#/definitions/uint32
     minimum: 1000
     maximum: 100000
@@ -103,7 +103,7 @@ examples:
             reg = <0x36>;
             interrupt-parent = <&gpio>;
             interrupts = <7 IRQ_TYPE_LEVEL_LOW>;
-            adi,rsense-microohm = <10000>;
+            shunt-resistor-micro-ohms = <10000>;
             adi,dedicated-pins = <0 1>;
 
             gpio-controller;
@@ -120,7 +120,7 @@ examples:
         pmic@36 {
             compatible = "adi,max17340";
             reg = <0x36>;
-            adi,rsense-microohm = <5000>;
+            shunt-resistor-micro-ohms = <5000>;
             monitored-battery = <&battery>;
 
             gpio-controller;
