@@ -59,6 +59,7 @@ static const struct regmap_config adsp_dai_regmap_cfg = {
 };
 
 static const char *const adsp_dai_auxdevs[] = {
+	"pcg",
 	"sru",
 };
 
