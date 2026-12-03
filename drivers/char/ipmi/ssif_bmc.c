@@ -53,7 +53,8 @@ struct ssif_part_buffer {
 	u8 address;
 	u8 smbus_cmd;
 	u8 length;
-	u8 payload[MAX_PAYLOAD_PER_TRANSACTION];
+	/* room for the PEC byte that follows a full part */
+	u8 payload[MAX_PAYLOAD_PER_TRANSACTION + 1];
 	u8 pec;
 	u8 index;
 };
@@ -500,7 +501,12 @@ static void handle_write_received(struct ssif_bmc_ctx *ssif_bmc, u8 *val)
 		ssif_bmc->part_buf.length = *val;
 		ssif_bmc->part_buf.index = 0;
 	} else {
-		ssif_bmc->part_buf.payload[ssif_bmc->part_buf.index++] = *val;
+		struct ssif_part_buffer *part = &ssif_bmc->part_buf;
+
+		/* Keep counting past the buffer so validation sees the length mismatch. */
+		if (part->index < sizeof(part->payload))
+			part->payload[part->index] = *val;
+		part->index++;
 	}
 
 	ssif_bmc->msg_idx++;
@@ -512,6 +518,11 @@ static bool validate_request_part(struct ssif_bmc_ctx *ssif_bmc)
 	bool ret = true;
 	u8 cpec;
 	u8 addr;
+
+	if (part->length > MAX_PAYLOAD_PER_TRANSACTION) {
+		ret = false;
+		goto exit;
+	}
 
 	if (part->index == part->length) {
 		/* PEC is not included */
