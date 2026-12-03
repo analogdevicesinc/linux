@@ -78,8 +78,6 @@ struct rv_jit_context {
 	u16 *insns;		/* RV insns */
 	u16 *ro_insns;
 	int ninsns;
-	int prologue_len;
-	int epilogue_offset;
 	int *offset;		/* BPF to RV */
 	int nexentries;
 	int ex_insn_off;
@@ -88,6 +86,7 @@ struct rv_jit_context {
 	int stack_size;
 	int tcc_offset;
 	int stack_arg_sz;
+	int tc_epilog_off;
 	u64 arena_vm_start;
 	u64 user_vm_start;
 };
@@ -131,13 +130,6 @@ static inline void emitc(const u16 insn, struct rv_jit_context *ctx)
 		ctx->insns[ctx->ninsns] = insn;
 
 	ctx->ninsns++;
-}
-
-static inline int epilogue_offset(struct rv_jit_context *ctx)
-{
-	int to = ctx->epilogue_offset, from = ctx->ninsns;
-
-	return ninsns_rvoff(to - from);
 }
 
 /* Return -1 or inverted cond. */
@@ -228,8 +220,8 @@ static inline int rv_offset(int insn, int off, struct rv_jit_context *ctx)
 	int from, to;
 
 	off++; /* BPF branch is from PC+1, RV is from PC */
-	from = (insn > 0) ? ctx->offset[insn - 1] : ctx->prologue_len;
-	to = (insn + off > 0) ? ctx->offset[insn + off - 1] : ctx->prologue_len;
+	from = (off >= 0) ? ctx->offset[insn] : ctx->ninsns;
+	to = ctx->offset[insn + off];
 	return ninsns_rvoff(to - from);
 }
 
@@ -757,6 +749,11 @@ static inline u16 rvc_swsp(u32 imm8, u8 rs2)
 
 	imm = (imm8 & 0x3c) | ((imm8 & 0xc0) >> 6);
 	return rv_css_insn(0x6, imm, rs2, 0x2);
+}
+
+static inline u16 rvc_nop(void)
+{
+	return rv_ci_insn(0, 0, 0, 0x1);
 }
 
 /* RVZACAS instructions. */

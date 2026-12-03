@@ -16,27 +16,35 @@
 
 /* Number of iterations to try until offsets converge. */
 #define NR_JIT_ITERATIONS	32
+#define PLT_TARGET_NBYTES	(IS_ENABLED(CONFIG_64BIT) ? sizeof(u64) : 0)
 
 static int build_body(struct rv_jit_context *ctx, bool extra_pass, int *offset)
 {
 	const struct bpf_prog *prog = ctx->prog;
 	int i;
 
+	/* reset per-pass tailcall epilogue offset */
+	ctx->tc_epilog_off = 0;
 	for (i = 0; i < prog->len; i++) {
 		const struct bpf_insn *insn = &prog->insnsi[i];
+		int start_ninsns = ctx->ninsns;
 		int ret;
 
 		ret = bpf_jit_emit_insn(insn, ctx, extra_pass);
+		if (ret < 0)
+			return ret;
 		if (offset)
-			offset[i] = ctx->ninsns;
+			offset[i] = start_ninsns;
 		if (ret > 0) {
 			i++; /* skip the next instruction */
 			if (offset)
-				offset[i] = ctx->ninsns;
+				offset[i] = start_ninsns;
 		}
-		if (ret < 0)
-			return ret;
 	}
+
+	if (offset)
+		offset[i] = ctx->ninsns;
+
 	return 0;
 }
 
@@ -142,14 +150,14 @@ struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_pr
 	if (prog->aux->jits_use_priv_stack && alloc_priv_stack(prog))
 		goto out_free_hdr;
 
-	ctx->offset = kvzalloc_objs(int, prog->len);
+	ctx->offset = kvzalloc_objs(int, prog->len + 1);
 	if (!ctx->offset)
 		goto out_free_hdr;
 
 	if (build_body(ctx, extra_pass, NULL))
 		goto out_free_hdr;
 
-	for (i = 0; i < prog->len; i++) {
+	for (i = 0; i <= prog->len; i++) {
 		prev_ninsns += 32;
 		ctx->offset[i] = prev_ninsns;
 	}
@@ -159,25 +167,26 @@ struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_pr
 		ctx->ninsns = 0;
 
 		bpf_jit_build_prologue(ctx, bpf_is_subprog(prog));
-		ctx->prologue_len = ctx->ninsns;
 
 		if (build_body(ctx, extra_pass, ctx->offset))
 			goto out_free_hdr;
 
-		ctx->epilogue_offset = ctx->ninsns;
 		bpf_jit_build_epilogue(ctx);
 
-		if (ctx->ninsns == prev_ninsns) {
-			if (jit_data->header)
-				break;
-			/* obtain the actual image size */
-			extable_size = prog->aux->num_exentries *
-				sizeof(struct exception_table_entry);
+		/* compare before variable PLT alignment padding */
+		if (ctx->offset[prog->len] == prev_ninsns) {
+			/* obtain the actual prog size */
 			prog_size = sizeof(*ctx->insns) * ctx->ninsns;
 
+			if (jit_data->header)
+				break;
+
+			extable_size = prog->aux->num_exentries *
+				sizeof(struct exception_table_entry);
+
 			jit_data->ro_header =
-				bpf_jit_binary_pack_alloc(prog_size + extable_size,
-							  &jit_data->ro_image, sizeof(u32),
+				bpf_jit_binary_pack_alloc(prog_size + PLT_TARGET_NBYTES + extable_size,
+							  &jit_data->ro_image, sizeof(u64),
 							  &jit_data->header, &jit_data->image,
 							  bpf_fill_ill_insns,
 							  bpf_prog_was_classic(prog));
@@ -198,7 +207,7 @@ struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_pr
 			 * potentially shrink more (auipc/jalr -> jal).
 			 */
 		}
-		prev_ninsns = ctx->ninsns;
+		prev_ninsns = ctx->offset[prog->len];
 	}
 
 	if (i == NR_JIT_ITERATIONS) {
@@ -207,7 +216,7 @@ struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_pr
 	}
 
 	if (extable_size)
-		prog->aux->extable = (void *)ctx->ro_insns + prog_size;
+		prog->aux->extable = (void *)ctx->ro_insns + prog_size + PLT_TARGET_NBYTES;
 
 skip_init_ctx:
 	pass++;
@@ -236,17 +245,9 @@ skip_init_ctx:
 	prog->jited_len = prog_size - cfi_get_offset();
 
 	if (!prog->is_func || extra_pass) {
-		for (i = 0; i < prog->len; i++)
+		for (i = 0; i <= prog->len; i++)
 			ctx->offset[i] = ninsns_rvoff(ctx->offset[i]);
-		bpf_prog_fill_jited_linfo(prog, ctx->offset);
-
-		/*
-		 * bpf_prog_update_insn_ptrs() wants the start of each insn, so
-		 * shift ctx->offset[] by one and get insn 0 from the prologue.
-		 */
-		for (i = prog->len - 1; i > 0; i--)
-			ctx->offset[i] = ctx->offset[i - 1];
-		ctx->offset[0] = ninsns_rvoff(ctx->prologue_len);
+		bpf_prog_fill_jited_linfo(prog, ctx->offset + 1);
 		bpf_prog_update_insn_ptrs(prog, ctx->offset, jit_data->ro_image);
 		goto out_free_ctx;
 	}
