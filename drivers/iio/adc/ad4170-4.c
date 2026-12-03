@@ -380,6 +380,8 @@ struct ad4170_chip_info {
 	const unsigned int *sinc5_filt_fs_tbl;
 	unsigned int sinc5_filt_fs_tbl_size;
 	unsigned int clock_div;
+	unsigned int num_current_src;
+	bool has_gpio_ac_excitation;
 };
 
 static const struct ad4170_chip_info ad4170_chip_info = {
@@ -387,6 +389,8 @@ static const struct ad4170_chip_info ad4170_chip_info = {
 	.sinc5_filt_fs_tbl = ad4170_sinc5_filt_fs_tbl,
 	.sinc5_filt_fs_tbl_size = ARRAY_SIZE(ad4170_sinc5_filt_fs_tbl),
 	.clock_div = 1,
+	.num_current_src = 4,
+	.has_gpio_ac_excitation = true,
 };
 
 static const struct ad4170_chip_info ad4190_chip_info = {
@@ -394,6 +398,7 @@ static const struct ad4170_chip_info ad4190_chip_info = {
 	.sinc5_filt_fs_tbl = ad4190_sinc5_filt_fs_tbl,
 	.sinc5_filt_fs_tbl_size = ARRAY_SIZE(ad4190_sinc5_filt_fs_tbl),
 	.clock_div = 2,
+	.num_current_src = 2,
 };
 
 static const struct ad4170_chip_info ad4195_chip_info = {
@@ -401,6 +406,7 @@ static const struct ad4170_chip_info ad4195_chip_info = {
 	.sinc5_filt_fs_tbl = ad4190_sinc5_filt_fs_tbl,
 	.sinc5_filt_fs_tbl_size = ARRAY_SIZE(ad4190_sinc5_filt_fs_tbl),
 	.clock_div = 2,
+	.num_current_src = 2,
 };
 
 /*
@@ -1947,11 +1953,11 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 		unsigned int pin = exc_pins[i];
 		unsigned int current_src = 0;
 
-		for (j = 0; j < AD4170_NUM_CURRENT_SRC; j++)
+		for (j = 0; j < st->chip->num_current_src; j++)
 			if (st->cur_src_pins[j] == AD4170_CURRENT_SRC_DISABLED)
 				break;
 
-		if (j == AD4170_NUM_CURRENT_SRC)
+		if (j == st->chip->num_current_src)
 			return dev_err_probe(&st->spi->dev, -EINVAL,
 					     "Too many excitation current sources\n");
 
@@ -2039,6 +2045,10 @@ static int ad4170_setup_bridge(struct ad4170_state *st,
 			return ad4170_setup_current_src(st, child, setup, exc_pins,
 							exc_curs, num_exc_pins,
 							ac_excited);
+
+	if (!st->chip->has_gpio_ac_excitation)
+		return dev_err_probe(&st->spi->dev, -EINVAL,
+				     "AC excitation through GPIOs not supported\n");
 
 	/*
 	 * Else, use predefined ACX1, ACX1 negated, ACX2, ACX2 negated signals
