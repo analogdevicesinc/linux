@@ -2383,9 +2383,6 @@ static int ad4170_parse_channels(struct iio_dev *indio_dev)
 	if (num_channels > AD4170_MAX_ADC_CHANNELS)
 		return dev_err_probe(dev, -EINVAL, "Too many channels\n");
 
-	/* Add one for temperature */
-	num_channels = min(num_channels + 1, AD4170_MAX_ADC_CHANNELS);
-
 	chan_num = 0;
 	device_for_each_child_node_scoped(dev, child) {
 		ret = ad4170_parse_channel_node(indio_dev, child, chan_num++);
@@ -2397,7 +2394,7 @@ static int ad4170_parse_channels(struct iio_dev *indio_dev)
 	 * Add internal temperature sensor channel if the maximum number of
 	 * channels has not been reached.
 	 */
-	if (num_channels < AD4170_MAX_ADC_CHANNELS) {
+	if (chan_num < AD4170_MAX_ADC_CHANNELS) {
 		struct ad4170_setup *setup = &st->chan_infos[chan_num].setup;
 
 		st->chans[chan_num] = ad4170_temp_channel_template;
@@ -2423,9 +2420,8 @@ static int ad4170_parse_channels(struct iio_dev *indio_dev)
 	struct iio_chan_spec ts_chan = IIO_CHAN_SOFT_TIMESTAMP(chan_num);
 
 	st->chans[chan_num] = ts_chan;
-	num_channels = num_channels + 1;
 
-	indio_dev->num_channels = num_channels;
+	indio_dev->num_channels = chan_num + 1;
 	indio_dev->channels = st->chans;
 
 	return 0;
