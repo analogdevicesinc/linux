@@ -868,6 +868,8 @@ struct ath12k_pdev_cap {
 	u32 mld_cap;
 	bool nss_ratio_enabled;
 	u8 nss_ratio_info;
+	u8 max_tx_nss;
+	u8 max_rx_nss;
 };
 
 struct mlo_timestamp {
