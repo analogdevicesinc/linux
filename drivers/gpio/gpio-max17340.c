@@ -5,6 +5,7 @@
  * Copyright (C) 2024-2026 Analog Devices, Inc.
  */
 
+#include <linux/bitmap.h>
 #include <linux/gpio/driver.h>
 #include <linux/mfd/max17340.h>
 #include <linux/mod_devicetable.h>
@@ -16,6 +17,7 @@
 struct max17340_gpio {
 	struct gpio_chip gc;
 	struct max17340_dev *mfd;
+	unsigned long dedicated_mask;
 };
 
 static int max17340_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
@@ -134,70 +136,52 @@ static int max17340_gpio_set_config(struct gpio_chip *gc, unsigned int offset,
 				  mode << (offset * 2));
 }
 
-static int max17340_gpio_set_mode(struct max17340_gpio *gpio,
-				  unsigned int offset, u8 mode)
+static int max17340_gpio_init_valid_mask(struct gpio_chip *gc,
+					 unsigned long *valid_mask,
+					 unsigned int ngpios)
 {
-	if (offset >= MAX17340_NUM_GPIOS || mode > MAX17340_GPIO_MODE_OPENDRAIN)
-		return -EINVAL;
+	struct max17340_gpio *gpio = gpiochip_get_data(gc);
 
-	/* GPIO4 only supports dedicated (0) or open-drain (3) */
-	if (offset == 3 && mode != MAX17340_GPIO_MODE_DEDICATED &&
-	    mode != MAX17340_GPIO_MODE_OPENDRAIN)
-		return -EINVAL;
+	bitmap_andnot(valid_mask, valid_mask, &gpio->dedicated_mask, ngpios);
 
-	return regmap_update_bits(gpio->mfd->regmap_func, MAX17340_GPIO_MODE,
-				  MAX17340_GPIO_MODE_MASK << (offset * 2),
-				  mode << (offset * 2));
+	return 0;
 }
 
-static ssize_t mode_show(struct device *dev, struct device_attribute *attr,
-			 char *buf)
+static int max17340_gpio_parse_dedicated(struct max17340_gpio *gpio)
 {
-	struct max17340_gpio *gpio = dev_get_drvdata(dev);
-	unsigned int val;
-	int ret, i, len = 0;
-	static const char * const mode_names[] = {
-		"dedicated", "input", "push-pull", "open-drain"
-	};
-	static const char * const gpio_names[] = {
-		"TH1/AGPIO1", "TH2/AGPIO2", "PB/AGPIO3", "ALRT/AGPIO4"
-	};
+	struct device *dev = gpio->gc.parent;
+	u32 pins[MAX17340_NUM_GPIOS];
+	int i, num, ret;
 
-	ret = regmap_read(gpio->mfd->regmap_func, MAX17340_GPIO_MODE, &val);
+	num = device_property_count_u32(dev->parent, "adi,dedicated-pins");
+	if (num <= 0)
+		return 0;
+
+	if (num > MAX17340_NUM_GPIOS)
+		return dev_err_probe(dev, -EINVAL,
+				     "Too many adi,dedicated-pins entries\n");
+
+	ret = device_property_read_u32_array(dev->parent, "adi,dedicated-pins",
+					     pins, num);
 	if (ret)
 		return ret;
 
-	for (i = 0; i < MAX17340_NUM_GPIOS; i++) {
-		u8 mode = (val >> (i * 2)) & MAX17340_GPIO_MODE_MASK;
+	for (i = 0; i < num; i++) {
+		if (pins[i] >= MAX17340_NUM_GPIOS)
+			return dev_err_probe(dev, -EINVAL,
+					     "Invalid dedicated pin %u\n", pins[i]);
 
-		len += sysfs_emit_at(buf, len, "GPIO%d (%s): %d (%s)\n",
-				     i + 1, gpio_names[i], mode, mode_names[mode]);
+		ret = regmap_update_bits(gpio->mfd->regmap_func, MAX17340_GPIO_MODE,
+					 MAX17340_GPIO_MODE_MASK << (pins[i] * 2),
+					 MAX17340_GPIO_MODE_DEDICATED << (pins[i] * 2));
+		if (ret)
+			return ret;
+
+		__set_bit(pins[i], &gpio->dedicated_mask);
 	}
 
-	return len;
+	return 0;
 }
-
-static ssize_t mode_store(struct device *dev, struct device_attribute *attr,
-			  const char *buf, size_t count)
-{
-	struct max17340_gpio *gpio = dev_get_drvdata(dev);
-	unsigned int gpio_num, mode;
-	int ret;
-
-	/* GPIO number is 1-based (GPIO1~4) */
-	if (sscanf(buf, "%u %u", &gpio_num, &mode) != 2)
-		return -EINVAL;
-
-	if (gpio_num < 1 || gpio_num > MAX17340_NUM_GPIOS)
-		return -EINVAL;
-
-	ret = max17340_gpio_set_mode(gpio, gpio_num - 1, mode);
-	if (ret)
-		return ret;
-
-	return count;
-}
-static DEVICE_ATTR_RW(mode);
 
 static int max17340_gpio_probe(struct platform_device *pdev)
 {
@@ -228,16 +212,15 @@ static int max17340_gpio_probe(struct platform_device *pdev)
 	gpio->gc.get = max17340_gpio_get;
 	gpio->gc.set = max17340_gpio_set;
 	gpio->gc.set_config = max17340_gpio_set_config;
+	gpio->gc.init_valid_mask = max17340_gpio_init_valid_mask;
+
+	ret = max17340_gpio_parse_dedicated(gpio);
+	if (ret)
+		return ret;
 
 	ret = devm_gpiochip_add_data(dev, &gpio->gc, gpio);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to register GPIO chip\n");
-
-	dev_set_drvdata(dev, gpio);
-
-	ret = device_create_file(dev, &dev_attr_mode);
-	if (ret)
-		dev_warn(dev, "Failed to create mode sysfs attribute\n");
 
 	return 0;
 }
