@@ -154,6 +154,18 @@ enum xe_fan_pwm_enable_mode {
 };
 
 /**
+ * enum xe_tjmax_fan_control_state - saved TjMax fan-control state
+ */
+enum xe_tjmax_fan_control_state {
+	/** @XE_TJMAX_FAN_CONTROL_UNKNOWN: no state to restore */
+	XE_TJMAX_FAN_CONTROL_UNKNOWN,
+	/** @XE_TJMAX_FAN_CONTROL_DISABLED: state was disabled before suspend */
+	XE_TJMAX_FAN_CONTROL_DISABLED,
+	/** @XE_TJMAX_FAN_CONTROL_ENABLED: state was enabled before suspend */
+	XE_TJMAX_FAN_CONTROL_ENABLED,
+};
+
+/**
  * enum fan_table_type - fan table types tracked per fan
  */
 enum fan_table_type {
@@ -217,6 +229,8 @@ struct xe_hwmon_fan_info {
 	u32 max_rps;
 	/** @pwm_enable_mode: current xe_fan_pwm_enable_mode */
 	u8 pwm_enable_mode;
+	/** @restore_user_table: restore user fan table on next resume */
+	bool restore_user_table;
 };
 
 /**
@@ -277,6 +291,8 @@ struct xe_hwmon {
 	u32 pl2_on_boot[CHANNEL_MAX];
 	/** @temp: Temperature info */
 	struct xe_hwmon_thermal_info temp;
+	/** @tjmax_fan_control_state: saved TjMax fan-control state */
+	enum xe_tjmax_fan_control_state tjmax_fan_control_state;
 	/** @curve_sda: fan curve sensor attributes */
 	struct sensor_device_attribute curve_sda[XE_CURVE_ATTRS];
 	/** @curve_names: names of the fan curve sensor attributes */
@@ -2886,6 +2902,8 @@ int xe_hwmon_register(struct xe_device *xe)
 	if (!hwmon)
 		return -ENOMEM;
 
+	hwmon->tjmax_fan_control_state = XE_TJMAX_FAN_CONTROL_UNKNOWN;
+
 	/* Zero is XE_FAN_PWM_FULL_SPEED; stay unset until the stock table is read. */
 	for (fan = 0; fan < FAN_MAX; fan++)
 		hwmon->fi[fan].pwm_enable_mode = XE_FAN_PWM_UNINITIALIZED;
@@ -2942,4 +2960,131 @@ void xe_hwmon_unregister(struct xe_device *xe)
 	hwmon_device_unregister(xe->hwmon->hwmon_dev);
 	xe->hwmon = NULL;
 }
+
+/**
+ * xe_hwmon_suspend - Save hwmon state before suspend
+ * @xe: xe device instance
+ * @runtime: true for runtime suspend, false for system suspend or FLR prepare
+ *
+ * Save any hwmon runtime state that must survive PM suspend transitions.
+ */
+void xe_hwmon_suspend(struct xe_device *xe, bool runtime)
+{
+	struct xe_hwmon *hwmon = READ_ONCE(xe->hwmon);
+	int fan;
+
+	if (!hwmon || !xe->info.has_fan_control)
+		return;
+
+	/* Runtime suspend keeps the fan tables unless the device enters d3cold. */
+	if (runtime && !xe->d3cold.allowed) {
+		xe_dbg(xe, "d3cold not allowed, skipping fan state snapshot\n");
+		return;
+	}
+
+	guard(mutex)(&hwmon->hwmon_lock);
+
+	if (!runtime || xe->d3cold.allowed) {
+		u32 val = 0;
+		int ret;
+
+		hwmon->tjmax_fan_control_state = XE_TJMAX_FAN_CONTROL_UNKNOWN;
+
+		ret = xe_pcode_read(xe_device_get_root_tile(xe),
+				    PCODE_MBOX(FAN_SPEED_CONTROL,
+					       FSC_READ_TJMAX_FAN_CONTROL_MODE, 0),
+				    &val, NULL);
+		if (ret) {
+			xe_warn(xe, "failed to save fan tjmax control, ret=%d\n", ret);
+		} else {
+			hwmon->tjmax_fan_control_state =
+				(val & TJMAX_FAN_CONTROL_ENABLE) ?
+				XE_TJMAX_FAN_CONTROL_ENABLED :
+				XE_TJMAX_FAN_CONTROL_DISABLED;
+		}
+	}
+
+	for (fan = 0; fan < FAN_MAX; fan++) {
+		struct xe_hwmon_fan_info *fi = &hwmon->fi[fan];
+		u32 point_count = fi->fan_table[USER_FAN_TABLE].point_count;
+
+		if (!IS_FAN_ENABLED(hwmon, fan))
+			continue;
+
+		fi->restore_user_table = false;
+		if (fi->pwm_enable_mode != XE_FAN_PWM_MANUAL_USER_TABLE &&
+		    fi->pwm_enable_mode != XE_FAN_PWM_FULL_SPEED)
+			continue;
+
+		if (point_count < MIN_FAN_CONTROL_POINTS ||
+		    point_count > MAX_FAN_CONTROL_POINTS)
+			continue;
+		fi->restore_user_table = true;
+		xe_dbg(hwmon->xe,
+		       "fan %d cached user table marked for restore, point_count=%u\n", fan,
+		       point_count);
+	}
+}
+
+/**
+ * xe_hwmon_resume - Restore hwmon state after resume
+ * @xe: xe device instance
+ * @runtime: true for runtime resume, false for system resume or FLR done
+ *
+ * Restore any hwmon runtime state that was saved across suspend.
+ */
+void xe_hwmon_resume(struct xe_device *xe, bool runtime)
+{
+	struct xe_hwmon *hwmon = READ_ONCE(xe->hwmon);
+	int fan;
+
+	if (!hwmon || !xe->info.has_fan_control)
+		return;
+
+	if (runtime && !xe->d3cold.allowed) {
+		xe_dbg(xe, "d3cold not allowed, skipping fan state restore\n");
+		return;
+	}
+
+	guard(mutex)(&hwmon->hwmon_lock);
+
+	if (hwmon->tjmax_fan_control_state != XE_TJMAX_FAN_CONTROL_UNKNOWN) {
+		bool enable = hwmon->tjmax_fan_control_state == XE_TJMAX_FAN_CONTROL_ENABLED;
+		int ret = xe_pcode_write(xe_device_get_root_tile(xe),
+					 PCODE_MBOX(FAN_SPEED_CONTROL,
+						    FSC_WRITE_TJMAX_FAN_CONTROL_MODE, 0),
+					 enable);
+		if (ret)
+			xe_warn(xe, "failed to restore fan tjmax control, ret=%d\n", ret);
+		else
+			hwmon->tjmax_fan_control_state = XE_TJMAX_FAN_CONTROL_UNKNOWN;
+	}
+
+	for (fan = 0; fan < FAN_MAX; fan++) {
+		struct xe_hwmon_fan_info *fi = &hwmon->fi[fan];
+		int ret;
+
+		if (!IS_FAN_ENABLED(hwmon, fan))
+			continue;
+
+		if (!fi->restore_user_table) {
+			xe_dbg(xe, "fan %d user table restore not required\n", fan);
+			continue;
+		}
+
+		/* Re-program cached user-table settings for fans active before suspend. */
+		ret = xe_hwmon_activate_user_fan_table(hwmon, fan,
+						       fi->pwm_enable_mode == XE_FAN_PWM_FULL_SPEED,
+						       USER_FAN_TABLE);
+		fi->restore_user_table = false;
+		if (ret) {
+			xe_warn(xe, "failed to restore fan %d user table after resume, ret=%d\n",
+				fan, ret);
+			continue;
+		}
+
+		xe_dbg(xe, "fan %d user table restored\n", fan);
+	}
+}
+
 MODULE_IMPORT_NS("INTEL_PMT_TELEMETRY");
