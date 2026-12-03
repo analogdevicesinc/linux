@@ -12,6 +12,7 @@
 
 #include <linux/cleanup.h>
 #include <linux/completion.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -22,6 +23,7 @@
 #include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/uaccess.h>
 
 #define MAX17340_MBOX_TIMEOUT_MS	5000
 #define MAX17340_MBOX_MAX_ARGS		32
@@ -325,6 +327,10 @@ static int max17340_get_fw_version_str(struct max17340_dev *mfd, char *str,
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
+static void max17340_debugfs_init(struct max17340_dev *mfd);
+#endif
+
 static int max17340_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -436,6 +442,10 @@ static int max17340_probe(struct i2c_client *client)
 			dev_warn(dev, "Failed to request IRQ: %d\n", ret);
 	}
 
+#if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
+	max17340_debugfs_init(mfd);
+#endif
+
 	return devm_mfd_add_devices(dev, PLATFORM_DEVID_AUTO, max17340_cells,
 				    ARRAY_SIZE(max17340_cells), NULL, 0, NULL);
 }
@@ -458,11 +468,25 @@ static ssize_t fw_version_show(struct device *dev,
 static DEVICE_ATTR_RO(fw_version);
 
 #if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
-static ssize_t mailbox_cmd_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t count)
+/*
+ * Commands that cannot be undone (OTP burn, lock, RMA state) must not be
+ * issued through the debug interface.
+ */
+static bool max17340_mbox_opcode_blocked(u8 opcode)
 {
-	struct max17340_dev *mfd = dev_get_drvdata(dev);
+	switch (opcode) {
+	case MAX17340_MBOX_CMD_OTP_SLP_BURN:
+	case MAX17340_MBOX_CMD_LOCK:
+	case MAX17340_MBOX_CMD_SET_RMA_STATE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static ssize_t max17340_mbox_run_cmd(struct max17340_dev *mfd, const char *buf,
+				     size_t count)
+{
 	u8 opcode, args[MAX17340_MBOX_MAX_ARGS];
 	int num_args = 0;
 	char *input, *token, *cur;
@@ -488,6 +512,11 @@ static ssize_t mailbox_cmd_store(struct device *dev,
 		goto out;
 	}
 	opcode = val;
+
+	if (max17340_mbox_opcode_blocked(opcode)) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	/* Parse data arguments */
 	while ((token = strsep(&cur, " \t\n")) != NULL) {
@@ -518,10 +547,9 @@ out:
 	return ret;
 }
 
-static ssize_t mailbox_cmd_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
+/* @buf must be page aligned for sysfs_emit_at() */
+static ssize_t max17340_mbox_format_resp(struct max17340_dev *mfd, char *buf)
 {
-	struct max17340_dev *mfd = dev_get_drvdata(dev);
 	u8 resp_buf[1 + MAX17340_MBOX_MAX_ARGS];
 	unsigned int resp_len;
 	u8 resp_opcode;
@@ -613,14 +641,74 @@ static ssize_t mailbox_cmd_show(struct device *dev,
 
 	return len;
 }
-static DEVICE_ATTR_RW(mailbox_cmd);
+
+static ssize_t max17340_mbox_write(struct file *file, const char __user *ubuf,
+				   size_t count, loff_t *ppos)
+{
+	struct max17340_dev *mfd = file->private_data;
+	char *kbuf;
+	ssize_t ret;
+
+	if (!count || count > PAGE_SIZE)
+		return -EINVAL;
+
+	kbuf = memdup_user_nul(ubuf, count);
+	if (IS_ERR(kbuf))
+		return PTR_ERR(kbuf);
+
+	ret = max17340_mbox_run_cmd(mfd, kbuf, count);
+	kfree(kbuf);
+
+	return ret;
+}
+
+static ssize_t max17340_mbox_read(struct file *file, char __user *ubuf,
+				  size_t count, loff_t *ppos)
+{
+	struct max17340_dev *mfd = file->private_data;
+	char *kbuf;
+	ssize_t len;
+
+	kbuf = (char *)get_zeroed_page(GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+
+	len = max17340_mbox_format_resp(mfd, kbuf);
+	if (len >= 0)
+		len = simple_read_from_buffer(ubuf, count, ppos, kbuf, len);
+
+	free_page((unsigned long)kbuf);
+
+	return len;
+}
+
+static const struct file_operations max17340_mbox_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = max17340_mbox_read,
+	.write = max17340_mbox_write,
+	.llseek = default_llseek,
+};
+
+static void max17340_debugfs_remove(void *data)
+{
+	debugfs_remove_recursive(data);
+}
+
+static void max17340_debugfs_init(struct max17340_dev *mfd)
+{
+	struct dentry *dir;
+
+	dir = debugfs_create_dir(dev_name(mfd->dev), NULL);
+	debugfs_create_file("mailbox_cmd", 0600, dir, mfd, &max17340_mbox_fops);
+
+	if (devm_add_action_or_reset(mfd->dev, max17340_debugfs_remove, dir))
+		dev_warn(mfd->dev, "Failed to register debugfs cleanup\n");
+}
 #endif /* CONFIG_MFD_MAX17340_MAILBOX */
 
 static struct attribute *max17340_attrs[] = {
 	&dev_attr_fw_version.attr,
-#if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
-	&dev_attr_mailbox_cmd.attr,
-#endif
 	NULL,
 };
 ATTRIBUTE_GROUPS(max17340);
