@@ -1860,6 +1860,8 @@ static int __init __init_blk_tracer(void)
 	BUILD_BUG_ON(__alignof__(struct blk_user_trace_setup2) %
 		     __alignof__(long));
 	BUILD_BUG_ON(__alignof__(struct blk_io_trace2) % __alignof__(long));
+	BUILD_BUG_ON(sizeof(struct blk_io_trace2) != 64);
+	BUILD_BUG_ON(offsetof(struct blk_io_trace2, ioprio) != 52);
 
 	return 0;
 }
