@@ -15,6 +15,7 @@ struct mqnic_ring *mqnic_create_tx_ring(struct mqnic_if *interface)
 		return ERR_PTR(-ENOMEM);
 
 	ring->dev = interface->dev;
+	ring->dma_noncoherent = interface->mdev->dma_noncoherent;
 	ring->interface = interface;
 
 	ring->index = -1;
@@ -501,7 +502,7 @@ netdev_tx_t mqnic_start_xmit(struct sk_buff *skb, struct net_device *ndev)
 
 	// enqueue on NIC
 	if (unlikely(!netdev_xmit_more() || stop_queue)) {
-		dma_wmb();
+		mqnic_ring_sync_desc(ring);
 		mqnic_tx_write_prod_ptr(ring);
 	}
 

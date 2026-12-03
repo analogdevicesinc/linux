@@ -7,6 +7,7 @@
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/delay.h>
+#include <linux/of_address.h>
 #include <linux/reset.h>
 #include <linux/rtc.h>
 
@@ -745,6 +746,7 @@ static int mqnic_platform_probe(struct platform_device *pdev)
 	mqnic = devlink_priv(devlink);
 	mqnic->dev = dev;
 	mqnic->pfdev = pdev;
+	mqnic->dma_noncoherent = !of_dma_is_coherent(dev->of_node);
 	platform_set_drvdata(pdev, mqnic);
 
 	// assign ID and add to list

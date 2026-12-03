@@ -114,6 +114,7 @@ struct mqnic_dev {
 	struct pci_dev *pdev;
 #endif
 	struct platform_device *pfdev;
+	bool dma_noncoherent;
 
 	resource_size_t hw_regs_size;
 	phys_addr_t hw_regs_phys;
@@ -262,6 +263,7 @@ struct mqnic_ring {
 	};
 
 	struct device *dev;
+	bool dma_noncoherent;
 	struct mqnic_if *interface;
 	struct mqnic_priv *priv;
 	int index;
@@ -294,6 +296,28 @@ struct mqnic_cq {
 
 	u8 __iomem *hw_addr;
 };
+
+/*
+ * Make the written descriptors visible to the NIC before its doorbell.
+ * dma_wmb() does not cover a non-coherent DMA path that bypasses the CPU
+ * interconnect (the Agilex 5 F2SDRAM bridge): the NIC can fetch a
+ * descriptor before the CPU write has reached memory. Reading the last
+ * descriptor back waits for that write.
+ */
+static inline void mqnic_ring_sync_desc(struct mqnic_ring *ring)
+{
+	u32 *last;
+
+	if (likely(!ring->dma_noncoherent)) {
+		dma_wmb();
+		return;
+	}
+
+	last = (u32 *)(ring->buf + ((ring->prod_ptr - 1) & ring->size_mask) * ring->stride);
+	wmb(); /* descriptor stores complete before the read-back */
+	(void)READ_ONCE(*last);
+	rmb(); /* read-back returns before the doorbell write */
+}
 
 struct mqnic_eq {
 	u32 cons_ptr;

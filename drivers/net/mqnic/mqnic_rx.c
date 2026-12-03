@@ -14,6 +14,7 @@ struct mqnic_ring *mqnic_create_rx_ring(struct mqnic_if *interface)
 		return ERR_PTR(-ENOMEM);
 
 	ring->dev = interface->dev;
+	ring->dma_noncoherent = interface->mdev->dma_noncoherent;
 	ring->interface = interface;
 
 	ring->index = -1;
@@ -284,7 +285,7 @@ int mqnic_refill_rx_buffers(struct mqnic_ring *ring)
 	}
 
 	// enqueue on NIC
-	dma_wmb();
+	mqnic_ring_sync_desc(ring);
 	mqnic_rx_write_prod_ptr(ring);
 
 	return ret;
