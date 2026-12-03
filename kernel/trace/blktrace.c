@@ -40,6 +40,7 @@ static __cacheline_aligned_in_smp DEFINE_RAW_SPINLOCK(running_trace_lock);
 #define TRACE_BLK_OPT_CLASSIC	0x1
 #define TRACE_BLK_OPT_CGROUP	0x2
 #define TRACE_BLK_OPT_CGNAME	0x4
+#define TRACE_BLK_OPT_IOPRIO	0x8
 
 static struct tracer_opt blk_tracer_opts[] = {
 	/* Default disable the minimalistic output */
@@ -308,6 +309,13 @@ static const u32 ddir_act[2] = { BLK_TC_ACT(BLK_TC_READ),
 #define MASK_TC_BIT(rw, __name) ((__force u32)(rw & REQ_ ## __name) <<	\
 	  (ilog2(BLK_TC_ ## __name) + BLK_TC_SHIFT - __REQ_ ## __name))
 
+static bool blk_trace_want_ioprio(struct blk_trace *bt, bool blk_tracer)
+{
+	if (blk_tracer)
+		return blk_tracer_flags.val & TRACE_BLK_OPT_IOPRIO;
+	return bt->version == 2 && (bt->flags & BLKTRACE_FLAG_IOPRIO);
+}
+
 /*
  * The worker for the various blk_add_trace*() types. Fills out a
  * blk_io_trace structure and places it in a per-cpu subbuffer.
@@ -381,6 +389,8 @@ static void __blk_add_trace(struct blk_trace *bt, sector_t sector, int bytes,
 
 	if (cgid)
 		what |= __BLK_TA_CGROUP;
+	if (ioprio >= 0 && blk_trace_want_ioprio(bt, blk_tracer))
+		what |= __BLK_TA_IOPRIO;
 
 	pid = tsk->pid;
 	if (act_log_check(bt, what, sector, pid))
@@ -760,6 +770,7 @@ static void blk_trace_setup_finalize(struct request_queue *q,
 
 	bt->pid = buts->pid;
 	bt->trace_state = Blktrace_setup;
+	bt->flags = buts->flags;
 
 	rcu_assign_pointer(q->blk_trace, bt);
 	get_probe_ref();
@@ -823,7 +834,7 @@ static int blk_trace_setup2(struct request_queue *q, char *name, dev_t dev,
 	if (!buts2.buf_size || !buts2.buf_nr)
 		return -EINVAL;
 
-	if (buts2.flags != 0)
+	if (buts2.flags & ~BLKTRACE_FLAGS_MASK)
 		return -EINVAL;
 
 	memflags = blk_debugfs_lock(q);
