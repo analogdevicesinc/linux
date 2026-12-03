@@ -36,7 +36,7 @@ typedef unsigned long  ulg;
 
         /* target dependencies */
 
-        /* Common defaults */
+        /* common defaults */
 
 #ifndef OS_CODE
 #  define OS_CODE  0x03  /* assume Unix */
