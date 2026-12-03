@@ -3416,9 +3416,6 @@ EXPORT_SYMBOL_GPL(ktime_get_aux_ts64);
 
 static int aux_get_res(clockid_t id, struct timespec64 *tp)
 {
-	if (!clockid_is_aux_clock(id))
-		return -ENODEV;
-
 	tp->tv_sec = aux_clock_resolution_ns() / NSEC_PER_SEC;
 	tp->tv_nsec = aux_clock_resolution_ns() % NSEC_PER_SEC;
 	return 0;
