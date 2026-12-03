@@ -355,9 +355,8 @@ static inline int pm_runtime_force_resume(struct device *dev) { return -ENXIO; }
  * pm_runtime_idle - Conditionally initiate autosuspend of a device or suspend it.
  * @dev: Target device.
  *
- * Invoke the "idle check" callback of @dev and, depending on its return value,
- * initiate autosuspend of @dev or suspend it (depending on whether or not
- * autosuspend has been enabled for it).
+ * Update the last access time of @dev, invoke its "idle check" callback, and
+ * if successful, initiate autosuspend of @dev (if enabled) or suspend it.
  *
  * Return:
  * * %0: Success.
@@ -406,7 +405,8 @@ static inline int pm_runtime_suspend(struct device *dev)
  *
  * First update the last access time, then initiate autosuspend of @dev or
  * suspend it (depending on whether or not autosuspend is enabled for it)
- * without engaging its "idle check" callback.
+ * without engaging its "idle check" callback. Unlike pm_runtime_suspend(),
+ * this respects any configured autosuspend delay.
  *
  * Return:
  * * %1: Success; device was already suspended.
@@ -445,8 +445,10 @@ static inline int pm_runtime_resume(struct device *dev)
  * pm_request_idle - Request an asynchronous idle check for a device.
  * @dev: Target device.
  *
- * Asynchronously request the PM core to evaluate whether @dev can be idled
- * or suspended, invoking its ->runtime_idle() callback if provided.
+ * Update the last access time of @dev and asynchronously request the PM core
+ * to evaluate whether @dev can be idled or suspended, invoking its
+ * ->runtime_idle() callback if provided (and respecting any configured
+ * autosuspend delay if autosuspend is enabled).
  *
  * Return:
  * * %0: Success.
@@ -578,9 +580,10 @@ static inline int pm_runtime_resume_and_get(struct device *dev)
  * pm_runtime_put - Drop device usage counter and request asynchronous idle check.
  * @dev: Target device.
  *
- * Decrement the runtime PM usage counter of @dev. If the counter reaches zero
- * and the device has no active child dependencies, asynchronously request the
- * PM core to idle or suspend the device.
+ * Update the last access time of @dev and decrement its runtime PM usage
+ * counter. If the counter reaches zero and the device has no active child
+ * dependencies, asynchronously request the PM core to idle or suspend the
+ * device (respecting its autosuspend delay if autosuspend is enabled).
  */
 static inline void pm_runtime_put(struct device *dev)
 {

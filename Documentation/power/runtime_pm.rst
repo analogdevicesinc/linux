@@ -405,8 +405,9 @@ probe. This can happen with systems such as the network device layer.
 It may be desirable to suspend the device once ->probe() has finished.
 Therefore the driver core uses the asynchronous pm_request_idle() to submit a
 request to execute the subsystem-level idle callback for the device at that
-time.  A driver that makes use of the runtime autosuspend feature may want to
-update the last busy mark before returning from ->probe().
+time.  Because pm_request_idle() updates the last busy mark automatically,
+drivers using autosuspend do not need to update it before returning from
+->probe().
 
 Moreover, the driver core prevents runtime PM callbacks from racing with the bus
 notifier callback in __device_release_driver(), which is necessary because the
@@ -1095,12 +1096,6 @@ accordingly.
 		/* Set autosuspend delay (e.g., 2000 ms) and enable autosuspend. */
 		pm_runtime_set_autosuspend_delay(dev, 2000);
 		pm_runtime_use_autosuspend(dev);
-
-		/*
-		 * Update last busy timestamp so the driver core's post-probe
-		 * pm_request_idle() respects the autosuspend delay.
-		 */
-		pm_runtime_mark_last_busy(dev);
 
 		/*
 		 * devm_pm_runtime_enable() ensures that pm_runtime_disable()
