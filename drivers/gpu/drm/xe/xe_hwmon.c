@@ -1634,7 +1634,7 @@ xe_hwmon_fan_is_visible(struct xe_hwmon *hwmon, u32 attr, int channel)
 {
 	u32 uval = 0;
 
-	if (!hwmon->xe->info.has_fan_control)
+	if (!hwmon->xe->info.has_fan)
 		return 0;
 
 	switch (attr) {
