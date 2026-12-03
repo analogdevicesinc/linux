@@ -1247,7 +1247,6 @@ struct ath12k_hal {
 		dma_addr_t paddr;
 	} wrp;
 
-	struct device *dev;
 	const struct hal_ops *ops;
 	const struct ath12k_hw_regs *regs;
 	const struct ath12k_hw_hal_params *hal_params;
