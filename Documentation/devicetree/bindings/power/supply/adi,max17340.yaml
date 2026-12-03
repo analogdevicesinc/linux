@@ -121,17 +121,8 @@ examples:
             compatible = "adi,max17340";
             reg = <0x36>;
             shunt-resistor-micro-ohms = <5000>;
-            monitored-battery = <&battery>;
 
             gpio-controller;
             #gpio-cells = <2>;
         };
-    };
-
-    battery: battery {
-        compatible = "simple-battery";
-        device-chemistry = "lithium-ion";
-        voltage-max-design-microvolt = <4200000>;
-        voltage-min-design-microvolt = <3000000>;
-        charge-full-design-microamp-hours = <3000000>;
     };
