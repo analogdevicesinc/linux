@@ -11,6 +11,7 @@
 #include <linux/delay.h>
 #include <linux/dev_printk.h>
 #include <linux/err.h>
+#include <linux/log2.h>
 #include <linux/gpio/consumer.h>
 #include <linux/iio/iio.h>
 #include <linux/mod_devicetable.h>
@@ -36,18 +37,23 @@
 #define AD5706R_REG_FUNC_EN			0x30
 #define AD5706R_REG_FUNC_MODE_SEL_CH(x)		(0x32 + ((x) * 2))
 #define AD5706R_REG_FUNC_DAC_INPUT_B_CH(x)	(0x3A + ((x) * 2))
+#define AD5706R_REG_FUNC_DITHER_PERIOD_CH(x)	(0x42 + ((x) * 2))
+#define AD5706R_REG_FUNC_DITHER_PHASE_CH(x)	(0x4A + ((x) * 2))
 #define AD5706R_REG_DAC_INPUT_A_CH(x)		(0x60 + ((x) * 2))
 #define AD5706R_REG_DAC_DATA_READBACK_CH(x)	(0x68 + ((x) * 2))
 #define AD5706R_REG_BANDGAP_CONTROL		0x73
 
 #define AD5706R_DAC_RESOLUTION		16
 #define AD5706R_DAC_MAX_CODE		GENMASK(15, 0)
+#define AD5706R_DITHER_PERIOD_MAX	4
+#define AD5706R_DITHER_PHASE_MAX	3
 #define AD5706R_MULTIBYTE_REG_START	0x14
 #define AD5706R_MULTIBYTE_REG_END	0x71
 #define AD5706R_MAX_REG			0x77
 #define AD5706R_DEV_ADDR_MAX		3
 
 #define AD5706R_FUNC_MODE_TOGGLE	0
+#define AD5706R_FUNC_MODE_DITHER	1
 #define AD5706R_CH_EN_BIT(ch)		BIT(ch)
 
 #define AD5706R_SAMPLING_FREQ_MIN_HZ	(1 * HZ_PER_KHZ)
@@ -62,6 +68,10 @@ enum ad5706r_chan_idx {
 	AD5706R_CHAN_IDX_TOGGLE_1,
 	AD5706R_CHAN_IDX_TOGGLE_2,
 	AD5706R_CHAN_IDX_TOGGLE_3,
+	AD5706R_CHAN_IDX_DITHER_0,
+	AD5706R_CHAN_IDX_DITHER_1,
+	AD5706R_CHAN_IDX_DITHER_2,
+	AD5706R_CHAN_IDX_DITHER_3,
 };
 
 struct ad5706r_state {
@@ -198,6 +208,7 @@ static int ad5706r_read_raw(struct iio_dev *indio_dev,
 			reg = AD5706R_REG_DAC_DATA_READBACK_CH(ad5706r_phys_ch(chan));
 			break;
 		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+		case AD5706R_CHAN_IDX_DITHER_0 ... AD5706R_CHAN_IDX_DITHER_3:
 			reg = AD5706R_REG_FUNC_DAC_INPUT_B_CH(ad5706r_phys_ch(chan));
 			break;
 		default:
@@ -222,6 +233,7 @@ static int ad5706r_read_raw(struct iio_dev *indio_dev,
 			*val = !!(reg_val & AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)));
 			return IIO_VAL_INT;
 		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+		case AD5706R_CHAN_IDX_DITHER_0 ... AD5706R_CHAN_IDX_DITHER_3:
 			ret = regmap_read(st->regmap, AD5706R_REG_FUNC_EN, &reg_val);
 			if (ret)
 				return ret;
@@ -234,7 +246,10 @@ static int ad5706r_read_raw(struct iio_dev *indio_dev,
 					  &reg_val);
 			if (ret)
 				return ret;
-			*val = !(reg_val & BIT(0));
+			if (chan->address >= AD5706R_CHAN_IDX_DITHER_0)
+				*val = !!(reg_val & BIT(0));
+			else
+				*val = !(reg_val & BIT(0));
 			return IIO_VAL_INT;
 		default:
 			return -EINVAL;
@@ -246,6 +261,28 @@ static int ad5706r_read_raw(struct iio_dev *indio_dev,
 		if (!ldac_pwm_state.period)
 			return -EINVAL;
 		*val = DIV_ROUND_CLOSEST_ULL(NANO, ldac_pwm_state.period);
+		return IIO_VAL_INT;
+	case IIO_CHAN_INFO_FREQUENCY:
+		if (!st->ldac_pwm)
+			return -ENODEV;
+		pwm_get_state(st->ldac_pwm, &ldac_pwm_state);
+		if (!ldac_pwm_state.period)
+			return -EINVAL;
+		ret = regmap_read(st->regmap,
+				  AD5706R_REG_FUNC_DITHER_PERIOD_CH(ad5706r_phys_ch(chan)),
+				  &reg_val);
+		if (ret)
+			return ret;
+		if (reg_val > AD5706R_DITHER_PERIOD_MAX)
+			return -EINVAL;
+		*val = DIV_ROUND_CLOSEST_ULL(NANO, ldac_pwm_state.period * (4 << reg_val));
+		return IIO_VAL_INT;
+	case IIO_CHAN_INFO_PHASE:
+		reg = AD5706R_REG_FUNC_DITHER_PHASE_CH(ad5706r_phys_ch(chan));
+		ret = regmap_read(st->regmap, reg, &reg_val);
+		if (ret)
+			return ret;
+		*val = reg_val;
 		return IIO_VAL_INT;
 	default:
 		return -EINVAL;
@@ -271,6 +308,7 @@ static int ad5706r_write_raw(struct iio_dev *indio_dev,
 			reg = AD5706R_REG_DAC_INPUT_A_CH(ad5706r_phys_ch(chan));
 			break;
 		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+		case AD5706R_CHAN_IDX_DITHER_0 ... AD5706R_CHAN_IDX_DITHER_3:
 			reg = AD5706R_REG_FUNC_DAC_INPUT_B_CH(ad5706r_phys_ch(chan));
 			break;
 		default:
@@ -283,8 +321,9 @@ static int ad5706r_write_raw(struct iio_dev *indio_dev,
 			return -EINVAL;
 		switch (chan->address) {
 		case AD5706R_CHAN_IDX_PHY_0 ... AD5706R_CHAN_IDX_PHY_3:
-			return regmap_update_bits(st->regmap, reg, AD5706R_CH_EN_BIT(chan->channel),
-						  val ? AD5706R_CH_EN_BIT(chan->channel) : 0);
+			return regmap_update_bits(st->regmap, reg,
+						  AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)),
+						  val ? AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)) : 0);
 		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
 			if (!st->ldac_pwm)
 				return -ENODEV;
@@ -310,6 +349,22 @@ static int ad5706r_write_raw(struct iio_dev *indio_dev,
 			ldac_pwm_state.duty_cycle = val ?
 				DIV_ROUND_CLOSEST_ULL(ldac_pwm_state.period, 2) : 0;
 			return pwm_apply_might_sleep(st->ldac_pwm, &ldac_pwm_state);
+		case AD5706R_CHAN_IDX_DITHER_0 ... AD5706R_CHAN_IDX_DITHER_3:
+			if (val) {
+				/* Clear FUNC_EN before changing mode */
+				ret = regmap_update_bits(st->regmap, AD5706R_REG_FUNC_EN,
+							 AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)), 0);
+				if (ret)
+					return ret;
+				ret = regmap_write(st->regmap,
+						   AD5706R_REG_FUNC_MODE_SEL_CH(ad5706r_phys_ch(chan)),
+						   AD5706R_FUNC_MODE_DITHER);
+				if (ret)
+					return ret;
+			}
+			return regmap_update_bits(st->regmap, AD5706R_REG_FUNC_EN,
+						  AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)),
+						  val ? AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)) : 0);
 		default:
 			return -EINVAL;
 		}
@@ -327,6 +382,30 @@ static int ad5706r_write_raw(struct iio_dev *indio_dev,
 		ldac_pwm_state.period = new_period;
 		ldac_pwm_state.enabled = true;
 		return pwm_apply_might_sleep(st->ldac_pwm, &ldac_pwm_state);
+	case IIO_CHAN_INFO_FREQUENCY:
+		unsigned int n, code;
+
+		if (!st->ldac_pwm)
+			return -ENODEV;
+		if (val <= 0)
+			return -EINVAL;
+		pwm_get_state(st->ldac_pwm, &ldac_pwm_state);
+		if (!ldac_pwm_state.period)
+			return -EINVAL;
+		n = DIV_ROUND_CLOSEST_ULL(NANO, ldac_pwm_state.period * val);
+
+		/* The dither period is encoded as 2^n, where n = 2..6 (4..64) */
+		if (n < 4 || n > 64 || !is_power_of_2(n))
+			return -EINVAL;
+		code = ilog2(n) - 2;
+		return regmap_write(st->regmap,
+				    AD5706R_REG_FUNC_DITHER_PERIOD_CH(ad5706r_phys_ch(chan)),
+				    code);
+	case IIO_CHAN_INFO_PHASE:
+		if (val < 0 || val > AD5706R_DITHER_PHASE_MAX)
+			return -EINVAL;
+		reg = AD5706R_REG_FUNC_DITHER_PHASE_CH(ad5706r_phys_ch(chan));
+		return regmap_write(st->regmap, reg, val);
 	default:
 		return -EINVAL;
 	}
@@ -355,6 +434,10 @@ static const char * const ad5706r_channel_str[] = {
 	[AD5706R_CHAN_IDX_TOGGLE_1] = "toggle1",
 	[AD5706R_CHAN_IDX_TOGGLE_2] = "toggle2",
 	[AD5706R_CHAN_IDX_TOGGLE_3] = "toggle3",
+	[AD5706R_CHAN_IDX_DITHER_0] = "dither0",
+	[AD5706R_CHAN_IDX_DITHER_1] = "dither1",
+	[AD5706R_CHAN_IDX_DITHER_2] = "dither2",
+	[AD5706R_CHAN_IDX_DITHER_3] = "dither3",
 };
 
 static int ad5706r_read_label(struct iio_dev *indio_dev,
@@ -393,6 +476,20 @@ static const struct iio_info ad5706r_info = {
 	.parent = &ad5706r_channels[AD5706R_CHAN_IDX_PHY_ ## ch],	\
 }
 
+#define AD5706R_DITHER_CHAN(ch) {					\
+	.type = IIO_ALTCURRENT,						\
+	.indexed = 1,							\
+	.output = 1,							\
+	.channel = (ch),						\
+	.address = AD5706R_CHAN_IDX_DITHER_ ## ch,			\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_ENABLE) |		\
+			      BIT(IIO_CHAN_INFO_PHASE) |			\
+			      BIT(IIO_CHAN_INFO_RAW) |			\
+			      BIT(IIO_CHAN_INFO_FREQUENCY) |		\
+			      BIT(IIO_CHAN_INFO_SAMP_FREQ),		\
+	.parent = &ad5706r_channels[AD5706R_CHAN_IDX_PHY_ ## ch],	\
+}
+
 static const struct iio_chan_spec ad5706r_channels[] = {
 	[AD5706R_CHAN_IDX_PHY_0] = AD5706R_PHY_CHAN(0),
 	[AD5706R_CHAN_IDX_PHY_1] = AD5706R_PHY_CHAN(1),
@@ -402,6 +499,10 @@ static const struct iio_chan_spec ad5706r_channels[] = {
 	[AD5706R_CHAN_IDX_TOGGLE_1] = AD5706R_TOGGLE_CHAN(1),
 	[AD5706R_CHAN_IDX_TOGGLE_2] = AD5706R_TOGGLE_CHAN(2),
 	[AD5706R_CHAN_IDX_TOGGLE_3] = AD5706R_TOGGLE_CHAN(3),
+	[AD5706R_CHAN_IDX_DITHER_0] = AD5706R_DITHER_CHAN(0),
+	[AD5706R_CHAN_IDX_DITHER_1] = AD5706R_DITHER_CHAN(1),
+	[AD5706R_CHAN_IDX_DITHER_2] = AD5706R_DITHER_CHAN(2),
+	[AD5706R_CHAN_IDX_DITHER_3] = AD5706R_DITHER_CHAN(3),
 };
 
 static const char * const ad5706r_supply_names[] = {
