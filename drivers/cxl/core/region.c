@@ -724,7 +724,8 @@ static int free_hpa(struct cxl_region *cxlr)
 	if (!p->res)
 		return 0;
 
-	if (p->state >= CXL_CONFIG_ACTIVE)
+	/* Attached targets hold the current geometry, detach them first */
+	if (p->nr_targets)
 		return -EBUSY;
 
 	cxlr->hpa_range = DEFINE_RANGE(0, -1);
