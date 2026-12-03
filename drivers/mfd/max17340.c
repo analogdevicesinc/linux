@@ -972,4 +972,3 @@ EXPORT_SYMBOL_GPL(max17340_mailbox_read_fw_version);
 MODULE_DESCRIPTION("Analog Devices MAX17340 MFD Core Driver");
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Joan Na <joan.na@analog.com>");
-MODULE_VERSION("0.2.0");
