@@ -1948,6 +1948,20 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 	unsigned int exc_cur_pair, i, j;
 	int ret;
 
+	if (ac_excited) {
+		if ((num_exc_pins != 2 && num_exc_pins != 4) ||
+		    num_exc_pins > st->chip->num_current_src)
+			return dev_err_probe(&st->spi->dev, -EINVAL,
+					     "Invalid excitation pin count for current chopping: %d\n",
+					     num_exc_pins);
+
+		/* Chopped excitation currents are swapped in pairs of equal value. */
+		for (i = 0; i < num_exc_pins; i += 2)
+			if (!exc_curs[i] || exc_curs[i] != exc_curs[i + 1])
+				return dev_err_probe(&st->spi->dev, -EINVAL,
+						     "Chopped excitation currents must be equal and nonzero\n");
+	}
+
 	for (i = 0; i < num_exc_pins; i++) {
 		unsigned int exc_cur = exc_curs[i];
 		unsigned int pin = exc_pins[i];
@@ -1972,11 +1986,6 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 
 	if (!ac_excited)
 		return 0;
-
-	if (num_exc_pins < 2)
-		return dev_err_probe(&st->spi->dev, -EINVAL,
-			"Current chopping requested but only one pin provided: %u\n",
-			exc_pins[0]);
 
 	/*
 	 * Two use cases to handle here:
