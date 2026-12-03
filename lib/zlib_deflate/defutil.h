@@ -3,11 +3,11 @@
 
 #include <linux/zutil.h>
 
-#define Assert(err, str) 
-#define Trace(dummy) 
-#define Tracev(dummy) 
-#define Tracecv(err, dummy) 
-#define Tracevv(dummy) 
+#define Assert(err, str)
+#define Trace(dummy)
+#define Tracev(dummy)
+#define Tracecv(err, dummy)
+#define Tracevv(dummy)
 
 
 
@@ -242,17 +242,17 @@ typedef struct deflate_state {
 
 #ifdef CONFIG_ZLIB_DFLTCC
 #define zlib_deflate_window_memsize(windowBits) \
-	(2 * (1 << (windowBits)) * sizeof(Byte) + PAGE_SIZE)
+        (2 * (1 << (windowBits)) * sizeof(Byte) + PAGE_SIZE)
 #else
 #define zlib_deflate_window_memsize(windowBits) \
-	(2 * (1 << (windowBits)) * sizeof(Byte))
+        (2 * (1 << (windowBits)) * sizeof(Byte))
 #endif
 #define zlib_deflate_prev_memsize(windowBits) \
-	((1 << (windowBits)) * sizeof(Pos))
+        ((1 << (windowBits)) * sizeof(Pos))
 #define zlib_deflate_head_memsize(memLevel) \
-	((1 << ((memLevel)+7)) * sizeof(Pos))
+        ((1 << ((memLevel)+7)) * sizeof(Pos))
 #define zlib_deflate_overlay_memsize(memLevel) \
-	((1 << ((memLevel)+6)) * (sizeof(ush)+2))
+        ((1 << ((memLevel)+6)) * (sizeof(ush)+2))
 
 /* Output a byte on the stream.
  * IN assertion: there is enough room in pending_buf.
@@ -274,10 +274,10 @@ typedef struct deflate_state {
 void zlib_tr_init         (deflate_state *s);
 int  zlib_tr_tally        (deflate_state *s, unsigned dist, unsigned lc);
 ulg  zlib_tr_flush_block  (deflate_state *s, char *buf, ulg stored_len,
-			   int eof);
+                           int eof);
 void zlib_tr_align        (deflate_state *s);
 void zlib_tr_stored_block (deflate_state *s, char *buf, ulg stored_len,
-			   int eof);
+                           int eof);
 void zlib_tr_stored_type_only (deflate_state *);
 
 
@@ -417,7 +417,7 @@ static inline void zlib_tr_send_bits(
  * (See also read_buf()).
  */
 static inline void flush_pending(
-	z_streamp strm
+        z_streamp strm
 )
 {
     unsigned len;
@@ -429,8 +429,8 @@ static inline void flush_pending(
     if (len == 0) return;
 
     if (strm->next_out != NULL) {
-	memcpy(strm->next_out, s->pending_out, len);
-	strm->next_out += len;
+        memcpy(strm->next_out, s->pending_out, len);
+        strm->next_out += len;
     }
     s->pending_out += len;
     strm->total_out += len;
