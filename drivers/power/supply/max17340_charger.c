@@ -5,6 +5,7 @@
  * Copyright (C) 2024-2026 Analog Devices, Inc.
  */
 
+#include <linux/interrupt.h>
 #include <linux/mfd/max17340.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
@@ -187,9 +188,20 @@ static int max17340_charger_probe(struct platform_device *pdev)
 				     "Failed to register power supply\n");
 
 	/* Store reference in MFD for IRQ handler notification */
-	mfd->charger = chg->psy;
+	WRITE_ONCE(mfd->charger, chg->psy);
 
 	return 0;
+}
+
+static void max17340_charger_remove(struct platform_device *pdev)
+{
+	struct max17340_charger *chg = platform_get_drvdata(pdev);
+	struct max17340_dev *mfd = chg->mfd;
+
+	/* Stop the IRQ handler from using the psy before devm frees it */
+	WRITE_ONCE(mfd->charger, NULL);
+	if (mfd->irq)
+		synchronize_irq(mfd->irq);
 }
 
 static const struct platform_device_id max17340_charger_id[] = {
@@ -203,6 +215,7 @@ static struct platform_driver max17340_charger_driver = {
 		.name = "max17340-charger",
 	},
 	.probe = max17340_charger_probe,
+	.remove = max17340_charger_remove,
 	.id_table = max17340_charger_id,
 };
 module_platform_driver(max17340_charger_driver);

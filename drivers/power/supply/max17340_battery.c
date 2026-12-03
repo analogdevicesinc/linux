@@ -6,6 +6,7 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/interrupt.h>
 #include <linux/mfd/max17340.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
@@ -259,14 +260,14 @@ static int max17340_battery_get_property(struct power_supply *psy,
 		val->intval = max17340_raw_to_decidegc((s16)reg);
 		return 0;
 
-	case POWER_SUPPLY_PROP_TEMP_MIN:
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MIN:
 		ret = regmap_read(regmap, MAX17340_TALRTTH, &reg);
 		if (ret)
 			return ret;
 		val->intval = (s8)FIELD_GET(MAX17340_TALRTTH_MIN_MASK, reg) * 10;
 		return 0;
 
-	case POWER_SUPPLY_PROP_TEMP_MAX:
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
 		ret = regmap_read(regmap, MAX17340_TALRTTH, &reg);
 		if (ret)
 			return ret;
@@ -315,17 +316,19 @@ static int max17340_battery_set_property(struct power_supply *psy,
 	struct max17340_battery *bat = power_supply_get_drvdata(psy);
 
 	switch (psp) {
-	case POWER_SUPPLY_PROP_TEMP_MIN:
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MIN:
 		return regmap_update_bits(bat->mfd->regmap, MAX17340_TALRTTH,
 					  MAX17340_TALRTTH_MIN_MASK,
 					  FIELD_PREP(MAX17340_TALRTTH_MIN_MASK,
-						     val->intval / 10));
+						     clamp(val->intval / 10,
+							   -128, 127)));
 
-	case POWER_SUPPLY_PROP_TEMP_MAX:
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
 		return regmap_update_bits(bat->mfd->regmap, MAX17340_TALRTTH,
 					  MAX17340_TALRTTH_MAX_MASK,
 					  FIELD_PREP(MAX17340_TALRTTH_MAX_MASK,
-						     val->intval / 10));
+						     clamp(val->intval / 10,
+							   -128, 127)));
 
 	default:
 		return -EINVAL;
@@ -336,8 +339,8 @@ static int max17340_battery_prop_writeable(struct power_supply *psy,
 					   enum power_supply_property psp)
 {
 	switch (psp) {
-	case POWER_SUPPLY_PROP_TEMP_MIN:
-	case POWER_SUPPLY_PROP_TEMP_MAX:
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MIN:
+	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
 		return 1;
 	default:
 		return 0;
@@ -363,8 +366,8 @@ static enum power_supply_property max17340_battery_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CHARGE_NOW,
 	POWER_SUPPLY_PROP_TEMP,
-	POWER_SUPPLY_PROP_TEMP_MIN,
-	POWER_SUPPLY_PROP_TEMP_MAX,
+	POWER_SUPPLY_PROP_TEMP_ALERT_MIN,
+	POWER_SUPPLY_PROP_TEMP_ALERT_MAX,
 	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
 	POWER_SUPPLY_PROP_TIME_TO_FULL_AVG,
 	POWER_SUPPLY_PROP_MODEL_NAME,
@@ -408,9 +411,20 @@ static int max17340_battery_probe(struct platform_device *pdev)
 				     "Failed to register power supply\n");
 
 	/* Store reference in MFD for IRQ handler notification */
-	mfd->battery = bat->psy;
+	WRITE_ONCE(mfd->battery, bat->psy);
 
 	return 0;
+}
+
+static void max17340_battery_remove(struct platform_device *pdev)
+{
+	struct max17340_battery *bat = platform_get_drvdata(pdev);
+	struct max17340_dev *mfd = bat->mfd;
+
+	/* Stop the IRQ handler from using the psy before devm frees it */
+	WRITE_ONCE(mfd->battery, NULL);
+	if (mfd->irq)
+		synchronize_irq(mfd->irq);
 }
 
 static const struct platform_device_id max17340_battery_id[] = {
@@ -424,6 +438,7 @@ static struct platform_driver max17340_battery_driver = {
 		.name = "max17340-battery",
 	},
 	.probe = max17340_battery_probe,
+	.remove = max17340_battery_remove,
 	.id_table = max17340_battery_id,
 };
 module_platform_driver(max17340_battery_driver);
