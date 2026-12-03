@@ -1551,29 +1551,6 @@ int tb_dp_port_hpd_is_active(struct tb_port *port)
 }
 
 /**
- * tb_dp_port_hpd_clear() - Clear HPD from DP IN port
- * @port: Port to clear HPD
- *
- * If the DP IN port has HPD set, this function can be used to clear it.
- *
- * Return: %0 on success, negative errno otherwise.
- */
-int tb_dp_port_hpd_clear(struct tb_port *port)
-{
-	u32 data;
-	int ret;
-
-	ret = tb_port_read(port, &data, TB_CFG_PORT,
-			   port->cap_adap + ADP_DP_CS_3, 1);
-	if (ret)
-		return ret;
-
-	data |= ADP_DP_CS_3_HPDC;
-	return tb_port_write(port, &data, TB_CFG_PORT,
-			     port->cap_adap + ADP_DP_CS_3, 1);
-}
-
-/**
  * tb_dp_port_set_hops() - Set video/aux Hop IDs for DP port
  * @port: DP IN/OUT port to set hops
  * @video: Video Hop ID

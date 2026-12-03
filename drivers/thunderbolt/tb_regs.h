@@ -428,8 +428,6 @@ struct tb_regs_port_header {
 #define ADP_DP_CS_2_CMMS			BIT(20)
 #define ADP_DP_CS_2_ESTIMATED_BW_MASK		GENMASK(31, 24)
 #define ADP_DP_CS_2_ESTIMATED_BW_SHIFT		24
-#define ADP_DP_CS_3				0x03
-#define ADP_DP_CS_3_HPDC			BIT(9)
 #define DP_LOCAL_CAP				0x04
 #define DP_REMOTE_CAP				0x05
 /* For DP IN adapter */

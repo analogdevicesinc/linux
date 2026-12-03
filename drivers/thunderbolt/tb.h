@@ -1298,7 +1298,6 @@ bool tb_pci_port_is_enabled(struct tb_port *port);
 int tb_pci_port_enable(struct tb_port *port, bool enable);
 
 int tb_dp_port_hpd_is_active(struct tb_port *port);
-int tb_dp_port_hpd_clear(struct tb_port *port);
 int tb_dp_port_set_hops(struct tb_port *port, unsigned int video,
 			unsigned int aux_tx, unsigned int aux_rx);
 bool tb_dp_port_is_enabled(struct tb_port *port);

@@ -1118,7 +1118,6 @@ static int tb_dp_activate(struct tb_tunnel *tunnel, bool active)
 			paths[TB_DP_AUX_PATH_OUT]->hops[last].next_hop_index);
 	} else {
 		tb_dp_dprx_stop(tunnel);
-		tb_dp_port_hpd_clear(tunnel->src_port);
 		tb_dp_port_set_hops(tunnel->src_port, 0, 0, 0);
 		if (tb_port_is_dpout(tunnel->dst_port))
 			tb_dp_port_set_hops(tunnel->dst_port, 0, 0, 0);
