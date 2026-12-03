@@ -569,6 +569,8 @@ static int ad4040_probe(struct spi_device *spi)
 
 	st = iio_priv(indio_dev);
 	st->spi = spi;
+	/* The device powers up using short instructions */
+	st->short_instruction = true;
 
 	st->info = spi_get_device_match_data(spi);
 	if (!st->info)
