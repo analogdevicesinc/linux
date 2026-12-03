@@ -332,6 +332,11 @@ static int max17340_get_fw_version_str(struct max17340_dev *mfd, char *str,
 static void max17340_debugfs_init(struct max17340_dev *mfd);
 #endif
 
+static void max17340_lock_write_action(void *data)
+{
+	max17340_lock_write(data);
+}
+
 static int max17340_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -425,8 +430,15 @@ static int max17340_probe(struct i2c_client *client)
 
 	/* Unlock write protection for runtime register access */
 	ret = max17340_unlock_write(mfd);
-	if (ret)
+	if (ret) {
 		dev_warn(dev, "Failed to unlock write protection: %d\n", ret);
+	} else {
+		/* Protect the registers again when the driver is removed */
+		ret = devm_add_action_or_reset(dev, max17340_lock_write_action,
+					       mfd);
+		if (ret)
+			return ret;
+	}
 
 #if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
 	ret = max17340_init_mailbox_irq(mfd);
