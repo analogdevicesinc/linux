@@ -897,7 +897,7 @@ int power_supply_get_battery_info(struct power_supply *psy,
 			goto out_put_node;
 		}
 		proplen = fwnode_property_count_u32(fwnode, propname);
-		if (proplen < 0 || proplen % 2 != 0) {
+		if (proplen <= 0 || proplen % 2 != 0) {
 			dev_err(&psy->dev, "failed to get %s\n", propname);
 			power_supply_put_battery_info(psy, info);
 			err = -EINVAL;
