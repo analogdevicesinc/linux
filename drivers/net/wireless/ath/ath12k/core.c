@@ -1558,6 +1558,7 @@ static void ath12k_core_pre_reconfigure_recovery(struct ath12k_base *ab)
 			complete(&ar->scan.started);
 			complete_all(&ar->scan.completed);
 			complete(&ar->scan.on_channel);
+			complete(&ar->peer_create_done);
 			complete(&ar->peer_assoc_done);
 			complete(&ar->peer_ext_event_done);
 			ath12k_peer_delete_wait_flush(ar);

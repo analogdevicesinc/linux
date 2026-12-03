@@ -182,9 +182,34 @@ out:
 	return ret;
 }
 
-static int ath12k_wait_for_peer_created(struct ath12k *ar, int vdev_id, const u8 *addr)
+static int ath12k_wait_for_peer_map_event(struct ath12k *ar, int vdev_id, const u8 *addr)
 {
 	return ath12k_wait_for_dp_link_peer_common(ar->ab, vdev_id, addr, true);
+}
+
+static int ath12k_wait_for_peer_create_done(struct ath12k *ar, u32 vdev_id,
+					    const u8 *addr)
+{
+	struct ath12k_base *ab = ar->ab;
+	unsigned long time_left;
+
+	/*
+	 * On devices that confirm peer creation via the HTT peer-map event,
+	 * peer_create_done is not used - the peer-map is the exclusive signal.
+	 */
+	if (ab->hw_params->map_event_required)
+		return ath12k_wait_for_peer_map_event(ar, vdev_id, addr);
+
+	/* On devices that use WMI PEER_CREATE_CONF instead of HTT peer-map. */
+	time_left = wait_for_completion_timeout(&ar->peer_create_done, 3 * HZ);
+	if (!time_left) {
+		ath12k_warn(ar->ab,
+			    "timeout waiting for peer_create_done peer_addr:%pM\n",
+			    addr);
+		return -ETIMEDOUT;
+	}
+
+	return 0;
 }
 
 int ath12k_peer_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
@@ -221,6 +246,8 @@ int ath12k_peer_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 	}
 	spin_unlock_bh(&dp->dp_lock);
 
+	reinit_completion(&ar->peer_create_done);
+
 	ret = ath12k_wmi_send_peer_create_cmd(ar, arg);
 	if (ret) {
 		ath12k_warn(ar->ab,
@@ -229,8 +256,8 @@ int ath12k_peer_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 		return ret;
 	}
 
-	ret = ath12k_wait_for_peer_created(ar, arg->vdev_id,
-					   arg->peer_addr);
+	ret = ath12k_wait_for_peer_create_done(ar, arg->vdev_id,
+					       arg->peer_addr);
 	if (ret)
 		return ret;
 

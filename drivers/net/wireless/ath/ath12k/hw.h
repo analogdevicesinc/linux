@@ -168,6 +168,7 @@ struct ath12k_hw_params {
 	u8 max_radios;
 	u8 max_htc_eps;
 	bool single_pdev_only:1;
+	bool map_event_required:1;
 	u32 qmi_service_ins_id;
 	u32 qmi_max_chunk_size;
 	bool internal_sleep_clock:1;

@@ -155,6 +155,8 @@ static const struct ath12k_wmi_tlv_policy ath12k_wmi_tlv_policies[] = {
 		.min_len = sizeof(struct wmi_vdev_start_resp_event) },
 	[WMI_TAG_PEER_DELETE_RESP_EVENT] = {
 		.min_len = sizeof(struct wmi_peer_delete_resp_event) },
+	[WMI_TAG_PEER_CREATE_RESP_EVENT] = {
+		.min_len = sizeof(struct ath12k_wmi_peer_create_conf_event) },
 	[WMI_TAG_OFFLOAD_BCN_TX_STATUS_EVENT] = {
 		.min_len = sizeof(struct wmi_bcn_tx_status_event) },
 	[WMI_TAG_VDEV_STOPPED_EVENT] = {
@@ -8036,6 +8038,72 @@ static int ath12k_service_available_event(struct ath12k_base *ab, struct sk_buff
 	return ret;
 }
 
+static int ath12k_pull_peer_create_conf_ev(struct ath12k_base *ab,
+					   struct sk_buff *skb,
+					   struct ath12k_wmi_peer_create_conf_arg *arg)
+{
+	const struct ath12k_wmi_peer_create_conf_event *ev;
+	const void **tb;
+
+	tb = ath12k_wmi_tlv_parse(ab, skb);
+	if (IS_ERR(tb)) {
+		ath12k_warn(ab, "failed to parse peer create conf tlv\n");
+		return PTR_ERR(tb);
+	}
+
+	ev = tb[WMI_TAG_PEER_CREATE_RESP_EVENT];
+	if (!ev) {
+		ath12k_warn(ab, "failed to fetch peer create conf ev\n");
+		return -EPROTO;
+	}
+
+	arg->vdev_id = le32_to_cpu(ev->vdev_id);
+	ether_addr_copy(arg->mac_addr, ev->peer_macaddr.addr);
+	arg->status = le32_to_cpu(ev->status);
+
+	return 0;
+}
+
+static void ath12k_wmi_peer_create_conf_event(struct ath12k_base *ab,
+					      struct sk_buff *skb)
+{
+	struct ath12k_wmi_peer_create_conf_arg arg = {};
+	struct ath12k *ar;
+
+	/*
+	 * Wi-Fi 7 firmware also sends this event, but devices that rely on
+	 * the HTT peer-map as the authoritative creation signal return here
+	 * and process the peer-map instead.
+	 */
+	if (ab->hw_params->map_event_required)
+		return;
+
+	if (ath12k_pull_peer_create_conf_ev(ab, skb, &arg)) {
+		ath12k_warn(ab, "failed to extract peer create conf event\n");
+		return;
+	}
+
+	if (arg.status != ATH12K_WMI_PEER_CREATE_SUCCESS) {
+		ath12k_warn(ab, "peer %pM create failed status %d\n",
+			    arg.mac_addr, arg.status);
+		return;
+	}
+
+	rcu_read_lock();
+	ar = ath12k_mac_get_ar_by_vdev_id(ab, arg.vdev_id);
+	if (!ar) {
+		ath12k_warn(ab, "invalid vdev id in peer create conf %d\n",
+			    arg.vdev_id);
+		rcu_read_unlock();
+		return;
+	}
+
+	complete(&ar->peer_create_done);
+	rcu_read_unlock();
+
+	ath12k_dbg(ab, ATH12K_DBG_WMI, "peer create conf %pM\n", arg.mac_addr);
+}
+
 static void ath12k_peer_assoc_conf_event(struct ath12k_base *ab, struct sk_buff *skb)
 {
 	struct wmi_peer_assoc_conf_arg peer_assoc_conf = {};
@@ -10447,6 +10515,9 @@ static void ath12k_wmi_op_rx(struct ath12k_base *ab, struct sk_buff *skb)
 		break;
 	case WMI_READY_EVENTID:
 		ath12k_ready_event(ab, skb);
+		break;
+	case WMI_PEER_CREATE_CONF_EVENTID:
+		ath12k_wmi_peer_create_conf_event(ab, skb);
 		break;
 	case WMI_PEER_DELETE_RESP_EVENTID:
 		ath12k_peer_delete_resp_event(ab, skb);
