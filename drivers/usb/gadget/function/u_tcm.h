@@ -26,16 +26,6 @@ struct f_tcm_opts {
 	struct mutex			dep_lock;
 	bool				ready;
 	bool				can_attach;
-
-	/*
-	 * Callbacks to be removed when legacy tcm gadget disappears.
-	 *
-	 * If you use the new function registration interface
-	 * programmatically, you MUST set these callbacks to
-	 * something sensible (e.g. probe/remove the composite).
-	 */
-	int (*tcm_register_callback)(struct usb_function_instance *);
-	void (*tcm_unregister_callback)(struct usb_function_instance *);
 };
 
 #endif /* U_TCM_H */

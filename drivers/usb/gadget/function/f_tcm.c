@@ -1809,20 +1809,17 @@ static struct configfs_attribute *usbg_wwn_attrs[] = {
 	NULL,
 };
 
-static int usbg_attach(struct usbg_tpg *);
+static void usbg_attach(struct usbg_tpg *);
 static void usbg_detach(struct usbg_tpg *);
 
 static int usbg_enable_tpg(struct se_portal_group *se_tpg, bool enable)
 {
 	struct usbg_tpg  *tpg = container_of(se_tpg, struct usbg_tpg, se_tpg);
-	int ret = 0;
 
 	if (enable)
-		ret = usbg_attach(tpg);
+		usbg_attach(tpg);
 	else
 		usbg_detach(tpg);
-	if (ret)
-		return ret;
 
 	tpg->gadget_connect = enable;
 
@@ -2614,46 +2611,26 @@ static void tcm_free_inst(struct usb_function_instance *f)
 	kfree(opts);
 }
 
-static int tcm_register_callback(struct usb_function_instance *f)
+static void usbg_attach(struct usbg_tpg *tpg)
 {
-	struct f_tcm_opts *opts = container_of(f, struct f_tcm_opts, func_inst);
+	struct f_tcm_opts *opts = container_of(tpg->fi, struct f_tcm_opts,
+					       func_inst);
 
 	mutex_lock(&opts->dep_lock);
 	opts->can_attach = true;
 	mutex_unlock(&opts->dep_lock);
-
-	return 0;
 }
 
-static void tcm_unregister_callback(struct usb_function_instance *f)
+static void usbg_detach(struct usbg_tpg *tpg)
 {
-	struct f_tcm_opts *opts = container_of(f, struct f_tcm_opts, func_inst);
+	struct f_tcm_opts *opts = container_of(tpg->fi, struct f_tcm_opts,
+					       func_inst);
 
 	mutex_lock(&opts->dep_lock);
 	unregister_gadget_item(opts->
 		func_inst.group.cg_item.ci_parent->ci_parent);
 	opts->can_attach = false;
 	mutex_unlock(&opts->dep_lock);
-}
-
-static int usbg_attach(struct usbg_tpg *tpg)
-{
-	struct usb_function_instance *f = tpg->fi;
-	struct f_tcm_opts *opts = container_of(f, struct f_tcm_opts, func_inst);
-
-	if (opts->tcm_register_callback)
-		return opts->tcm_register_callback(f);
-
-	return 0;
-}
-
-static void usbg_detach(struct usbg_tpg *tpg)
-{
-	struct usb_function_instance *f = tpg->fi;
-	struct f_tcm_opts *opts = container_of(f, struct f_tcm_opts, func_inst);
-
-	if (opts->tcm_unregister_callback)
-		opts->tcm_unregister_callback(f);
 }
 
 static int tcm_set_name(struct usb_function_instance *f, const char *name)
@@ -2693,8 +2670,6 @@ static struct usb_function_instance *tcm_alloc_inst(void)
 	mutex_init(&opts->dep_lock);
 	opts->func_inst.set_inst_name = tcm_set_name;
 	opts->func_inst.free_func_inst = tcm_free_inst;
-	opts->tcm_register_callback = tcm_register_callback;
-	opts->tcm_unregister_callback = tcm_unregister_callback;
 
 	config_group_init_type_name(&opts->func_inst.group, "",
 			&tcm_func_type);
