@@ -1154,9 +1154,11 @@ ensure the device is active by calling pm_runtime_resume_and_get() or similar.
 Basic I/O
 ~~~~~~~~~
 
-For devices without autosuspend, work completion is signaled with
-pm_runtime_put(), which drops the usage counter and queues an asynchronous idle
-check once the counter reaches zero:
+Work completion is signaled with pm_runtime_put(), which updates the
+last-access timestamp, drops the usage counter, and asynchronously requests an
+idle check and suspension (respecting any configured autosuspend delay) once
+the counter reaches zero.  It works for both autosuspend and non-autosuspend
+devices:
 
 .. code-block:: c
 
@@ -1172,40 +1174,10 @@ check once the counter reaches zero:
 		ret = foo_hardware_transfer(priv, buf, count);
 
 		/*
-		 * Drop usage counter and request asynchronous idle check (and
-		 * suspend, if possible).
+		 * Update last_busy, drop usage counter, and request
+		 * asynchronous (auto)suspend if the counter reaches zero.
 		 */
 		pm_runtime_put(priv->dev);
-
-		return ret;
-	}
-
-Autosuspend I/O
-~~~~~~~~~~~~~~~
-
-For devices using autosuspend, work completion is signaled with
-pm_runtime_put_autosuspend(), which drops the usage counter and defers
-suspension until the autosuspend delay expires:
-
-.. code-block:: c
-
-	int foo_do_transfer(struct foo_priv *priv, void *buf, size_t count)
-	{
-		int ret;
-
-		ret = pm_runtime_resume_and_get(priv->dev);
-		if (ret < 0)
-			return ret;
-
-		/* Access hardware registers or perform data transfer... */
-		ret = foo_hardware_transfer(priv, buf, count);
-
-		/*
-		 * Drop the usage counter and schedule an autosuspend once
-		 * the delay expires. Note that pm_runtime_put_autosuspend()
-		 * updates the last-access timestamp automatically.
-		 */
-		pm_runtime_put_autosuspend(priv->dev);
 
 		return ret;
 	}
@@ -1280,10 +1252,10 @@ using pm_runtime_get_if_in_use() or pm_runtime_get_if_active():
 
 		/*
 		 * Release the reference acquired by pm_runtime_get_if_active().
-		 * For autosuspend devices, use pm_runtime_put_autosuspend();
-		 * for non-autosuspend devices, use pm_runtime_put().
+		 * pm_runtime_put() updates last_busy and respects autosuspend
+		 * when enabled.
 		 */
-		pm_runtime_put_autosuspend(priv->dev);
+		pm_runtime_put(priv->dev);
 
 		return ret;
 	}
