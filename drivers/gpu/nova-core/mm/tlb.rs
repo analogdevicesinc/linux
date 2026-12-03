@@ -66,10 +66,10 @@ bounded_enum! {
 #[pin_data]
 pub(crate) struct Tlb<'gpu> {
     bar: Bar0<'gpu>,
-    /// TLB flush serialization lock: This lock is designed to be acquired during
-    /// the DMA fence signalling critical path. It should NEVER be held across any
-    /// reclaimable CPU memory allocations because the memory reclaim path can
-    /// call `dma_fence_wait()` (when implemented), which would deadlock if lock held.
+    /// TLB flush serialization lock.
+    ///
+    /// Do not hold this lock across reclaimable memory allocations; see the
+    /// [MM locking rules](crate::mm#locking).
     #[pin]
     lock: Mutex<()>,
 }
