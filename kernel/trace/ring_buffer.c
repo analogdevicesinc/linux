@@ -4147,7 +4147,7 @@ rb_update_event(struct ring_buffer_per_cpu *cpu_buffer,
 
 	event->time_delta = delta;
 	length -= RB_EVNT_HDR_SIZE;
-	if (length > RB_MAX_SMALL_DATA || RB_FORCE_8BYTE_ALIGNMENT) {
+	if (ring_buffer_event_needs_ext_len(length)) {
 		event->type_len = 0;
 		event->array[0] = length;
 	} else
@@ -4162,7 +4162,7 @@ static unsigned rb_calculate_event_length(unsigned length)
 	if (!length)
 		length++;
 
-	if (length > RB_MAX_SMALL_DATA || RB_FORCE_8BYTE_ALIGNMENT)
+	if (ring_buffer_event_needs_ext_len(length))
 		length += sizeof(event.array[0]);
 
 	length += RB_EVNT_HDR_SIZE;
