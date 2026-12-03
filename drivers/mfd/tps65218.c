@@ -328,11 +328,10 @@ static int tps65218_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
-	ret = mfd_add_devices(tps->dev, PLATFORM_DEVID_AUTO, tps65218_cells,
-			      ARRAY_SIZE(tps65218_cells), NULL, 0,
-			      regmap_irq_get_domain(tps->irq_data));
-
-	return ret;
+	return devm_mfd_add_devices(tps->dev, PLATFORM_DEVID_AUTO,
+				    tps65218_cells, ARRAY_SIZE(tps65218_cells),
+				    NULL, 0,
+				    regmap_irq_get_domain(tps->irq_data));
 }
 
 static const struct i2c_device_id tps65218_id_table[] = {
