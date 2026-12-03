@@ -3522,7 +3522,8 @@ __acquires(&pool->lock)
 		lock_map_release(pwq->wq->lockdep_map);
 
 	if (unlikely((worker->task && in_atomic()) ||
-		     lockdep_depth(current) != lockdep_start_depth ||
+		     (lockdep_depth(current) != lockdep_start_depth &&
+		      READ_ONCE(debug_locks)) ||
 		     rcu_preempt_depth() != rcu_start_depth)) {
 		pr_err("BUG: workqueue leaked atomic, lock or RCU: %s[%d]\n"
 		       "     preempt=0x%08x lock=%d->%d RCU=%d->%d workfn=%ps\n",
