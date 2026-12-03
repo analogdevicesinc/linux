@@ -304,8 +304,10 @@
 
 /* ========== STATUS register bits ========== */
 #define MAX17340_STATUS_PONR		BIT(1)
+#define MAX17340_STATUS_IMN		BIT(2)
 #define MAX17340_STATUS_BST		BIT(3)
 #define MAX17340_STATUS_ALLOWCHGB	BIT(5)
+#define MAX17340_STATUS_IMX		BIT(6)
 #define MAX17340_STATUS_DSOCI		BIT(7)
 #define MAX17340_STATUS_VMN		BIT(8)
 #define MAX17340_STATUS_TMN		BIT(9)
@@ -367,6 +369,16 @@
 					 MAX17340_STATUS_SMX | \
 					 MAX17340_STATUS_SMN | \
 					 MAX17340_STATUS_CA)
+
+/*
+ * STATUS event flags the IRQ handler clears after reporting them. PONR is left
+ * alone because it means the device lost its configuration, and BST, ShipRdy
+ * and AllowChgB are not event flags.
+ */
+#define MAX17340_STATUS_CLEAR_MASK	(MAX17340_STATUS_ALERT_MASK | \
+					 MAX17340_STATUS_DSOCI | \
+					 MAX17340_STATUS_IMX | \
+					 MAX17340_STATUS_IMN)
 
 /* ========== BVIM_CFG register bits ========== */
 #define MAX17340_BVIM_CFG_SMPL_N_MASK	GENMASK(7, 0)

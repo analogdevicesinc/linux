@@ -269,11 +269,12 @@ static irqreturn_t max17340_irq_handler(int irq, void *data)
 	}
 #endif
 
-	/* Clear FG status (lower byte only, upper byte is read-only alerts) */
-	regmap_write(mfd->regmap, MAX17340_STATUS, status & 0x00FF);
-
-	/* Clear protection alert (must be cleared before STATUS.PA) */
+	/* ProtAlrt must be written to 0 before Status.PA can be cleared */
 	regmap_write(mfd->regmap, MAX17340_PROTALRT, 0);
+
+	/* Status bits are cleared by writing 0, only clear the events seen */
+	regmap_clear_bits(mfd->regmap, MAX17340_STATUS,
+			  status & MAX17340_STATUS_CLEAR_MASK);
 
 	/* Notify userspace of battery state change */
 	if (notify_battery) {
