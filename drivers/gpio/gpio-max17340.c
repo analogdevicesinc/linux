@@ -59,6 +59,7 @@ static int max17340_gpio_direction_output(struct gpio_chip *gc,
 					  unsigned int offset, int value)
 {
 	struct max17340_gpio *gpio = gpiochip_get_data(gc);
+	unsigned int cur;
 	u8 mode;
 	int ret;
 
@@ -67,9 +68,18 @@ static int max17340_gpio_direction_output(struct gpio_chip *gc,
 	if (ret)
 		return ret;
 
-	/* GPIO4 (ALRT) only supports open-drain output */
-	mode = (offset == 3) ? MAX17340_GPIO_MODE_OPENDRAIN :
-			       MAX17340_GPIO_MODE_PUSHPULL;
+	ret = regmap_read(gpio->mfd->regmap_func, MAX17340_GPIO_MODE, &cur);
+	if (ret)
+		return ret;
+
+	/*
+	 * GPIO4 (ALRT) only supports open-drain output. For the others keep
+	 * open-drain if it was requested through set_config(), otherwise use
+	 * push-pull.
+	 */
+	cur = (cur >> (offset * 2)) & MAX17340_GPIO_MODE_MASK;
+	mode = (offset == 3 || cur == MAX17340_GPIO_MODE_OPENDRAIN) ?
+	       MAX17340_GPIO_MODE_OPENDRAIN : MAX17340_GPIO_MODE_PUSHPULL;
 
 	return regmap_update_bits(gpio->mfd->regmap_func, MAX17340_GPIO_MODE,
 				  MAX17340_GPIO_MODE_MASK << (offset * 2),
@@ -207,6 +217,7 @@ static int max17340_gpio_probe(struct platform_device *pdev)
 
 	gpio->gc.label = "max17340-gpio";
 	gpio->gc.parent = dev;
+	gpio->gc.fwnode = dev_fwnode(dev->parent);
 	gpio->gc.owner = THIS_MODULE;
 	gpio->gc.base = -1;
 	gpio->gc.ngpio = MAX17340_NUM_GPIOS;
