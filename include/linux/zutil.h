@@ -1,5 +1,5 @@
 /* zutil.h -- internal interface and configuration of the compression library
- * Copyright (C) 1995-1998 Jean-loup Gailly.
+ * Copyright (C) 1995-2003 Jean-loup Gailly.
  * For conditions of distribution and use, see copyright notice in zlib.h
  */
 
@@ -41,12 +41,6 @@ typedef unsigned long  ulg;
 #ifndef OS_CODE
 #  define OS_CODE  0x03  /* assume Unix */
 #endif
-
-         /* functions */
-
-typedef uLong (*check_func) (uLong check, const Byte *buf,
-				       uInt len);
-
 
                         /* checksum functions */
 
