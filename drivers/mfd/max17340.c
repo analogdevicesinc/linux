@@ -405,7 +405,7 @@ static int max17340_probe(struct i2c_client *client)
 	else
 		dev_info(dev, "%s\n", fw_str);
 
-	ret = device_property_read_u32(dev, "adi,rsense-microohm", &mfd->rsense);
+	ret = device_property_read_u32(dev, "shunt-resistor-micro-ohms", &mfd->rsense);
 	if (ret) {
 		unsigned int rsense_raw;
 
