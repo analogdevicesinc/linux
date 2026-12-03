@@ -16,11 +16,13 @@
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/property.h>
+#include <linux/pwm.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spi/spi.h>
 #include <linux/types.h>
 #include <linux/unaligned.h>
+#include <linux/units.h>
 
 /* SPI frame layout */
 #define AD5706R_RD_MASK			BIT(15)
@@ -31,6 +33,9 @@
 #define AD5706R_REG_LDAC_SYNC_ASYNC		0x16
 #define AD5706R_REG_OUT_OP_MODE			0x22
 #define AD5706R_REG_OUT_EN			0x26
+#define AD5706R_REG_FUNC_EN			0x30
+#define AD5706R_REG_FUNC_MODE_SEL_CH(x)		(0x32 + ((x) * 2))
+#define AD5706R_REG_FUNC_DAC_INPUT_B_CH(x)	(0x3A + ((x) * 2))
 #define AD5706R_REG_DAC_INPUT_A_CH(x)		(0x60 + ((x) * 2))
 #define AD5706R_REG_DAC_DATA_READBACK_CH(x)	(0x68 + ((x) * 2))
 #define AD5706R_REG_BANDGAP_CONTROL		0x73
@@ -42,12 +47,28 @@
 #define AD5706R_MAX_REG			0x77
 #define AD5706R_DEV_ADDR_MAX		3
 
+#define AD5706R_FUNC_MODE_TOGGLE	0
 #define AD5706R_CH_EN_BIT(ch)		BIT(ch)
+
+#define AD5706R_SAMPLING_FREQ_MIN_HZ	(1 * HZ_PER_KHZ)
+#define AD5706R_SAMPLING_FREQ_MAX_HZ	(25 * HZ_PER_MHZ)
+
+enum ad5706r_chan_idx {
+	AD5706R_CHAN_IDX_PHY_0,
+	AD5706R_CHAN_IDX_PHY_1,
+	AD5706R_CHAN_IDX_PHY_2,
+	AD5706R_CHAN_IDX_PHY_3,
+	AD5706R_CHAN_IDX_TOGGLE_0,
+	AD5706R_CHAN_IDX_TOGGLE_1,
+	AD5706R_CHAN_IDX_TOGGLE_2,
+	AD5706R_CHAN_IDX_TOGGLE_3,
+};
 
 struct ad5706r_state {
 	struct spi_device *spi;
 	struct regmap *regmap;
 
+	struct pwm_device *ldac_pwm;
 	struct gpio_desc *out_en_gpio;
 
 	u32 dev_addr;
@@ -156,17 +177,32 @@ static int ad5706r_regmap_read(void *context, const void *reg_buf,
 	return 0;
 }
 
+static unsigned int ad5706r_phys_ch(const struct iio_chan_spec *chan)
+{
+	return chan->address & 3;
+}
+
 static int ad5706r_read_raw(struct iio_dev *indio_dev,
 			    struct iio_chan_spec const *chan,
 			    int *val, int *val2, long mask)
 {
 	struct ad5706r_state *st = iio_priv(indio_dev);
+	struct pwm_state ldac_pwm_state;
 	unsigned int reg, reg_val;
 	int ret;
 
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
-		reg = AD5706R_REG_DAC_DATA_READBACK_CH(chan->channel);
+		switch (chan->address) {
+		case AD5706R_CHAN_IDX_PHY_0 ... AD5706R_CHAN_IDX_PHY_3:
+			reg = AD5706R_REG_DAC_DATA_READBACK_CH(ad5706r_phys_ch(chan));
+			break;
+		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+			reg = AD5706R_REG_FUNC_DAC_INPUT_B_CH(ad5706r_phys_ch(chan));
+			break;
+		default:
+			return -EINVAL;
+		}
 		ret = regmap_read(st->regmap, reg, &reg_val);
 		if (ret)
 			return ret;
@@ -178,10 +214,38 @@ static int ad5706r_read_raw(struct iio_dev *indio_dev,
 		return IIO_VAL_FRACTIONAL_LOG2;
 	case IIO_CHAN_INFO_ENABLE:
 		reg = st->out_en_gpio ? AD5706R_REG_OUT_EN : AD5706R_REG_OUT_OP_MODE;
-		ret = regmap_read(st->regmap, reg, &reg_val);
-		if (ret)
-			return ret;
-		*val = !!(reg_val & AD5706R_CH_EN_BIT(chan->channel));
+		switch (chan->address) {
+		case AD5706R_CHAN_IDX_PHY_0 ... AD5706R_CHAN_IDX_PHY_3:
+			ret = regmap_read(st->regmap, reg, &reg_val);
+			if (ret)
+				return ret;
+			*val = !!(reg_val & AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)));
+			return IIO_VAL_INT;
+		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+			ret = regmap_read(st->regmap, AD5706R_REG_FUNC_EN, &reg_val);
+			if (ret)
+				return ret;
+			if (!(reg_val & AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)))) {
+				*val = 0;
+				return IIO_VAL_INT;
+			}
+			ret = regmap_read(st->regmap,
+					  AD5706R_REG_FUNC_MODE_SEL_CH(ad5706r_phys_ch(chan)),
+					  &reg_val);
+			if (ret)
+				return ret;
+			*val = !(reg_val & BIT(0));
+			return IIO_VAL_INT;
+		default:
+			return -EINVAL;
+		}
+	case IIO_CHAN_INFO_SAMP_FREQ:
+		if (!st->ldac_pwm)
+			return -ENODEV;
+		pwm_get_state(st->ldac_pwm, &ldac_pwm_state);
+		if (!ldac_pwm_state.period)
+			return -EINVAL;
+		*val = DIV_ROUND_CLOSEST_ULL(NANO, ldac_pwm_state.period);
 		return IIO_VAL_INT;
 	default:
 		return -EINVAL;
@@ -193,20 +257,76 @@ static int ad5706r_write_raw(struct iio_dev *indio_dev,
 			     int val, int val2, long mask)
 {
 	struct ad5706r_state *st = iio_priv(indio_dev);
+	struct pwm_state ldac_pwm_state;
 	unsigned int reg;
+	u64 new_period;
+	int ret;
 
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
 		if (val < 0 || val > AD5706R_DAC_MAX_CODE)
 			return -EINVAL;
-		reg = AD5706R_REG_DAC_INPUT_A_CH(chan->channel);
+		switch (chan->address) {
+		case AD5706R_CHAN_IDX_PHY_0 ... AD5706R_CHAN_IDX_PHY_3:
+			reg = AD5706R_REG_DAC_INPUT_A_CH(ad5706r_phys_ch(chan));
+			break;
+		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+			reg = AD5706R_REG_FUNC_DAC_INPUT_B_CH(ad5706r_phys_ch(chan));
+			break;
+		default:
+			return -EINVAL;
+		}
 		return regmap_write(st->regmap, reg, val);
 	case IIO_CHAN_INFO_ENABLE:
 		reg = st->out_en_gpio ? AD5706R_REG_OUT_EN : AD5706R_REG_OUT_OP_MODE;
 		if (val != 0 && val != 1)
 			return -EINVAL;
-		return regmap_update_bits(st->regmap, reg, AD5706R_CH_EN_BIT(chan->channel),
-					  val ? AD5706R_CH_EN_BIT(chan->channel) : 0);
+		switch (chan->address) {
+		case AD5706R_CHAN_IDX_PHY_0 ... AD5706R_CHAN_IDX_PHY_3:
+			return regmap_update_bits(st->regmap, reg, AD5706R_CH_EN_BIT(chan->channel),
+						  val ? AD5706R_CH_EN_BIT(chan->channel) : 0);
+		case AD5706R_CHAN_IDX_TOGGLE_0 ... AD5706R_CHAN_IDX_TOGGLE_3:
+			if (!st->ldac_pwm)
+				return -ENODEV;
+			if (val) {
+				/* Clear FUNC_EN before changing mode */
+				ret = regmap_update_bits(st->regmap, AD5706R_REG_FUNC_EN,
+							 AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)), 0);
+				if (ret)
+					return ret;
+				ret = regmap_write(st->regmap,
+						   AD5706R_REG_FUNC_MODE_SEL_CH(ad5706r_phys_ch(chan)),
+						   AD5706R_FUNC_MODE_TOGGLE);
+				if (ret)
+					return ret;
+			}
+			ret = regmap_update_bits(st->regmap, AD5706R_REG_FUNC_EN,
+						 AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)),
+						 val ? AD5706R_CH_EN_BIT(ad5706r_phys_ch(chan)) : 0);
+			if (ret)
+				return ret;
+			/* 50% duty cycle for even toggle, 0% when disabled */
+			pwm_get_state(st->ldac_pwm, &ldac_pwm_state);
+			ldac_pwm_state.duty_cycle = val ?
+				DIV_ROUND_CLOSEST_ULL(ldac_pwm_state.period, 2) : 0;
+			return pwm_apply_might_sleep(st->ldac_pwm, &ldac_pwm_state);
+		default:
+			return -EINVAL;
+		}
+	case IIO_CHAN_INFO_SAMP_FREQ:
+		if (!st->ldac_pwm)
+			return -ENODEV;
+		val = clamp_t(int, val, AD5706R_SAMPLING_FREQ_MIN_HZ,
+			      AD5706R_SAMPLING_FREQ_MAX_HZ);
+		new_period = DIV_ROUND_CLOSEST_ULL(NANO, val);
+		pwm_get_state(st->ldac_pwm, &ldac_pwm_state);
+		if (ldac_pwm_state.period)
+			ldac_pwm_state.duty_cycle =
+				DIV_ROUND_CLOSEST_ULL(ldac_pwm_state.duty_cycle * new_period,
+						      ldac_pwm_state.period);
+		ldac_pwm_state.period = new_period;
+		ldac_pwm_state.enabled = true;
+		return pwm_apply_might_sleep(st->ldac_pwm, &ldac_pwm_state);
 	default:
 		return -EINVAL;
 	}
@@ -226,26 +346,62 @@ static const struct regmap_config ad5706r_regmap_config = {
 	.cache_type = REGCACHE_NONE,
 };
 
+static const char * const ad5706r_channel_str[] = {
+	[AD5706R_CHAN_IDX_PHY_0]    = "phy0",
+	[AD5706R_CHAN_IDX_PHY_1]    = "phy1",
+	[AD5706R_CHAN_IDX_PHY_2]    = "phy2",
+	[AD5706R_CHAN_IDX_PHY_3]    = "phy3",
+	[AD5706R_CHAN_IDX_TOGGLE_0] = "toggle0",
+	[AD5706R_CHAN_IDX_TOGGLE_1] = "toggle1",
+	[AD5706R_CHAN_IDX_TOGGLE_2] = "toggle2",
+	[AD5706R_CHAN_IDX_TOGGLE_3] = "toggle3",
+};
+
+static int ad5706r_read_label(struct iio_dev *indio_dev,
+			      struct iio_chan_spec const *chan,
+			      char *label)
+{
+	return sysfs_emit(label, "%s\n", ad5706r_channel_str[chan->address]);
+}
+
 static const struct iio_info ad5706r_info = {
 	.read_raw = ad5706r_read_raw,
 	.write_raw = ad5706r_write_raw,
+	.read_label = ad5706r_read_label,
 };
 
-#define AD5706R_CHAN(_channel) {					\
+#define AD5706R_PHY_CHAN(ch) {						\
 	.type = IIO_CURRENT,						\
-	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |			\
-			      BIT(IIO_CHAN_INFO_SCALE) |		\
-			      BIT(IIO_CHAN_INFO_ENABLE),		\
-	.output = 1,							\
 	.indexed = 1,							\
-	.channel = _channel,						\
+	.output = 1,							\
+	.channel = (ch),						\
+	.address = AD5706R_CHAN_IDX_PHY_ ## ch,				\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |			\
+			      BIT(IIO_CHAN_INFO_SCALE) |			\
+			      BIT(IIO_CHAN_INFO_ENABLE),			\
+}
+
+#define AD5706R_TOGGLE_CHAN(ch) {					\
+	.type = IIO_CURRENT,						\
+	.indexed = 1,							\
+	.output = 1,							\
+	.channel = (ch) + 100,						\
+	.address = AD5706R_CHAN_IDX_TOGGLE_ ## ch,			\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |			\
+			      BIT(IIO_CHAN_INFO_ENABLE) |		\
+			      BIT(IIO_CHAN_INFO_SAMP_FREQ),		\
+	.parent = &ad5706r_channels[AD5706R_CHAN_IDX_PHY_ ## ch],	\
 }
 
 static const struct iio_chan_spec ad5706r_channels[] = {
-	AD5706R_CHAN(0),
-	AD5706R_CHAN(1),
-	AD5706R_CHAN(2),
-	AD5706R_CHAN(3),
+	[AD5706R_CHAN_IDX_PHY_0] = AD5706R_PHY_CHAN(0),
+	[AD5706R_CHAN_IDX_PHY_1] = AD5706R_PHY_CHAN(1),
+	[AD5706R_CHAN_IDX_PHY_2] = AD5706R_PHY_CHAN(2),
+	[AD5706R_CHAN_IDX_PHY_3] = AD5706R_PHY_CHAN(3),
+	[AD5706R_CHAN_IDX_TOGGLE_0] = AD5706R_TOGGLE_CHAN(0),
+	[AD5706R_CHAN_IDX_TOGGLE_1] = AD5706R_TOGGLE_CHAN(1),
+	[AD5706R_CHAN_IDX_TOGGLE_2] = AD5706R_TOGGLE_CHAN(2),
+	[AD5706R_CHAN_IDX_TOGGLE_3] = AD5706R_TOGGLE_CHAN(3),
 };
 
 static const char * const ad5706r_supply_names[] = {
@@ -258,6 +414,7 @@ static int ad5706r_probe(struct spi_device *spi)
 	struct iio_dev *indio_dev;
 	struct ad5706r_state *st;
 	struct gpio_desc *rst_gpio;
+	struct pwm_state ldac_pwm_state;
 	int ret;
 
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*st));
@@ -347,6 +504,25 @@ static int ad5706r_probe(struct spi_device *spi)
 		if (ret)
 			return dev_err_probe(dev, ret,
 					     "Failed to enable OUT_EN pin control\n");
+	}
+
+	/* Get optional PWM for LDAC/TGP/DCK triggering */
+	st->ldac_pwm = devm_pwm_get(dev, NULL);
+	if (IS_ERR(st->ldac_pwm)) {
+		ret = PTR_ERR(st->ldac_pwm);
+		if (ret != -ENOENT && ret != -ENODEV)
+			return dev_err_probe(dev, ret, "Failed to get LDAC PWM\n");
+		st->ldac_pwm = NULL;
+	}
+
+	if (st->ldac_pwm) {
+		pwm_get_state(st->ldac_pwm, &ldac_pwm_state);
+		ldac_pwm_state.duty_cycle = 0;
+		ldac_pwm_state.period = DIV_ROUND_CLOSEST_ULL(NANO, HZ_PER_MHZ);
+		ldac_pwm_state.enabled = true;
+		ret = pwm_apply_might_sleep(st->ldac_pwm, &ldac_pwm_state);
+		if (ret)
+			return dev_err_probe(dev, ret, "Failed to apply PWM state\n");
 	}
 
 	indio_dev->name = "ad5706r";
