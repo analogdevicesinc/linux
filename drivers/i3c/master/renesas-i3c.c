@@ -37,7 +37,7 @@
 #define  BCTL_BUSE		BIT(31)
 
 #define MSDVAD			0x18
-#define  MSDVAD_MDYAD(x)	FIELD_PREP(GENMASK(21, 16), x)
+#define  MSDVAD_MDYAD(x)	FIELD_PREP(GENMASK(22, 16), x)
 #define  MSDVAD_MDYADV		BIT(31)
 
 #define RSTCTL			0x20
