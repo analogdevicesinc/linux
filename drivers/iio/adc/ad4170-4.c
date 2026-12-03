@@ -475,7 +475,8 @@ static void ad4170_fill_sps_tbl(struct ad4170_state *st)
 	for (i = 0; i < ARRAY_SIZE(ad4170_sinc3_filt_fs_tbl); i++) {
 		tmp0 = div_u64_rem(st->mclk_hz, 32 * ad4170_sinc3_filt_fs_tbl[i],
 				   &tmp1);
-		tmp1 = mult_frac(tmp1, MICRO, 32 * ad4170_sinc3_filt_fs_tbl[i]);
+		tmp1 = div_u64((u64)tmp1 * MICRO,
+			       32 * ad4170_sinc3_filt_fs_tbl[i]);
 		/* Fill sinc5+avg filter SPS table */
 		st->sps_tbl[AD4170_SINC5_AVG][i][0] = tmp0; /* Integer part */
 		st->sps_tbl[AD4170_SINC5_AVG][i][1] = tmp1; /* Fractional part */
@@ -488,7 +489,8 @@ static void ad4170_fill_sps_tbl(struct ad4170_state *st)
 	for (i = 0; i < ARRAY_SIZE(ad4170_sinc5_filt_fs_tbl); i++) {
 		tmp0 = div_u64_rem(st->mclk_hz, 32 * ad4170_sinc5_filt_fs_tbl[i],
 				   &tmp1);
-		tmp1 = mult_frac(tmp1, MICRO, 32 * ad4170_sinc5_filt_fs_tbl[i]);
+		tmp1 = div_u64((u64)tmp1 * MICRO,
+			       32 * ad4170_sinc5_filt_fs_tbl[i]);
 		/* Fill sinc5 filter SPS table */
 		st->sps_tbl[AD4170_SINC5][i][0] = tmp0; /* Integer part */
 		st->sps_tbl[AD4170_SINC5][i][1] = tmp1; /* Fractional part */
