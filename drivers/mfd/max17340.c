@@ -514,6 +514,7 @@ static ssize_t max17340_mbox_run_cmd(struct max17340_dev *mfd, const char *buf,
 	opcode = val;
 
 	if (max17340_mbox_opcode_blocked(opcode)) {
+		dev_warn(mfd->dev, "mailbox opcode 0x%02x is blocked\n", opcode);
 		ret = -EPERM;
 		goto out;
 	}
