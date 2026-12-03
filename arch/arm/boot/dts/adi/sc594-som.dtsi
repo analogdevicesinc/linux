@@ -217,6 +217,7 @@
 		cdns,tsd2d-ns = <255>;
 		cdns,tchsh-ns = <8>;
 		cdns,tslch-ns = <8>;
+		label = "som-ospi";
 
 		partitions {
 			compatible = "fixed-partitions";
@@ -224,22 +225,22 @@
 			#size-cells = <1>;
 
 			ospi_0: partition@0 {
-				label = "u-boot-spl";
+				label = "som-u-boot-spl";
 				reg = <0x0 0x40000>;
 			};
 
 			ospi_1: partition@1 {
-				label = "u-boot";
+				label = "som-u-boot";
 				reg = <0x40000 0xc0000>;
 			};
 
 			ospi_2: partition@3 {
-				label = "kernel";
+				label = "som-kernel";
 				reg = <0x100000 0xf00000>;
 			};
 
 			ospi_3: partition@4 {
-				label = "rootfs";
+				label = "som-rootfs";
 				reg = <0x01000000 0x1000000>;
 			};
 		};
