@@ -3779,7 +3779,7 @@ static int sort_subprogs_topo(struct bpf_verifier_env *env)
 			verbose(env, "topo_order[%d] = %s\n",
 				i, bpf_subprog_name(env, env->subprog_topo_order[i]));
 out:
-	bpf_call_graph_free(&cg);
+	env->calls = cg;
 	return ret;
 }
 
@@ -24836,7 +24836,7 @@ struct bpf_snapshot {
 	struct bpf_env_per_pass env;
 	struct bpf_prog_aux aux;
 	struct bpf_insn_fixups *insns;
-	struct bpf_pads_moved *pads;	/* per insn, see bpf_pads_move() */
+	struct bpf_pads_moved *pads;	/* both: per insn of the pass */
 	struct bpf_subprog_info *subprogs;
 	struct bpf_func_info_aux *funcs;
 	size_t bytes;
@@ -24847,6 +24847,7 @@ static void copy_snapshot(struct bpf_verifier_env *env, struct bpf_snapshot *sna
 {
 	bool has_callchain_buf = env->prog->has_callchain_buf;
 	struct bpf_prog_aux *aux = env->prog->aux;
+	struct bpf_insn_fixups *insns = snapshot->insns;
 	struct bpf_subprog_info *sub;
 	int i;
 
@@ -24867,8 +24868,8 @@ static void copy_snapshot(struct bpf_verifier_env *env, struct bpf_snapshot *sna
 	COPY_AUX(tail_call_reachable);
 	COPY_AUX(jits_use_priv_stack);
 	COPY_AUX(kprobe_write_ctx);
-	for (i = 0; i < env->prog->len; i++)
-		COPY(snapshot->insns[i], env->insn_aux_data[i].fixups);
+	bpf_for_each_pass_insn(env, i)
+		COPY(*insns++, env->insn_aux_data[i].fixups);
 	bpf_pads_move(env, snapshot->pads, save);
 	for (i = 0, sub = env->subprog_info; i < env->subprog_cnt; i++, sub++) {
 		/* the sum over all passes */
@@ -24880,14 +24881,14 @@ static void copy_snapshot(struct bpf_verifier_env *env, struct bpf_snapshot *sna
 		COPY(snapshot->funcs[i], aux->func_info_aux[i]);
 #undef COPY_AUX
 #undef COPY
-	bpf_add_cost(env, env->prog->len, BPF_COST_XREG);
+	bpf_add_cost(env, max(env->pass_len, env->subprog_cnt), BPF_COST_XREG);
 }
 
 static struct bpf_snapshot *save_snapshot(struct bpf_verifier_env *env,
 					  struct bpf_snapshot *snapshot)
 {
-	size_t insns = array_size(env->prog->len, sizeof(*snapshot->insns));
-	size_t pads = array_size(env->prog->len, sizeof(*snapshot->pads));
+	size_t insns = array_size(env->pass_len, sizeof(*snapshot->insns));
+	size_t pads = array_size(env->pass_len, sizeof(*snapshot->pads));
 	size_t subprogs = env->subprog_cnt * sizeof(*snapshot->subprogs);
 
 	if (!snapshot) {
@@ -24912,7 +24913,7 @@ static void free_snapshot(struct bpf_verifier_env *env, struct bpf_snapshot *sna
 {
 	if (!snapshot)
 		return;
-	env->mem -= snapshot->bytes + bpf_pads_free_moved(snapshot->pads, env->prog->len);
+	env->mem -= snapshot->bytes + bpf_pads_free_moved(snapshot->pads, env->pass_len);
 	kvfree(snapshot);
 }
 
@@ -24998,7 +24999,7 @@ static int settle_late_unwinds(struct bpf_verifier_env *env, const struct bpf_sn
 		sub->can_unwind = initial->subprogs[s].can_unwind;
 		sub->can_cancel = initial->subprogs[s].can_cancel;
 		/* The walk did not finish: keep what the states of the pass found. */
-		if (err)
+		if (err || !env->calls.marks[s])
 			continue;
 		late |= bpf_subprog_is_global(env, s) &&
 			((unwinds && !initial->subprogs[s].did_unwind) ||
@@ -25528,7 +25529,7 @@ static int check_proven_mains(struct bpf_verifier_env *env)
 		verbose(env, "programs with bpf_throw return different values when cancelled\n");
 		return -EINVAL;
 	}
-	for (i = 0; i < env->prog->len; i++) {
+	bpf_for_each_pass_insn(env, i) {
 		if (aux[i].needs_guard && aux[i].no_guard_edges) {
 			verbose(env, "loop at insn %d needs may_goto for some programs only\n", i);
 			return -EINVAL;
@@ -25551,6 +25552,26 @@ static int check_proven_mains(struct bpf_verifier_env *env)
 	return 0;
 }
 
+/*
+ * The passes of a main prog need only the functions that it gets to. The graph has no edges of
+ * callx and of dead code, so add what they can get to. The last main prog looks at all functions:
+ * what is settled after it is for all.
+ */
+static void mark_pass_subprogs(struct bpf_verifier_env *env)
+{
+	struct bpf_subprog_info *sub = env->subprog_info;
+	bool last = env->pass_main + 1 == env->main_cnt;
+	u16 *marks = env->calls.marks;
+	int s;
+
+	for (s = 0; s < env->subprog_cnt; s++)
+		marks[s] = last || s == env->mains[env->pass_main].subprog ||
+			   sub[s].addr_taken || sub[s].recursive;
+	bpf_call_graph_mark_callees(&env->calls, BIT(0));
+	for (s = 0, env->pass_len = 0; s < env->subprog_cnt; s++, sub++)
+		env->pass_len += marks[s] ? sub[1].start - sub->start : 0;
+}
+
 /* Each main prog has passes of its own. They start from what the progs before it wrote. */
 static int do_check_mains(struct bpf_verifier_env *env)
 {
@@ -25561,6 +25582,7 @@ static int do_check_mains(struct bpf_verifier_env *env)
 		env->cost = cost;
 		env->max_cost = max_cost;
 		env->max_mem = max_mem;
+		mark_pass_subprogs(env);
 		bpf_flow_new_main(env);
 		env->handed_back = false;
 		err = do_check_all(env);
@@ -27975,6 +27997,7 @@ err_free_env:
 	kvfree(env->idoms);
 	kvfree(env->subprog_info);
 	kvfree(env->subprog_topo_order);
+	bpf_call_graph_free(&env->calls);
 	kvfree(env->mains);
 	kvfree(env);
 	return ret;

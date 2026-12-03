@@ -720,11 +720,11 @@ void bpf_find_unproven_after_pass(struct bpf_verifier_env *env)
 
 	for (i = 0; i < env->subprog_cnt; i++)
 		note_unproven_after_pass(env, env->subprog_info[i].deepest_insn);
-	for (i = 0; i < env->prog->len; i++, insn++, aux++) {
-		if (aux->pessimized || bpf_pads_conflict(env, aux)) {
+	bpf_for_each_pass_insn(env, i) {
+		if (aux[i].pessimized || bpf_pads_conflict(env, &aux[i])) {
 			note_unproven_after_pass(env, i);
-		} else if (aux->seen && (bpf_calls_function(env, i) || is_stack_arg_st(insn) ||
-					 is_stack_arg_stx(insn))) {
+		} else if (aux[i].seen && (bpf_calls_function(env, i) || is_stack_arg_st(&insn[i]) ||
+					   is_stack_arg_stx(&insn[i]))) {
 			__set_bit(i, env->precision->this_pass.call_insns);
 			suspect_loops_of_insn(env, i);
 		}
@@ -1694,7 +1694,7 @@ int bpf_partition_for_pessimized(struct bpf_verifier_env *env)
 	/* bpf_partition_more() can fail before partition_next() makes this copy */
 	if (prec->data_deps)
 		memcpy(prec->undo, prec->data_deps, 5 * prec->words * sizeof(long));
-	for (i = 0; i < env->prog->len; i++)
+	bpf_for_each_pass_insn(env, i)
 		if (env->insn_aux_data[i].pessimized)
 			note_unproven_after_pass(env, i);
 	ret = bpf_partition_more(env);
@@ -1814,9 +1814,9 @@ int bpf_precision_init(struct bpf_verifier_env *env)
 	prec->join_live_types = bpf_prog_is_offloaded(env->prog->aux);
 	prec->budget_left = prec->budget = bpf_precision_first_budget(env);
 	prec->first_unproven_insn = prec->loop_carried_at = U32_MAX;
-	for (i = 0; i < env->prog->len && !err; i++, aux++)
-		err = add_loop(prec, aux->loop) ?: add_loop(prec, aux->callback_loop) ?:
-		      add_loop(prec, aux->recursion_loop);
+	bpf_for_each_pass_insn(env, i)
+		err = err ?: add_loop(prec, aux[i].loop) ?: add_loop(prec, aux[i].callback_loop) ?:
+		      add_loop(prec, aux[i].recursion_loop);
 	return err;
 }
 

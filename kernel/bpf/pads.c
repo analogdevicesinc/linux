@@ -535,23 +535,26 @@ void bpf_pads_keep(struct bpf_verifier_env *env, struct bpf_pads_moved *kept)
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	int i;
 
-	for (i = 0; i < env->prog->len && !env->no_mem; i++, aux++, kept++)
-		env->no_mem = copy_plans(env, &kept->plans, aux->pad_plans) ||
-			      copy_notes(env, &kept->note, aux->pad_note);
+	bpf_for_each_pass_insn(env, i) {
+		env->no_mem = env->no_mem || copy_plans(env, &kept->plans, aux[i].pad_plans) ||
+			      copy_notes(env, &kept->note, aux[i].pad_note);
+		kept++;
+	}
 }
 
 /*
  * The records and the notes are results of a pass, so they move with the snapshot of the pass, see
- * copy_snapshot(): to @moved, which has an element per insn, if @save, and back otherwise. What was
- * at the destination is freed.
+ * copy_snapshot(): to @moved, which has an element per insn of the pass, if @save, and back
+ * otherwise. What was at the destination is freed.
  */
 void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, bool save)
 {
-	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	struct bpf_insn_aux_data *aux;
 	int i;
 
 	env->pad_skip_gen++;
-	for (i = 0; i < env->prog->len; i++, aux++, moved++) {
+	bpf_for_each_pass_insn(env, i) {
+		aux = &env->insn_aux_data[i];
 		if (save) {
 			env->mem -= free_plans(moved->plans);
 			env->mem -= bpf_pad_note_free(moved->note);
@@ -567,6 +570,7 @@ void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, b
 			moved->plans = NULL;
 			moved->note = NULL;
 		}
+		moved++;
 	}
 }
 
@@ -2542,10 +2546,12 @@ int bpf_pads_must_unwind(struct bpf_verifier_env *env)
 
 	do {
 		changed = false;
-		err = bpf_add_cost_and_check(env, env->prog->len, BPF_COST_SCAN);
+		err = bpf_add_cost_and_check(env, env->pass_len, BPF_COST_SCAN);
 		if (err)
 			return err;
 		for (k = 0; k < env->subprog_cnt; k++) {
+			if (!env->calls.marks[env->subprog_topo_order[k]])
+				continue;
 			sub = &env->subprog_info[env->subprog_topo_order[k]];
 			must = sub->must_unwind;
 			must_cancel = sub->must_cancel;
@@ -2612,10 +2618,12 @@ static int sites_of_subprogs(struct bpf_verifier_env *env)
 	}
 	do {
 		changed = false;
-		err = bpf_add_cost_and_check(env, env->prog->len, BPF_COST_SCAN);
+		err = bpf_add_cost_and_check(env, env->pass_len, BPF_COST_SCAN);
 		if (err)
 			return err;
 		for (k = 0; k < env->subprog_cnt; k++) {
+			if (!env->calls.marks[env->subprog_topo_order[k]])
+				continue;
 			sub = &env->subprog_info[env->subprog_topo_order[k]];
 			kinds = sub->left_at;
 			for (i = sub->start; i < sub[1].start; i++) {
@@ -2982,6 +2990,8 @@ static int settle_slots(struct bpf_verifier_env *env)
 		env->subprog_info[s].pend_off = 0;
 	}
 	for (s = 0; s < env->subprog_cnt; s++) {
+		if (!env->calls.marks[s])
+			continue;
 		sub = &env->subprog_info[s];
 		all_ptrs = !acquires_stack_obj(env, sub);
 		do {
@@ -3471,7 +3481,7 @@ void bpf_pads_mark_used(struct bpf_verifier_env *env)
 	struct bpf_pad_plan *plan;
 	int i;
 
-	for (i = 0; i < env->prog->len; i++)
+	bpf_for_each_pass_insn(env, i)
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next)
 			plan->used = bpf_site_is_used(env, i, plan);
 }
@@ -3493,7 +3503,7 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 	if (err)
 		return err;
 	/* sort the releases first: hidden slots are inserted into that order */
-	for (i = 0; i < env->prog->len; i++) {
+	bpf_for_each_pass_insn(env, i) {
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {
 			err = order_ents(env, plan);
 			if (err)
@@ -3503,7 +3513,7 @@ int bpf_pads_settle(struct bpf_verifier_env *env)
 	err = settle_slots(env);
 	if (err)
 		return err;
-	for (i = 0; i < env->prog->len; i++) {
+	bpf_for_each_pass_insn(env, i) {
 		if (env->insn_aux_data[i].pad_plans && bpf_must_abort())
 			return -EINTR;
 		for (plan = env->insn_aux_data[i].pad_plans; plan; plan = plan->next) {

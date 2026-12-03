@@ -344,7 +344,7 @@ bool bpf_flow_loops_lost_bound(struct bpf_verifier_env *env)
 	struct bpf_loop *loop;
 	int h;
 
-	for (h = 0; h < env->prog->len; h++) {
+	bpf_for_each_pass_insn(env, h) {
 		loop = env->insn_aux_data[h].loop;
 		if (loop && loop->rt_bounded && !flow_loop_is_bounded(env, h))
 			return true;
@@ -388,8 +388,8 @@ static void flow_forget_loop(struct bpf_verifier_env *env, struct bpf_loop *loop
 /* A pass starts. It verifies the main prog and the global functions. */
 void bpf_flow_new_pass(struct bpf_verifier_env *env)
 {
-	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	struct bpf_flow *flow = env->flow;
+	struct bpf_insn_aux_data *aux;
 	int i;
 
 	memset(flow->cost, 0, env->subprog_cnt * sizeof(*flow->cost));
@@ -397,7 +397,8 @@ void bpf_flow_new_pass(struct bpf_verifier_env *env)
 	flow->budget_func_cnt = 0;
 	flow->apart_cost = 0;
 	flow->start_cnt++;
-	for (i = 0; i < env->prog->len; i++, aux++) {
+	bpf_for_each_pass_insn(env, i) {
+		aux = &env->insn_aux_data[i];
 		if (aux->callback_loop)
 			aux->callback_loop->this_pass = (struct bpf_loop_per_pass){};
 		if (aux->recursion_loop)
@@ -422,9 +423,9 @@ void bpf_flow_note_guards(struct bpf_verifier_env *env)
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	int i;
 
-	for (i = 0; i < env->prog->len; i++, aux++) {
-		aux->needs_guard |= aux->loop && aux->loop->this_pass.needs_guard;
-		aux->no_guard_edges |= aux->loop && aux->loop->this_pass.no_guard_edges;
+	bpf_for_each_pass_insn(env, i) {
+		aux[i].needs_guard |= aux[i].loop && aux[i].loop->this_pass.needs_guard;
+		aux[i].no_guard_edges |= aux[i].loop && aux[i].loop->this_pass.no_guard_edges;
 	}
 }
 
@@ -434,7 +435,7 @@ void bpf_flow_drop_guards(struct bpf_verifier_env *env)
 	struct bpf_insn_aux_data *aux = env->insn_aux_data;
 	int i, h;
 
-	for (i = 0; i < env->prog->len; i++) {
+	bpf_for_each_pass_insn(env, i) {
 		h = bpf_loop_at_index(env, i);
 		if (h >= 0)
 			aux[i].loop_guard &= aux[h].needs_guard |
@@ -534,11 +535,11 @@ void bpf_flow_new_main(struct bpf_verifier_env *env)
 
 	env->flow->start_cnt = 0;
 	memset(&env->per_pass, 0, offsetof(struct bpf_env_per_pass, seen_direct_write));
-	for (i = 0; i < env->prog->len; i++, aux++) {
-		aux->pessimized = false;
-		flow_reset_loop(env, aux->loop);
-		flow_reset_loop(env, aux->callback_loop);
-		flow_reset_loop(env, aux->recursion_loop);
+	bpf_for_each_pass_insn(env, i) {
+		aux[i].pessimized = false;
+		flow_reset_loop(env, aux[i].loop);
+		flow_reset_loop(env, aux[i].callback_loop);
+		flow_reset_loop(env, aux[i].recursion_loop);
 	}
 }
 
