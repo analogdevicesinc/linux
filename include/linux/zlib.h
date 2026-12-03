@@ -27,12 +27,12 @@
   (zlib format), rfc1951.txt (deflate format) and rfc1952.txt (gzip format).
 */
 
-#ifndef _ZLIB_H
-#define _ZLIB_H
+#ifndef ZLIB_H
+#define ZLIB_H
 
 #include <linux/zconf.h>
 
-/* zlib deflate based on ZLIB_VERSION "1.2.0.1" */
+/* zlib deflate based on ZLIB_VERSION "1.2.0.2" */
 /* zlib inflate based on ZLIB_VERSION "1.2.3" */
 
 /*
@@ -591,7 +591,7 @@ extern int zlib_deflateInit2(z_streamp strm, int  level, int  method,
                                       int strategy);
 extern int zlib_inflateInit2(z_streamp strm, int  windowBits);
 
-#if !defined(_Z_UTIL_H) && !defined(NO_DUMMY_DECL)
+#if !defined(ZUTIL_H) && !defined(NO_DUMMY_DECL)
     struct internal_state {int dummy;}; /* hack for buggy compilers */
 #endif
 
@@ -599,4 +599,4 @@ extern int zlib_inflateInit2(z_streamp strm, int  windowBits);
  * return len or negative error code. */
 extern int zlib_inflate_blob(void *dst, unsigned dst_sz, const void *src, unsigned src_sz);
 
-#endif /* _ZLIB_H */
+#endif /* ZLIB_H */

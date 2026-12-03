@@ -10,8 +10,8 @@
 
 /* @(#) $Id: zutil.h,v 1.1 2000/01/01 03:32:23 davem Exp $ */
 
-#ifndef _Z_UTIL_H
-#define _Z_UTIL_H
+#ifndef ZUTIL_H
+#define ZUTIL_H
 
 #include <linux/zlib.h>
 #include <linux/string.h>
@@ -97,4 +97,4 @@ static inline uLong zlib_adler32(uLong adler,
     return (s2 << 16) | s1;
 }
 
-#endif /* _Z_UTIL_H */
+#endif /* ZUTIL_H */
