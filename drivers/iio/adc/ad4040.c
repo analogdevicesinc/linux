@@ -27,6 +27,8 @@
 #include <linux/types.h>
 #include <linux/unaligned.h>
 
+#define AD4040_REG_INTERFACE_CONFIG_A			0x00
+#define   AD4040_INTERFACE_CONFIG_A_SW_RESET		(BIT(7) | BIT(0))
 #define AD4040_REG_INTERFACE_CONFIG_B			0x01
 #define   AD4040_INTERFACE_CONFIG_B_SHORT_INST		BIT(3)
 #define AD4040_REG_ADC_CONFIG				0x16
@@ -38,6 +40,8 @@
 #define   AD4040_TEST_PATTERN_EN			BIT(4)
 #define AD4040_REG_SYNC_CTRL				0x22
 #define   AD4040_SYNC_CTRL_SYNCB			BIT(0)
+#define AD4040_REG_ANALOG_STATUS			0x27
+#define   AD4040_ANALOG_STATUS_POWER_UP			BIT(3)
 #define AD4040_REG_MAX					0x1154
 
 #define AD4040_SPI_READ					BIT(7)
@@ -47,6 +51,8 @@
 #define AD4040_NUM_CHANNELS				8
 #define AD4040_FULL_SCALE_MV				6000
 #define AD4040_SYNC_TIMEOUT_US				10000
+#define AD4040_POWER_UP_SLEEP_US			1000
+#define AD4040_POWER_UP_TIMEOUT_US			100000
 
 enum ad4040_output_sel {
 	AD4040_OUTPUT_SEL_ADC_CONV,
@@ -450,6 +456,66 @@ static int ad4040_set_short_instruction(struct ad4040_state *st, bool enable)
 	return 0;
 }
 
+/*
+ * The output mode is fixed. The decimation rate must be supported by it, as
+ * the device ignores other rates, so it can only be set after the mode.
+ */
+static int ad4040_setup_output(struct ad4040_state *st)
+{
+	int rate = ad4040_dec_rate_range[st->output_sel].min;
+	int ret;
+
+	ret = regmap_update_bits(st->regmap, AD4040_REG_ADC_CONFIG,
+				 AD4040_ADC_CONFIG_OUTPUT_SEL_MSK,
+				 FIELD_PREP(AD4040_ADC_CONFIG_OUTPUT_SEL_MSK,
+					    st->output_sel));
+	if (ret)
+		return ret;
+
+	return regmap_update_bits(st->regmap, AD4040_REG_FILTER_CONTROL,
+				  AD4040_FILTER_CONTROL_DEC_RATE_MSK,
+				  FIELD_PREP(AD4040_FILTER_CONTROL_DEC_RATE_MSK,
+					     ilog2(rate)));
+}
+
+/*
+ * Reset all registers but INTERFACE_CONFIG_A to their defaults, then switch
+ * to long instructions to reach the test mode, calibration and NVM registers.
+ * The reset is sent with the current instruction length and brings the device
+ * back to short instructions.
+ */
+static int ad4040_soft_reset(struct ad4040_state *st)
+{
+	unsigned int status;
+	int ret;
+
+	guard(mutex)(&st->lock);
+
+	scoped_guard(mutex, &st->bus_lock) {
+		ret = ad4040_spi_reg_write(st, AD4040_REG_INTERFACE_CONFIG_A,
+					   AD4040_INTERFACE_CONFIG_A_SW_RESET);
+		if (ret)
+			return ret;
+
+		st->short_instruction = true;
+	}
+
+	ret = regmap_read_poll_timeout(st->regmap, AD4040_REG_ANALOG_STATUS,
+				       status,
+				       status & AD4040_ANALOG_STATUS_POWER_UP,
+				       AD4040_POWER_UP_SLEEP_US,
+				       AD4040_POWER_UP_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	ret = ad4040_set_short_instruction(st, false);
+	if (ret)
+		return ret;
+
+	/* The reset also restored the output mode and the decimation rate */
+	return ad4040_setup_output(st);
+}
+
 static int ad4040_debugfs_lvds_sync_set(void *arg, u64 val)
 {
 	if (!val)
@@ -459,6 +525,16 @@ static int ad4040_debugfs_lvds_sync_set(void *arg, u64 val)
 }
 DEFINE_DEBUGFS_ATTRIBUTE(ad4040_lvds_sync_fops, NULL,
 			 ad4040_debugfs_lvds_sync_set, "%llu\n");
+
+static int ad4040_debugfs_soft_reset_set(void *arg, u64 val)
+{
+	if (!val)
+		return -EINVAL;
+
+	return ad4040_soft_reset(arg);
+}
+DEFINE_DEBUGFS_ATTRIBUTE(ad4040_soft_reset_fops, NULL,
+			 ad4040_debugfs_soft_reset_set, "%llu\n");
 
 static int ad4040_debugfs_long_inst_get(void *arg, u64 *val)
 {
@@ -488,32 +564,12 @@ static void ad4040_debugfs_init(struct iio_dev *indio_dev)
 
 	debugfs_create_file_unsafe("lvds_sync", 0200, d, st,
 				   &ad4040_lvds_sync_fops);
+	debugfs_create_file_unsafe("soft_reset", 0200, d, st,
+				   &ad4040_soft_reset_fops);
 	debugfs_create_file_unsafe("long_instruction", 0600, d, st,
 				   &ad4040_long_inst_fops);
 
 	iio_backend_debugfs_add(st->back, indio_dev);
-}
-
-/*
- * The output mode is fixed. The decimation rate must be supported by it, as
- * the device ignores other rates, so it can only be set after the mode.
- */
-static int ad4040_setup_output(struct ad4040_state *st)
-{
-	int rate = ad4040_dec_rate_range[st->output_sel].min;
-	int ret;
-
-	ret = regmap_update_bits(st->regmap, AD4040_REG_ADC_CONFIG,
-				 AD4040_ADC_CONFIG_OUTPUT_SEL_MSK,
-				 FIELD_PREP(AD4040_ADC_CONFIG_OUTPUT_SEL_MSK,
-					    st->output_sel));
-	if (ret)
-		return ret;
-
-	return regmap_update_bits(st->regmap, AD4040_REG_FILTER_CONTROL,
-				  AD4040_FILTER_CONTROL_DEC_RATE_MSK,
-				  FIELD_PREP(AD4040_FILTER_CONTROL_DEC_RATE_MSK,
-					     ilog2(rate)));
 }
 
 static int ad4040_setup_channels(struct iio_dev *indio_dev)
