@@ -1626,11 +1626,11 @@ properties:
           - const: adlink,lec-imx95           # LEC-iMX95 SMARC module
           - const: fsl,imx95
 
-      - description: PHYTEC i.MX 95 FPSC based Boards
+      - description: PHYTEC phyFLEX-i.MX95 FPSC-Gamma SoM based boards
         items:
           - enum:
-              - phytec,imx95-libra-rdk-fpsc   # Libra-i.MX 95 FPSC
-          - const: phytec,imx95-phycore-fpsc  # phyCORE-i.MX 95 FPSC
+              - phytec,imx95-phyflex-libra-rdk    # i.MX 95 phyFLEX Libra RDK
+          - const: phytec,imx95-phyflex-fpsc-g  # phyFLEX-i.MX 95 FPSC-Gamma
           - const: fsl,imx95
 
       - description: Toradex Boards with Aquila iMX95 Modules
