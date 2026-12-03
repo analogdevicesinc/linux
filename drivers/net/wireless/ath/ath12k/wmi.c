@@ -157,6 +157,8 @@ static const struct ath12k_wmi_tlv_policy ath12k_wmi_tlv_policies[] = {
 		.min_len = sizeof(struct wmi_peer_delete_resp_event) },
 	[WMI_TAG_PEER_CREATE_RESP_EVENT] = {
 		.min_len = sizeof(struct ath12k_wmi_peer_create_conf_event) },
+	[WMI_TAG_PDEV_SET_CUMAC_COMPLETE] = {
+		.min_len = sizeof(struct wmi_mlo_send_cumac_complete_event) },
 	[WMI_TAG_OFFLOAD_BCN_TX_STATUS_EVENT] = {
 		.min_len = sizeof(struct wmi_bcn_tx_status_event) },
 	[WMI_TAG_VDEV_STOPPED_EVENT] = {
@@ -4274,6 +4276,12 @@ ath12k_wmi_copy_resource_config(struct ath12k_base *ab,
 	if (ab->hw_params->reoq_lut_support)
 		wmi_cfg->host_service_flags |=
 			cpu_to_le32(1 << WMI_RSRC_CFG_HOST_SVC_FLAG_REO_QREF_SUPPORT_BIT);
+	if (test_bit(WMI_TLV_SERVICE_PDEV_SET_CUMAC_DEVICE_CMD_SUPPORT,
+		     ab->wmi_ab.svc_map) && !ath12k_ftm_mode) {
+		wmi_cfg->host_service_flags |=
+			cpu_to_le32(1 <<
+				    WMI_RSRC_CFG_HOST_SVC_FLAG_CUMAC_CMD_SUPPORT_BIT);
+	}
 	wmi_cfg->ema_max_vap_cnt = cpu_to_le32(tg_cfg->ema_max_vap_cnt);
 	wmi_cfg->ema_max_profile_period = cpu_to_le32(tg_cfg->ema_max_profile_period);
 	wmi_cfg->flags2 |= cpu_to_le32(WMI_RSRC_CFG_FLAGS2_CALC_NEXT_DTIM_COUNT_SET |
@@ -10497,6 +10505,57 @@ out_unlock:
 	rcu_read_unlock();
 }
 
+static void ath12k_wmi_cumac_device_id_confirmation_event(struct ath12k_base *ab,
+							  struct sk_buff *skb)
+{
+	const struct wmi_mlo_send_cumac_complete_event *ev;
+	struct ath12k *ar = NULL;
+	struct ath12k_pdev *pdev;
+	u32 pdev_id, status;
+	const void **tb;
+	int i;
+
+	tb = ath12k_wmi_tlv_parse(ab, skb);
+	if (IS_ERR(tb)) {
+		ath12k_warn(ab, "failed to parse cumac complete event: %ld\n",
+			    PTR_ERR(tb));
+		return;
+	}
+
+	ev = tb[WMI_TAG_PDEV_SET_CUMAC_COMPLETE];
+	if (!ev) {
+		ath12k_warn(ab, "failed to fetch cumac complete event\n");
+		return;
+	}
+
+	pdev_id = le32_to_cpu(ev->pdev_id);
+	status = le32_to_cpu(ev->status);
+
+	for (i = 0; i < ab->num_radios; i++) {
+		pdev = &ab->pdevs[i];
+		if (pdev && pdev->pdev_id == pdev_id) {
+			ar = pdev->ar;
+			break;
+		}
+	}
+
+	if (!ar) {
+		ath12k_warn(ab, "invalid pdev id in cumac completion: %d\n",
+			    pdev_id);
+		return;
+	}
+
+	if (status == WMI_PDEV_SET_CUMAC_DEVICE_ID_SUCCESS) {
+		ath12k_dbg(ab, ATH12K_DBG_WMI,
+			   "cumac device id confirmation success pdev %d\n",
+			   pdev_id);
+		complete(&ar->cumac_setup_done);
+	} else {
+		ath12k_err(ab, "cumac device id confirmation failure pdev %d status %d\n",
+			   pdev_id, status);
+	}
+}
+
 static void ath12k_wmi_op_rx(struct ath12k_base *ab, struct sk_buff *skb)
 {
 	struct wmi_cmd_hdr *cmd_hdr;
@@ -10636,6 +10695,9 @@ static void ath12k_wmi_op_rx(struct ath12k_base *ab, struct sk_buff *skb)
 		break;
 	case WMI_PDEV_RSSI_DBM_CONVERSION_PARAMS_INFO_EVENTID:
 		ath12k_wmi_rssi_dbm_conversion_params_info_event(ab, skb);
+		break;
+	case WMI_PDEV_SET_CUMAC_DEVICE_ID_CONFIRMATION_EVENTID:
+		ath12k_wmi_cumac_device_id_confirmation_event(ab, skb);
 		break;
 	case WMI_OBSS_COLOR_COLLISION_DETECTION_EVENTID:
 		ath12k_wmi_obss_color_collision_event(ab, skb);
@@ -12031,6 +12093,34 @@ int ath12k_wmi_send_mlo_link_set_active_cmd(struct ath12k_base *ab,
 
 free_skb:
 	dev_kfree_skb(skb);
+	return ret;
+}
+
+int ath12k_wmi_send_cumac_config(struct ath12k *ar, u32 cumac_device_id)
+{
+	struct ath12k_wmi_pdev *wmi = ar->wmi;
+	struct ath12k_base *ab = wmi->wmi_ab->ab;
+	struct wmi_send_cumac_cmd *cmd;
+	struct sk_buff *skb;
+	int ret;
+
+	skb = ath12k_wmi_alloc_skb(wmi->wmi_ab, sizeof(*cmd));
+	if (!skb)
+		return -ENOMEM;
+
+	cmd = (struct wmi_send_cumac_cmd *)skb->data;
+	cmd->tlv_header = ath12k_wmi_tlv_cmd_hdr(WMI_TAG_PDEV_SET_CUMAC_DEVICE,
+						 sizeof(*cmd));
+	cmd->pdev_id = cpu_to_le32(ar->pdev->pdev_id);
+	cmd->cumac_device_id = cpu_to_le32(cumac_device_id);
+
+	ret = ath12k_wmi_cmd_send(wmi, skb, WMI_PDEV_SET_CUMAC_DEVICE_CMDID);
+	if (ret) {
+		ath12k_warn(ab,
+			    "failed to send WMI_PDEV_SET_CUMAC_DEVICE_CMDID: %d\n",
+			    ret);
+		dev_kfree_skb(skb);
+	}
 	return ret;
 }
 

@@ -1184,6 +1184,67 @@ err_mlo_teardown:
 	return ret;
 }
 
+static int ath12k_core_send_cumac_config(struct ath12k_hw_group *ag)
+{
+	/* Select device 0 as CUMAC; selection logic to be extended later */
+	u8 cumac_device_id = 0;
+	int i;
+
+	if (ath12k_ftm_mode)
+		return 0;
+
+	for (i = 0; i < ag->num_devices; i++) {
+		struct ath12k_base *cab = ag->ab[i];
+		int j, ret;
+
+		if (!cab)
+			continue;
+
+		if (!test_bit(WMI_TLV_SERVICE_PDEV_SET_CUMAC_DEVICE_CMD_SUPPORT,
+			      cab->wmi_ab.svc_map))
+			continue;
+
+		ath12k_dbg(cab, ATH12K_DBG_BOOT,
+			   "cumac: selected device_id=%u as cumac\n",
+			   cumac_device_id);
+
+		for (j = 0; j < cab->num_radios; j++) {
+			struct ath12k *car = cab->pdevs[j].ar;
+
+			if (!car)
+				continue;
+
+			reinit_completion(&car->cumac_setup_done);
+			ret = ath12k_wmi_send_cumac_config(car, cumac_device_id);
+			if (ret) {
+				ath12k_warn(cab, "cumac: failed to send config pdev_id=%u: %d\n",
+					    car->pdev->pdev_id, ret);
+				return ret;
+			}
+
+			if (!wait_for_completion_timeout(&car->cumac_setup_done,
+							 ATH12K_CUMAC_SETUP_TIMEOUT_HZ)) {
+				ath12k_warn(cab, "cumac: timeout pdev_id=%u\n",
+					    car->pdev->pdev_id);
+				return -ETIMEDOUT;
+			}
+
+			ath12k_dbg(cab, ATH12K_DBG_BOOT,
+				   "cumac: config sent successfully pdev_id=%u\n",
+				   car->pdev->pdev_id);
+
+			/*
+			 * CUMAC config is a per-device setting. One WMI command
+			 * per device is sufficient. So break after sending
+			 * to the first active radio on the device.
+			 */
+			break;
+		}
+	}
+
+	return 0;
+}
+
 static int ath12k_core_hw_group_start(struct ath12k_hw_group *ag)
 {
 	struct ath12k_base *ab;
@@ -1192,6 +1253,12 @@ static int ath12k_core_hw_group_start(struct ath12k_hw_group *ag)
 	lockdep_assert_held(&ag->mutex);
 
 	if (test_bit(ATH12K_GROUP_FLAG_REGISTERED, &ag->flags)) {
+		ret = ath12k_core_send_cumac_config(ag);
+		if (WARN_ON(ret)) {
+			ath12k_mac_unregister(ag);
+			goto err_mac_destroy;
+		}
+
 		ret = ath12k_core_mlo_setup(ag);
 		if (WARN_ON(ret)) {
 			ath12k_mac_unregister(ag);
@@ -1203,6 +1270,10 @@ static int ath12k_core_hw_group_start(struct ath12k_hw_group *ag)
 	ret = ath12k_mac_allocate(ag);
 	if (WARN_ON(ret))
 		return ret;
+
+	ret = ath12k_core_send_cumac_config(ag);
+	if (WARN_ON(ret))
+		goto err_mac_destroy;
 
 	ret = ath12k_core_mlo_setup(ag);
 	if (WARN_ON(ret))

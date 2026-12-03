@@ -57,6 +57,7 @@
 
 #define ATH12K_INVALID_HW_MAC_ID	0xFF
 #define ATH12K_CONNECTION_LOSS_HZ	(3 * HZ)
+#define ATH12K_CUMAC_SETUP_TIMEOUT_HZ	(3 * HZ)
 
 #define ATH12K_MON_TIMER_INTERVAL  10
 #define ATH12K_RESET_TIMEOUT_HZ			(20 * HZ)
@@ -784,6 +785,7 @@ struct ath12k {
 	struct completion fw_stats_done;
 
 	struct completion mlo_setup_done;
+	struct completion cumac_setup_done;
 	u32 mlo_setup_status;
 	u8 ftm_msgref;
 	struct ath12k_fw_stats fw_stats;
