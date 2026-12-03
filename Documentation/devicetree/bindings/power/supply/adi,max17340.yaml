@@ -68,6 +68,19 @@ properties:
       Names for the four GPIO lines. Default pin functions are TH1 (thermistor),
       TH2 (secondary thermistor), PB (pushbutton wakeup), ALRTB (alert output).
 
+  adi,dedicated-pins:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 1
+    maxItems: 4
+    uniqueItems: true
+    items:
+      maximum: 3
+    description:
+      GPIO numbers (0-3) of the pins that are used for their dedicated
+      function (TH1, TH2, PB, ALRTB) on this board. These pins are kept in
+      dedicated mode and are not available as GPIOs. Pins that are not listed
+      are switched to GPIO mode when they are requested.
+
   power-supplies: true
 
 required:
@@ -91,6 +104,7 @@ examples:
             interrupt-parent = <&gpio>;
             interrupts = <7 IRQ_TYPE_LEVEL_LOW>;
             adi,rsense-microohm = <10000>;
+            adi,dedicated-pins = <0 1>;
 
             gpio-controller;
             #gpio-cells = <2>;
