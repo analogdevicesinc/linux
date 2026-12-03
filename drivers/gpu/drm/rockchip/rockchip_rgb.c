@@ -87,7 +87,7 @@ struct rockchip_rgb *rockchip_rgb_init(struct device *dev,
 	struct drm_bridge *bridge;
 	struct drm_connector *connector;
 
-	rgb = devm_kzalloc(dev, sizeof(*rgb), GFP_KERNEL);
+	rgb = devm_kzalloc_obj(dev, *rgb);
 	if (!rgb)
 		return ERR_PTR(-ENOMEM);
 
@@ -143,8 +143,7 @@ struct rockchip_rgb *rockchip_rgb_init(struct device *dev,
 	drm_encoder_helper_add(encoder, &rockchip_rgb_encoder_helper_funcs);
 
 	if (panel) {
-		bridge = drm_panel_bridge_add_typed(panel,
-						    DRM_MODE_CONNECTOR_LVDS);
+		bridge = drm_panel_bridge_add(panel);
 		drm_panel_put(panel);
 		if (IS_ERR(bridge))
 			return ERR_CAST(bridge);

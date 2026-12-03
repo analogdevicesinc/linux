@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/clk-provider.h>
 #include <linux/io.h>
-#include <linux/regulator/consumer.h>
+#include <linux/pm_runtime.h>
 
 #include "mcde_drm.h"
 #include "mcde_display_regs.h"
@@ -95,7 +95,7 @@ static unsigned long mcde_clk_div_recalc_rate(struct clk_hw *hw,
 	 * It will come up with 0 in the divider register bits, which
 	 * means "divide by 2".
 	 */
-	if (!regulator_is_enabled(mcde->epod))
+	if (!pm_runtime_active(mcde->dev))
 		return DIV_ROUND_UP_ULL(prate, 2);
 
 	cr = readl(mcde->regs + cdiv->cr);
@@ -165,10 +165,10 @@ int mcde_init_clock_divider(struct mcde *mcde)
 	parent_name = __clk_get_name(mcde->lcd_clk);
 
 	/* Allocate 2 clocks */
-	fifoa = devm_kzalloc(dev, sizeof(*fifoa), GFP_KERNEL);
+	fifoa = devm_kzalloc_obj(dev, *fifoa);
 	if (!fifoa)
 		return -ENOMEM;
-	fifob = devm_kzalloc(dev, sizeof(*fifob), GFP_KERNEL);
+	fifob = devm_kzalloc_obj(dev, *fifob);
 	if (!fifob)
 		return -ENOMEM;
 

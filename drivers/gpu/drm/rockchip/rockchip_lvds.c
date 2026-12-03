@@ -456,8 +456,7 @@ static int rk3288_lvds_probe(struct platform_device *pdev,
 		return dev_err_probe(lvds->dev, PTR_ERR(lvds->pclk),
 				     "could not get or prepare pclk_lvds\n");
 
-	lvds->pins = devm_kzalloc(lvds->dev, sizeof(*lvds->pins),
-				  GFP_KERNEL);
+	lvds->pins = devm_kzalloc_obj(lvds->dev, *lvds->pins);
 	if (!lvds->pins)
 		return -ENOMEM;
 
@@ -609,7 +608,7 @@ static int rockchip_lvds_bind(struct device *dev, struct device *master,
 	drm_encoder_helper_add(encoder, lvds->soc_data->helper_funcs);
 
 	if (lvds->panel) {
-		lvds->bridge = drm_panel_bridge_add_typed(lvds->panel, DRM_MODE_CONNECTOR_LVDS);
+		lvds->bridge = drm_panel_bridge_add(lvds->panel);
 		drm_panel_put(lvds->panel);
 		lvds->panel = NULL;
 		if (IS_ERR(lvds->bridge)) {
@@ -683,7 +682,7 @@ static int rockchip_lvds_probe(struct platform_device *pdev)
 	if (!dev->of_node)
 		return -ENODEV;
 
-	lvds = devm_kzalloc(&pdev->dev, sizeof(*lvds), GFP_KERNEL);
+	lvds = devm_kzalloc_obj(&pdev->dev, *lvds);
 	if (!lvds)
 		return -ENOMEM;
 

@@ -170,7 +170,7 @@ panel_mipi_dbi_check_commands(struct device *dev, const struct firmware *fw)
 		return ERR_PTR(-EINVAL);
 	}
 
-	commands = devm_kzalloc(dev, sizeof(*commands), GFP_KERNEL);
+	commands = devm_kzalloc_obj(dev, *commands);
 	if (!commands)
 		return ERR_PTR(-ENOMEM);
 
@@ -490,7 +490,9 @@ static int panel_mipi_dbi_spi_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
-	drm_mode_config_reset(drm);
+	ret = drm_mode_config_create_initial_state(drm);
+	if (ret)
+		return ret;
 
 	ret = drm_dev_register(drm, 0);
 	if (ret)
