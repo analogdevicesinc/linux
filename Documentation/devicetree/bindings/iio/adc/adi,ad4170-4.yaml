@@ -125,7 +125,7 @@ properties:
     const: 0
 
   adi,vbias-pins:
-    description: Analog inputs to apply a voltage bias of (AVDD − AVSS) / 2 to.
+    description: Analog inputs to apply a voltage bias of (AVDD + AVSS) / 2 to.
     $ref: /schemas/types.yaml#/definitions/uint32-array
     minItems: 1
     maxItems: 9
