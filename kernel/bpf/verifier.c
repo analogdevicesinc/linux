@@ -18916,13 +18916,7 @@ bool bpf_same_memory_origin(const struct bpf_reg_state *reg_a,
 			return false;
 		if (reg_a->id && reg_a->id == reg_b->id)
 			return true;
-		/*
-		 * A plain single-element array has one stable value address,
-		 * but not when BPF_F_INNER_MAP is set, see arraymap.c:array_map_meta_equal().
-		 */
-		if (reg_a->map_ptr->map_type == BPF_MAP_TYPE_ARRAY &&
-		    reg_a->map_ptr->max_entries == 1 &&
-		    !(reg_a->map_ptr->map_flags & BPF_F_INNER_MAP))
+		if (bpf_map_has_one_value(reg_a->map_ptr))
 			return true;
 		/*
 		 * The rules above can be simplified / relaxed if:

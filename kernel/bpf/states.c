@@ -299,6 +299,42 @@ bool bpf_same_type_and_object(struct bpf_verifier_env *env, const struct bpf_reg
 	return scalar_equal(scalar_of(a), scalar_of(b));
 }
 
+/*
+ * The size of the object, if @reg points to plain memory: bytes that the program can read and
+ * write, with no special field, and that no insn invalidates. A join can forget the map of such
+ * a pointer. The id stays: it tells which pointers have one object. Else 0.
+ * The masks against speculation need the map.
+ */
+u32 bpf_plain_mem_size(struct bpf_verifier_env *env, const struct bpf_reg_state *reg)
+{
+	struct bpf_map *map = reg->map_ptr;
+
+	if (!env->bypass_spec_v1 || reg->parent_id || !bpf_id_is_xreg(reg->id))
+		return 0;
+	switch (reg->type & ~PTR_MAYBE_NULL) {
+	case PTR_TO_MEM:
+		return reg->mem_size;
+	case PTR_TO_MAP_VALUE:
+		if (!IS_ERR_OR_NULL(map->record) || map->map_type == BPF_MAP_TYPE_INSN_ARRAY ||
+		    bpf_map_has_one_value(map) ||
+		    (map->map_flags & (BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG)))
+			return 0;
+		return map->value_size;
+	default:
+		return 0;
+	}
+}
+
+/* See join_plain_mem() */
+static bool plain_mem_subsumes(struct bpf_verifier_env *env, const struct bpf_reg_state *old,
+			       const struct bpf_reg_state *cur)
+{
+	u32 size = bpf_plain_mem_size(env, old);
+
+	return size && size <= bpf_plain_mem_size(env, cur) && old->id == cur->id &&
+	       old->type == (PTR_TO_MEM | type_flag(cur->type));
+}
+
 /* Returns true if (rold safe implies rcur safe) */
 static bool regsafe(struct bpf_verifier_env *env, const struct bpf_reg_state *rold,
 		    const struct bpf_reg_state *rcur)
@@ -307,7 +343,8 @@ static bool regsafe(struct bpf_verifier_env *env, const struct bpf_reg_state *ro
 	if (rold->type == NOT_INIT)
 		/* nothing can be done with it */
 		return true;
-	if (!rcur || !bpf_same_type_and_object(env, rold, rcur))
+	if (!rcur || !(bpf_same_type_and_object(env, rold, rcur) ||
+		       plain_mem_subsumes(env, rold, rcur)))
 		return false;
 	/* The offset is not tracked. */
 	if (base_type(rold->type) == PTR_TO_ARENA)

@@ -9,6 +9,7 @@
  *  p+1, p+2, ... at header -> p+unknown  -+
  *
  * Values of one type and object differ only in a number, see bpf_same_type_and_object().
+ * Two objects that are plain memory give mem, see join_plain_mem().
  * Numbers are joined. At a loop header they are widened, so the sequence of states ends.
  *
  * bpf_clean_verifier_state() cleans the inputs: dead xregs are the same in both.
@@ -130,11 +131,28 @@ static void join_pkt(struct join *j, struct bpf_reg_state *dst, const struct bpf
 		dst->id = bpf_new_id(j->env);
 }
 
+/* Two pointers to plain memory point to mem of the smaller size */
+static bool join_plain_mem(struct bpf_verifier_env *env, struct bpf_reg_state *dst,
+			   const struct bpf_reg_state *src)
+{
+	u32 size = min(bpf_plain_mem_size(env, dst), bpf_plain_mem_size(env, src));
+
+	if (!size || type_flag(dst->type) != type_flag(src->type) || dst->id != src->id)
+		return false;
+	dst->type = PTR_TO_MEM | type_flag(dst->type);
+	memset(&dst->raw, 0, sizeof(dst->raw));
+	dst->mem_size = size;
+	dst->map_uid = 0;
+	env->joined_mem = true;
+	return true;
+}
+
 static void join_reg(struct join *j, struct bpf_reg_state *dst, const struct bpf_reg_state *src)
 {
 	bool from_unproven = dst->from_unproven || (src && src->from_unproven);
 
-	if (!src || dst->type == NOT_INIT || !bpf_same_type_and_object(j->env, dst, src))
+	if (!src || dst->type == NOT_INIT ||
+	    !(bpf_same_type_and_object(j->env, dst, src) || join_plain_mem(j->env, dst, src)))
 		bpf_mark_reg_not_init(j->env, dst);
 	else if (type_is_pkt_pointer(dst->type))
 		join_pkt(j, dst, src);

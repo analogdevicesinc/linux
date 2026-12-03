@@ -1964,6 +1964,7 @@ struct bpf_verifier_env {
 	bool faults_late;		/* a site is not what it seemed: see check_arena_site() */
 	bool pad_releases;		/* see release_frame_resources() */
 	bool calls_joined;		/* see flow_may_add_instance() */
+	bool joined_mem;		/* see join_plain_mem() */
 	bool extra_values;		/* a state can have constants that no run has */
 	bool new_linear_xreg;		/* see bpf_same_insns_unproven() */
 	/* from here on: of all main progs */
@@ -2323,6 +2324,18 @@ bool bpf_add_pkt_pair(struct bpf_verifier_env *env, const struct bpf_pkt_pair *p
 bool bpf_state_subsumes(struct bpf_verifier_env *env, const struct bpf_verifier_state *old,
 			const struct bpf_verifier_state *cur);
 bool bpf_scalar_subsumes(const struct bpf_reg_state *old, const struct bpf_reg_state *cur);
+
+/*
+ * A plain single-element array has one stable value address,
+ * but not when BPF_F_INNER_MAP is set, see arraymap.c:array_map_meta_equal().
+ */
+static inline bool bpf_map_has_one_value(const struct bpf_map *map)
+{
+	return map->map_type == BPF_MAP_TYPE_ARRAY && map->max_entries == 1 &&
+	       !(map->map_flags & BPF_F_INNER_MAP);
+}
+
+u32 bpf_plain_mem_size(struct bpf_verifier_env *env, const struct bpf_reg_state *reg);
 bool bpf_same_type_and_object(struct bpf_verifier_env *env, const struct bpf_reg_state *a,
 			      const struct bpf_reg_state *b);
 bool bpf_same_join_key(const struct bpf_verifier_state *a, const struct bpf_verifier_state *b);
