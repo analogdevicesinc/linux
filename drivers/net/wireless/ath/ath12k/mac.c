@@ -3651,12 +3651,64 @@ static void ath12k_peer_assoc_h_mlo(struct ath12k_link_sta *arsta,
 	rcu_read_unlock();
 }
 
-static void ath12k_peer_assoc_prepare(struct ath12k *ar,
-				      struct ath12k_link_vif *arvif,
-				      struct ath12k_link_sta *arsta,
-				      struct ath12k_wmi_peer_assoc_arg *arg,
-				      bool reassoc)
+static int ath12k_peer_assoc_h_flowq(struct ath12k_link_sta *arsta,
+				     struct ath12k_link_vif *arvif,
+				     struct ath12k_wmi_peer_assoc_arg *arg)
 {
+	struct ieee80211_sta *sta = ath12k_ahsta_to_sta(arsta->ahsta);
+	struct ath12k *ar = arvif->ar;
+	int ret;
+
+	ret = ath12k_dp_arch_get_peer_mgmt_flowq(ar->ab->dp, &ar->ah->dp_hw,
+						 sta->addr,
+						 &arg->flowq_args);
+	if (ret == -EOPNOTSUPP) {
+		arg->flowq_args.enabled = false;
+		return 0;
+	}
+
+	if (ret) {
+		ath12k_warn(ar->ab, "failed to get peer mgmt flowq for %pM: %d\n",
+			    sta->addr, ret);
+		return ret;
+	}
+
+	return 0;
+}
+
+static int ath12k_peer_assoc_h_holq(struct ath12k_link_sta *arsta,
+				    struct ath12k_link_vif *arvif,
+				    struct ath12k_wmi_peer_assoc_arg *arg)
+{
+	struct ieee80211_sta *sta = ath12k_ahsta_to_sta(arsta->ahsta);
+	struct ath12k *ar = arvif->ar;
+	int ret;
+
+	ret = ath12k_dp_arch_get_peer_holq(ar->ab->dp, &ar->ah->dp_hw,
+					   sta->addr,
+					   &arg->holq_args);
+	if (ret == -EOPNOTSUPP) {
+		arg->holq_args.enabled = false;
+		return 0;
+	}
+
+	if (ret) {
+		ath12k_warn(ar->ab, "failed to get peer holq for %pM: %d\n",
+			    sta->addr, ret);
+		return ret;
+	}
+
+	return 0;
+}
+
+static int ath12k_peer_assoc_prepare(struct ath12k *ar,
+				     struct ath12k_link_vif *arvif,
+				     struct ath12k_link_sta *arsta,
+				     struct ath12k_wmi_peer_assoc_arg *arg,
+				     bool reassoc)
+{
+	int ret;
+
 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
 
 	memset(arg, 0, sizeof(*arg));
@@ -3674,9 +3726,19 @@ static void ath12k_peer_assoc_prepare(struct ath12k *ar,
 	ath12k_peer_assoc_h_phymode(ar, arvif, arsta, arg);
 	ath12k_peer_assoc_h_smps(arsta, arg);
 	ath12k_peer_assoc_h_mlo(arsta, arg);
+	ret = ath12k_peer_assoc_h_flowq(arsta, arvif, arg);
+	if (ret)
+		return ret;
+
+	ret = ath12k_peer_assoc_h_holq(arsta, arvif, arg);
+	if (ret)
+		return ret;
 
 	arsta->peer_nss = arg->peer_nss;
+
 	/* TODO: amsdu_disable req? */
+
+	return 0;
 }
 
 static int ath12k_setup_peer_smps(struct ath12k *ar, struct ath12k_link_vif *arvif,
@@ -4050,7 +4112,13 @@ static void ath12k_bss_assoc(struct ath12k *ar,
 		return;
 	}
 
-	ath12k_peer_assoc_prepare(ar, arvif, arsta, peer_arg, false);
+	ret = ath12k_peer_assoc_prepare(ar, arvif, arsta, peer_arg, false);
+	if (ret) {
+		ath12k_warn(ar->ab, "failed to prepare peer assoc for %pM: %d\n",
+			    bss_conf->bssid, ret);
+		rcu_read_unlock();
+		return;
+	}
 
 	/* link_sta->he_cap must be protected by rcu_read_lock */
 	ret = ath12k_mac_vif_recalc_sta_he_txbf(ar, arvif, &link_sta->he_cap, &hemode);
@@ -4077,6 +4145,14 @@ static void ath12k_bss_assoc(struct ath12k *ar,
 	ret = ath12k_mac_peer_assoc(ar, peer_arg);
 	if (ret)
 		return;
+
+	ret = ath12k_dp_arch_link_peer_assoc(ar->ab->dp, &ar->ah->dp_hw,
+					     vif->cfg.ap_addr, ar->hw_link_id);
+	if (ret) {
+		ath12k_warn(ar->ab, "dp link peer assoc failed for %pM: %d\n",
+			    vif->cfg.ap_addr, ret);
+		return;
+	}
 
 	ret = ath12k_setup_peer_smps(ar, arvif, bss_conf->bssid,
 				     &link_sta->ht_cap, &link_sta->he_6ghz_capa);
@@ -4562,6 +4638,13 @@ void ath12k_mac_op_vif_cfg_changed(struct ieee80211_hw *hw,
 			 * bss info does not exist
 			 */
 			info = ath12k_mac_get_link_bss_conf(arvif);
+			if (ath12k_dp_arch_peer_assoc(ar->ab->dp, &ar->ah->dp_hw,
+						      &ahvif->dp_vif,
+						      vif->cfg.ap_addr)) {
+				ath12k_warn(ar->ab, "dp peer assoc failed for %pM\n",
+					    vif->cfg.ap_addr);
+				return;
+			}
 			ath12k_bss_assoc(ar, arvif, info);
 
 			/* exclude assoc link as it is done above */
@@ -5065,10 +5148,18 @@ skip_vdev_up:
 	}
 
 	if (changed & BSS_CHANGED_ASSOC) {
-		if (vif->cfg.assoc)
+		if (vif->cfg.assoc) {
+			if (ath12k_dp_arch_peer_assoc(ar->ab->dp, &ar->ah->dp_hw,
+						      &ahvif->dp_vif,
+						      vif->cfg.ap_addr)) {
+				ath12k_warn(ar->ab, "dp peer assoc failed for %pM\n",
+					    vif->cfg.ap_addr);
+				return;
+			}
 			ath12k_bss_assoc(ar, arvif, info);
-		else
+		} else {
 			ath12k_bss_disassoc(ar, arvif);
+		}
 	}
 
 	if (changed & BSS_CHANGED_TXPOWER) {
@@ -6655,7 +6746,9 @@ static int ath12k_mac_station_assoc(struct ath12k *ar,
 	if (!peer_arg)
 		return -ENOMEM;
 
-	ath12k_peer_assoc_prepare(ar, arvif, arsta, peer_arg, reassoc);
+	ret = ath12k_peer_assoc_prepare(ar, arvif, arsta, peer_arg, reassoc);
+	if (ret)
+		return ret;
 
 	if (peer_arg->peer_nss < 1) {
 		ath12k_warn(ar->ab,
@@ -6706,6 +6799,14 @@ static int ath12k_mac_station_assoc(struct ath12k *ar,
 	 */
 	if (reassoc)
 		return 0;
+
+	ret = ath12k_dp_arch_link_peer_assoc(ar->ab->dp, &ar->ah->dp_hw,
+					     sta->addr, ar->hw_link_id);
+	if (ret) {
+		ath12k_warn(ar->ab, "dp link peer assoc failed for %pM: %d\n",
+			    sta->addr, ret);
+		return ret;
+	}
 
 	ret = ath12k_setup_peer_smps(ar, arvif, arsta->addr,
 				     &link_sta->ht_cap, &link_sta->he_6ghz_capa);
@@ -7012,8 +7113,14 @@ static void ath12k_sta_rc_update_wk(struct wiphy *wiphy, struct wiphy_work *wk)
 					    "failed to disable peer fixed rate for STA %pM ret %d\n",
 					    arsta->addr, err);
 
-			ath12k_peer_assoc_prepare(ar, arvif, arsta,
-						  peer_arg, true);
+			err = ath12k_peer_assoc_prepare(ar, arvif, arsta,
+							peer_arg, true);
+			if (err) {
+				ath12k_warn(ar->ab,
+					    "failed to prepare peer assoc for STA %pM: %d\n",
+					    arsta->addr, err);
+				return;
+			}
 
 			peer_arg->is_assoc = false;
 
@@ -7960,6 +8067,18 @@ int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 		}
 
 		ieee80211_set_active_links(vif, selected_links);
+	} else if (old_state == IEEE80211_STA_AUTH &&
+		   new_state == IEEE80211_STA_ASSOC &&
+		   (vif->type == NL80211_IFTYPE_AP ||
+		    vif->type == NL80211_IFTYPE_MESH_POINT ||
+		    vif->type == NL80211_IFTYPE_ADHOC)) {
+		ret = ath12k_dp_arch_peer_assoc(dp, &ah->dp_hw, &ahvif->dp_vif,
+						sta->addr);
+		if (ret) {
+			ath12k_hw_warn(ah, "unable to do dp assoc for sta %pM\n",
+				       sta->addr);
+			goto exit;
+		}
 	}
 
 	/* Handle all the other state transitions in generic way */
@@ -10636,6 +10755,20 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif)
 			ath12k_warn(ab, "failed to vdev %d create peer for AP: %d\n",
 				    arvif->vdev_id, ret);
 			goto err_dp_peer_del;
+		}
+
+		ret = ath12k_dp_arch_peer_assoc(ab->dp,
+						&ah->dp_hw,
+						&ahvif->dp_vif,
+						arvif->bssid);
+		if (ret) {
+			ath12k_hw_warn(ah, "dp peer assoc failed for %pM: %d\n",
+				       arvif->bssid, ret);
+			/*
+			 * err_peer_del unwinds ath12k_peer_create() and falls
+			 * through to err_dp_peer_del to release the dp_peer.
+			 */
+			goto err_peer_del;
 		}
 
 		ret = ath12k_mac_set_kickout(arvif);

@@ -24,6 +24,7 @@ struct ath12k_link_vif;
 struct ath12k_ext_irq_grp;
 struct ath12k_dp_rx_tid;
 struct ath12k_dp_rx_tid_rxq;
+struct ath12k_dp_vif;
 
 struct ath12k_dp_profile_params {
 	u32 tx_comp_ring_size;
@@ -416,6 +417,16 @@ struct ath12k_dp_arch_ops {
 			   struct ath12k_dp_peer_create_params *params);
 	void (*peer_delete)(struct ath12k_hw *ah, u8 *addr,
 			    struct ieee80211_sta *sta);
+	int (*peer_assoc)(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
+			  struct ath12k_dp_vif *dp_vif, u8 *addr);
+	int (*link_peer_assoc)(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
+			       u8 *addr, u32 hw_link_id);
+	int (*get_peer_mgmt_flowq)(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
+				   u8 *addr,
+				   struct ath12k_wmi_peer_assoc_flowq_arg *flowq_args);
+	int (*get_peer_holq)(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
+			     u8 *addr,
+			     struct ath12k_wmi_peer_assoc_holq_arg *holq_args);
 };
 
 struct ath12k_device_dp_tx_err_stats {
@@ -703,6 +714,52 @@ ath12k_dp_arch_peer_delete(struct ath12k_dp *dp,
 			   struct ieee80211_sta *sta)
 {
 	dp->ops->peer_delete(ah, addr, sta);
+}
+
+static inline int ath12k_dp_arch_peer_assoc(struct ath12k_dp *dp,
+					    struct ath12k_dp_hw *dp_hw,
+					    struct ath12k_dp_vif *dp_vif,
+					    u8 *addr)
+{
+	if (dp->ops && dp->ops->peer_assoc)
+		return dp->ops->peer_assoc(dp, dp_hw, dp_vif, addr);
+
+	return 0;
+}
+
+static inline int
+ath12k_dp_arch_link_peer_assoc(struct ath12k_dp *dp,
+			       struct ath12k_dp_hw *dp_hw,
+			       u8 *addr, u32 hw_link_id)
+{
+	if (dp->ops && dp->ops->link_peer_assoc)
+		return dp->ops->link_peer_assoc(dp, dp_hw, addr, hw_link_id);
+
+	return 0;
+}
+
+static inline int
+ath12k_dp_arch_get_peer_mgmt_flowq(struct ath12k_dp *dp,
+				   struct ath12k_dp_hw *dp_hw,
+				   u8 *addr,
+				   struct ath12k_wmi_peer_assoc_flowq_arg *flowq_args)
+{
+	if (dp->ops && dp->ops->get_peer_mgmt_flowq)
+		return dp->ops->get_peer_mgmt_flowq(dp, dp_hw, addr, flowq_args);
+
+	return -EOPNOTSUPP;
+}
+
+static inline int
+ath12k_dp_arch_get_peer_holq(struct ath12k_dp *dp,
+			     struct ath12k_dp_hw *dp_hw,
+			     u8 *addr,
+			     struct ath12k_wmi_peer_assoc_holq_arg *holq_args)
+{
+	if (dp->ops && dp->ops->get_peer_holq)
+		return dp->ops->get_peer_holq(dp, dp_hw, addr, holq_args);
+
+	return -EOPNOTSUPP;
 }
 
 static inline u32
