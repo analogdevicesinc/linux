@@ -30925,6 +30925,14 @@ L:	linux-kernel@vger.kernel.org
 S:	Maintained
 F:	arch/x86/kernel/cpu/zhaoxin.c
 
+ZLIB LIBRARY
+M:	Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+S:	Supported
+F:	include/linux/zlib.h
+F:	lib/zlib_deflate/
+F:	lib/zlib_dfltcc/
+F:	lib/zlib_inflate/
+
 ZONED BLOCK DEVICE (BLOCK LAYER)
 M:	Damien Le Moal <dlemoal@kernel.org>
 L:	linux-block@vger.kernel.org
