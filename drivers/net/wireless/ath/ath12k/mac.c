@@ -3542,7 +3542,9 @@ static void ath12k_peer_assoc_h_mlo(struct ath12k_link_sta *arsta,
 	/*
 	 * Only chips that allocate the MLD peer ID on the host send a valid
 	 * ml_peer_id in WMI_PEER_ASSOC_CMDID. For chips where the firmware
-	 * picks the ID, leave peer_id_valid false to avoid unexpected issues.
+	 * picks the ID, leave peer_id_valid false to avoid unexpected issue.
+	 * On devices that use a single host-allocated peer ID, ml_peer_id is
+	 * not applicable and peer_id_valid is also left false.
 	 */
 	ml->peer_id_valid = ah->host_alloc_ml_id;
 	ml->logical_link_idx_valid = true;
@@ -7203,6 +7205,12 @@ static int ath12k_mac_station_add(struct ath12k *ar,
 	peer_param.peer_addr = arsta->addr;
 	peer_param.peer_type = WMI_PEER_TYPE_DEFAULT;
 	peer_param.ml_enabled = sta->mlo;
+	peer_param.peer_id = ATH12K_MLO_PEER_ID_INVALID;
+	peer_param.sta_id = ATH12K_STA_ID_INVALID;
+	if (ab->dp->global_peer_id_supported) {
+		peer_param.peer_id = ath12k_dp_peer_get_peer_id(&ar->ah->dp_hw, sta);
+		peer_param.sta_id = ath12k_dp_peer_get_sta_id(&ar->ah->dp_hw, sta);
+	}
 
 	ret = ath12k_peer_create(ar, arvif, sta, &peer_param);
 	if (ret) {
@@ -10450,13 +10458,16 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif)
 	struct ath12k_wmi_vdev_create_arg vdev_arg = {};
 	struct ath12k_wmi_peer_create_arg peer_param = {};
 	struct ieee80211_bss_conf *link_conf = NULL;
+	struct ath12k_dp_peer_create_params params = {
+		.peer_id = ATH12K_MLO_PEER_ID_INVALID,
+		.sta_id = ATH12K_STA_ID_INVALID,
+	};
+	struct ath12k_dp_link_vif *dp_link_vif = NULL;
 	u32 param_id, param_value;
 	u16 nss;
 	int i;
 	int ret, vdev_id;
 	u8 link_id;
-	struct ath12k_dp_link_vif *dp_link_vif = NULL;
-	struct ath12k_dp_peer_create_params params = {};
 	bool dp_peer_created = false;
 
 	lockdep_assert_wiphy(hw->wiphy);
@@ -10563,6 +10574,8 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif)
 		peer_param.vdev_id = arvif->vdev_id;
 		peer_param.peer_addr = arvif->bssid;
 		peer_param.peer_type = WMI_PEER_TYPE_DEFAULT;
+		peer_param.peer_id = params.peer_id;
+		peer_param.sta_id = params.sta_id;
 		ret = ath12k_peer_create(ar, arvif, NULL, &peer_param);
 		if (ret) {
 			ath12k_warn(ab, "failed to vdev %d create peer for AP: %d\n",

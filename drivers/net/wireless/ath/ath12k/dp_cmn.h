@@ -83,6 +83,7 @@ struct ath12k_dp_peer_create_params {
 	struct ieee80211_sta *sta;
 	bool is_mlo;
 	u16 peer_id;
+	u16 sta_id;
 	bool ucast_ra_only;
 };
 
@@ -117,4 +118,8 @@ void
 ath12k_dp_link_peer_get_sta_rate_info_stats(struct ath12k_dp *dp, const u8 *addr,
 					    struct ath12k_dp_link_peer_rate_info *info);
 void ath12k_dp_link_peer_reset_rx_stats(struct ath12k_dp *dp, const u8 *addr);
+u16 ath12k_dp_peer_get_peer_id(struct ath12k_dp_hw *dp_hw,
+			       struct ieee80211_sta *sta);
+u16 ath12k_dp_peer_get_sta_id(struct ath12k_dp_hw *dp_hw,
+			      struct ieee80211_sta *sta);
 #endif

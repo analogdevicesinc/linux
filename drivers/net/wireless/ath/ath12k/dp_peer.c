@@ -541,6 +541,36 @@ static void ath12k_dp_peer_free_logical_link_id(struct ath12k_dp *dp,
 	dp_peer->free_slot_map |= BIT(peer->drv_link_id);
 }
 
+u16 ath12k_dp_peer_get_peer_id(struct ath12k_dp_hw *dp_hw,
+			       struct ieee80211_sta *sta)
+{
+	u16 peer_id = ATH12K_MLO_PEER_ID_INVALID;
+	struct ath12k_dp_peer *dp_peer;
+
+	spin_lock_bh(&dp_hw->peer_lock);
+	dp_peer = ath12k_dp_peer_find_by_addr_and_sta(dp_hw, sta->addr, sta);
+	if (dp_peer)
+		peer_id = dp_peer->peer_id;
+	spin_unlock_bh(&dp_hw->peer_lock);
+
+	return peer_id;
+}
+
+u16 ath12k_dp_peer_get_sta_id(struct ath12k_dp_hw *dp_hw,
+			      struct ieee80211_sta *sta)
+{
+	u16 sta_id = ATH12K_STA_ID_INVALID;
+	struct ath12k_dp_peer *dp_peer;
+
+	spin_lock_bh(&dp_hw->peer_lock);
+	dp_peer = ath12k_dp_peer_find_by_addr_and_sta(dp_hw, sta->addr, sta);
+	if (dp_peer)
+		sta_id = dp_peer->sta_id;
+	spin_unlock_bh(&dp_hw->peer_lock);
+
+	return sta_id;
+}
+
 int ath12k_dp_link_peer_assign(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
 			       u8 vdev_id, struct ieee80211_sta *sta, u8 *addr,
 			       u8 link_id, u32 hw_link_id)

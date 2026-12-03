@@ -134,7 +134,8 @@ struct ath12k_dp_peer {
 
 	u8 mcast_keyidx;
 	bool ucast_ra_only;
-	int peer_id;
+	u16 peer_id;
+	u16 sta_id;
 	struct ieee80211_sta *sta;
 
 	/*

@@ -40,6 +40,7 @@ int ath12k_wifi7_dp_peer_create(struct ath12k_hw *ah,
 	 * assigned at the time of link peer creation
 	 */
 	dp_peer->peer_id = params->is_mlo ? params->peer_id : ATH12K_DP_PEER_ID_INVALID;
+	dp_peer->sta_id = ATH12K_STA_ID_INVALID;
 	dp_peer->ucast_ra_only = params->ucast_ra_only;
 
 	dp_peer->sec_type = HAL_ENCRYPT_TYPE_OPEN;
