@@ -603,7 +603,7 @@ DEFINE_SHOW_ATTRIBUTE(adsp_cdu_debug);
 static void adsp_cdu_debug_init(struct clk_hw *clk_hw, struct dentry *dentry)
 {
 	struct adsp_cdu *cdu = to_adsp_cdu(clk_hw);
-	char debugfs_entry_name[12];
+	char debugfs_entry_name[32];
 
 	snprintf(debugfs_entry_name, sizeof(debugfs_entry_name),
 		 "cdu_cfg[%u]", cdu->cdu_clko);
