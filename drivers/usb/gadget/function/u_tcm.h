@@ -16,22 +16,16 @@
 #include <linux/usb/composite.h>
 
 /**
- * @dependent: optional dependent module. Meant for legacy gadget.
- * If non-null its refcount will be increased when a tpg is created and
- * decreased when tpg is dropped.
- * @dep_lock: lock for dependent module operations.
- * @ready: true if the dependent module information is set.
+ * @dep_lock: protects @can_attach.
+ * @ready: true once the function instance has been given a name.
  * @can_attach: true a function can be bound to gadget
- * @has_dep: true if there is a dependent module
  *
  */
 struct f_tcm_opts {
 	struct usb_function_instance	func_inst;
-	struct module			*dependent;
 	struct mutex			dep_lock;
 	bool				ready;
 	bool				can_attach;
-	bool				has_dep;
 
 	/*
 	 * Callbacks to be removed when legacy tcm gadget disappears.

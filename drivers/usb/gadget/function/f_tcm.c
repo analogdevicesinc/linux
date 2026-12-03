@@ -1687,23 +1687,16 @@ static struct se_portal_group *usbg_make_tpg(struct se_wwn *wwn,
 	if (!READ_ONCE(opts->ready))
 		goto unlock_inst;
 
-	if (opts->has_dep) {
-		if (!try_module_get(opts->dependent))
-			goto unlock_inst;
-	} else {
-		/*
-		 * configfs_depend_item_unlocked() may acquire the configfs
-		 * root inode lock when the target belongs to a different
-		 * subsystem. Calling it under dep_lock would create a
-		 * circular dependency:
-		 *   dep_lock -> configfs inode lock -> su_mutex -> dep_lock
-		 */
-		ret = configfs_depend_item_unlocked(
-			wwn->wwn_group.cg_subsys,
-			&opts->func_inst.group.cg_item);
-		if (ret)
-			goto unlock_inst;
-	}
+	/*
+	 * configfs_depend_item_unlocked() may acquire the configfs root inode
+	 * lock when the target belongs to a different subsystem. Calling it
+	 * under dep_lock would create a circular dependency:
+	 *   dep_lock -> configfs inode lock -> su_mutex -> dep_lock
+	 */
+	ret = configfs_depend_item_unlocked(wwn->wwn_group.cg_subsys,
+					    &opts->func_inst.group.cg_item);
+	if (ret)
+		goto unlock_inst;
 
 	tpg = kzalloc_obj(struct usbg_tpg);
 	ret = -ENOMEM;
@@ -1737,10 +1730,7 @@ free_workqueue:
 free_tpg:
 	kfree(tpg);
 unref_dep:
-	if (opts->has_dep)
-		module_put(opts->dependent);
-	else
-		configfs_undepend_item_unlocked(&opts->func_inst.group.cg_item);
+	configfs_undepend_item_unlocked(&opts->func_inst.group.cg_item);
 unlock_inst:
 	mutex_unlock(&tpg_instances_lock);
 
@@ -1768,13 +1758,7 @@ static void usbg_drop_tpg(struct se_portal_group *se_tpg)
 		tpg_instances[i].tpg = NULL;
 		opts = container_of(tpg_instances[i].func_inst,
 			struct f_tcm_opts, func_inst);
-		mutex_lock(&opts->dep_lock);
-		if (opts->has_dep)
-			module_put(opts->dependent);
-		else
-			configfs_undepend_item_unlocked(
-				&opts->func_inst.group.cg_item);
-		mutex_unlock(&opts->dep_lock);
+		configfs_undepend_item_unlocked(&opts->func_inst.group.cg_item);
 	}
 	mutex_unlock(&tpg_instances_lock);
 
