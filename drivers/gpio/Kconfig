@@ -1454,8 +1454,13 @@ config GPIO_MAX17340
 	tristate "Analog Devices MAX17340 GPIO support"
 	depends on MFD_MAX17340
 	help
-	  GPIO driver for MAX17340 battery management IC from Analog Devices.
-	  This chip has 4 pins that can be configured as GPIOs.
+	  Say Y here to add support for the GPIO pins of the Analog Devices
+	  MAX17340 battery management IC. The chip has 4 pins (AGPIO1 to
+	  AGPIO4) that can be used as GPIOs when they are not needed for their
+	  dedicated function (thermistor, pushbutton wakeup and alert output).
+
+	  This driver can also be built as a module. If so, the module will be
+	  called gpio-max17340.
 
 config GPIO_PALMAS
 	bool "TI PALMAS series PMICs GPIO"
