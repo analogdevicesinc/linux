@@ -306,6 +306,29 @@ static void alloc_shareable_pool_oversized(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, PTR_ERR(node), -ENOSPC);
 }
 
+static void alloc_shareable_aligned_addr(struct kunit *test)
+{
+	u64 accessible = ggtt_test_accessible_size(test);
+	u64 top = ALIGN_DOWN(GGTT_TEST_START + accessible, SZ_4M);
+	struct xe_ggtt_node *node;
+	struct xe_ggtt *ggtt;
+
+	ggtt = ggtt_test_create(test, accessible, accessible, accessible);
+	KUNIT_ASSERT_NOT_NULL(test, ggtt);
+	/* Force the path for a GGTT start that is not aligned */
+	KUNIT_ASSERT_FALSE(test, IS_ALIGNED(GGTT_TEST_START, SZ_4M));
+
+	KUNIT_EXPECT_EQ(test, xe_ggtt_largest_hole(ggtt, SZ_4M, NULL),
+			top - ALIGN(GGTT_TEST_START, SZ_4M));
+
+	node = ggtt_test_track_node(test, xe_ggtt_insert_node_shareable(ggtt, SZ_8M, SZ_4M));
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, node);
+	KUNIT_EXPECT_TRUE(test, IS_ALIGNED(xe_ggtt_node_addr(node), SZ_4M));
+	KUNIT_EXPECT_EQ(test, xe_ggtt_node_addr(node) + SZ_8M, top);
+	KUNIT_EXPECT_EQ(test, xe_ggtt_largest_hole(ggtt, SZ_4M, NULL),
+			top - SZ_8M - ALIGN(GGTT_TEST_START, SZ_4M));
+}
+
 static struct kunit_case ggtt_iov_test_cases[] = {
 	KUNIT_CASE(init_shared_pf),
 	KUNIT_CASE(init_partial_overlap),
@@ -316,6 +339,7 @@ static struct kunit_case ggtt_iov_test_cases[] = {
 	KUNIT_CASE(alloc_partial_overlap_shareable_full),
 	KUNIT_CASE(alloc_shareable_pool_unavailable),
 	KUNIT_CASE(alloc_shareable_pool_oversized),
+	KUNIT_CASE(alloc_shareable_aligned_addr),
 	{}
 };
 
