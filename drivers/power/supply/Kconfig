@@ -442,7 +442,11 @@ config BATTERY_MAX17340
 	help
 	  Say Y here to enable support for the Analog Devices MAX17340
 	  fuel gauge. This driver provides battery status, capacity,
-	  voltage, current, and temperature information.
+	  voltage, current, and temperature information, and lets the
+	  temperature alert thresholds be configured.
+
+	  This driver can also be built as a module. If so, the module will be
+	  called max17340_battery.
 
 config BATTERY_TWL4030_MADC
 	tristate "TWL4030 MADC battery driver"
@@ -580,7 +584,12 @@ config CHARGER_MAX17340
 	depends on MFD_MAX17340
 	help
 	  Say Y to enable support for the Analog Devices MAX17340 battery
-	  charger. This driver provides charger status and control.
+	  charger. This driver reports the charger status, charge type,
+	  health, and the charge current and voltage settings. It does not
+	  change the charger configuration.
+
+	  This driver can also be built as a module. If so, the module will be
+	  called max17340_charger.
 
 config CHARGER_MAX77693
 	tristate "Maxim MAX77693 battery charger driver"
