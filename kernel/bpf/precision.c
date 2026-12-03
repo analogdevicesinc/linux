@@ -1826,6 +1826,8 @@ void bpf_precision_free(struct bpf_verifier_env *env)
 
 	if (!prec)
 		return;
+	if (prec->data_deps)
+		env->mem -= 18 * prec->words * sizeof(long) + 5 * env->prog->len * sizeof(u16);
 	kvfree(prec->func);
 	kvfree(prec->loops);
 	kvfree(prec->hops_to_err);

@@ -580,14 +580,40 @@ static void bpf_struct_ops_map_put_progs(struct bpf_struct_ops_map *st_map)
 	}
 }
 
+/* Kfuncs get aux of the owner. It knows the map of its entries until they are in two maps. */
+static void entry_assoc(struct bpf_prog_aux *aux, struct bpf_map *map)
+{
+	guard(spinlock_irqsave)(&aux->st_ops_assoc_lock);
+
+	if (!aux->st_ops_links)
+		rcu_assign_pointer(aux->st_ops_assoc, map);
+	if (rcu_access_pointer(aux->st_ops_assoc) == map)
+		aux->st_ops_links++;
+	else
+		rcu_assign_pointer(aux->st_ops_assoc, BPF_PTR_POISON);
+}
+
+static void entry_disassoc(struct bpf_prog_aux *aux, struct bpf_map *map)
+{
+	guard(spinlock_irqsave)(&aux->st_ops_assoc_lock);
+
+	if (rcu_access_pointer(aux->st_ops_assoc) == map && !--aux->st_ops_links)
+		RCU_INIT_POINTER(aux->st_ops_assoc, NULL);
+}
+
 static void bpf_struct_ops_map_dissoc_progs(struct bpf_struct_ops_map *st_map)
 {
+	struct bpf_prog *prog;
 	u32 i;
 
 	for (i = 0; i < st_map->funcs_cnt; i++) {
 		if (!st_map->links[i])
 			break;
-		bpf_prog_disassoc_struct_ops(st_map->links[i]->prog);
+		prog = st_map->links[i]->prog;
+		if (prog->aux->is_entry)
+			entry_disassoc(prog->aux->main_prog_aux, &st_map->map);
+		else
+			bpf_prog_disassoc_struct_ops(prog);
 	}
 }
 
@@ -795,10 +821,10 @@ find_desc_by_local_type(const struct btf *btf, u32 id,
 }
 
 /*
- * attach_btf_id is a local struct and expected_attach_type is the index of its
- * member. Replace them, and the BTF, with what the kernel has under the same names.
+ * 'id' is a local struct and 'member_idx' is the index of its member.
+ * Replace them, and the BTF, with what the kernel has under the same names.
  */
-int bpf_struct_ops_resolve_attach(struct btf **btf, union bpf_attr *attr)
+int bpf_struct_ops_resolve_attach(struct btf **btf, u32 *id, u32 *member_idx)
 {
 	const struct bpf_struct_ops_desc *st_ops_desc;
 	const struct btf_member *member;
@@ -807,23 +833,23 @@ int bpf_struct_ops_resolve_attach(struct btf **btf, union bpf_attr *attr)
 	struct module *mod;
 	int err = 0;
 
-	st_ops_desc = find_desc_by_local_type(*btf, attr->attach_btf_id, &kern_btf, &mod);
+	st_ops_desc = find_desc_by_local_type(*btf, *id, &kern_btf, &mod);
 	if (IS_ERR(st_ops_desc))
 		return PTR_ERR(st_ops_desc);
-	t = btf_type_by_id(*btf, attr->attach_btf_id);
-	if (attr->expected_attach_type >= btf_type_vlen(t)) {
+	t = btf_type_by_id(*btf, *id);
+	if (*member_idx >= btf_type_vlen(t)) {
 		err = -EINVAL;
 		goto out;
 	}
-	member = btf_type_member(t) + attr->expected_attach_type;
+	member = btf_type_member(t) + *member_idx;
 	member = find_member(kern_btf, st_ops_desc->type,
 			     btf_name_by_offset(*btf, member->name_off));
 	if (!member) {
 		err = -ENOENT;
 		goto out;
 	}
-	attr->attach_btf_id = st_ops_desc->type_id;
-	attr->expected_attach_type = member - btf_type_member(st_ops_desc->type);
+	*id = st_ops_desc->type_id;
+	*member_idx = member - btf_type_member(st_ops_desc->type);
 	btf_put(*btf);
 	*btf = kern_btf;
 out:
@@ -1055,7 +1081,10 @@ static long __bpf_struct_ops_map_update_elem(struct bpf_map *map, void *key,
 		*plink++ = &link->link;
 
 		/* Poison pointer on error instead of return for backward compatibility */
-		bpf_prog_assoc_struct_ops(prog, &st_map->map);
+		if (prog->aux->is_entry)
+			entry_assoc(prog->aux->main_prog_aux, &st_map->map);
+		else
+			bpf_prog_assoc_struct_ops(prog, &st_map->map);
 
 		ksym = kzalloc_obj(*ksym, GFP_USER);
 		if (!ksym) {
@@ -1800,12 +1829,13 @@ err_out:
 
 int bpf_prog_assoc_struct_ops(struct bpf_prog *prog, struct bpf_map *map)
 {
+	struct bpf_prog_aux *aux = prog->aux->main_prog_aux;
 	struct bpf_map *st_ops_assoc;
 
-	guard(spinlock_irqsave)(&prog->aux->st_ops_assoc_lock);
+	guard(spinlock_irqsave)(&aux->st_ops_assoc_lock);
 
-	st_ops_assoc = rcu_dereference_protected(prog->aux->st_ops_assoc,
-						 lockdep_is_held(&prog->aux->st_ops_assoc_lock));
+	st_ops_assoc = rcu_dereference_protected(aux->st_ops_assoc,
+						 lockdep_is_held(&aux->st_ops_assoc_lock));
 	if (st_ops_assoc && st_ops_assoc == map)
 		return 0;
 
@@ -1813,7 +1843,7 @@ int bpf_prog_assoc_struct_ops(struct bpf_prog *prog, struct bpf_map *map)
 		if (prog->type != BPF_PROG_TYPE_STRUCT_OPS)
 			return -EBUSY;
 
-		rcu_assign_pointer(prog->aux->st_ops_assoc, BPF_PTR_POISON);
+		rcu_assign_pointer(aux->st_ops_assoc, BPF_PTR_POISON);
 	} else {
 		/*
 		 * struct_ops map does not track associated non-struct_ops programs.
@@ -1822,7 +1852,7 @@ int bpf_prog_assoc_struct_ops(struct bpf_prog *prog, struct bpf_map *map)
 		if (prog->type != BPF_PROG_TYPE_STRUCT_OPS)
 			bpf_map_inc(map);
 
-		rcu_assign_pointer(prog->aux->st_ops_assoc, map);
+		rcu_assign_pointer(aux->st_ops_assoc, map);
 	}
 
 	return 0;
@@ -1862,6 +1892,8 @@ void *bpf_prog_get_assoc_struct_ops(const struct bpf_prog_aux *aux,
 	struct bpf_struct_ops_map *st_map;
 	struct bpf_map *st_ops_assoc;
 
+	/* ->recursion_detected() gets the entry */
+	aux = aux->main_prog_aux;
 	st_ops_assoc = rcu_dereference_check(aux->st_ops_assoc, bpf_rcu_lock_held());
 	if (!st_ops_assoc || st_ops_assoc == BPF_PTR_POISON)
 		return NULL;

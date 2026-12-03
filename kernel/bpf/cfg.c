@@ -736,7 +736,7 @@ int bpf_check_cfg(struct bpf_verifier_env *env)
 	int insn_cnt = env->prog->len;
 	int *insn_stack, *insn_state;
 	int i, root, ret = 0;
-	u32 ptr = 0;
+	u32 ptr = 0, main = 1;
 
 	insn_state = env->cfg.insn_state = kvzalloc_objs(int, insn_cnt,
 							 BPF_VERIFIER_GFP);
@@ -785,6 +785,12 @@ walk_cfg:
 	root = env->subprog_info[env->exception_callback_subprog].start;
 	if (insn_state[root] != EXPLORED)
 		goto walk_cfg;
+
+	while (main < env->main_cnt) {
+		root = env->subprog_info[env->mains[main++].subprog].start;
+		if (insn_state[root] != EXPLORED)
+			goto walk_cfg;
+	}
 
 	/* callx can call what the maps point to */
 	while (ptr < env->func_ptr_cnt) {

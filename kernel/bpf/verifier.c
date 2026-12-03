@@ -408,6 +408,41 @@ bool bpf_subprog_is_global(const struct bpf_verifier_env *env, int subprog)
 	return aux && aux[subprog].linkage == BTF_FUNC_GLOBAL;
 }
 
+/* Not struct_group(): what a tracing prog reads from a union is not trusted */
+#define aux_fields(aux, first)	((void *)(aux) + offsetof(struct bpf_prog_aux, first))
+#define aux_fields_size(first, last) \
+	(offsetofend(struct bpf_prog_aux, last) - offsetof(struct bpf_prog_aux, first))
+
+#define attach_point(aux)	aux_fields(aux, attach_btf_id)
+#define ATTACH_POINT_SIZE	aux_fields_size(attach_btf_id, recursion_detected)
+
+static void swap_attach_point(struct bpf_verifier_env *env, struct bpf_main_prog *main)
+{
+	struct bpf_prog *a = env->prog, *b = main->prog;
+	bool sleepable = a->sleepable;
+	u8 tmp[ATTACH_POINT_SIZE];
+
+	a->sleepable = b->sleepable;
+	b->sleepable = sleepable;
+	swap(a->expected_attach_type, b->expected_attach_type);
+	memcpy(tmp, attach_point(a->aux), sizeof(tmp));
+	memcpy(attach_point(a->aux), attach_point(b->aux), sizeof(tmp));
+	memcpy(attach_point(b->aux), tmp, sizeof(tmp));
+}
+
+/*
+ * The checks of insns ask env->prog where the program is attached.
+ * Let it answer for main prog @idx. It has to be undone with @idx 0.
+ */
+static void enter_main(struct bpf_verifier_env *env, u32 idx)
+{
+	if (env->cur_main)
+		swap_attach_point(env, &env->mains[env->cur_main]);
+	env->cur_main = idx;
+	if (idx)
+		swap_attach_point(env, &env->mains[idx]);
+}
+
 static const struct btf_type *subprog_ret_type(struct bpf_verifier_env *env, int subprog)
 {
 	const struct btf_type *func, *func_proto;
@@ -459,7 +494,7 @@ static int bpf_compute_subprog_ret_regs(struct bpf_verifier_env *env)
 	 */
 	for (subprog = 1; subprog < env->subprog_cnt; subprog++) {
 		type = subprog_ret_type(env, subprog);
-		if (!type || btf_type_is_void(type))
+		if (!type || btf_type_is_void(type) || bpf_subprog_is_main(env, subprog))
 			continue;
 		if (verifier_bug_if(IS_ERR(btf_resolve_size(btf, type, &size)), env,
 				    "cannot size return type of subprog %d", subprog))
@@ -3240,6 +3275,11 @@ static int add_subprogs(struct bpf_verifier_env *env)
 	 */
 	subprog[cnt].start = insn_cnt;
 
+	env->mains = kvzalloc_objs(*env->mains, env->prog->aux->entry_cnt ?: 1, BPF_VERIFIER_GFP);
+	if (!env->mains)
+		return -ENOMEM;
+	subprog[0].main = env->main_cnt = 1;
+
 	if (ex_cb_insn) {
 		env->exception_callback_subprog = bpf_find_subprog(env, ex_cb_insn);
 		mark_subprog_exc_cb(env, env->exception_callback_subprog);
@@ -3249,6 +3289,65 @@ static int add_subprogs(struct bpf_verifier_env *env)
 		for (i = 0; i < env->subprog_cnt; i++)
 			verbose(env, "func#%d @%d\n", i, subprog[i].start);
 
+	return 0;
+}
+
+/* func_info has been checked: it describes all subprogs */
+static int add_entries(struct bpf_verifier_env *env)
+{
+	struct bpf_prog *prog = env->prog, *entry;
+	struct bpf_prog_aux *aux = prog->aux;
+	const char *what = NULL;
+	int i, s, off;
+
+	if (!aux->entry_cnt)
+		return 0;
+	if (bpf_prog_is_dev_bound(aux))
+		what = "device bound programs";
+	else if (env->signature)
+		what = "signed programs";
+	else if (!aux->func_info)
+		what = "programs without BTF";
+	else if (!prog->jit_requested)
+		what = "programs that are not JITed";
+	else if (!bpf_jit_supports_unwind() ||
+		 (IS_ENABLED(CONFIG_X86) && !IS_ENABLED(CONFIG_UNWINDER_ORC)))
+		what = "programs for a JIT that cannot walk the stack";
+	else if (env->exception_callback_subprog)
+		what = "programs with an exception callback";
+	for (s = 0; s < env->subprog_cnt; s++)
+		if (env->subprog_info[s].has_tail_call)
+			what = "programs with tail calls";
+	for (i = 0; i < aux->entry_cnt; i++)
+		if (aux->entries[i]->type == BPF_PROG_TYPE_TRACING ||
+		    aux->entries[i]->type == BPF_PROG_TYPE_LSM ||
+		    aux->entries[i]->type == BPF_PROG_TYPE_EXT)
+			what = "tracing, LSM and extension programs";
+	if (what) {
+		verbose(env, "%s cannot have entries\n", what);
+		return -EOPNOTSUPP;
+	}
+	prog->jit_required = 1;
+
+	for (i = 0; i < aux->entry_cnt; i++) {
+		if (bpf_must_abort())
+			return -EINTR;
+		entry = aux->entries[i];
+		off = entry->aux->subprog_start;
+		s = off >= 0 && off < prog->len ? bpf_find_subprog(env, off) : -ENOENT;
+		if (s < 0 || (i && bpf_subprog_is_main(env, s))) {
+			verbose(env, "entry %s: invalid insn_off %u\n", entry->aux->name, off);
+			return -EINVAL;
+		}
+		if (entry->aux->token != aux->token) {
+			verbose(env, "entry %s: token is not that of %s\n",
+				entry->aux->name, aux->name);
+			return -EPERM;
+		}
+		env->mains[i].prog = entry;
+		env->mains[i].subprog = s;
+		env->subprog_info[s].main = env->main_cnt = i + 1;
+	}
 	return 0;
 }
 
@@ -3385,7 +3484,7 @@ next:
  */
 static int record_callx_edge(struct bpf_verifier_env *env, int caller, int callee)
 {
-	u32 *first = &env->subprog_info[caller].callx_edge, cnt = env->callx_index.cnt;
+	u32 *first = &env->subprog_info[caller].callx_edge, cnt = env->callx_cnt;
 	u64 key = (u64)caller << 32 | callee;
 
 	if (bpf_index_find(&env->callx_index, key) >= 0)
@@ -3393,7 +3492,7 @@ static int record_callx_edge(struct bpf_verifier_env *env, int caller, int calle
 	if (!bpf_table_next(env->callx_edges, cnt) || bpf_index_add(&env->callx_index, key, cnt))
 		return -ENOMEM;
 	env->callx_edges[cnt] = (struct bpf_callx_edge){ callee, *first };
-	*first = cnt + 1;
+	*first = ++env->callx_cnt;
 	return 0;
 }
 
@@ -5761,7 +5860,7 @@ static int build_call_graph(struct bpf_verifier_env *env, struct bpf_call_graph 
 	bpf_call_graph_sort(cg, 0);
 
 	for (s = 0; s < cnt; s++)
-		if (!s || si[s].is_async_cb)
+		if (si[s].main || si[s].is_async_cb)
 			cg->marks[s] = CG_LIVE;
 	bpf_call_graph_mark_callees(cg, CG_LIVE);
 	for_each_marked_subprog(cg, s, CG_LIVE)
@@ -5953,6 +6052,10 @@ static void mark_arena_stack_entries(struct bpf_verifier_env *env, struct bpf_ca
 	bpf_call_graph_mark_callers(cg, CG_ARENA_SP, CG_CB);
 	for_each_marked_subprog(cg, s, CG_CB)
 		env->subprog_info[s].arena_stack_entry = cg->marks[s] & CG_ARENA_SP;
+	for (s = 0; s < env->subprog_cnt; s++)
+		if (bpf_subprog_is_main(env, s))
+			env->subprog_info[s].arena_stack_entry =
+				env->main_cnt == 1 || (cg->marks[s] & CG_ARENA_SP);
 }
 
 /* temporary state used for call frame depth calculation */
@@ -6244,8 +6347,9 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 				 * The first insns of the main prog are for the kernel. A call from
 				 * an async callback is on no cycle.
 				 */
-				if (!j && bpf_pseudo_call(&insn[i])) {
-					verbose(env, "recursive call of the main program\n");
+				if (si[j].main && bpf_pseudo_call(&insn[i])) {
+					verbose(env, "%scall of the main program\n",
+						j ? "" : "recursive ");
 					err = -EINVAL;
 					goto out;
 				}
@@ -6296,7 +6400,8 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 	 */
 	for (s = 0; s < cnt; s++) {
 		si[s].bail_unwinds = si[s].can_unwind ||
-				     (s && env->prog->jit_requested && bpf_jit_supports_unwind() &&
+				     (!si[s].main && env->prog->jit_requested &&
+				      bpf_jit_supports_unwind() &&
 				      !bpf_prog_is_offloaded(env->prog->aux) && bpf_may_unwind(env) &&
 				      (cg.marks[s] & CALLED));
 		si[s].bail_unwinds_at_first = si[s].bail_unwinds;
@@ -6316,7 +6421,7 @@ static int mark_recursive_subprogs(struct bpf_verifier_env *env)
 		if (!bpf_call_graph_recursive(&cg, s))
 			continue;
 		err = -EINVAL;
-		if (!s) {
+		if (si[s].main) {
 			verbose(env, "recursive call of the main program\n");
 			break;
 		}
@@ -6392,6 +6497,9 @@ static int check_max_stack_depth(struct bpf_verifier_env *env)
 	}
 	/* x86 JIT has one register for both */
 	if (env->uses_arena_sp)
+		priv_stack_mode = NO_PRIV_STACK;
+	/* it has one frame of a subprog, and main progs run on top of each other */
+	if (env->main_cnt > 1)
 		priv_stack_mode = NO_PRIV_STACK;
 
 	if (priv_stack_mode == PRIV_STACK_UNKNOWN)
@@ -10934,6 +11042,11 @@ static int check_map_func_compatibility(struct bpf_verifier_env *env,
 	if (!map)
 		return 0;
 
+	if (env->main_cnt > 1 && env->prog->sleepable && !map_needs_no_rcu(map)) {
+		verbose(env, "sleepable entry cannot use map '%s'\n", map->name);
+		return -EINVAL;
+	}
+
 	/*
 	 * check_map_prog_compatibility() asks the program.  That misses the
 	 * sleepable callback of another program, and an inner map.  They may
@@ -12459,6 +12572,15 @@ static int check_static_func_call(struct bpf_verifier_env *env, int subprog,
 	return 0;
 }
 
+/*
+ * Where ctx accesses are converted all main progs are the same to a global subprog.
+ * Otherwise the ctx, helpers and kfuncs depend on the attach point, so check it for each.
+ */
+static u32 subprog_caller(struct bpf_verifier_env *env)
+{
+	return 1 + (env->ops->convert_ctx_access ? 0 : env->cur_main);
+}
+
 static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 			   int *insn_idx)
 {
@@ -12519,11 +12641,11 @@ static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 			verbose(env, "Func#%d ('%s') is global and assumed valid.\n",
 				subprog, sub_name);
 		if (in_sleepable_context(env))
-			sub_aux->called[BPF_FUNC_CTX_SLEEPABLE] = true;
+			sub_aux->called[BPF_FUNC_CTX_SLEEPABLE] = subprog_caller(env);
 		else if (has_rcu_read_lock(env))
-			sub_aux->called[BPF_FUNC_CTX_NON_SLEEPABLE] = true;
+			sub_aux->called[BPF_FUNC_CTX_NON_SLEEPABLE] = subprog_caller(env);
 		else
-			sub_aux->called[BPF_FUNC_CTX_NO_RCU_LOCK] = true;
+			sub_aux->called[BPF_FUNC_CTX_NO_RCU_LOCK] = subprog_caller(env);
 		returns_void = subprog_returns_void(env, subprog);
 		if (env->subprog_info[subprog].changes_pkt_data)
 			clear_all_pkt_pointers(env);
@@ -12538,7 +12660,8 @@ static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 		 * while it is verified.
 		 */
 		if (!env->subprog_info[subprog].changes_pkt_data &&
-		    (state->frame[0]->subprogno || holds_pkt_pointers(env)))
+		    (!bpf_subprog_is_main(env, state->frame[0]->subprogno) ||
+		     holds_pkt_pointers(env)))
 			sub_aux->called_with_pkt_ptrs = true;
 
 		/*
@@ -12562,10 +12685,12 @@ static int check_func_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 		 * known to leave without returning: with unwind_exit and with cancel_exit.
 		 */
 		for (i = 0; i < 2; i++) {
-			const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+			struct bpf_subprog_info *sub = &env->subprog_info[subprog];
 			struct bpf_verifier_state *branch;
 			bool kernel = i;
 
+			sub->call_skips_unwind |= !sub->did_unwind;
+			sub->call_skips_cancel |= !sub->did_cancel;
 			if (!(kernel ? sub->did_cancel : sub->did_unwind) || !sub->bail_unwinds)
 				continue;
 			err = check_unwound_return(env, *insn_idx, subprog, kernel);
@@ -13345,11 +13470,11 @@ static bool st_ops_returns_ptr(const struct bpf_prog *prog)
 }
 
 /* What leaves frame 0 gets to the caller of the program */
-static bool returns_to_kernel(const struct bpf_verifier_state *state)
+static bool returns_to_kernel(const struct bpf_verifier_env *env)
 {
-	const struct bpf_func_state *frame = state->frame[0];
+	const struct bpf_func_state *frame = env->cur_state->frame[0];
 
-	return !frame->subprogno || frame->in_exception_callback_fn;
+	return bpf_subprog_is_main(env, frame->subprogno) || frame->in_exception_callback_fn;
 }
 
 static int check_reference_leak(struct bpf_verifier_env *env)
@@ -13370,7 +13495,7 @@ static int check_reference_leak(struct bpf_verifier_env *env)
 		 */
 		if (reg->id == state->refs[i].id &&
 		    env->prog->insnsi[env->insn_idx].code == (BPF_JMP | BPF_EXIT) &&
-		    st_ops_returns_ptr(env->prog) && returns_to_kernel(state))
+		    st_ops_returns_ptr(env->prog) && returns_to_kernel(env))
 			continue;
 		verbose(env, "Unreleased reference id=%d alloc_insn=%d\n",
 			state->refs[i].id, state->refs[i].insn_idx);
@@ -13547,7 +13672,9 @@ int bpf_get_helper_proto(struct bpf_verifier_env *env, int func_id,
 	if (!env->ops->get_func_proto)
 		return -EINVAL;
 
-	*ptr = env->ops->get_func_proto(func_id, env->prog);
+	/* An insn has one proto: that of the first main prog, see enter_main() */
+	*ptr = env->ops->get_func_proto(func_id, env->cur_main ? env->mains[env->cur_main].prog :
+						 env->prog);
 	return *ptr && (*ptr)->func ? 0 : -EINVAL;
 }
 
@@ -13626,6 +13753,8 @@ static int check_helper_call(struct bpf_verifier_env *env, struct bpf_insn *insn
 		return -EINVAL;
 	}
 
+	if (!err && env->cur_main && fn != env->ops->get_func_proto(func_id, env->prog))
+		err = -EINVAL;
 	if (err) {
 		verbose(env, "program of this type cannot use helper %s#%d\n",
 			func_id_name(func_id), func_id);
@@ -14142,7 +14271,7 @@ unwound:
 		}
 		/* It can return a reference. The caller of a subprog takes r0 for a scalar. */
 		if (st_ops_returns_ptr(env->prog) &&
-		    (env->cur_state->curframe || !returns_to_kernel(env->cur_state))) {
+		    (env->cur_state->curframe || !returns_to_kernel(env))) {
 			verbose(env, "tail_call in a subprog would lead to reference leak\n");
 			return -EINVAL;
 		}
@@ -15943,7 +16072,9 @@ int bpf_fetch_kfunc_arg_meta(struct bpf_verifier_env *env,
 	meta->func_proto = kfunc.proto;
 	meta->func_name = kfunc.name;
 
-	if (!kfunc.flags || !btf_kfunc_is_allowed(kfunc.btf, kfunc.id, env->prog))
+	/* The analyses of the code are for all main progs. check_kfunc_call() asks for each. */
+	if (!kfunc.flags ||
+	    (env->main_cnt == 1 && !btf_kfunc_is_allowed(kfunc.btf, kfunc.id, env->prog)))
 		return -EACCES;
 
 	meta->kfunc_flags = *kfunc.flags;
@@ -16200,6 +16331,8 @@ static void prepare_subprog_args(struct bpf_verifier_env *env)
 
 	for (i = 1; i < env->subprog_cnt; i++) {
 		sub = &env->subprog_info[i];
+		if (sub->main)
+			continue;
 		if (!try_btf_prepare_func_args(env, i) && bpf_subprog_is_global(env, i))
 			/* Keep all argument registers live if the prototype is unavailable. */
 			sub->arg_slot_cnt = MAX_BPF_FUNC_REG_ARGS;
@@ -16490,6 +16623,8 @@ static int check_kfunc_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 	}
 
 	err = bpf_fetch_kfunc_arg_meta(env, insn->imm, insn->off, &meta);
+	if (!err && env->main_cnt > 1 && !btf_kfunc_is_allowed(meta.btf, meta.func_id, env->prog))
+		err = -EACCES;
 	if (err == -EACCES && meta.func_name) {
 		verbose(env, "calling kernel function %s is not allowed\n", meta.func_name);
 		operation = bpf_diag_fmt(env, "kfunc %s", meta.func_name);
@@ -20327,7 +20462,7 @@ static int check_ld_imm(struct bpf_verifier_env *env, struct bpf_insn *insn)
 		 * to hold a real function address. Assume that no usable program
 		 * combines e.g. main and timer callback and just reject here.
 		 */
-		if (subprogno == 0) {
+		if (bpf_subprog_is_main(env, subprogno)) {
 			verbose(env, "callback function cannot be the main program\n");
 			return -EINVAL;
 		}
@@ -21289,7 +21424,7 @@ static int process_bpf_exit_full(struct bpf_verifier_env *env, bool *do_print_st
 	 * Exit from async callback implies return code restrictions
 	 * that depend on async scheduling mechanism.
 	 */
-	if (cur_frame->subprogno &&
+	if (!bpf_subprog_is_main(env, cur_frame->subprogno) &&
 	    !cur_frame->in_async_callback_fn &&
 	    !cur_frame->in_exception_callback_fn)
 		err = check_global_subprog_return_code(env);
@@ -22195,13 +22330,13 @@ int bpf_cancelled_retval(struct bpf_verifier_env *env)
  * The kernel called the current frame of @st, or it is the main program of an extension or the
  * exception callback. The program ends when this frame leaves.
  */
-static bool frame_is_top(const struct bpf_verifier_state *st)
+static bool frame_is_top(const struct bpf_verifier_env *env, const struct bpf_verifier_state *st)
 {
 	const struct bpf_func_state *frame = st->frame[st->curframe];
 
 	if (st->curframe)
 		return false;
-	return !frame->subprogno || frame->in_async_callback_fn ||
+	return bpf_subprog_is_main(env, frame->subprogno) || frame->in_async_callback_fn ||
 	       frame->in_exception_callback_fn;
 }
 
@@ -22236,7 +22371,7 @@ static enum bpf_pad_conflict frame_cannot_unwind(struct bpf_verifier_env *env,
 	/* A landing pad has no nospec barrier, so only a loader with CAP_PERFMON gets one. */
 	if (!bpf_may_unwind(env))
 		return BPF_CONFLICT_NO_PERFMON;
-	if (!frame_is_top(st) && !sub->bail_unwinds)
+	if (!frame_is_top(env, st) && !sub->bail_unwinds)
 		return BPF_CONFLICT_CANNOT_UNWIND;
 	return BPF_NO_CONFLICT;
 }
@@ -22256,7 +22391,7 @@ static void stuck_frame_calls(struct bpf_verifier_env *env, int subprog)
 
 	if (sub->stuck)
 		return;
-	if (!frame_cannot_unwind(env, st) && (!caller->stuck || frame_is_top(st))) {
+	if (!frame_cannot_unwind(env, st) && (!caller->stuck || frame_is_top(env, st))) {
 		caller->made_calls = true;
 		return;
 	}
@@ -22289,8 +22424,8 @@ static int guess_loop_guard(struct bpf_verifier_env *env, struct bpf_loop *loop)
 {
 	const struct bpf_verifier_state *st = env->cur_state;
 
-	if (env->path_sensitive || bpf_prog_is_offloaded(env->prog->aux) || !frame_is_top(st) ||
-	    frame_holds_resources(st) || frame_cannot_unwind(env, st)) {
+	if (env->path_sensitive || bpf_prog_is_offloaded(env->prog->aux) ||
+	    !frame_is_top(env, st) || frame_holds_resources(st) || frame_cannot_unwind(env, st)) {
 		loop->this_pass.no_guard_edges = true;
 		return 0;
 	}
@@ -22314,8 +22449,10 @@ static int check_loop_guard(struct bpf_verifier_env *env)
 	if (!aux->guard_place || cur_func(env)->callback_depth)
 		return 0;
 	loop = env->insn_aux_data[bpf_loop_at_index(env, env->insn_idx)].loop;
-	if (loop->rt_bounded)
+	if (loop->rt_bounded) {
+		loop->this_pass.no_guard_edges = true;
 		return 0;
+	}
 	if (!(env->path_sensitive ? loop->infinite : loop->guarded))
 		return guess_loop_guard(env, loop);
 
@@ -22338,7 +22475,7 @@ static int check_loop_guard(struct bpf_verifier_env *env)
 	 * The state on that edge leaves the function and never gets to the code after the loop.
 	 * So the state that stays carries the loop as a suspect for errors in that code.
 	 */
-	if (!err && env->head && !frame_is_top(env->cur_state))
+	if (!err && env->head && !frame_is_top(env, env->cur_state))
 		env->cur_state->suspect_loops |= loop->suspect_bit;
 	return err;
 }
@@ -22636,7 +22773,7 @@ static int unwind_frame(struct bpf_verifier_env *env, struct bpf_verifier_state 
 	}
 
 	st->unwound = 0;
-	if (sub->bail_unwinds && !frame_is_top(st))
+	if (sub->bail_unwinds && !frame_is_top(env, st))
 		st->unwound = bpf_unwound_mark(kernel, false);
 	/*
 	 * The callers of a global subprog were verified before it. Mark them, and start the pass
@@ -22668,7 +22805,7 @@ static int unwind_frame(struct bpf_verifier_env *env, struct bpf_verifier_state 
 		verbose(env, "from %d to %s of func#%d\n", insn_idx,
 			!st->unwound ? "exit" : kernel ? "cancel_exit" : "unwind_exit",
 			frame->subprogno);
-	if (frame_is_top(st)) {
+	if (frame_is_top(env, st)) {
 		err = PROCESS_BPF_EXIT;
 	} else if (!st->curframe && st->instance_id) {
 		/*
@@ -23556,7 +23693,8 @@ static int check_map_prog_compatibility(struct bpf_verifier_env *env,
 		return -EINVAL;
 	}
 
-	if (prog->sleepable && !map_needs_no_rcu(map)) {
+	/* the map can be for another entry, see check_map_func_compatibility() */
+	if (prog->sleepable && !prog->aux->entry_cnt && !map_needs_no_rcu(map)) {
 		verbose(env,
 			"Sleepable programs can only use array, hash, ringbuf and local storage maps\n");
 		return -EINVAL;
@@ -23634,6 +23772,11 @@ static int check_excl_maps(struct bpf_verifier_env *env)
 	for (i = 0; i < env->used_map_cnt; i++) {
 		struct bpf_map *map = env->used_maps[i];
 
+		/* the digest doesn't say which functions are main programs */
+		if (map->excl_prog_sha && env->main_cnt > 1) {
+			verbose(env, "programs with exclusive maps cannot have entries\n");
+			return -EOPNOTSUPP;
+		}
 		if (map->excl_prog_sha &&
 		    memcmp(map->excl_prog_sha, env->prog->digest, SHA256_DIGEST_SIZE)) {
 			verbose(env, "program's hash doesn't match map's excl_prog_hash\n");
@@ -24270,6 +24413,8 @@ static int cmp_maps(const void *a, const void *b)
  *
  * The program reads the addresses of its functions from there like any other
  * data, so it has to be allowed to leak pointers.
+ *
+ * Not with entries: a number of one main program can match a function of another one.
  */
 static int resolve_func_ptrs(struct bpf_verifier_env *env)
 {
@@ -24279,7 +24424,7 @@ static int resolve_func_ptrs(struct bpf_verifier_env *env)
 	u64 addr, val;
 	u32 off;
 
-	if (!env->has_callx || !env->allow_ptr_leaks || !env->used_map_cnt)
+	if (!env->has_callx || !env->allow_ptr_leaks || !env->used_map_cnt || env->main_cnt > 1)
 		return 0;
 
 	/* with the maps in order the pointers are in order */
@@ -24439,7 +24584,7 @@ static int do_check_common(struct bpf_verifier_env *env, int subprog,
 	state->last_insn_idx = -1;
 
 	regs = state->frame[state->curframe]->regs;
-	if (subprog || env->prog->type == BPF_PROG_TYPE_EXT) {
+	if (!sub->main || env->prog->type == BPF_PROG_TYPE_EXT) {
 		const char *sub_name = bpf_subprog_name(env, subprog);
 		struct bpf_subprog_arg_info *arg;
 		struct bpf_reg_state *reg;
@@ -24531,11 +24676,13 @@ static int do_check_common(struct bpf_verifier_env *env, int subprog,
 		 * it's matching expected signature, and otherwise mark BTF
 		 * info for main program as unreliable
 		 */
-		if (env->prog->aux->func_info_aux && !env->prog->aux->func_info_aux[0].unreliable) {
-			ret = btf_prepare_func_args(env, 0);
+		if (subprog && (env->log.level & BPF_LOG_LEVEL))
+			verbose(env, "Validating entry %s() func#%d...\n", sub->name, subprog);
+		if (aux->func_info_aux && !aux->func_info_aux[subprog].unreliable) {
+			ret = btf_prepare_func_args(env, subprog);
 			if (ret || sub->arg_slot_cnt != 1 ||
 			    sub->args[0].arg_type != ARG_PTR_TO_CTX) {
-				env->prog->aux->func_info_aux[0].unreliable = true;
+				aux->func_info_aux[subprog].unreliable = true;
 				sub->arg_slot_cnt = 1;
 			}
 		}
@@ -24546,7 +24693,7 @@ static int do_check_common(struct bpf_verifier_env *env, int subprog,
 	}
 
 	/* Acquire references for struct_ops program arguments tagged with "__ref" */
-	if (!subprog && env->prog->type == BPF_PROG_TYPE_STRUCT_OPS) {
+	if (sub->main && env->prog->type == BPF_PROG_TYPE_STRUCT_OPS) {
 		for (i = 0; i < aux->ctx_arg_info_size; i++) {
 			ret = aux->ctx_arg_info[i].refcounted ? acquire_reference(env, 0, 0) : 0;
 			if (ret < 0)
@@ -24634,7 +24781,7 @@ again:
 
 		sub_aux = subprog_aux(env, i);
 		for (context = 0; context < ARRAY_SIZE(sub_aux->called); context++) {
-			if (!sub_aux->called[context] || sub_aux->verified[context])
+			if (sub_aux->called[context] == sub_aux->verified[context])
 				continue;
 
 			env->insn_idx = env->subprog_info[i].start;
@@ -24647,7 +24794,7 @@ again:
 					"that match its prototype\n",
 					i, bpf_subprog_name(env, i));
 
-			sub_aux->verified[context] = true;
+			sub_aux->verified[context] = sub_aux->called[context];
 			new_cnt++;
 		}
 	}
@@ -24664,12 +24811,23 @@ again:
 
 static int do_check_main(struct bpf_verifier_env *env)
 {
+	struct bpf_subprog_info *sub = &env->subprog_info[env->mains[env->pass_main].subprog];
+	struct bpf_prog_aux *aux = env->prog->aux;
 	int ret;
 
-	env->insn_idx = 0;
-	ret = do_check_common(env, 0, env->prog->sleepable);
+	enter_main(env, env->pass_main);
+	env->mains[env->pass_main].cancelled_retval = bpf_cancelled_retval(env);
+	env->insn_idx = sub->start;
+	ret = do_check_common(env, sub - env->subprog_info, env->prog->sleepable) ?:
+	      do_check_subprogs(env);
+	enter_main(env, 0);
+	if (env->main_cnt > 1) {
+		/* these come from insns that have the ctx */
+		swap(sub->max_ctx_offset, aux->max_ctx_offset);
+		swap(sub->max_tp_access, aux->max_tp_access);
+	}
 	if (!ret)
-		env->prog->aux->stack_depth = env->subprog_info[0].stack_depth;
+		aux->stack_depth = env->subprog_info[0].stack_depth;
 	return ret;
 }
 
@@ -24681,6 +24839,7 @@ struct bpf_snapshot {
 	struct bpf_pads_moved *pads;	/* per insn, see bpf_pads_move() */
 	struct bpf_subprog_info *subprogs;
 	struct bpf_func_info_aux *funcs;
+	size_t bytes;
 	struct bpf_prog prog;
 };
 
@@ -24738,7 +24897,7 @@ static struct bpf_snapshot *save_snapshot(struct bpf_verifier_env *env,
 				    BPF_VERIFIER_GFP);
 		if (!snapshot)
 			return NULL;
-		env->mem += insns + pads + subprogs;
+		env->mem += snapshot->bytes = insns + pads + subprogs;
 		snapshot->insns = (void *)(snapshot + 1);
 		snapshot->pads = (void *)snapshot->insns + insns;
 		memset(snapshot->pads, 0, pads);
@@ -24753,7 +24912,7 @@ static void free_snapshot(struct bpf_verifier_env *env, struct bpf_snapshot *sna
 {
 	if (!snapshot)
 		return;
-	env->mem -= bpf_pads_free_moved(snapshot->pads, env->prog->len);
+	env->mem -= snapshot->bytes + bpf_pads_free_moved(snapshot->pads, env->prog->len);
 	kvfree(snapshot);
 }
 
@@ -24794,12 +24953,17 @@ static int check_after_pass(struct bpf_verifier_env *env)
 	u16 outgoing;
 	int i, err;
 
+	if (env->main_cnt > 1 && (env->prog->tstamp_type_access || env->prog->kprobe_override ||
+				  env->prog->aux->kprobe_write_ctx)) {
+		verbose(env, "programs that read tstamp_type or change pt_regs cannot have entries\n");
+		return -EOPNOTSUPP;
+	}
 	err = check_max_stack_depth(env) ?: check_ext_takes_prologue(env);
 	if (err)
 		return err;
 	for (i = 0; i < env->subprog_cnt; i++, sub++) {
 		/* the caller would get r12 of the callee back */
-		if (env->uses_arena_sp && (!i || sub->arena_stack_entry) && sub->is_called) {
+		if (env->uses_arena_sp && (sub->main || sub->arena_stack_entry) && sub->is_called) {
 			verbose(env, "%s() uses R%d and is both called and a callback\n",
 				bpf_subprog_name(env, i), BPF_REG_ARENA_SP);
 			return -EINVAL;
@@ -24855,15 +25019,36 @@ static int settle_late_unwinds(struct bpf_verifier_env *env, const struct bpf_sn
  */
 static int mark_used_sites(struct bpf_verifier_env *env, const struct bpf_snapshot *initial)
 {
+	struct bpf_subprog_info *sub = env->subprog_info;
 	int s, err;
 
 	bpf_flow_drop_guards(env);
 	err = bpf_mark_subprogs_that_unwind(env, true);
 	bpf_pads_mark_used(env);
-	for (s = 0; s < env->subprog_cnt; s++) {
-		env->subprog_info[s].can_unwind = initial->subprogs[s].can_unwind;
-		env->subprog_info[s].can_cancel = initial->subprogs[s].can_cancel;
+	for (s = 0; s < env->subprog_cnt; s++, sub++) {
+		sub->leaves_unexpected = (sub->can_unwind && sub->call_skips_unwind) ||
+					 (sub->can_cancel && sub->call_skips_cancel);
+		sub->can_unwind = initial->subprogs[s].can_unwind;
+		sub->can_cancel = initial->subprogs[s].can_cancel;
 	}
+	return err;
+}
+
+/* The next main prog adds to the records. See if they can be settled, and put them back. */
+static int try_pads_settle(struct bpf_verifier_env *env)
+{
+	struct bpf_snapshot *unsettled = save_snapshot(env, NULL);
+	int err;
+
+	env->no_mem |= !unsettled;
+	if (!unsettled)
+		return -ENOMEM;
+	restore_snapshot(env, unsettled);
+	bpf_pads_keep(env, unsettled->pads);
+	err = bpf_check_limits(env) ?: bpf_pads_settle(env);
+	if (!err && !pass_needs_restart(env))
+		restore_snapshot(env, unsettled);
+	free_snapshot(env, unsettled);
 	return err;
 }
 
@@ -24903,13 +25088,11 @@ static int check_funcs(struct bpf_verifier_env *env, struct bpf_snapshot *initia
 	}
 	env->pass_again = false;
 	restore_snapshot(env, initial);
-	kvfree(env->callx_edges);
 	kvfree(env->callx_index.slots);
-	env->callx_edges = NULL;
 	env->callx_index = (struct bpf_index){};
 	bpf_flow_new_pass(env);
-	bpf_pads_new_round(env);
-	ret = do_check_main(env) ?: do_check_subprogs(env) ?: bpf_check_limits(env);
+	bpf_pads_keep(env, initial->pads);
+	ret = do_check_main(env) ?: bpf_check_limits(env);
 	if (env->pads_late) {
 		err = settle_late_unwinds(env, initial);
 		ret = ret ?: err;
@@ -24921,6 +25104,7 @@ static int check_funcs(struct bpf_verifier_env *env, struct bpf_snapshot *initia
 
 static int check_pass(struct bpf_verifier_env *env, struct bpf_snapshot *initial)
 {
+	bool last = env->pass_main + 1 == env->main_cnt;
 	int ret;
 
 	if (env->pass && (env->log.level & BPF_LOG_LEVEL2))
@@ -24936,12 +25120,15 @@ static int check_pass(struct bpf_verifier_env *env, struct bpf_snapshot *initial
 	 * Only the sites that the program keeps count. Hidden slots add to the stack of a
 	 * function, so the landing pads are settled before the stack is checked.
 	 */
-	ret = mark_used_sites(env, initial) ?: bpf_pads_settle(env);
+	ret = mark_used_sites(env, initial) ?: last ? bpf_pads_settle(env) : try_pads_settle(env);
 	/* The limit on cost or a signal is no error of the program, see do_check_all(). */
 	if (ret == -EINTR || (ret && env->over_limit))
 		return ret;
 	/* bpf_pads_settle() found what a pass has to know from its start: repeat the pass. */
 	if (!ret && pass_needs_restart(env))
+		return 0;
+	/* the call graph is checked once */
+	if (!ret && !last)
 		return 0;
 	ret = ret ?: check_after_pass(env);
 	if (ret) {
@@ -25080,6 +25267,8 @@ static bool hand_over_more(struct bpf_verifier_env *env, struct bpf_snapshot *in
 	int s;
 
 	for (s = 1; s < env->subprog_cnt; s++) {
+		if (initial->subprogs[s].proven)
+			continue;
 		args = env->subprog_info[s].asks_args & ~initial->subprogs[s].owns_args;
 		initial->subprogs[s].owns_args |= args;
 		more |= args;
@@ -25123,6 +25312,8 @@ static bool try_more(struct bpf_verifier_env *env, struct bpf_snapshot *initial)
 		return false;
 	env->handed_back = true;
 	for (s = 1; s < env->subprog_cnt; s++) {
+		if (initial->subprogs[s].proven)
+			continue;
 		owned |= initial->subprogs[s].owns_args;
 		initial->subprogs[s].owns_args = 0;
 	}
@@ -25186,7 +25377,7 @@ static int do_check_all(struct bpf_verifier_env *env)
 	}
 	env->max_mem = min(env->max_mem, env->mem + BPF_PASS_MEM_BASE +
 			   (u64)BPF_PASS_MEM_PER_INSN * env->prog->len);
-	for (;; env->pass += !env->for_log) {
+	for (env->pass = 0;; env->pass += !env->for_log) {
 		if (!env->pass || !quiet)
 			restart_log(env, &log);
 		ret = check_pass(env, initial);
@@ -25223,7 +25414,7 @@ static int do_check_all(struct bpf_verifier_env *env)
 				break;
 			bpf_restore_precision(env);
 		} else if (!ret) {
-			bpf_flow_drop_guards(env);
+			bpf_flow_note_guards(env);
 			if (pass_needs_restart(env)) {
 				env->pass_again = true;
 				continue;
@@ -25315,11 +25506,69 @@ reject:
 		restart_log(env, &log);
 	if (err && (!path_err || guess) && (limit || (env->for_log && !env->err)))
 		verbose(env, "the limit on cost or memory ended pass %u\n", env->pass);
-	if (!err && env->sleepable_async_cb)
-		mark_sleepable_async_cb(env);
 	bpf_precision_free(env);
 	free_snapshot(env, initial);
 	free_snapshot(env, good_pass);
+	return err;
+}
+
+/*
+ * A main prog that is proven is not checked again. The ones after it must not add a site that its
+ * states went past, or take away a site at which they were cancelled.
+ */
+static int check_proven_mains(struct bpf_verifier_env *env)
+{
+	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	struct bpf_subprog_info *sub = env->subprog_info;
+	int i;
+
+	/* the pads of the callers pass on the value that a shared function leaves with */
+	if (env->has_throw &&
+	    env->mains[env->pass_main].cancelled_retval != env->mains[0].cancelled_retval) {
+		verbose(env, "programs with bpf_throw return different values when cancelled\n");
+		return -EINVAL;
+	}
+	for (i = 0; i < env->prog->len; i++) {
+		if (aux[i].needs_guard && aux[i].no_guard_edges) {
+			verbose(env, "loop at insn %d needs may_goto for some programs only\n", i);
+			return -EINVAL;
+		}
+		if (aux[i].fault_empty && bpf_pad_plan(&aux[i], BPF_SITE_FAULT)) {
+			verbose(env, "insn %d needs a landing pad for some programs only\n", i);
+			return -EINVAL;
+		}
+	}
+	for (i = 0; i < env->subprog_cnt; i++, sub++) {
+		if (sub->leaves_unexpected || (sub->stuck && sub->soft_unwinds) ||
+		    (sub->proven && sub->bail_unwinds != sub->bail_unwinds_at_first)) {
+			verbose(env, "%s() can be cancelled for some programs only\n",
+				bpf_subprog_name(env, i));
+			return -EINVAL;
+		}
+		sub->bail_unwinds_at_first = sub->bail_unwinds;
+		sub->proven = aux[sub->start].seen;
+	}
+	return 0;
+}
+
+/* Each main prog has passes of its own. They start from what the progs before it wrote. */
+static int do_check_mains(struct bpf_verifier_env *env)
+{
+	u64 cost = env->cost, max_cost = env->max_cost, max_mem = env->max_mem;
+	int err = 0;
+
+	for (; env->pass_main < env->main_cnt && !err; env->pass_main++) {
+		env->cost = cost;
+		env->max_cost = max_cost;
+		env->max_mem = max_mem;
+		bpf_flow_new_main(env);
+		env->handed_back = false;
+		err = do_check_all(env);
+		if (!err && env->main_cnt > 1)
+			err = check_proven_mains(env);
+	}
+	if (!err && env->sleepable_async_cb)
+		mark_sleepable_async_cb(env);
 	return err;
 }
 
@@ -25339,7 +25588,7 @@ static void add_insns_of_callees(struct bpf_verifier_env *env)
 	/* callees first */
 	for (i = 0; i < env->subprog_cnt; i++) {
 		s = env->subprog_topo_order[i];
-		if (!s || bpf_subprog_is_global(env, s))
+		if (si[s].main || bpf_subprog_is_global(env, s))
 			continue;
 		for (j = si[s].start; j < si[s + 1].start; j++) {
 			if (!bpf_pseudo_call(&insn[j]))
@@ -25368,7 +25617,7 @@ static void print_verification_stats(struct bpf_verifier_env *env)
 
 			if (!name || !name[0])
 				name = "<unknown>";
-			kind = i == 0 ? "main" :
+			kind = bpf_subprog_is_main(env, i) ? "main" :
 			       bpf_subprog_is_global(env, i) ? "global" : "static";
 			verbose(env, "subprog %d (%s) %s insns_self %d insns_total %d stack %d\n",
 				i, name, kind, env->subprog_info[i].insns_self,
@@ -25923,6 +26172,15 @@ int bpf_check_attach_target(struct bpf_verifier_log *log,
 				BPF_REG_ARENA_SP);
 			return -EOPNOTSUPP;
 		}
+		if (aux->entry_cnt && (!subprog || aux->func[subprog]->aux->is_entry)) {
+			bpf_log(log, "%s is a program of its own\n", tname);
+			return -EINVAL;
+		}
+		/* The extension is checked for one main prog */
+		if (aux->entry_cnt && prog_extension) {
+			bpf_log(log, "Cannot replace a function of a program with entries\n");
+			return -EOPNOTSUPP;
+		}
 		if (subprog && subprog == aux->exception_callback_subprog) {
 			bpf_log(log,
 				"%s programs cannot attach to exception callback\n",
@@ -26464,6 +26722,140 @@ static int check_attach_btf_id(struct bpf_verifier_env *env)
 
 	prog->aux->dst_trampoline = tr;
 	return 0;
+}
+
+static bool can_share_subprogs(struct bpf_verifier_env *env, const struct bpf_main_prog *main)
+{
+	const struct bpf_prog *prog = env->prog, *entry = main->prog;
+
+	if (entry->type != prog->type)
+		return false;
+	if (entry->type == BPF_PROG_TYPE_STRUCT_OPS)
+		return entry->aux->st_ops == prog->aux->st_ops;
+	return entry->expected_attach_type == prog->expected_attach_type &&
+	       entry->sleepable == prog->sleepable;
+}
+
+static int check_attach_entry(struct bpf_verifier_env *env, struct bpf_main_prog *main)
+{
+	struct bpf_prog_aux *aux = main->prog->aux;
+	const struct bpf_verifier_ops *ops = env->ops;
+	struct module *mod = env->attach_btf_mod;
+	struct bpf_prog *prog = env->prog;
+	int err;
+
+	aux->arena = prog->aux->arena;
+
+	env->attach_btf_mod = NULL;
+	env->prog = main->prog;
+	err = check_attach_btf_id(env);
+	env->prog = prog;
+	env->ops = ops;
+	if (!err && !can_share_subprogs(env, main)) {
+		verbose(env, "entry %s: type, attach type or flags are not those of %s\n",
+			aux->name, prog->aux->name);
+		err = -EINVAL;
+	}
+	/* it's one struct for all */
+	swap(env->attach_btf_mod, mod);
+	module_put(mod);
+	return err;
+}
+
+static int check_attach_entries(struct bpf_verifier_env *env)
+{
+	int m, err = 0;
+
+	for (m = 0; m < env->prog->aux->entry_cnt && !err; m++) {
+		/* it gets a copy, see finish_entry() */
+		env->mem += env->used_map_cnt * sizeof(*env->used_maps);
+		err = bpf_check_limits(env) ?: check_attach_entry(env, &env->mains[m]);
+	}
+	return err;
+}
+
+/* An entry is a prog of one function. The code belongs to @prog. */
+static int finish_entry(struct bpf_verifier_env *env, int s)
+{
+	struct bpf_subprog_info *sub = &env->subprog_info[s];
+	struct bpf_prog *prog = env->prog, *entry, *func = prog->aux->func[s];
+	struct bpf_prog_aux *aux, *from = prog->aux;
+	u32 i, start = func->aux->subprog_start;
+
+	if (bpf_must_abort())
+		return -EINTR;
+	entry = bpf_prog_realloc(from->entries[sub->main - 1], bpf_prog_size(func->len),
+				 GFP_USER | BPF_GFP_MAYFAIL);
+	if (!entry)
+		return -ENOMEM;
+	from->entries[sub->main - 1] = entry;
+	(s ? func->aux : from)->entry = entry;
+	aux = entry->aux;
+
+	entry->len = func->len;
+	memcpy(entry->insnsi, prog->insnsi + start, bpf_prog_insn_size(entry));
+	entry->jited = entry->jit_requested = entry->jit_required = 1;
+	entry->blinded = prog->blinded;
+	entry->bpf_func = func->bpf_func;
+	entry->jited_len = func->jited_len;
+	memcpy(entry->digest, prog->digest, sizeof(prog->digest));
+	/* of all main progs, but for what is known of each one */
+	entry->cb_access = prog->cb_access;
+	entry->dst_needed = prog->dst_needed;
+	entry->call_get_func_ip = prog->call_get_func_ip;
+	entry->call_session_cookie = prog->call_session_cookie;
+	entry->call_get_stack = prog->call_get_stack;
+	entry->percpu_state = prog->percpu_state;
+	entry->enforce_expected_attach_type = prog->enforce_expected_attach_type;
+	memcpy(aux_fields(aux, max_ctx_offset), aux_fields(from, max_ctx_offset),
+	       aux_fields_size(max_ctx_offset, cgroup_storage));
+	aux->max_ctx_offset = sub->max_ctx_offset;
+	aux->max_tp_access = sub->max_tp_access;
+	aux->changes_pkt_data = sub->changes_pkt_data;
+	aux->might_sleep = sub->might_sleep;
+	aux->can_unwind = func->aux->can_unwind;
+	aux->stack_depth = sub->stack_depth;
+	aux->verified_insns = sub->insns_total;
+	aux->subprog_start = start;
+
+	btf_get(from->btf);
+	aux->btf = from->btf;
+	aux->func_info = kmemdup(&from->func_info[s], sizeof(*aux->func_info), BPF_VERIFIER_GFP);
+	aux->func_info_aux = kmemdup(&from->func_info_aux[s], sizeof(*aux->func_info_aux),
+				     BPF_VERIFIER_GFP);
+	if (!aux->func_info || !aux->func_info_aux)
+		return -ENOMEM;
+	aux->func_info->insn_off = 0;
+	aux->func_info_cnt = 1;
+
+	for (i = sub->linfo_idx; i < from->nr_linfo; i++, aux->nr_linfo++)
+		if (from->linfo[i].insn_off >= start + func->len)
+			break;
+	if (aux->nr_linfo) {
+		aux->linfo = kvmemdup(&from->linfo[sub->linfo_idx],
+				      aux->nr_linfo * sizeof(*aux->linfo), BPF_VERIFIER_GFP);
+		aux->jited_linfo = kvmemdup(&from->jited_linfo[sub->linfo_idx],
+					    aux->nr_linfo * sizeof(void *), BPF_VERIFIER_GFP);
+		if (!aux->linfo || !aux->jited_linfo)
+			return -ENOMEM;
+		for (i = 0; i < aux->nr_linfo; i++)
+			aux->linfo[i].insn_off -= start;
+	}
+
+	if (from->used_map_cnt) {
+		aux->used_maps = kvmemdup(from->used_maps, from->used_map_cnt * sizeof(void *),
+					  BPF_VERIFIER_GFP);
+		if (!aux->used_maps)
+			return -ENOMEM;
+	}
+	for (; aux->used_map_cnt < from->used_map_cnt; aux->used_map_cnt++) {
+		if (bpf_prog_runs_sleepable(entry))
+			atomic64_inc(&aux->used_maps[aux->used_map_cnt]->sleepable_refcnt);
+		bpf_map_inc(aux->used_maps[aux->used_map_cnt]);
+	}
+
+	/* Maps of progs were compared with the owner. Nothing here does tail calls. */
+	return bpf_prog_lock_ro(entry);
 }
 
 int bpf_check_attach_btf_id_multi(struct bpf_verifier_log *log, struct btf *btf,
@@ -27246,6 +27638,10 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 	if (ret)
 		goto err_prep;
 
+	ret = bpf_prog_alloc_entries(env->prog, attr, uattr);
+	if (ret)
+		goto err_prep;
+
 	bpf_get_btf_vmlinux();
 
 	/* Serialize verification of unprivileged programs. */
@@ -27314,6 +27710,10 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 	if (ret < 0)
 		goto skip_full_check;
 
+	ret = add_entries(env);
+	if (ret < 0)
+		goto skip_full_check;
+
 	/* Validate instructions and resolve the program's referenced resources. */
 	ret = check_and_resolve_insns(env);
 	if (ret < 0)
@@ -27349,7 +27749,7 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 	if (ret)
 		goto skip_full_check;
 
-	ret = check_attach_btf_id(env);
+	ret = check_attach_btf_id(env) ?: check_attach_entries(env);
 	if (ret)
 		goto skip_full_check;
 
@@ -27414,7 +27814,7 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 	if (ret < 0)
 		goto skip_full_check;
 
-	ret = do_check_all(env);
+	ret = do_check_mains(env);
 	bpf_free_subprog_jts(env);
 	/* while the calls are what they are in the program */
 	if (env->log.level & BPF_LOG_STATS)
@@ -27425,6 +27825,9 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 		ret = bpf_prog_offload_finalize(env);
 
 skip_full_check:
+	if (ret && env->has_callx && env->main_cnt > 1)
+		verbose(env, "programs with entries have no tables of functions\n");
+
 	/* instruction rewrites happen after this point */
 	if (ret == 0)
 		ret = bpf_remove_fastcall_spills_fills(env);
@@ -27507,6 +27910,10 @@ skip_full_check:
 
 	env->prog = __bpf_prog_select_runtime(env, env->prog, &ret);
 
+	for (i = 0; i < env->subprog_cnt && env->main_cnt > 1 && !ret; i++)
+		if (bpf_subprog_is_main(env, i))
+			ret = finish_entry(env, i);
+
 err_release_maps:
 	/*
 	 * Finalize the log after the runtime is selected, which blinds the
@@ -27568,6 +27975,7 @@ err_free_env:
 	kvfree(env->idoms);
 	kvfree(env->subprog_info);
 	kvfree(env->subprog_topo_order);
+	kvfree(env->mains);
 	kvfree(env);
 	return ret;
 }

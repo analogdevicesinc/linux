@@ -406,7 +406,8 @@ static int bpf_tcp_ops_set_rcvlowat_kfunc_filter(const struct bpf_prog *prog,
 	if (!btf_id_set8_contains(&bpf_tcp_ops_set_rcvlowat_kfunc_set, kfunc_id))
 		return 0;
 
-	if (prog->aux->st_ops != &bpf_tcp_ops)
+	/* it would get aux of the owner, with the member of the first entry */
+	if (prog->aux->st_ops != &bpf_tcp_ops || prog->aux->entry_cnt)
 		return -EACCES;
 
 	moff = prog->aux->attach_st_ops_member_off;

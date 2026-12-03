@@ -292,7 +292,8 @@ gets below ``min_len``, ``r`` is at least ``min_len``::
 A pass
 ======
 
-A pass checks the main function, then each global function that is called.
+A pass checks the main function, then each global function that is called. See
+`Entries`_ for more than one main function.
 The states move through the program like this::
 
               +---------+   next    +-------------------+
@@ -1134,6 +1135,47 @@ A global function is different because its callers are checked without it and
 only see a number as its return value. A compiler that wants an object to get
 through a global function gives the call there a landing pad of its own.
 
+Entries
+=======
+
+The function at insn 0 is the main program. A load can name more main
+programs, see ``struct bpf_prog_entry``. Then each main program, the first one
+too, becomes a program of one function with its own fd, an *entry*. It holds the
+*owner*, which has the code of all functions and cannot be attached or run::
+
+  insns:   main | f | g | entry1 | entry2 | h
+             |    ^   ^     |        |      ^
+             +----+   +-----+--------+------+
+
+All have one type, attach type and flags. For struct_ops it is one struct and
+any member, sleepable or not.
+
+Each main program has passes of its own and the full limit on cost, see
+``do_check_mains()``. The passes start with no precision, and with the fixups of
+the programs before it. ``enter_main()`` makes ``env->prog`` answer for the
+attach point of the main program. What it calls is checked like this:
+
+=============================================  ===================================
+function                                       checked
+=============================================  ===================================
+static                                         for each main program that calls it
+global, the type does not convert ctx access   the same
+global, the type converts ctx access           once
+=============================================  ===================================
+
+Main programs of a type that converts ctx access, like tc and XDP, are the same
+to a function. For other types, like struct_ops and tracepoints, the ctx, the
+kfuncs and the valid results depend on the attach point.
+
+An insn has one fixup, a loop has one ``may_goto`` and a site has one landing
+pad for the states of all main programs. A main program that is proven is not
+checked again. So the load is rejected when a later one changes a site that it
+went through, see ``check_proven_mains()``. Programs that are valid on their own
+can be rejected together, the loader then loads them with copies.
+
+What is not tracked for each main program holds for all of them, as if they were
+one program. What cannot hold for all, like a tail call, is rejected.
+
 After an error
 ==============
 
@@ -1711,7 +1753,7 @@ correlated          two branches: one tests a result that the other one stored
 cost                the work that is done
 data_deps           xregs whose value flows into an operand of an unproven insn
 deps                data_deps and control_deps
-entry               a state that enters a loop
+entry               a state that enters a loop; in a load: one more main program
 equation            how two or three numbers are related
 failing path        a path without joins on which the check of an unproven insn
                     fails; it is the result of a path-sensitive run
@@ -1747,6 +1789,7 @@ live                read later, before it is written
 location            a register or a stack slot that holds a pointer at a site
 may_goto            a jump that is taken when the program has looped too long
 on its own          a function is checked without the frames of its callers
+owner               the program that has the code of entries
 partition           keep more states apart in the next pass
 pass                one run of the main analysis over all functions
 path with a guess   the failing path of a run that made a guess; it can be false

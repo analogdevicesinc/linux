@@ -412,6 +412,19 @@ void bpf_flow_new_pass(struct bpf_verifier_env *env)
 			flow_forget_loop(env, aux->loop);
 		if (aux->loop->rt_bounded)
 			aux->loop->rt_bounded = flow_loop_is_bounded(env, i);
+		aux->loop->guarded |= aux->needs_guard;
+	}
+}
+
+/* The pass has no error. Add what it found to what the main progs before this one found. */
+void bpf_flow_note_guards(struct bpf_verifier_env *env)
+{
+	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	int i;
+
+	for (i = 0; i < env->prog->len; i++, aux++) {
+		aux->needs_guard |= aux->loop && aux->loop->this_pass.needs_guard;
+		aux->no_guard_edges |= aux->loop && aux->loop->this_pass.no_guard_edges;
 	}
 }
 
@@ -424,7 +437,8 @@ void bpf_flow_drop_guards(struct bpf_verifier_env *env)
 	for (i = 0; i < env->prog->len; i++) {
 		h = bpf_loop_at_index(env, i);
 		if (h >= 0)
-			aux[i].loop_guard &= aux[h].loop->this_pass.needs_guard;
+			aux[i].loop_guard &= aux[h].needs_guard |
+					     aux[h].loop->this_pass.needs_guard;
 	}
 }
 
@@ -439,7 +453,7 @@ bool bpf_flow_guard_is_guess(struct bpf_verifier_env *env, int idx)
 {
 	int h = bpf_loop_at_index(env, idx);
 
-	return !env->path_sensitive && h >= 0 &&
+	return !env->path_sensitive && h >= 0 && !env->insn_aux_data[h].needs_guard &&
 	       !env->insn_aux_data[h].loop->this_pass.needs_guard;
 }
 
@@ -467,8 +481,6 @@ int bpf_flow_place_guards(struct bpf_verifier_env *env)
 		loop->rt_bounded = flow_loop_is_bounded(env, h);
 		/* also when it's bounded: the main pass may find that it's not */
 		flow_place_guards(env, h);
-		/* pass 0 does not know the trip count before it ends */
-		loop->guarded = !bpf_prog_is_offloaded(env->prog->aux);
 	}
 	return err;
 }
@@ -500,6 +512,34 @@ int bpf_check_limits(struct bpf_verifier_env *env)
 		env->cost, min(env->max_cost, env->pass_max_cost), env->mem, env->max_mem);
 	env->over_limit = true;
 	return -E2BIG;
+}
+
+static void flow_reset_loop(struct bpf_verifier_env *env, struct bpf_loop *loop)
+{
+	size_t from = offsetof(struct bpf_loop, precision);
+
+	if (!loop)
+		return;
+	memset((void *)loop + from, 0, offsetof(struct bpf_loop, steps) - from);
+	loop->suspect_bit = loop->exit_trip = 0;
+	/* pass 0 does not know the trip count before it ends */
+	loop->guarded = !bpf_prog_is_offloaded(env->prog->aux);
+}
+
+/* The passes of a main prog start with no precision */
+void bpf_flow_new_main(struct bpf_verifier_env *env)
+{
+	struct bpf_insn_aux_data *aux = env->insn_aux_data;
+	int i;
+
+	env->flow->start_cnt = 0;
+	memset(&env->per_pass, 0, offsetof(struct bpf_env_per_pass, seen_direct_write));
+	for (i = 0; i < env->prog->len; i++, aux++) {
+		aux->pessimized = false;
+		flow_reset_loop(env, aux->loop);
+		flow_reset_loop(env, aux->callback_loop);
+		flow_reset_loop(env, aux->recursion_loop);
+	}
 }
 
 static struct bpf_loop *flow_new_call_loop(struct bpf_verifier_env *env, enum bpf_loop_kind kind,

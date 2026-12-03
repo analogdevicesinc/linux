@@ -1223,7 +1223,7 @@ struct bpf_loop {
 	/* insns in the loop, nested loops included */
 	u32 nr_insns;
 
-	/* What one pass gives to the next pass */
+	/* What one pass gives to the next pass. Up to @steps: see flow_reset_loop() */
 	struct_group_tagged(bpf_loop_precision, precision,
 	u32 peel_cnt;		/* trips before the leftover */
 	/* while bpf_loop_per_pass.cost is not above @budget: */
@@ -1324,6 +1324,8 @@ struct bpf_insn_aux_data {
 	u64 cast_arena:1; /* addr_space_cast of an address in arena */
 	u64 cast_mov:1; /* addr_space_cast of a pointer that is not in arena, it's a move */
 	u64 loop_guard:1; /* may_goto is added in front of this instruction */
+	u64 needs_guard:1; /* these two: of the loop header, see bpf_flow_note_guards() */
+	u64 no_guard_edges:1;
 	u64 speculative_first:1; /* a speculative state came to it first */
 	u64 call_recorded:1; /* see record_call_fixup() */
 	u64 pessimized:1; /* see bpf_partition_for_pessimized() */
@@ -1523,6 +1525,12 @@ struct bpf_subprog_info {
 	struct bpf_iarray *jt; /* jump table shared by all gotox of this subprogram */
 	u32 deepest_insn; /* the insn that set stack_depth */
 	u32 first_exit; /* see bpf_flow_exit() */
+	u32 main; /* 1 + index in env->mains, 0 if it's not a main prog */
+	u8 prologue_len;
+	bool has_epilogue: 1;
+	/* what a main prog asks of the place where it is attached */
+	u32 max_ctx_offset;
+	u32 max_tp_access;
 	u16 stack_depth; /* max. stack depth used by this function */
 	u16 stack_extra;
 	u16 arena_stack_depth; /* size of the frame in the stack in arena */
@@ -1547,7 +1555,7 @@ struct bpf_subprog_info {
 	bool might_throw: 1; /* it calls bpf_throw(), or what it calls does, see may_not_return() */
 	/*
 	 * It has an unwind_exit, or a landing pad of it leaves with one, see
-	 * bpf_mark_subprogs_that_unwind(). Subprog 0 has the bit for such a site, for freplace.
+	 * bpf_mark_subprogs_that_unwind(). A main prog has the bit for such a site, for freplace.
 	 */
 	bool can_unwind: 1;
 	/* the same for cancel_exit: it has a site at which the kernel cancels it */
@@ -1581,7 +1589,7 @@ struct bpf_subprog_info {
 	bool changes_pkt_data: 1;
 	bool might_sleep: 1;
 	bool uses_arena_sp: 1;
-	/* a callback that takes a stack in arena, like the main program does */
+	/* the main program or a callback, it takes a stack in arena */
 	bool arena_stack_entry: 1;
 	u8 arg_slot_cnt:4;
 
@@ -1606,6 +1614,12 @@ struct bpf_subprog_info {
 	bool bail_unwinds: 1;
 	/* bail_unwinds as it was before the first pass, see check_funcs() */
 	bool bail_unwinds_at_first: 1;
+	/* a main prog that is not checked again gets to it, see check_proven_mains() */
+	bool proven: 1;
+	/* a call of the global subprog took it for one that does not unwind, or is not cancelled */
+	bool call_skips_unwind: 1;
+	bool call_skips_cancel: 1;
+	bool leaves_unexpected: 1; /* and it does */
 	/*
 	 * It has an unwind_exit, or a state left it with unwind_exit in this pass, or is expected
 	 * to, see mark_unwind_above(). For a global subprog the bit goes to the next pass.
@@ -1736,6 +1750,13 @@ static inline u32 bpf_stack_depth_of_prog(const struct bpf_subprog_info *sub)
 		return -sub->fastcall_stack_off;
 	return sub->stack_depth - sub->hidden_words * BPF_REG_SIZE;
 }
+
+/* An entry of env->prog, which is attached like the first one, but see enter_main() */
+struct bpf_main_prog {
+	struct bpf_prog *prog;
+	u32 subprog; /* until dead code is removed */
+	int cancelled_retval;
+};
 
 static inline u16 bpf_in_stack_arg_cnt(const struct bpf_subprog_info *sub)
 {
@@ -1885,6 +1906,8 @@ struct bpf_verifier_env {
 	struct bpf_prog *prog;		/* eBPF program being verified */
 	const struct bpf_verifier_ops *ops;
 	struct module *attach_btf_mod;	/* The owner module of prog->aux->attach_btf */
+	struct bpf_main_prog *mains;
+	u32 main_cnt, cur_main;
 	struct bpf_verifier_stack_elem *head; /* stack of verifier states to be processed */
 	bool strict_alignment;		/* perform strict pointer alignment checks */
 	bool test_reg_invariants;	/* fail verification on register invariants violations */
@@ -1913,6 +1936,7 @@ struct bpf_verifier_env {
 	u32 failing_path_budget_shift;	/* see func_failing_path_budget() */
 	u32 failing_path_max_trips;	/* see failing_path_trip() */
 	u32 pass;			/* number of the pass, see do_check_all() */
+	u32 pass_main;			/* the main prog that it checks */
 	struct bpf_precision *precision;
 	u64 cost, mem;			/* see bpf_check_limits() */
 	u64 max_cost, max_mem;
@@ -1942,6 +1966,7 @@ struct bpf_verifier_env {
 	bool calls_joined;		/* see flow_may_add_instance() */
 	bool extra_values;		/* a state can have constants that no run has */
 	bool new_linear_xreg;		/* see bpf_same_insns_unproven() */
+	/* from here on: of all main progs */
 	bool seen_direct_write;
 	/* a register may point to the stack and is not PTR_TO_STACK, see bpf_reg_state::buf */
 	bool seen_stack_slice;
@@ -2004,7 +2029,8 @@ struct bpf_verifier_env {
 		u32 callee;
 		u32 next;	/* 1 + the next edge of the caller, 0 if none */
 	} *callx_edges;
-	struct bpf_index callx_index;
+	u32 callx_cnt;
+	struct bpf_index callx_index;	/* of the pass */
 	struct bpf_idmap idmap_scratch;
 	struct bpf_pkt_pair *pkt_pairs;	/* of the two states that are compared or joined */
 	u32 pkt_pair_cnt, pkt_pair_cap;
@@ -2404,6 +2430,8 @@ int bpf_flow_exit(struct bpf_verifier_env *env, struct bpf_verifier_state *st, i
 void bpf_flow_next_is_no_bound(struct bpf_verifier_env *env, int insn_idx, int h);
 bool bpf_flow_loops_lost_bound(struct bpf_verifier_env *env);
 void bpf_flow_new_pass(struct bpf_verifier_env *env);
+void bpf_flow_new_main(struct bpf_verifier_env *env);
+void bpf_flow_note_guards(struct bpf_verifier_env *env);
 void bpf_flow_drop_guards(struct bpf_verifier_env *env);
 bool bpf_flow_guard_is_guess(struct bpf_verifier_env *env, int idx);
 int bpf_flow_place_guards(struct bpf_verifier_env *env);
@@ -2437,7 +2465,7 @@ static inline bool bpf_pad_rethrows(const struct bpf_verifier_env *env, int subp
 {
 	const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
 
-	return kind == BPF_SITE_CALL && subprog && !sub->is_exception_cb && sub->bail_unwinds;
+	return kind == BPF_SITE_CALL && !sub->main && !sub->is_exception_cb && sub->bail_unwinds;
 }
 
 /*
@@ -2472,7 +2500,9 @@ static inline bool bpf_site_has_value(const struct bpf_verifier_env *env, int su
 static inline bool bpf_pad_cancel_exits(const struct bpf_verifier_env *env, int subprog,
 					enum bpf_site_kind kind)
 {
-	return bpf_site_is_cancel(kind) && subprog && env->subprog_info[subprog].bail_unwinds;
+	const struct bpf_subprog_info *sub = &env->subprog_info[subprog];
+
+	return bpf_site_is_cancel(kind) && !sub->main && sub->bail_unwinds;
 }
 
 /* The register that has the value when the landing pad of a site of @kind is entered */
@@ -2503,7 +2533,7 @@ void bpf_pad_note_section(struct bpf_verifier_env *env, enum bpf_pad_class class
 void bpf_pad_note_return(struct bpf_verifier_env *env, const struct bpf_verifier_state *st,
 			 const struct bpf_func_state *caller, int call_idx, bool plain);
 size_t bpf_pad_plans_free(struct bpf_insn_aux_data *aux);
-void bpf_pads_new_round(struct bpf_verifier_env *env);
+void bpf_pads_keep(struct bpf_verifier_env *env, struct bpf_pads_moved *kept);
 void bpf_pads_move(struct bpf_verifier_env *env, struct bpf_pads_moved *moved, bool save);
 size_t bpf_pads_free_moved(struct bpf_pads_moved *moved, u32 cnt);
 struct bpf_pad_plan *bpf_pad_visit(struct bpf_verifier_env *env,
@@ -2862,6 +2892,17 @@ bool bpf_prog_may_run_in_nmi(const struct bpf_verifier_env *env);
 bool bpf_obj_free_runs_dtor(const struct btf *btf, u32 btf_id);
 int bpf_iter_slots_valid_init(const struct bpf_func_state *state, int spi, const struct btf *btf,
 			      u32 btf_id, int nr_slots);
+
+static inline bool bpf_subprog_is_main(const struct bpf_verifier_env *env, int subprog)
+{
+	return env->subprog_info[subprog].main;
+}
+
+/* Not for the main pass, see enter_main() */
+static inline struct bpf_prog *bpf_subprog_main_prog(struct bpf_verifier_env *env, int subprog)
+{
+	return env->main_cnt > 1 ? env->mains[env->subprog_info[subprog].main - 1].prog : env->prog;
+}
 
 /* The first field that ends behind 'off'. The fields are sorted and do not overlap. */
 static inline u32 btf_record_first_field(const struct btf_record *rec, s64 off)

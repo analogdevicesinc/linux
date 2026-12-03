@@ -403,7 +403,7 @@ __bpf_kfunc int bpf_stream_vprintk(int stream_id, const char *fmt__str, const vo
 	u32 data_len = len__sz;
 	int ret, num_args;
 
-	stream = bpf_stream_get(stream_id, aux);
+	stream = bpf_stream_get(stream_id, bpf_prog_find_main(aux->prog)->aux);
 	if (!stream)
 		return -ENOENT;
 
@@ -439,7 +439,7 @@ __bpf_kfunc int bpf_stream_print_stack(int stream_id, struct bpf_prog_aux *aux)
 	if (!bpf_stream_get(stream_id, aux))
 		return -ENOENT;
 
-	prog = aux->main_prog_aux->prog;
+	prog = bpf_prog_find_main(aux->prog);
 
 	bpf_stream_stage(ss, prog, stream_id, ({
 		bpf_stream_dump_stack(ss);
@@ -475,8 +475,21 @@ int bpf_prog_stream_init(struct bpf_prog *prog, gfp_t gfp_extra_flags)
 	return 0;
 }
 
+/* The loader gets no fd of the owner. The first entry has its streams */
+void bpf_prog_stream_share(struct bpf_prog *entry, struct bpf_prog *owner)
+{
+	int i;
+
+	bpf_prog_stream_free(entry);
+	for (i = 0; i < ARRAY_SIZE(owner->aux->stream); i++) {
+		refcount_inc(&owner->aux->stream[i]->refcnt);
+		entry->aux->stream[i] = owner->aux->stream[i];
+	}
+}
+
 void bpf_prog_stream_free(struct bpf_prog *prog)
 {
+	bool shared = prog->aux->is_entry && !prog->aux->subprog_start;
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(prog->aux->stream); i++) {
@@ -484,13 +497,15 @@ void bpf_prog_stream_free(struct bpf_prog *prog)
 
 		if (!stream)
 			continue;
-		/*
-		 * Pairs with smp_load_acquire() in bpf_stream_file_read(): every
-		 * publication precedes the dead flag, so a reader that observes
-		 * it also observes all buffered data.
-		 */
-		smp_store_release(&stream->dead, true);
-		wake_up_interruptible_poll(&stream->waitq, EPOLLHUP);
+		if (!shared) {
+			/*
+			 * Pairs with smp_load_acquire() in bpf_stream_file_read(): every
+			 * publication precedes the dead flag, so a reader that observes
+			 * it also observes all buffered data.
+			 */
+			smp_store_release(&stream->dead, true);
+			wake_up_interruptible_poll(&stream->waitq, EPOLLHUP);
+		}
 		bpf_stream_put(stream);
 		prog->aux->stream[i] = NULL;
 	}

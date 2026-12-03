@@ -958,7 +958,7 @@ void bpf_ksym_add(struct bpf_ksym *ksym)
 
 static void __bpf_ksym_del(struct bpf_ksym *ksym)
 {
-	if (list_empty(&ksym->lnode))
+	if (list_empty(&ksym->lnode) || ksym->lnode.prev == LIST_POISON2)
 		return;
 
 	latch_tree_erase(&ksym->tnode, &bpf_tree, &bpf_tree_ops);
@@ -3593,9 +3593,27 @@ static void bpf_prog_free_images(struct work_struct *work)
 	if (aux->func_cnt) {
 		kvfree(aux->func);
 		bpf_prog_unlock_free(aux->prog);
+	} else if (aux->is_entry) {
+		if (aux->main_prog_aux != aux)
+			bpf_prog_put(aux->main_prog_aux->prog);
+		bpf_prog_unlock_free(aux->prog);
 	} else {
 		bpf_jit_free(aux->prog);
 	}
+}
+
+/* Nobody calls the function any more. The image goes with the owner */
+static void bpf_prog_kallsyms_del_entry(struct bpf_prog *entry)
+{
+	struct bpf_prog *code;
+
+	guard(rcu)();
+	/* ksym_prefix ends at the first byte */
+	code = bpf_prog_ksym_find((unsigned long)entry->bpf_func + 1);
+	if (!code)
+		return;
+	WRITE_ONCE(code->aux->entry, NULL);
+	bpf_prog_kallsyms_del(code);
 }
 
 static void bpf_prog_free_deferred(struct work_struct *work)
@@ -3610,6 +3628,8 @@ static void bpf_prog_free_deferred(struct work_struct *work)
 	 */
 	ksyms = aux->func_cnt || !list_empty(&aux->ksym.lnode);
 	bpf_prog_kallsyms_del_all(aux->prog);
+	if (aux->is_entry && aux->main_prog_aux != aux)
+		bpf_prog_kallsyms_del_entry(aux->prog);
 #ifdef CONFIG_BPF_SYSCALL
 	bpf_free_kfunc_btf_tab(aux->kfunc_btf_tab);
 #endif
@@ -4385,6 +4405,7 @@ int bpf_prog_get_file_line(struct bpf_prog *prog, unsigned long ip, const char *
 
 struct walk_stack_ctx {
 	struct bpf_prog *prog;
+	bool async_cb;
 };
 
 static bool find_from_stack_cb(void *cookie, u64 ip, u64 sp, u64 bp)
@@ -4400,19 +4421,36 @@ static bool find_from_stack_cb(void *cookie, u64 ip, u64 sp, u64 bp)
 	rcu_read_lock();
 	prog = bpf_prog_ksym_find(ip);
 	rcu_read_unlock();
+	/* What an async callback has interrupted did not call it */
 	if (!prog)
-		return true;
+		return !ctxp->async_cb;
+	if (ctxp->prog && ctxp->prog->aux != prog->aux->main_prog_aux)
+		return false;
 	/* Make sure we return the main prog if we found a subprog */
-	ctxp->prog = prog->aux->main_prog_aux->prog;
-	return false;
+	ctxp->prog = READ_ONCE(prog->aux->entry) ?: prog->aux->main_prog_aux->prog;
+	ctxp->async_cb = prog->aux->async_cb;
+	return ctxp->prog->aux->entry_cnt;
+}
+
+static struct bpf_prog *find_from_stack(struct bpf_prog *prog)
+{
+	struct walk_stack_ctx ctx = { prog };
+
+	arch_bpf_stack_walk(find_from_stack_cb, &ctx);
+	return ctx.prog;
 }
 
 struct bpf_prog *bpf_prog_find_from_stack(void)
 {
-	struct walk_stack_ctx ctx = {};
+	return find_from_stack(NULL);
+}
 
-	arch_bpf_stack_walk(find_from_stack_cb, &ctx);
-	return ctx.prog;
+/* The code of @prog runs. For which entry? It's the owner if there is none in the stack */
+struct bpf_prog *bpf_prog_find_main(const struct bpf_prog *prog)
+{
+	struct bpf_prog *owner = prog->aux->main_prog_aux->prog;
+
+	return owner->aux->entry_cnt ? find_from_stack(owner) : owner;
 }
 
 #endif
