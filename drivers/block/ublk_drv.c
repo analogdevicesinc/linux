@@ -1476,6 +1476,23 @@ static inline bool ublk_need_unmap_req(const struct request *req)
 	       (req_op(req) == REQ_OP_READ || req_op(req) == REQ_OP_DRV_IN);
 }
 
+static inline bool ublk_req_is_rw(const struct request *req)
+{
+	return req_op(req) == REQ_OP_READ || req_op(req) == REQ_OP_WRITE;
+}
+
+/*
+ * A short READ or WRITE is completed by @bytes and its rest is requeued.
+ * @bytes has to be whole logical blocks, so that the rest starts at the
+ * right sector, and not zero, or the request is requeued forever.
+ */
+static inline bool ublk_short_rw_valid(const struct request *req,
+				       unsigned int bytes)
+{
+	return bytes && bytes < blk_rq_bytes(req) &&
+		IS_ALIGNED(bytes, queue_logical_block_size(req->q));
+}
+
 static unsigned int ublk_map_io(const struct request *req,
 				const struct ublk_io *io)
 {
@@ -1565,12 +1582,18 @@ static inline void __ublk_complete_rq(struct request *req, struct ublk_io *io,
 	blk_status_t res = BLK_STS_OK;
 	bool requeue;
 
-	/* failed read IO if nothing is read */
-	if (!io->res && req_op(req) == REQ_OP_READ)
-		io->res = -EIO;
-
 	if (io->res < 0) {
 		res = errno_to_blk_status(io->res);
+		goto exit;
+	}
+
+	/*
+	 * The result of READ and WRITE is the number of bytes done. Fail an
+	 * invalid one: more than the request, not aligned, or nothing done.
+	 */
+	if (unlikely(io->res != blk_rq_bytes(req)) && ublk_req_is_rw(req) &&
+	    !ublk_short_rw_valid(req, io->res)) {
+		res = BLK_STS_IOERR;
 		goto exit;
 	}
 
@@ -1588,7 +1611,7 @@ static inline void __ublk_complete_rq(struct request *req, struct ublk_io *io,
 	 * Re-read simply for this unlikely case.
 	 */
 	if (unlikely(unmapped_bytes < io->res)) {
-		if (unlikely(!unmapped_bytes)) {
+		if (!ublk_short_rw_valid(req, unmapped_bytes)) {
 			res = BLK_STS_IOERR;
 			goto exit;
 		}
