@@ -763,6 +763,8 @@ static int vf_guc_init_noalloc(struct xe_guc *guc)
 	if (err)
 		return err;
 
+	xe_gt_sriov_vf_check_multi_queue(gt);
+
 	return 0;
 }
 

@@ -19,6 +19,7 @@
 #include "xe_assert.h"
 #include "xe_device.h"
 #include "xe_ggtt.h"
+#include "xe_gt.h"
 #include "xe_gt_sriov_printk.h"
 #include "xe_gt_sriov_vf.h"
 #include "xe_gt_sriov_vf_types.h"
@@ -726,6 +727,43 @@ int xe_gt_sriov_vf_query_config(struct xe_gt *gt)
 		return err;
 
 	return 0;
+}
+
+/**
+ * xe_gt_sriov_vf_check_multi_queue() - Check if multi-queue is enabled in GuC.
+ * @gt: the &xe_gt
+ *
+ * The GuC is shared with the PF, which may have disabled multi-queue in it.
+ * Query the GuC and don't use multi-queue on the VF if it is disabled there.
+ * If the GuC can't report it, assume multi-queue is enabled.
+ *
+ * This function is for VF use only.
+ */
+void xe_gt_sriov_vf_check_multi_queue(struct xe_gt *gt)
+{
+	u32 disabled;
+	int err;
+
+	xe_gt_assert(gt, IS_SRIOV_VF(gt_to_xe(gt)));
+
+	if (!xe_gt_has_multi_queue(gt))
+		return;
+
+	err = guc_action_query_single_klv32(&gt->uc.guc,
+					    GUC_FEATURE_KLV_DISABLE_MULTI_QUEUE,
+					    &disabled);
+	if (err) {
+		xe_gt_sriov_dbg(gt, "Failed to query multi-queue status (%pe), assuming enabled\n",
+				ERR_PTR(err));
+		return;
+	}
+
+	xe_gt_sriov_dbg(gt, "multi-queue %s\n", str_enabled_disabled(!disabled));
+
+	if (disabled) {
+		xe_gt_sriov_info(gt, "Multi-queue disabled by the PF\n");
+		xe_gt_disable_multi_queue(gt);
+	}
 }
 
 /**

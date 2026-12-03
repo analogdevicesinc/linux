@@ -176,4 +176,14 @@ static inline bool xe_gt_has_multi_queue(const struct xe_gt *gt)
 	return gt && gt->info.multi_queue_engine_class_mask;
 }
 
+/**
+ * xe_gt_disable_multi_queue() - Disable multi-queue on all engine classes.
+ *
+ * @gt: the GT object
+ */
+static inline void xe_gt_disable_multi_queue(struct xe_gt *gt)
+{
+	gt->info.multi_queue_engine_class_mask = 0;
+}
+
 #endif
