@@ -6,6 +6,7 @@
  */
 
 #include <linux/array_size.h>
+#include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/dev_printk.h>
@@ -14,6 +15,7 @@
 #include <linux/iio/iio.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spi/spi.h>
@@ -22,6 +24,7 @@
 
 /* SPI frame layout */
 #define AD5706R_RD_MASK			BIT(15)
+#define AD5706R_ADDR_PIN_MASK		GENMASK(13, 12)
 #define AD5706R_ADDR_MASK		GENMASK(11, 0)
 
 /* Registers */
@@ -34,10 +37,13 @@
 #define AD5706R_MULTIBYTE_REG_START	0x14
 #define AD5706R_MULTIBYTE_REG_END	0x71
 #define AD5706R_MAX_REG			0x77
+#define AD5706R_DEV_ADDR_MAX		3
 
 struct ad5706r_state {
 	struct spi_device *spi;
 	struct regmap *regmap;
+
+	u32 dev_addr;
 
 	u8 tx_buf[4] __aligned(IIO_DMA_MINALIGN);
 	u8 rx_buf[4];
@@ -55,7 +61,7 @@ static int ad5706r_regmap_write(void *context, const void *data, size_t count)
 {
 	struct ad5706r_state *st = context;
 	unsigned int num_bytes;
-	u16 reg, val;
+	u16 reg, val, cmd;
 
 	if (count != 4)
 		return -EINVAL;
@@ -69,14 +75,23 @@ static int ad5706r_regmap_write(void *context, const void *data, size_t count)
 		.len = num_bytes + 2,
 	};
 
-	put_unaligned_be16(reg, &st->tx_buf[0]);
-
-	if (num_bytes == 1)
+	if (num_bytes == 1) {
 		st->tx_buf[2] = (u8)val;
-	else if (num_bytes == 2)
+	} else if (num_bytes == 2) {
+		/*
+		 * DECREMENT mode (default): For 2-byte registers, add 1 to address
+		 * so device decrements from MSB address to LSB address.
+		 */
+		reg++;
 		put_unaligned_be16(val, &st->tx_buf[2]);
-	else
+	} else {
 		return -EINVAL;
+	}
+
+	/* Construct command word: [dev_addr(13:12)] [reg_addr(11:0)] */
+	cmd = FIELD_PREP(AD5706R_ADDR_PIN_MASK, st->dev_addr);
+	cmd |= FIELD_PREP(AD5706R_ADDR_MASK, reg);
+	put_unaligned_be16(cmd, &st->tx_buf[0]);
 
 	return spi_sync_transfer(st->spi, &xfer, 1);
 }
@@ -102,7 +117,18 @@ static int ad5706r_regmap_read(void *context, const void *reg_buf,
 		.len = 2 + num_bytes,
 	};
 
-	cmd = AD5706R_RD_MASK | (reg & AD5706R_ADDR_MASK);
+	/*
+	 * DECREMENT mode (default): For 2-byte registers, add 1 to address
+	 * so device decrements from MSB address to LSB address.
+	 */
+	if (num_bytes == 2)
+		reg++;
+
+	/* Construct command word: [RD(15)][dev_addr(13:12)] [reg_addr(11:0)] */
+	cmd = AD5706R_RD_MASK;
+	cmd |= FIELD_PREP(AD5706R_ADDR_PIN_MASK, st->dev_addr);
+	cmd |= FIELD_PREP(AD5706R_ADDR_MASK, reg);
+
 	put_unaligned_be16(cmd, &st->tx_buf[0]);
 	put_unaligned_be16(0, &st->tx_buf[2]);
 
@@ -221,6 +247,19 @@ static int ad5706r_probe(struct spi_device *spi)
 
 	st = iio_priv(indio_dev);
 	st->spi = spi;
+
+	/* Get device address from device tree */
+	if (device_property_present(dev, "spi-device-addr")) {
+		ret = device_property_read_u32(dev, "spi-device-addr", &st->dev_addr);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to read spi-device-addr\n");
+
+		if (st->dev_addr > AD5706R_DEV_ADDR_MAX)
+			return dev_err_probe(dev, -EADDRNOTAVAIL,
+					     "spi-device-addr %u out of range [0, %u]\n",
+					     st->dev_addr, AD5706R_DEV_ADDR_MAX);
+	}
 
 	st->regmap = devm_regmap_init(dev, &ad5706r_regmap_bus,
 				      st, &ad5706r_regmap_config);
