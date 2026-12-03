@@ -46,7 +46,6 @@ properties:
     description: Alert/interrupt pin (active-low)
 
   shunt-resistor-micro-ohms:
-    $ref: /schemas/types.yaml#/definitions/uint32
     minimum: 1000
     maximum: 100000
     default: 10000
