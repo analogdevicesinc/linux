@@ -48,6 +48,20 @@ properties:
     enum: [1, 2]
     default: 1
 
+  adi,output-sel:
+    description: |
+      Result sent on the LVDS interface. It also sets the supported
+      decimation rates.
+        adc-conv: ADC result. Filters disabled, no decimation.
+        adc-filt: Filtered ADC result. Decimation by 2 to 128.
+        ddc-comp: Complex result of the digital down converter (DDC) and
+                  filters. Decimation by 2 to 128.
+        ddc-real: Result of the DDC and filters converted to real.
+                  Decimation by 1 to 64.
+    $ref: /schemas/types.yaml#/definitions/string
+    enum: [adc-conv, adc-filt, ddc-comp, ddc-real]
+    default: adc-conv
+
 required:
   - compatible
   - reg
@@ -71,6 +85,7 @@ examples:
             clock-names = "cnv";
             io-backends = <&iio_backend>;
             adi,num-lanes = <1>;
+            adi,output-sel = "adc-filt";
         };
     };
 ...
