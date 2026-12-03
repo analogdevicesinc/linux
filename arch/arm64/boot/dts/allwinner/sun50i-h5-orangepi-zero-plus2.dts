@@ -14,9 +14,3 @@
 &mmc0 {
 	disable-wp;
 };
-
-&uart1 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&uart1_pins>, <&uart1_rts_cts_pins>;
-	status = "okay";
-};
