@@ -113,6 +113,29 @@ static int run_tp(int fd)
 	return bpf_prog_test_run_opts(fd, &opts) ?: opts.retval;
 }
 
+static void test_once(void)
+{
+	static char log[1 << 20];
+	LIBBPF_OPTS(bpf_object_open_opts, opts, .kernel_log_buf = log, .kernel_log_level = 2,
+		    .kernel_log_size = sizeof(log));
+	struct share_subprogs *skel = share_subprogs__open_opts(&opts);
+	struct bpf_program *prog;
+	char *safe;
+
+	if (!ASSERT_OK_PTR(skel, "open"))
+		return;
+	bpf_object__for_each_program(prog, skel->obj)
+		bpf_program__set_autoload(prog, false);
+	bpf_map__set_autocreate(skel->maps.once, true);
+	if (ASSERT_OK(share_subprogs__load(skel), "load")) {
+		ASSERT_NEQ(owner_of(bpf_program__fd(skel->progs.once_2)), 0, "shared");
+		safe = strstr(log, "('set_opt') is safe");
+		if (ASSERT_OK_PTR(safe, "checked"))
+			ASSERT_NULL(strstr(safe + 1, "('set_opt') is safe"), "once");
+	}
+	share_subprogs__destroy(skel);
+}
+
 static void test_signed(void)
 {
 	struct share_subprogs_signed_lskel *skel = share_subprogs_signed_lskel__open();
@@ -146,7 +169,8 @@ static void test_pair(const char *name)
 void serial_test_share_subprogs(void)
 {
 	static const char * const pairs[] = {
-		"helper", "kfunc", "context", "cookie", "sleep", "rcu",
+		"helper", "kfunc", "nested", "callback", "unwind", "context",
+		"cookie", "sleep", "rcu", "rcu_global",
 	};
 	struct share_subprogs *skel;
 	int i, fd;
@@ -169,6 +193,12 @@ void serial_test_share_subprogs(void)
 		ASSERT_EQ(owner_of(bpf_program__fd(skel->progs.global_1)), 0, "copies");
 	if (test__start_subtest("stuck"))
 		ASSERT_EQ(owner_of(bpf_program__fd(skel->progs.stuck_1)), 0, "copies");
+	if (test__start_subtest("tp_ctx")) {
+		ASSERT_NEQ(owner_of(bpf_program__fd(skel->progs.tp_2)), 0, "shared");
+		ASSERT_EQ(run_tp(bpf_program__fd(skel->progs.tp_2)), -EINVAL, "no ctx");
+	}
+	if (test__start_subtest("once"))
+		test_once();
 	if (test__start_subtest("arena"))
 		test_arena();
 	if (test__start_subtest("value"))
