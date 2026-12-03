@@ -49,6 +49,7 @@ static struct tracer_opt blk_tracer_opts[] = {
 	{ TRACER_OPT(blk_cgroup, TRACE_BLK_OPT_CGROUP) },
 	{ TRACER_OPT(blk_cgname, TRACE_BLK_OPT_CGNAME) },
 #endif
+	{ TRACER_OPT(blk_ioprio, TRACE_BLK_OPT_IOPRIO) },
 	{ }
 };
 
@@ -1513,6 +1514,33 @@ static __u64 get_pdu_int(const struct trace_entry *ent, bool has_cg)
 typedef void (blk_log_action_t) (struct trace_iterator *iter, const char *act,
 	bool has_cg);
 
+static const char *ioprio_class_name(u16 class)
+{
+	switch (class) {
+	case IOPRIO_CLASS_NONE:
+		return "none";
+	case IOPRIO_CLASS_RT:
+		return "rt";
+	case IOPRIO_CLASS_BE:
+		return "be";
+	case IOPRIO_CLASS_IDLE:
+		return "idle";
+	default:
+		return "invalid";
+	}
+}
+
+static void blk_log_ioprio(struct trace_seq *s, const struct blk_io_trace2 *t)
+{
+	if (!(t->action & __BLK_TA_IOPRIO))
+		return;
+
+	trace_seq_printf(s, "%s,%u,%u ",
+			 ioprio_class_name(IOPRIO_PRIO_CLASS(t->ioprio)),
+			 IOPRIO_PRIO_HINT(t->ioprio),
+			 IOPRIO_PRIO_LEVEL(t->ioprio));
+}
+
 static void blk_log_action_classic(struct trace_iterator *iter, const char *act,
 	bool has_cg)
 {
@@ -1528,6 +1556,7 @@ static void blk_log_action_classic(struct trace_iterator *iter, const char *act,
 			 "%3d,%-3d %2d %5d.%09lu %5u %2s %3s ",
 			 MAJOR(t->device), MINOR(t->device), iter->cpu,
 			 secs, nsec_rem, iter->ent->pid, act, rwbs);
+	blk_log_ioprio(&iter->seq, t);
 }
 
 static void blk_log_action(struct trace_iterator *iter, const char *act,
@@ -1548,6 +1577,7 @@ static void blk_log_action(struct trace_iterator *iter, const char *act,
 			trace_seq_printf(&iter->seq, "%3d,%-3d %s %2s %3s ",
 				 MAJOR(t->device), MINOR(t->device),
 				 blkcg_name_buf, act, rwbs);
+			blk_log_ioprio(&iter->seq, t);
 		} else {
 			/*
 			 * The cgid portion used to be "INO,GEN".  Userland
@@ -1566,10 +1596,13 @@ static void blk_log_action(struct trace_iterator *iter, const char *act,
 				 "%3d,%-3d %llx,%-llx %2s %3s ",
 				 MAJOR(t->device), MINOR(t->device),
 				 id & U32_MAX, id >> 32, act, rwbs);
+			blk_log_ioprio(&iter->seq, t);
 		}
-	} else
+	} else {
 		trace_seq_printf(&iter->seq, "%3d,%-3d %2s %3s ",
 				 MAJOR(t->device), MINOR(t->device), act, rwbs);
+		blk_log_ioprio(&iter->seq, t);
+	}
 }
 
 static void blk_log_dump_pdu(struct trace_seq *s,
@@ -1762,7 +1795,8 @@ static enum print_line_t print_one_line(struct trace_iterator *iter,
 	bool has_cg;
 
 	t	   = te_blk_io_trace(iter->ent);
-	what	   = (t->action & ((1 << BLK_TC_SHIFT) - 1)) & ~__BLK_TA_CGROUP;
+	what	   = (t->action & ((1 << BLK_TC_SHIFT) - 1)) &
+			~(__BLK_TA_CGROUP | __BLK_TA_IOPRIO);
 	long_act   = !!(tr->trace_flags & TRACE_ITER(VERBOSE));
 	log_action = classic ? &blk_log_action_classic : &blk_log_action;
 	has_cg	   = t->action & __BLK_TA_CGROUP;
@@ -1798,7 +1832,7 @@ static void blk_trace_synthesize_old_trace(struct trace_iterator *iter)
 		.time     = iter->ts,
 		.sector   = t->sector,
 		.bytes    = t->bytes,
-		.action   = lower_32_bits(t->action),
+		.action   = lower_32_bits(t->action) & ~__BLK_TA_IOPRIO,
 		.pid      = t->pid,
 		.device   = t->device,
 		.cpu      = t->cpu,
