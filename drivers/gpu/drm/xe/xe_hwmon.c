@@ -9,6 +9,7 @@
 #include <linux/overflow.h>
 #include <linux/types.h>
 #include <linux/units.h>
+#include <linux/workqueue.h>
 
 #include <drm/drm_managed.h>
 #include "regs/xe_gt_regs.h"
@@ -16,6 +17,7 @@
 #include "regs/xe_pcode_regs.h"
 #include "xe_device.h"
 #include "xe_hwmon.h"
+#include "xe_late_bind_fw_types.h"
 #include "xe_log.h"
 #include "xe_mmio.h"
 #include "xe_pcode.h"
@@ -183,6 +185,9 @@ enum fan_table_type {
 /* Maximum number of fan control points supported by each fan. */
 #define MAX_FAN_CONTROL_POINTS	10
 
+#define XE_FAN_WORKER_POLL_INTERVAL	msecs_to_jiffies(1000)
+#define XE_FAN_WORKER_POLL_RETRIES	30
+
 /* Minimum number of points required for a user fan table. */
 #define MIN_FAN_CONTROL_POINTS	2
 
@@ -269,6 +274,8 @@ struct xe_hwmon {
 	struct device *hwmon_dev;
 	/** @xe: Xe device */
 	struct xe_device *xe;
+	/** @registration_lock: serialize registration with late binding updates */
+	struct mutex registration_lock;
 	/** @hwmon_lock: lock for rw attributes*/
 	struct mutex hwmon_lock;
 	/** @scl_shift_power: pkg power unit */
@@ -293,6 +300,12 @@ struct xe_hwmon {
 	struct xe_hwmon_thermal_info temp;
 	/** @tjmax_fan_control_state: saved TjMax fan-control state */
 	enum xe_tjmax_fan_control_state tjmax_fan_control_state;
+	/** @fan_post_lb_work: polls for fan firmware provisioning */
+	struct delayed_work fan_post_lb_work;
+	/** @fan_worker_poll_count: polls since the fan firmware check was queued */
+	u8 fan_worker_poll_count;
+	/** @fan_refresh_pending: fan firmware may have been reloaded */
+	bool fan_refresh_pending;
 	/** @curve_sda: fan curve sensor attributes */
 	struct sensor_device_attribute curve_sda[XE_CURVE_ATTRS];
 	/** @curve_names: names of the fan curve sensor attributes */
@@ -1703,6 +1716,8 @@ static umode_t xe_hwmon_curve_attributes_visible(struct kobject *kobj,
 	struct xe_hwmon *hwmon = dev_get_drvdata(dev);
 	u32 fan = index / XE_CURVE_ATTRS_PER_FAN;
 
+	guard(mutex)(&hwmon->hwmon_lock);
+
 	/* Manual mode, and thus curve writes, need a stock table, as for pwmN_enable. */
 	if (!hwmon->xe->info.has_fan_control || !IS_FAN_ENABLED(hwmon, fan) ||
 	    hwmon->fi[fan].fan_table[STOCK_FAN_TABLE].point_count < MIN_FAN_CONTROL_POINTS)
@@ -2372,7 +2387,10 @@ xe_hwmon_fan_is_visible(struct xe_hwmon *hwmon, u32 attr, int channel)
 	case hwmon_fan_input:
 		return IS_FAN_ENABLED(hwmon, channel) ? 0444 : 0;
 	case hwmon_fan_max:
+	{
+		guard(mutex)(&hwmon->hwmon_lock);
 		return IS_FAN_ENABLED(hwmon, channel) && hwmon->fi[channel].max_rps ? 0444 : 0;
+	}
 	default:
 		return 0;
 	}
@@ -2381,6 +2399,8 @@ xe_hwmon_fan_is_visible(struct xe_hwmon *hwmon, u32 attr, int channel)
 static umode_t
 xe_hwmon_pwm_is_visible(struct xe_hwmon *hwmon, u32 attr, int channel)
 {
+	guard(mutex)(&hwmon->hwmon_lock);
+
 	/* Manual control starts from the stock table, so it needs a usable curve. */
 	if (!hwmon->xe->info.has_fan_control || !IS_FAN_ENABLED(hwmon, channel) ||
 	    hwmon->fi[channel].fan_table[STOCK_FAN_TABLE].point_count < MIN_FAN_CONTROL_POINTS)
@@ -2441,7 +2461,9 @@ xe_hwmon_fan_read(struct xe_hwmon *hwmon, u32 attr, int channel, long *val)
 	case hwmon_fan_input:
 		return xe_hwmon_fan_input_read(hwmon, channel, val);
 	case hwmon_fan_max:
-		*val = mul_u32_u32(hwmon->fi[channel].max_rps, 60);
+		scoped_guard(mutex, &hwmon->hwmon_lock) {
+			*val = mul_u32_u32(hwmon->fi[channel].max_rps, 60);
+		}
 		return 0;
 	default:
 		return -EOPNOTSUPP;
@@ -2883,6 +2905,8 @@ xe_hwmon_get_preregistration_info(struct xe_hwmon *hwmon)
 	return xe_hwmon_init_temp_info(hwmon);
 }
 
+static void fan_post_lb_worker(struct work_struct *work);
+
 int xe_hwmon_register(struct xe_device *xe)
 {
 	struct device *dev = xe->drm.dev;
@@ -2898,9 +2922,12 @@ int xe_hwmon_register(struct xe_device *xe)
 	if (IS_SRIOV_VF(xe))
 		return 0;
 
-	hwmon = devm_kzalloc_obj(dev, *hwmon);
+	/* drmm keeps this state alive until late binding work is gone at device release. */
+	hwmon = drmm_kzalloc(&xe->drm, sizeof(*hwmon), GFP_KERNEL);
 	if (!hwmon)
 		return -ENOMEM;
+
+	INIT_DELAYED_WORK(&hwmon->fan_post_lb_work, fan_post_lb_worker);
 
 	hwmon->tjmax_fan_control_state = XE_TJMAX_FAN_CONTROL_UNKNOWN;
 
@@ -2908,13 +2935,19 @@ int xe_hwmon_register(struct xe_device *xe)
 	for (fan = 0; fan < FAN_MAX; fan++)
 		hwmon->fi[fan].pwm_enable_mode = XE_FAN_PWM_UNINITIALIZED;
 
-	ret = devm_mutex_init(dev, &hwmon->hwmon_lock);
+	ret = drmm_mutex_init(&xe->drm, &hwmon->hwmon_lock);
 	if (ret)
 		return ret;
 
+	ret = drmm_mutex_init(&xe->drm, &hwmon->registration_lock);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&hwmon->registration_lock);
+
 	/* There's only one instance of hwmon per device */
 	hwmon->xe = xe;
-	xe->hwmon = hwmon;
+	WRITE_ONCE(xe->hwmon, hwmon);
 
 	ret = xe_hwmon_get_preregistration_info(hwmon);
 	if (ret)
@@ -2937,11 +2970,17 @@ int xe_hwmon_register(struct xe_device *xe)
 		xe_log_err(xe, HWMON, ret, "Failed to register xe hwmon\n");
 		goto err_null_hwmon;
 	}
+	if (xe->info.has_fan_control &&
+	    (xe->info.late_bind_mask & BIT(XE_LB_FW_FAN_CONTROL))) {
+		hwmon->fan_worker_poll_count = 0;
+		xe_dbg(xe, "queue fan firmware provisioning check\n");
+		mod_delayed_work(system_dfl_wq, &hwmon->fan_post_lb_work, 0);
+	}
 
 	return 0;
 
 err_null_hwmon:
-	xe->hwmon = NULL;
+	WRITE_ONCE(xe->hwmon, NULL);
 	return ret;
 }
 
@@ -2954,11 +2993,27 @@ err_null_hwmon:
  */
 void xe_hwmon_unregister(struct xe_device *xe)
 {
-	if (!xe->hwmon)
+	struct xe_hwmon *hwmon;
+
+	hwmon = READ_ONCE(xe->hwmon);
+	if (!hwmon)
 		return;
 
-	hwmon_device_unregister(xe->hwmon->hwmon_dev);
-	xe->hwmon = NULL;
+	/* An in-flight late binding update finishes before xe->hwmon is cleared. */
+	mutex_lock(&hwmon->registration_lock);
+	if (READ_ONCE(xe->hwmon) != hwmon) {
+		mutex_unlock(&hwmon->registration_lock);
+		return;
+	}
+	WRITE_ONCE(xe->hwmon, NULL);
+	mutex_unlock(&hwmon->registration_lock);
+	cancel_delayed_work_sync(&hwmon->fan_post_lb_work);
+
+	/*
+	 * Sysfs callbacks may wait on hwmon_lock held by a late-bind update
+	 * that needs registration_lock.
+	 */
+	hwmon_device_unregister(hwmon->hwmon_dev);
 }
 
 /**
@@ -2975,6 +3030,12 @@ void xe_hwmon_suspend(struct xe_device *xe, bool runtime)
 
 	if (!hwmon || !xe->info.has_fan_control)
 		return;
+
+	cancel_delayed_work_sync(&hwmon->fan_post_lb_work);
+
+	scoped_guard(mutex, &hwmon->registration_lock) {
+		hwmon->fan_refresh_pending = !runtime || xe->d3cold.allowed;
+	}
 
 	/* Runtime suspend keeps the fan tables unless the device enters d3cold. */
 	if (runtime && !xe->d3cold.allowed) {
@@ -3026,6 +3087,36 @@ void xe_hwmon_suspend(struct xe_device *xe, bool runtime)
 	}
 }
 
+static void restart_fan_refresh(struct xe_hwmon *hwmon)
+{
+	struct xe_device *xe = hwmon->xe;
+
+	mutex_lock(&hwmon->registration_lock);
+	if (READ_ONCE(xe->hwmon) == hwmon &&
+	    hwmon->fan_refresh_pending &&
+	    (xe->info.late_bind_mask & BIT(XE_LB_FW_FAN_CONTROL))) {
+		hwmon->fan_worker_poll_count = 0;
+		xe_dbg(xe, "restart fan firmware provisioning checks\n");
+		mod_delayed_work(system_dfl_wq, &hwmon->fan_post_lb_work,
+				 XE_FAN_WORKER_POLL_INTERVAL);
+	}
+	mutex_unlock(&hwmon->registration_lock);
+}
+
+/**
+ * xe_hwmon_suspend_abort - Restart fan provisioning checks after failed suspend
+ * @xe: xe device instance
+ */
+void xe_hwmon_suspend_abort(struct xe_device *xe)
+{
+	struct xe_hwmon *hwmon = READ_ONCE(xe->hwmon);
+
+	if (!hwmon || !xe->info.has_fan_control)
+		return;
+
+	restart_fan_refresh(hwmon);
+}
+
 /**
  * xe_hwmon_resume - Restore hwmon state after resume
  * @xe: xe device instance
@@ -3040,6 +3131,8 @@ void xe_hwmon_resume(struct xe_device *xe, bool runtime)
 
 	if (!hwmon || !xe->info.has_fan_control)
 		return;
+
+	restart_fan_refresh(hwmon);
 
 	if (runtime && !xe->d3cold.allowed) {
 		xe_dbg(xe, "d3cold not allowed, skipping fan state restore\n");
@@ -3085,6 +3178,99 @@ void xe_hwmon_resume(struct xe_device *xe, bool runtime)
 
 		xe_dbg(xe, "fan %d user table restored\n", fan);
 	}
+}
+
+static void xe_hwmon_refresh_fan_data(struct xe_hwmon *hwmon)
+{
+	struct xe_device *xe = hwmon->xe;
+	int fan;
+
+	guard(mutex)(&hwmon->registration_lock);
+	if (READ_ONCE(xe->hwmon) != hwmon)
+		return;
+
+	guard(mutex)(&hwmon->hwmon_lock);
+
+	if (xe_hwmon_read_fan_control_info(hwmon))
+		xe_warn(hwmon->xe, "failed to read stock fan tables after late binding\n");
+
+	for (fan = 0; fan < FAN_MAX; fan++) {
+		struct xe_hwmon_fan_info *fi = &hwmon->fi[fan];
+		int ret;
+
+		if (!IS_FAN_ENABLED(hwmon, fan) ||
+		    (fi->pwm_enable_mode != XE_FAN_PWM_MANUAL_USER_TABLE &&
+		     fi->pwm_enable_mode != XE_FAN_PWM_FULL_SPEED))
+			continue;
+
+		ret = xe_hwmon_activate_user_fan_table(hwmon, fan,
+						       fi->pwm_enable_mode == XE_FAN_PWM_FULL_SPEED,
+						       USER_FAN_TABLE);
+		if (ret)
+			xe_warn(hwmon->xe,
+				"failed to restore fan %d user table after late binding, ret=%d\n",
+				fan, ret);
+	}
+}
+
+static void fan_post_lb_worker(struct work_struct *work)
+{
+	struct xe_hwmon *hwmon = container_of(to_delayed_work(work),
+						      struct xe_hwmon, fan_post_lb_work);
+	struct xe_device *xe = hwmon->xe;
+	const char *retry_reason;
+	u32 status = 0;
+	bool active;
+	int ret = 0;
+
+	active = xe_pm_runtime_get_if_active(xe);
+	if (!active) {
+		retry_reason = "device is not runtime active";
+		goto retry;
+	}
+
+	ret = xe_pcode_read(xe_device_get_root_tile(xe),
+			    PCODE_MBOX(PCODE_LATE_BINDING, GET_CAPABILITY_STATUS, 0),
+			    &status, NULL);
+	if (ret) {
+		retry_reason = "failed to read fan firmware provisioning status";
+		goto retry;
+	}
+
+	if (!(status & V1_FAN_SUPPORTED)) {
+		xe_dbg(xe, "fan firmware does not support fan control (status=%#x)\n", status);
+		mutex_lock(&hwmon->registration_lock);
+		hwmon->fan_refresh_pending = false;
+		mutex_unlock(&hwmon->registration_lock);
+		goto out;
+	}
+
+	if (status & V1_FAN_PROVISIONED) {
+		xe_dbg(xe, "fan firmware provisioned (status=%#x); refreshing fan data\n", status);
+		mutex_lock(&hwmon->registration_lock);
+		hwmon->fan_refresh_pending = false;
+		mutex_unlock(&hwmon->registration_lock);
+		xe_hwmon_refresh_fan_data(hwmon);
+		goto out;
+	}
+
+	retry_reason = "fan firmware not provisioned yet";
+retry:
+	mutex_lock(&hwmon->registration_lock);
+	if (READ_ONCE(xe->hwmon) == hwmon &&
+	    ++hwmon->fan_worker_poll_count < XE_FAN_WORKER_POLL_RETRIES) {
+		xe_dbg(xe, "retry fan firmware provisioning check: %s (ret=%d, status=%#x, poll %u/%u)\n",
+		       retry_reason, ret, status, hwmon->fan_worker_poll_count,
+		       XE_FAN_WORKER_POLL_RETRIES);
+		mod_delayed_work(system_dfl_wq, &hwmon->fan_post_lb_work,
+				 XE_FAN_WORKER_POLL_INTERVAL);
+	} else if (READ_ONCE(xe->hwmon) == hwmon) {
+		xe_dbg(xe, "timed out waiting for fan firmware provisioning\n");
+	}
+	mutex_unlock(&hwmon->registration_lock);
+out:
+	if (active)
+		xe_pm_runtime_put(xe);
 }
 
 MODULE_IMPORT_NS("INTEL_PMT_TELEMETRY");

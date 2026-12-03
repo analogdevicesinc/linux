@@ -1163,6 +1163,8 @@ void xe_device_shutdown(struct xe_device *xe)
 
 	drm_dbg(&xe->drm, "Shutting down device\n");
 
+	xe_hwmon_unregister(xe);
+
 	xe_display_shutdown(xe);
 
 	xe_irq_suspend(xe);
@@ -1479,6 +1481,7 @@ int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 err_display:
 	xe_display_pm_resume(xe);
 	xe_pxp_pm_resume(xe->pxp);
+	xe_hwmon_suspend_abort(xe);
 	return err;
 }
 
