@@ -16,6 +16,7 @@
 #include <linux/iio/backend.h>
 #include <linux/iio/iio.h>
 #include <linux/log2.h>
+#include <linux/math.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -28,14 +29,15 @@
 
 #define AD4040_REG_INTERFACE_CONFIG_B			0x01
 #define   AD4040_INTERFACE_CONFIG_B_SHORT_INST		BIT(3)
+#define AD4040_REG_ADC_CONFIG				0x16
+#define   AD4040_ADC_CONFIG_OUTPUT_SEL_MSK		GENMASK(1, 0)
+#define AD4040_REG_FILTER_CONTROL			0x1a
+#define   AD4040_FILTER_CONTROL_DEC_RATE_MSK		GENMASK(2, 0)
 #define AD4040_REG_TEST_PATTERN				0x21
 #define   AD4040_TEST_PATTERN_SEL_MSK			GENMASK(6, 5)
 #define   AD4040_TEST_PATTERN_EN			BIT(4)
 #define AD4040_REG_SYNC_CTRL				0x22
 #define   AD4040_SYNC_CTRL_SYNCB			BIT(0)
-#define AD4040_REG_FILTER_CONFIG			0x29
-#define   AD4040_FILTER_CONFIG_SINC_DEC_RATE_MSK	GENMASK(6, 3)
-#define   AD4040_FILTER_CONFIG_FILTER_SEL_MSK		GENMASK(1, 0)
 #define AD4040_REG_MAX					0x1154
 
 #define AD4040_SPI_READ					BIT(7)
@@ -46,25 +48,34 @@
 #define AD4040_FULL_SCALE_MV				6000
 #define AD4040_SYNC_TIMEOUT_US				10000
 
-enum ad4040_filter_type {
-	AD4040_FILTER_NONE,
-	AD4040_FILTER_SINC1,
-	AD4040_FILTER_SINC5,
-	AD4040_FILTER_SINC5_PF1,
+enum ad4040_output_sel {
+	AD4040_OUTPUT_SEL_ADC_CONV,
+	AD4040_OUTPUT_SEL_ADC_FILT,
+	AD4040_OUTPUT_SEL_DDC_COMP,
+	AD4040_OUTPUT_SEL_DDC_REAL,
 };
 
-static const char * const ad4040_filter_types[] = {
-	[AD4040_FILTER_NONE] = "none",
-	[AD4040_FILTER_SINC1] = "sinc1",
-	[AD4040_FILTER_SINC5] = "sinc5",
-	[AD4040_FILTER_SINC5_PF1] = "sinc5+pf1",
+static const char * const ad4040_output_sels[] = {
+	[AD4040_OUTPUT_SEL_ADC_CONV] = "adc-conv",
+	[AD4040_OUTPUT_SEL_ADC_FILT] = "adc-filt",
+	[AD4040_OUTPUT_SEL_DDC_COMP] = "ddc-comp",
+	[AD4040_OUTPUT_SEL_DDC_REAL] = "ddc-real",
 };
 
-static const int ad4040_osr_avail[] = {
-	2, 4, 8, 16, 32, 64, 128, 256, 512, 1024,
+static const int ad4040_dec_rates[] = {
+	1, 2, 4, 8, 16, 32, 64, 128,
 };
 
-static const int ad4040_osr_none[] = { 1 };
+/* Decimation rates supported by each output mode */
+static const struct {
+	int min;
+	int max;
+} ad4040_dec_rate_range[] = {
+	[AD4040_OUTPUT_SEL_ADC_CONV] = { 1, 1 },
+	[AD4040_OUTPUT_SEL_ADC_FILT] = { 2, 128 },
+	[AD4040_OUTPUT_SEL_DDC_COMP] = { 2, 128 },
+	[AD4040_OUTPUT_SEL_DDC_REAL] = { 1, 64 },
+};
 
 static const char * const ad4040_lane_modes[] = {
 	[IIO_BACKEND_LANE_MODE_DUAL] = "dual",
@@ -91,7 +102,7 @@ struct ad4040_state {
 	 * of the SPI instruction mode.
 	 */
 	struct mutex bus_lock;
-	enum ad4040_filter_type filter_type;
+	enum ad4040_output_sel output_sel;
 	enum iio_backend_lane_mode lane_mode;
 	unsigned int num_lanes;
 	/*
@@ -196,40 +207,43 @@ static int ad4040_get_osr(struct ad4040_state *st, int *val)
 	unsigned int reg;
 	int ret;
 
-	if (st->filter_type == AD4040_FILTER_NONE) {
-		*val = 1;
-		return IIO_VAL_INT;
-	}
-
-	ret = regmap_read(st->regmap, AD4040_REG_FILTER_CONFIG, &reg);
+	ret = regmap_read(st->regmap, AD4040_REG_FILTER_CONTROL, &reg);
 	if (ret)
 		return ret;
 
-	*val = BIT(FIELD_GET(AD4040_FILTER_CONFIG_SINC_DEC_RATE_MSK, reg) + 1);
+	*val = BIT(FIELD_GET(AD4040_FILTER_CONTROL_DEC_RATE_MSK, reg));
 
 	return IIO_VAL_INT;
 }
 
-static int ad4040_osr_max(enum ad4040_filter_type type)
-{
-	return type >= AD4040_FILTER_SINC5 ? 256 : 1024;
-}
-
 static int ad4040_set_osr(struct ad4040_state *st, int val)
 {
-	guard(mutex)(&st->lock);
+	unsigned int reg;
+	int ret;
 
-	if (st->filter_type == AD4040_FILTER_NONE)
-		return val == 1 ? 0 : -EINVAL;
-
-	if (val < 2 || val > ad4040_osr_max(st->filter_type) ||
+	if (val < ad4040_dec_rate_range[st->output_sel].min ||
+	    val > ad4040_dec_rate_range[st->output_sel].max ||
 	    !is_power_of_2(val))
 		return -EINVAL;
 
-	return regmap_update_bits(st->regmap, AD4040_REG_FILTER_CONFIG,
-				  AD4040_FILTER_CONFIG_SINC_DEC_RATE_MSK,
-				  FIELD_PREP(AD4040_FILTER_CONFIG_SINC_DEC_RATE_MSK,
-					     ilog2(val) - 1));
+	guard(mutex)(&st->lock);
+
+	ret = regmap_update_bits(st->regmap, AD4040_REG_FILTER_CONTROL,
+				 AD4040_FILTER_CONTROL_DEC_RATE_MSK,
+				 FIELD_PREP(AD4040_FILTER_CONTROL_DEC_RATE_MSK,
+					    ilog2(val)));
+	if (ret)
+		return ret;
+
+	/* The device ignores rates not supported by the current output mode */
+	ret = regmap_read(st->regmap, AD4040_REG_FILTER_CONTROL, &reg);
+	if (ret)
+		return ret;
+
+	if (FIELD_GET(AD4040_FILTER_CONTROL_DEC_RATE_MSK, reg) != ilog2(val))
+		return -EIO;
+
+	return 0;
 }
 
 static int ad4040_read_raw(struct iio_dev *indio_dev,
@@ -237,6 +251,7 @@ static int ad4040_read_raw(struct iio_dev *indio_dev,
 			   int *val, int *val2, long mask)
 {
 	struct ad4040_state *st = iio_priv(indio_dev);
+	int ret, osr;
 
 	switch (mask) {
 	case IIO_CHAN_INFO_SCALE:
@@ -244,7 +259,11 @@ static int ad4040_read_raw(struct iio_dev *indio_dev,
 		*val2 = chan->scan_type.realbits;
 		return IIO_VAL_FRACTIONAL_LOG2;
 	case IIO_CHAN_INFO_SAMP_FREQ:
-		*val = st->clk_rate;
+		ret = ad4040_get_osr(st, &osr);
+		if (ret < 0)
+			return ret;
+
+		*val = DIV_ROUND_CLOSEST(st->clk_rate, osr);
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_OVERSAMPLING_RATIO:
 		return ad4040_get_osr(st, val);
@@ -273,16 +292,13 @@ static int ad4040_read_avail(struct iio_dev *indio_dev,
 			     long mask)
 {
 	struct ad4040_state *st = iio_priv(indio_dev);
+	int min = ad4040_dec_rate_range[st->output_sel].min;
+	int max = ad4040_dec_rate_range[st->output_sel].max;
 
 	switch (mask) {
 	case IIO_CHAN_INFO_OVERSAMPLING_RATIO:
-		if (st->filter_type == AD4040_FILTER_NONE) {
-			*vals = ad4040_osr_none;
-			*length = ARRAY_SIZE(ad4040_osr_none);
-		} else {
-			*vals = ad4040_osr_avail;
-			*length = ilog2(ad4040_osr_max(st->filter_type));
-		}
+		*vals = &ad4040_dec_rates[ilog2(min)];
+		*length = ilog2(max) - ilog2(min) + 1;
 		*type = IIO_VAL_INT;
 		return IIO_AVAIL_LIST;
 	default:
@@ -315,63 +331,6 @@ static const struct iio_info ad4040_iio_info = {
 	.read_avail = ad4040_read_avail,
 	.update_scan_mode = ad4040_update_scan_mode,
 	.debugfs_reg_access = ad4040_reg_access,
-};
-
-static int ad4040_get_filter_type(struct iio_dev *indio_dev,
-				  const struct iio_chan_spec *chan)
-{
-	struct ad4040_state *st = iio_priv(indio_dev);
-	unsigned int reg;
-	int ret;
-
-	ret = regmap_read(st->regmap, AD4040_REG_FILTER_CONFIG, &reg);
-	if (ret)
-		return ret;
-
-	return FIELD_GET(AD4040_FILTER_CONFIG_FILTER_SEL_MSK, reg);
-}
-
-static int ad4040_set_filter_type(struct iio_dev *indio_dev,
-				  const struct iio_chan_spec *chan,
-				  unsigned int type)
-{
-	struct ad4040_state *st = iio_priv(indio_dev);
-	unsigned int reg;
-	int ret;
-
-	guard(mutex)(&st->lock);
-
-	ret = regmap_read(st->regmap, AD4040_REG_FILTER_CONFIG, &reg);
-	if (ret)
-		return ret;
-
-	/* The sinc5 filters do not support the two highest decimation rates */
-	if (type >= AD4040_FILTER_SINC5 &&
-	    FIELD_GET(AD4040_FILTER_CONFIG_SINC_DEC_RATE_MSK, reg) + 1 >
-	    ilog2(ad4040_osr_max(type)))
-		return -EINVAL;
-
-	ret = iio_backend_filter_type_set(st->back, type);
-	if (ret)
-		return ret;
-
-	ret = regmap_update_bits(st->regmap, AD4040_REG_FILTER_CONFIG,
-				 AD4040_FILTER_CONFIG_FILTER_SEL_MSK,
-				 FIELD_PREP(AD4040_FILTER_CONFIG_FILTER_SEL_MSK,
-					    type));
-	if (ret)
-		return ret;
-
-	st->filter_type = type;
-
-	return 0;
-}
-
-static const struct iio_enum ad4040_filter_type_enum = {
-	.items = ad4040_filter_types,
-	.num_items = ARRAY_SIZE(ad4040_filter_types),
-	.get = ad4040_get_filter_type,
-	.set = ad4040_set_filter_type,
 };
 
 static int ad4040_get_lane_mode(struct iio_dev *indio_dev,
@@ -410,9 +369,6 @@ static const struct iio_enum ad4040_lane_mode_enum = {
 };
 
 static const struct iio_chan_spec_ext_info ad4040_ext_info[] = {
-	IIO_ENUM("filter_type", IIO_SHARED_BY_ALL, &ad4040_filter_type_enum),
-	IIO_ENUM_AVAILABLE("filter_type", IIO_SHARED_BY_ALL,
-			   &ad4040_filter_type_enum),
 	IIO_ENUM("lane_mode", IIO_SHARED_BY_ALL, &ad4040_lane_mode_enum),
 	IIO_ENUM_AVAILABLE("lane_mode", IIO_SHARED_BY_ALL,
 			   &ad4040_lane_mode_enum),
@@ -538,6 +494,28 @@ static void ad4040_debugfs_init(struct iio_dev *indio_dev)
 	iio_backend_debugfs_add(st->back, indio_dev);
 }
 
+/*
+ * The output mode is fixed. The decimation rate must be supported by it, as
+ * the device ignores other rates, so it can only be set after the mode.
+ */
+static int ad4040_setup_output(struct ad4040_state *st)
+{
+	int rate = ad4040_dec_rate_range[st->output_sel].min;
+	int ret;
+
+	ret = regmap_update_bits(st->regmap, AD4040_REG_ADC_CONFIG,
+				 AD4040_ADC_CONFIG_OUTPUT_SEL_MSK,
+				 FIELD_PREP(AD4040_ADC_CONFIG_OUTPUT_SEL_MSK,
+					    st->output_sel));
+	if (ret)
+		return ret;
+
+	return regmap_update_bits(st->regmap, AD4040_REG_FILTER_CONTROL,
+				  AD4040_FILTER_CONTROL_DEC_RATE_MSK,
+				  FIELD_PREP(AD4040_FILTER_CONTROL_DEC_RATE_MSK,
+					     ilog2(rate)));
+}
+
 static int ad4040_setup_channels(struct iio_dev *indio_dev)
 {
 	struct ad4040_state *st = iio_priv(indio_dev);
@@ -610,6 +588,15 @@ static int ad4040_probe(struct spi_device *spi)
 		return dev_err_probe(dev, PTR_ERR(st->regmap),
 				     "failed to init register map\n");
 
+	ret = device_property_match_property_string(dev, "adi,output-sel",
+						    ad4040_output_sels,
+						    ARRAY_SIZE(ad4040_output_sels));
+	if (ret >= 0)
+		st->output_sel = ret;
+	else if (ret != -EINVAL)
+		return dev_err_probe(dev, ret,
+				     "invalid 'adi,output-sel' value\n");
+
 	st->num_lanes = 1;
 	device_property_read_u32(dev, "adi,num-lanes", &st->num_lanes);
 	if (!st->num_lanes || st->num_lanes > 2)
@@ -641,19 +628,16 @@ static int ad4040_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
-	/* Start in dual lane mode, without filter */
+	/* Start in dual lane mode */
 	ret = iio_backend_lane_mode_set(st->back, IIO_BACKEND_LANE_MODE_DUAL);
 	if (ret)
 		return ret;
 
 	st->lane_mode = IIO_BACKEND_LANE_MODE_DUAL;
 
-	ret = iio_backend_filter_type_set(st->back,
-					  IIO_BACKEND_FILTER_TYPE_DISABLED);
+	ret = ad4040_setup_output(st);
 	if (ret)
 		return ret;
-
-	st->filter_type = AD4040_FILTER_NONE;
 
 	indio_dev->name = st->info->name;
 	indio_dev->info = &ad4040_iio_info;
@@ -666,11 +650,7 @@ static int ad4040_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
-	/*
-	 * The device is not accessed here. On the evaluation setup it is
-	 * released from reset and clocked from user space, so the interface
-	 * alignment (lvds_sync) is triggered at runtime.
-	 */
+	/* The interface alignment (lvds_sync) is triggered at runtime */
 	ret = devm_iio_device_register(dev, indio_dev);
 	if (ret)
 		return ret;
