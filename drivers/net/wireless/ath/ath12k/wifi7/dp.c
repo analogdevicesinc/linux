@@ -174,6 +174,7 @@ struct ath12k_dp *ath12k_wifi7_dp_device_alloc(struct ath12k_base *ab)
 	dp->hal = &ab->hal;
 
 	dp->ops = &ath12k_wifi7_dp_arch_ops;
+	dp->global_peer_id_supported = false;
 
 	return dp;
 }

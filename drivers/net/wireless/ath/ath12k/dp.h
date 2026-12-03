@@ -284,6 +284,12 @@ struct ath12k_pdev_dp {
 #define DP_REO_QREF_NUM		GENMASK(31, 16)
 #define DP_MAX_PEER_ID		2047
 
+#define ATH12K_MAX_MLO_PEERS            256
+#define ATH12K_MLO_PEER_ID_INVALID      0xFFFF
+#define ATH12K_MLO_PEER_ID_PENDING      0xFFFE
+
+#define ATH12K_PEER_ML_ID_VALID  BIT(13)
+
 /* Total size of the LUT is based on 2K peers, each having reference
  * for 17tids, note each entry is of type ath12k_reo_queue_ref
  * hence total size is 2048 * 17 * 8 = 278528
@@ -530,6 +536,13 @@ struct ath12k_dp {
 
 	struct ath12k_hw_group *ag;
 	u8 device_id;
+
+	/*
+	 * When enabled, the device uses a single peer id allocator
+	 * common for ML and non ML peer in host instead of separate
+	 * ml peer id at host and firmware allocated link peer id/non ML peer ID
+	 */
+	bool global_peer_id_supported;
 
 	/* Lock for protection of peers and rhead_peer_addr */
 	spinlock_t dp_lock;

@@ -327,11 +327,31 @@ int ath12k_peer_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 	return ret;
 }
 
-u16 ath12k_peer_ml_alloc(struct ath12k_hw *ah)
+int ath12k_peer_ml_alloc(struct ath12k_hw *ah, struct ath12k_dp *dp, u16 *peer_id)
 {
 	u16 ml_peer_id;
 
 	lockdep_assert_wiphy(ah->hw->wiphy);
+
+	/*
+	 * On devices that use globally unique peer IDs the peer ID is allocated
+	 * at host and is used as a common id to represent ML peer and its link peers
+	 * for MLO cases or just as the link peer id for non ML cases.
+	 */
+	if (dp->global_peer_id_supported) {
+		*peer_id = ATH12K_MLO_PEER_ID_INVALID;
+		return 0;
+	}
+
+	if (!ah->host_alloc_ml_id) {
+		/*
+		 * On devices where firmware assigns the ML peer ID, defer the
+		 * RCU table publish to the HTT_T2H_MSG_TYPE_MLO_RX_PEER_MAP
+		 * handler.
+		 */
+		*peer_id = ATH12K_MLO_PEER_ID_PENDING;
+		return 0;
+	}
 
 	for (ml_peer_id = 0; ml_peer_id < ATH12K_MAX_MLO_PEERS; ml_peer_id++) {
 		if (test_bit(ml_peer_id, ah->free_ml_peer_id_map))
@@ -341,10 +361,13 @@ u16 ath12k_peer_ml_alloc(struct ath12k_hw *ah)
 		break;
 	}
 
-	if (ml_peer_id == ATH12K_MAX_MLO_PEERS)
-		return ATH12K_MLO_PEER_ID_INVALID;
+	if (ml_peer_id == ATH12K_MAX_MLO_PEERS) {
+		*peer_id = ATH12K_MLO_PEER_ID_INVALID;
+		return -ENOMEM;
+	}
 
-	return ml_peer_id | ATH12K_PEER_ML_ID_VALID;
+	*peer_id = ml_peer_id | ATH12K_PEER_ML_ID_VALID;
+	return 0;
 }
 
 void ath12k_peer_ml_free(struct ath12k_hw *ah, struct ath12k_sta *ahsta)

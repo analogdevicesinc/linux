@@ -10,6 +10,7 @@
 #include "dp_rx.h"
 
 #define ATH12K_DP_PEER_ID_INVALID              0x3FFF
+#define ATH12K_DP_PEER_TABLE_DEVICE_ID_SHIFT  10
 
 struct ppdu_user_delayba {
 	u16 sw_peer_id;
@@ -20,8 +21,6 @@ struct ppdu_user_delayba {
 	u32 rate_flags;
 	u32 resp_rate_flags;
 };
-
-#define ATH12K_PEER_ML_ID_VALID         BIT(13)
 
 struct ath12k_rx_peer_rate_stats {
 	u64 ht_mcs_count[HAL_RX_MAX_MCS_HT + 1];
@@ -189,7 +188,6 @@ struct ath12k_dp_peer *ath12k_dp_peer_find_by_addr(struct ath12k_dp_hw *dp_hw, u
 struct ath12k_dp_peer *ath12k_dp_peer_find_by_addr_and_sta(struct ath12k_dp_hw *dp_hw,
 							   u8 *addr,
 							   struct ieee80211_sta *sta);
-u16 ath12k_dp_peer_get_peerid_index(struct ath12k_dp *dp, u16 peer_id);
 struct ath12k_dp_peer *ath12k_dp_peer_find_by_peerid(struct ath12k_pdev_dp *dp_pdev,
 						     u16 peer_id);
 struct ath12k_dp_link_peer *
@@ -218,4 +216,27 @@ void ath12k_dp_peer_hash_table_add(struct ath12k_dp_hw *dp_hw,
 				   struct ath12k_dp_peer *dp_peer);
 void ath12k_dp_peer_hash_table_delete(struct ath12k_dp_hw *dp_hw,
 				      struct ath12k_dp_peer *dp_peer);
+
+/*
+ * When global_peer_id is supported, the index is same as the peer_id and no
+ * specific ml peer id or peer index per device is used.
+ *
+ * In other cases,
+ * Index of ath12k_dp_peer for MLO client is same as peer id of ath12k_dp_peer,
+ * while for ath12k_dp_link_peer(mlo and non-mlo) and ath12k_dp_peer for
+ * Non-MLO client it is derived as ((DEVICE_ID << 10) | (10 bits of peer id)).
+ *
+ * This is done because ml_peer_id and peer_id_table are at hw granularity,
+ * while link_peer_id is at device granularity, hence in order to avoid
+ * conflict this approach is followed.
+ */
+static inline u16
+ath12k_dp_peer_get_peerid_index(struct ath12k_dp *dp, u16 peer_id)
+{
+	if (dp->global_peer_id_supported)
+		return peer_id;
+
+	return (peer_id & ATH12K_PEER_ML_ID_VALID) ? peer_id
+		: ((dp->device_id << ATH12K_DP_PEER_TABLE_DEVICE_ID_SHIFT) | peer_id);
+}
 #endif

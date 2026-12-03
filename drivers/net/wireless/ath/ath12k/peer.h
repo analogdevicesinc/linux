@@ -36,6 +36,6 @@ void ath12k_link_sta_hlist_delete(struct ath12k *ar, struct ath12k_link_sta *ars
 int ath12k_link_sta_hlist_add(struct ath12k *ar, struct ath12k_link_sta *arsta);
 struct ath12k_link_sta *ath12k_link_sta_find_by_addr(struct ath12k *ar,
 						     const u8 *addr);
-u16 ath12k_peer_ml_alloc(struct ath12k_hw *ah);
+int ath12k_peer_ml_alloc(struct ath12k_hw *ah, struct ath12k_dp *dp, u16 *peer_id);
 void ath12k_peer_ml_free(struct ath12k_hw *ah, struct ath12k_sta *ahsta);
 #endif /* _PEER_H_ */

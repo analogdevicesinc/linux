@@ -458,23 +458,6 @@ ath12k_dp_peer_create_find(struct ath12k_dp_hw *dp_hw,
 }
 EXPORT_SYMBOL(ath12k_dp_peer_create_find);
 
-/*
- * Index of ath12k_dp_peer for MLO client is same as peer id of ath12k_dp_peer,
- * while for ath12k_dp_link_peer(mlo and non-mlo) and ath12k_dp_peer for
- * Non-MLO client it is derived as ((DEVICE_ID << 10) | (10 bits of peer id)).
- *
- * This is done because ml_peer_id and peer_id_table are at hw granularity,
- * while link_peer_id is at device granularity, hence in order to avoid
- * conflict this approach is followed.
- */
-#define ATH12K_DP_PEER_TABLE_DEVICE_ID_SHIFT        10
-
-u16 ath12k_dp_peer_get_peerid_index(struct ath12k_dp *dp, u16 peer_id)
-{
-	return (peer_id & ATH12K_PEER_ML_ID_VALID) ? peer_id :
-		((dp->device_id << ATH12K_DP_PEER_TABLE_DEVICE_ID_SHIFT) | peer_id);
-}
-
 struct ath12k_dp_peer *ath12k_dp_peer_find_by_peerid(struct ath12k_pdev_dp *dp_pdev,
 						     u16 peer_id)
 {

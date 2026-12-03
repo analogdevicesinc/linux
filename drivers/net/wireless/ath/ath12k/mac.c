@@ -7815,23 +7815,16 @@ int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 		/* ML sta */
 		if (sta->mlo && !ahsta->links_map &&
 		    (hweight16(sta->valid_links) == 1)) {
-			if (ah->host_alloc_ml_id) {
-				ahsta->ml_peer_id = ath12k_peer_ml_alloc(ah);
-				if (ahsta->ml_peer_id == ATH12K_MLO_PEER_ID_INVALID) {
-					ath12k_hw_warn(ah, "unable to allocate ML peer id for sta %pM",
-						       sta->addr);
-					goto exit;
-				}
-			} else {
-				/*
-				 * firmware allocates the ML peer ID and notifies
-				 * the host via HTT_T2H_MSG_TYPE_MLO_RX_PEER_MAP
-				 */
-				ahsta->ml_peer_id = ATH12K_MLO_PEER_ID_PENDING;
+			ret = ath12k_peer_ml_alloc(ah, dp,
+						   &dp_params.peer_id);
+			if (ret) {
+				ath12k_hw_warn(ah, "unable to allocate ML peer id for sta %pM",
+					       sta->addr);
+				goto exit;
 			}
 
+			ahsta->ml_peer_id = dp_params.peer_id;
 			dp_params.is_mlo = true;
-			dp_params.peer_id = ahsta->ml_peer_id;
 		}
 
 		dp_params.sta = sta;
