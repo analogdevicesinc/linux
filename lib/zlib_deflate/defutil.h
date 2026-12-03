@@ -3,6 +3,13 @@
 
 #include <linux/zutil.h>
 
+/* define NO_GZIP when compiling if you want to disable gzip header and
+   trailer creation by deflate().  NO_GZIP would be used to avoid linking in
+   the crc code when it is not needed.  For shared libraries, gzip encoding
+   should be left enabled.
+   The kernel copy does not provide crc32() to this code, so GZIP is never
+   defined here: the kernel always builds the NO_GZIP variant. */
+
 #define Assert(err, str)
 #define Trace(dummy)
 #define Tracev(dummy)
@@ -77,7 +84,7 @@ typedef struct deflate_state {
     ulg   pending_buf_size; /* size of pending_buf */
     Byte *pending_out;   /* next pending byte to output to the stream */
     int   pending;       /* nb of bytes in the pending buffer */
-    int   noheader;      /* suppress zlib header and adler32 */
+    int   wrap;          /* bit 0 true for zlib, bit 1 true for gzip */
     Byte  data_type;     /* UNKNOWN, BINARY or ASCII */
     Byte  method;        /* STORED (for zip only) or DEFLATED */
     int   last_flush;    /* value of flush param for previous deflate call */
