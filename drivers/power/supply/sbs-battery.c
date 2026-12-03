@@ -1253,8 +1253,7 @@ static int sbs_suspend(struct device *dev)
 	struct sbs_info *chip = i2c_get_clientdata(client);
 	int ret;
 
-	if (chip->poll_time > 0)
-		cancel_delayed_work_sync(&chip->work);
+	cancel_delayed_work_sync(&chip->work);
 
 	if (chip->flags & SBS_FLAGS_TI_BQ20ZX5) {
 		/* Write to manufacturer access with sleep command. */
