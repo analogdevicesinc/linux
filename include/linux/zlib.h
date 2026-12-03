@@ -32,7 +32,7 @@
 
 #include <linux/zconf.h>
 
-/* zlib deflate based on ZLIB_VERSION "1.1.3" */
+/* zlib deflate based on ZLIB_VERSION "1.1.4" */
 /* zlib inflate based on ZLIB_VERSION "1.2.3" */
 
 /*
