@@ -339,6 +339,7 @@ struct ath12k_link_vif {
 	int txpower;
 	bool rsnie_present;
 	bool wpaie_present;
+	bool self_peer_authorized;
 	u8 vdev_stats_id;
 	u32 punct_bitmap;
 	u8 link_id;

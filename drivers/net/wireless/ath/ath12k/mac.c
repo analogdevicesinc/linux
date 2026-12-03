@@ -1869,6 +1869,32 @@ free_bcn_skb:
 	return ret;
 }
 
+static int ath12k_mac_authorize_self_peer(struct ath12k_link_vif *arvif)
+{
+	struct ath12k *ar = arvif->ar;
+	enum wmi_peer_authorize_mode mode;
+	int ret;
+
+	if (arvif->self_peer_authorized)
+		return 0;
+
+	if (arvif->rsnie_present || arvif->wpaie_present)
+		mode = WMI_PEER_AUTHORIZE_MODE_SECURED;
+	else
+		mode = WMI_PEER_AUTHORIZE_MODE_OPEN;
+
+	ret = ath12k_wmi_set_peer_param(ar, arvif->bssid, arvif->vdev_id,
+					WMI_PEER_AUTHORIZE, mode);
+	if (ret) {
+		ath12k_warn(ar->ab, "unable to authorize self peer %pM vdev %d: %d\n",
+			    arvif->bssid, arvif->vdev_id, ret);
+		return ret;
+	}
+
+	arvif->self_peer_authorized = true;
+	return 0;
+}
+
 static void ath12k_control_beaconing(struct ath12k_link_vif *arvif,
 				     struct ieee80211_bss_conf *info)
 {
@@ -1886,6 +1912,7 @@ static void ath12k_control_beaconing(struct ath12k_link_vif *arvif,
 				    arvif->vdev_id, ret);
 
 		arvif->is_up = false;
+		arvif->self_peer_authorized = false;
 		return;
 	}
 
@@ -1900,6 +1927,12 @@ static void ath12k_control_beaconing(struct ath12k_link_vif *arvif,
 	ahvif->aid = 0;
 
 	ether_addr_copy(arvif->bssid, info->addr);
+
+	if (ahvif->vdev_type == WMI_VDEV_TYPE_AP) {
+		ret = ath12k_mac_authorize_self_peer(arvif);
+		if (ret)
+			return;
+	}
 
 	params.vdev_id = arvif->vdev_id;
 	params.aid = ahvif->aid;

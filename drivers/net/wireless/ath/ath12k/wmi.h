@@ -2335,6 +2335,11 @@ enum wmi_peer_param {
 	WMI_PEER_CHWIDTH_PUNCTURE_20MHZ_BITMAP = 39,
 };
 
+enum wmi_peer_authorize_mode {
+	WMI_PEER_AUTHORIZE_MODE_SECURED = 1,
+	WMI_PEER_AUTHORIZE_MODE_OPEN = 2,
+};
+
 #define WMI_PEER_PUNCTURE_BITMAP		GENMASK(23, 8)
 
 enum wmi_slot_time {
