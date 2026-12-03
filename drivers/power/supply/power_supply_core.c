@@ -1961,8 +1961,8 @@ void power_supply_unregister(struct power_supply *psy)
 	scoped_guard(rwsem_write, &psy->epc_sem)
 		psy->removing = true;
 
-	cancel_work_sync(&psy->changed_work);
 	cancel_delayed_work_sync(&psy->deferred_register_work);
+	cancel_work_sync(&psy->changed_work);
 	sysfs_remove_link(&psy->dev.kobj, "powers");
 	power_supply_remove_hwmon_sysfs(psy);
 	power_supply_remove_triggers(psy);
