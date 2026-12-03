@@ -882,10 +882,10 @@ static int ad4170_set_filter_type(struct iio_dev *indio_dev,
 	 * filter_fs value affects the ODR (sampling_frequency), changing the
 	 * filter may lead to a change in the sampling frequency.
 	 */
-	scoped_guard(mutex, &st->lock) {
-		if (!iio_device_claim_direct(indio_dev))
-			return -EBUSY;
+	if (!iio_device_claim_direct(indio_dev))
+		return -EBUSY;
 
+	scoped_guard(mutex, &st->lock) {
 		if (val == AD4170_SINC5_AVG || val == AD4170_SINC3)
 			setup->filter_fs = clamp(setup->filter_fs,
 						 AD4170_SINC3_MIN_FS,
@@ -900,8 +900,8 @@ static int ad4170_set_filter_type(struct iio_dev *indio_dev,
 					    filter_type_conf);
 
 		ret = ad4170_write_channel_setup(st, chan->address, false);
-		iio_device_release_direct(indio_dev);
 	}
+	iio_device_release_direct(indio_dev);
 
 	return ret;
 }
@@ -1290,15 +1290,18 @@ static int ad4170_read_raw(struct iio_dev *indio_dev,
 	unsigned int pga, fs_idx;
 	int ret;
 
-	guard(mutex)(&st->lock);
-	switch (info) {
-	case IIO_CHAN_INFO_RAW:
+	if (info == IIO_CHAN_INFO_RAW) {
 		if (!iio_device_claim_direct(indio_dev))
 			return -EBUSY;
 
-		ret = ad4170_read_sample(indio_dev, chan, val);
+		scoped_guard(mutex, &st->lock)
+			ret = ad4170_read_sample(indio_dev, chan, val);
 		iio_device_release_direct(indio_dev);
 		return ret;
+	}
+
+	guard(mutex)(&st->lock);
+	switch (info) {
 	case IIO_CHAN_INFO_SCALE:
 		pga = FIELD_GET(AD4170_AFE_PGA_GAIN_MSK, setup->afe);
 		switch (chan->type) {
