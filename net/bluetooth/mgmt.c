@@ -10407,9 +10407,12 @@ void mgmt_device_connected(struct hci_dev *hdev, struct hci_conn *conn,
 	/* Connections that negotiated encryption as part of setup (e.g. via
 	 * an existing link key) had their security level change suppressed
 	 * since userspace did not know about them yet, so report it now.
-	 * Unencrypted connections have no change to report.
+	 * Unencrypted connections have no change to report, and those still
+	 * waiting for the encryption key size to be validated have it
+	 * reported by hci_conn_enc_key_size_set() instead.
 	 */
-	if (test_bit(HCI_CONN_ENCRYPT, conn->flags))
+	if (test_bit(HCI_CONN_ENCRYPT, conn->flags) &&
+	    !test_bit(HCI_CONN_ENC_KEY_SIZE_PEND, conn->flags))
 		mgmt_security_level_changed(conn);
 }
 
