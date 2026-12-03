@@ -73,7 +73,7 @@
 		reg = <0x50>;
 		bootph-pre-ram;
 		vcc-supply = <&buck3_1v8>;
-		pagesize = <16>;
+		pagesize = <8>;
 		read-only;
 		size = <256>;
 
