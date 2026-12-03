@@ -206,6 +206,46 @@ __noinline int watchdog(struct Qdisc *sch __arg_trusted)
 	return 0;
 }
 
+__noinline int nested_fn(struct Qdisc *sch __arg_trusted)
+{
+	return watchdog(sch);
+}
+
+static int arm(__u32 i, struct Qdisc **sch)
+{
+	bpf_qdisc_watchdog_schedule(*sch, 0, 0);
+	return 0;
+}
+
+__noinline int loops(struct Qdisc *sch __arg_trusted)
+{
+	return bpf_loop(1, arm, &sch, 0);
+}
+
+__noinline int leaves(int x)
+{
+	/* unwind_exit */
+	if (x)
+		asm volatile ("r0 = 5; .byte 0x95, %0, 0, 0, 0, 0, 0, 0;" ::
+			      "i"(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? 0x10 : 0x01) : "r0");
+	return 0;
+}
+
+static __noinline int throws_or_leaves(int x)
+{
+	if (x == 7)
+		bpf_throw(0);
+	return leaves(x);
+}
+
+__noinline int arg1(__u64 *ctx __arg_ctx)
+{
+	return ctx[1];
+}
+
+SEC("raw_tp") int tp_1(__u64 *ctx) { return arg1(ctx); }
+SEC("raw_tp") int tp_2(__u64 *ctx) { return arg1(ctx); }
+
 __noinline int pid(__u64 *ctx __arg_ctx)
 {
 	struct task_struct *task = (void *)ctx[1];
@@ -233,12 +273,40 @@ static __noinline int lookup(int *key)
 	return 0;
 }
 
+__noinline int find(void)
+{
+	return traced = !bpf_map_lookup_elem(&devmap, &zero);
+}
+
 PAIR(sleep, ".s", bpf_testmod_ops3, test_2, test_1, sleeps, &traced);
 PAIR(rcu, ".s", bpf_testmod_ops3, test_2, test_1, lookup, &zero);
 PAIR(helper, "", tcp_congestion_ops, init, release, set_opt, (void *)ctx[0]);
 PAIR(kfunc, "", Qdisc_ops, dequeue, reset, watchdog, (void *)ctx[0]);
+PAIR(nested, "", Qdisc_ops, dequeue, reset, nested_fn, (void *)ctx[0]);
+PAIR(callback, "", Qdisc_ops, dequeue, reset, loops, (void *)ctx[0]);
+PAIR(unwind, "", Qdisc_ops, reset, dequeue, throws_or_leaves, zero);
+PAIR(once, "", tcp_congestion_ops, init, cwnd_event, set_opt, (void *)ctx[0]);
 PAIR(context, "", bpf_testmod_ops, test_maybe_null, test_2, pid, ctx);
 PAIR(cookie, "", Qdisc_ops, reset, dequeue, throws, zero);
+
+/* The sleepable one comes second */
+SEC("?struct_ops") long rcu_global_1(__u64 *ctx)
+{
+	return find();
+}
+
+SEC("?struct_ops.s/second") long rcu_global_2(__u64 *ctx)
+{
+	bpf_rcu_read_lock();
+	find();
+	bpf_rcu_read_unlock();
+	return 0;
+}
+
+SEC("?.struct_ops") struct Qdisc_ops rcu_global = {
+	.reset = (void *)rcu_global_1,
+	.destroy = (void *)rcu_global_2,
+};
 
 /* They return 2 and 1 when they are cancelled. What throws() leaves with is passed on. */
 PAIR(value, "", tcp_congestion_ops, ssthresh, undo_cwnd, down1, big);

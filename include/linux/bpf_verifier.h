@@ -2013,6 +2013,8 @@ struct bpf_verifier_env {
 	struct bpf_subprog_info *subprog_info;
 	/* subprog indices sorted in topological order: leaves first, callers last */
 	int *subprog_topo_order;
+	struct bpf_call_graph calls;	/* marks: see mark_pass_subprogs() */
+	u32 pass_len;			/* insns of the marked subprogs */
 	/*
 	 * Pointers to static subprogs found in frozen read-only maps of the
 	 * program, see resolve_func_ptrs(). Sorted by map and map_off.
@@ -2203,6 +2205,13 @@ static inline void bpf_note_bug(struct bpf_verifier_env *env)
 		bpf_note_bug(env);								\
 		bpf_log(&env->log, "verifier bug: " fmt "\n", ##args);				\
 	})
+
+/* Two loops, break does not leave it */
+#define bpf_for_each_pass_insn(env, i)							\
+	for (u32 ___s = 0, ___end; ___s < (env)->subprog_cnt; ___s++)			\
+		for (i = (env)->subprog_info[___s].start,				\
+		     ___end = (env)->calls.marks[___s] ? (env)->subprog_info[___s + 1].start : 0; \
+		     i < ___end; i++)
 
 static inline void mark_calls_callback(struct bpf_verifier_env *env, int idx)
 {

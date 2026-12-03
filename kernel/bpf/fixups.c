@@ -708,7 +708,7 @@ int bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env, bool in_pass)
 	do {
 		changed = false;
 		/* callees come first: only callx and a cycle of calls take more than one round */
-		err = in_pass ? bpf_add_cost_and_check(env, env->prog->len, BPF_COST_SCAN) :
+		err = in_pass ? bpf_add_cost_and_check(env, env->pass_len, BPF_COST_SCAN) :
 		      bpf_must_abort() ? -EINTR : 0;
 		if (err)
 			return err;
@@ -716,7 +716,8 @@ int bpf_mark_subprogs_that_unwind(struct bpf_verifier_env *env, bool in_pass)
 			s = env->subprog_topo_order[k];
 			sub = &env->subprog_info[s];
 			if ((sub->can_unwind && sub->can_cancel) ||
-			    (!sub->main && !sub->bail_unwinds))
+			    (!sub->main && !sub->bail_unwinds) ||
+			    (in_pass && !env->calls.marks[s]))
 				continue;
 			unwinds = sub->can_unwind;
 			cancels = sub->can_cancel;
