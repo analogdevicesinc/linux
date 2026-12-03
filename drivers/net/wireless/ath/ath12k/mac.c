@@ -16,6 +16,7 @@
 #include "hw.h"
 #include "dp_tx.h"
 #include "dp_rx.h"
+#include "dp_peer.h"
 #include "testmode.h"
 #include "peer.h"
 #include "debugfs.h"
@@ -1241,7 +1242,8 @@ void ath12k_mac_peer_cleanup_all(struct ath12k *ar)
 	list_for_each_entry_safe_reverse(arvif, tmp_vif, &ar->arvifs, list) {
 		if ((arvif->ahvif->vdev_type == WMI_VDEV_TYPE_AP) &&
 		    (arvif->link_id < IEEE80211_MLD_MAX_NUM_LINKS)) {
-			ath12k_dp_peer_delete(dp_hw, arvif->bssid, NULL);
+			ath12k_dp_arch_peer_delete(ar->ab->dp, ar->ah, arvif->bssid,
+						   NULL);
 			arvif->num_stations = 0;
 		}
 	}
@@ -4301,7 +4303,8 @@ static void ath12k_mac_remove_link_interface(struct ieee80211_hw *hw,
 				    arvif->vdev_id, arvif->link_id, ret);
 
 		if (arvif->link_id < IEEE80211_MLD_MAX_NUM_LINKS)
-			ath12k_dp_peer_delete(&ah->dp_hw, arvif->bssid, NULL);
+			ath12k_dp_arch_peer_delete(ar->ab->dp, ah, arvif->bssid,
+						   NULL);
 	}
 	ath12k_mac_vdev_delete(ar, arvif);
 }
@@ -7779,8 +7782,16 @@ int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 	u16 selected_links = 0;
 	u8 link_id = 0, i;
 	struct ath12k *ar;
-	int ret = -EINVAL;
+	/*
+	 * Since ath12k driver does not support cross generation Wi-Fi devices
+	 * participating in the same hardware group, all participating links
+	 * belong to the same Wi-Fi generation (Wi-Fi 7 or Wi-Fi 8) and share
+	 * the same dp->ops.
+	 * We use radio[0] to derive 'dp' and use it across this function.
+	 */
+	struct ath12k_dp *dp = ath12k_ah_to_ar(ah, 0)->ab->dp;
 	struct ath12k_dp_peer_create_params dp_params = {};
+	int ret = -EINVAL;
 
 	lockdep_assert_wiphy(hw->wiphy);
 
@@ -7824,11 +7835,12 @@ int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 		}
 
 		dp_params.sta = sta;
+		ether_addr_copy(dp_params.addr, sta->addr);
 
 		if (vif->type == NL80211_IFTYPE_AP)
 			dp_params.ucast_ra_only = true;
 
-		ret = ath12k_dp_peer_create(&ah->dp_hw, sta->addr, &dp_params);
+		ret = ath12k_dp_arch_peer_create(dp, ah, &dp_params);
 		if (ret) {
 			ath12k_hw_warn(ah, "unable to create ath12k_dp_peer for sta %pM, ret: %d",
 				       sta->addr, ret);
@@ -7948,7 +7960,7 @@ int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 		if (sta->mlo)
 			ath12k_mac_ml_station_remove(ahvif, ahsta);
 
-		ath12k_dp_peer_delete(&ah->dp_hw, sta->addr, sta);
+		ath12k_dp_arch_peer_delete(dp, ah, sta->addr, sta);
 	}
 
 	ret = 0;
@@ -7957,7 +7969,7 @@ int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 free_unassign_link:
 	ath12k_mac_free_unassign_link_sta(ah, ahsta, link_id);
 peer_delete:
-	ath12k_dp_peer_delete(&ah->dp_hw, sta->addr, sta);
+	ath12k_dp_arch_peer_delete(dp, ah, sta->addr, sta);
 ml_peer_id_clear:
 	if (sta->mlo)
 		ath12k_peer_ml_free(ah, ahsta);
@@ -10544,7 +10556,8 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif)
 		params.ucast_ra_only = true;
 
 		if (arvif->link_id < IEEE80211_MLD_MAX_NUM_LINKS) {
-			ret = ath12k_dp_peer_create(&ah->dp_hw, arvif->bssid, &params);
+			ether_addr_copy(params.addr, arvif->bssid);
+			ret = ath12k_dp_arch_peer_create(ab->dp, ah, &params);
 			if (ret) {
 				ath12k_warn(ab, "failed to vdev %d create dp_peer for AP: %d\n",
 					    arvif->vdev_id, ret);
@@ -10674,7 +10687,8 @@ err_peer_del:
 
 err_dp_peer_del:
 	if (dp_peer_created)
-		ath12k_dp_peer_delete(&ah->dp_hw, arvif->bssid, NULL);
+		ath12k_dp_arch_peer_delete(ab->dp, ah, arvif->bssid,
+					   NULL);
 
 err_vdev_del:
 	if (ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR) {

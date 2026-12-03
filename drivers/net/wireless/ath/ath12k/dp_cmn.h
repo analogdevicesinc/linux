@@ -79,6 +79,7 @@ struct ath12k_per_peer_tx_stats {
 };
 
 struct ath12k_dp_peer_create_params {
+	u8 addr[ETH_ALEN];
 	struct ieee80211_sta *sta;
 	bool is_mlo;
 	u16 peer_id;

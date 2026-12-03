@@ -16,6 +16,7 @@
 #define MAX_RXDMA_PER_PDEV     2
 
 struct ath12k_base;
+struct ath12k_hw;
 struct ath12k_dp_link_peer;
 struct ath12k_dp;
 struct ath12k_vif;
@@ -405,6 +406,10 @@ struct ath12k_dp_arch_ops {
 	void (*peer_rx_tid_qref_reset)(struct ath12k_base *ab, u16 peer_id, u16 tid);
 	int (*rx_tid_delete_handler)(struct ath12k_base *ab,
 				     struct ath12k_dp_rx_tid_rxq *rx_tid);
+	int (*peer_create)(struct ath12k_hw *ah,
+			   struct ath12k_dp_peer_create_params *params);
+	void (*peer_delete)(struct ath12k_hw *ah, u8 *addr,
+			    struct ieee80211_sta *sta);
 };
 
 struct ath12k_device_dp_tx_err_stats {
@@ -668,6 +673,23 @@ ath12k_dp_to_pdev_dp(struct ath12k_dp *dp, u8 pdev_idx)
 			 "ath12k dp to dp pdev called without rcu lock");
 
 	return rcu_dereference(dp->dp_pdevs[pdev_idx]);
+}
+
+static inline int
+ath12k_dp_arch_peer_create(struct ath12k_dp *dp,
+			   struct ath12k_hw *ah,
+			   struct ath12k_dp_peer_create_params *params)
+{
+	return dp->ops->peer_create(ah, params);
+}
+
+static inline void
+ath12k_dp_arch_peer_delete(struct ath12k_dp *dp,
+			   struct ath12k_hw *ah,
+			   u8 *addr,
+			   struct ieee80211_sta *sta)
+{
+	dp->ops->peer_delete(ah, addr, sta);
 }
 
 static inline u32
