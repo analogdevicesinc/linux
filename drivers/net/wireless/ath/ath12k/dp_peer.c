@@ -570,13 +570,6 @@ int ath12k_dp_link_peer_assign(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
 		goto err_dp_peer;
 	}
 
-	/*
-	 * Set peer_id in dp_peer for non-mlo client, peer_id for mlo client is
-	 * set during dp_peer create
-	 */
-	if (!dp_peer->is_mlo)
-		dp_peer->peer_id = peer->peer_id;
-
 	peer->dp_peer = dp_peer;
 
 	/*
@@ -590,11 +583,14 @@ int ath12k_dp_link_peer_assign(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_hw,
 		dp_peer->link_id_map[peer->drv_link_id] = link_id;
 	}
 
-	peerid_index = ath12k_dp_peer_get_peerid_index(dp, peer->peer_id);
+	if (peer->peer_id != ATH12K_MLO_PEER_ID_INVALID) {
+		if (!dp_peer->is_mlo)
+			dp_peer->peer_id = peer->peer_id;
+		peerid_index = ath12k_dp_peer_get_peerid_index(dp, peer->peer_id);
+		rcu_assign_pointer(dp_hw->dp_peers[peerid_index], dp_peer);
+	}
 
 	rcu_assign_pointer(dp_peer->link_peers[peer->link_id], peer);
-
-	rcu_assign_pointer(dp_hw->dp_peers[peerid_index], dp_peer);
 
 	spin_unlock_bh(&dp_hw->peer_lock);
 
@@ -658,11 +654,12 @@ void ath12k_dp_link_peer_unassign(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_
 
 	ath12k_dp_peer_free_logical_link_id(dp, peer);
 
-	peerid_index = ath12k_dp_peer_get_peerid_index(dp, peer->peer_id);
-
 	rcu_assign_pointer(dp_peer->link_peers[peer->link_id], NULL);
 
-	rcu_assign_pointer(dp_hw->dp_peers[peerid_index], NULL);
+	if (peer->peer_id != ATH12K_MLO_PEER_ID_INVALID) {
+		peerid_index = ath12k_dp_peer_get_peerid_index(dp, peer->peer_id);
+		rcu_assign_pointer(dp_hw->dp_peers[peerid_index], NULL);
+	}
 
 	spin_unlock_bh(&dp_hw->peer_lock);
 
