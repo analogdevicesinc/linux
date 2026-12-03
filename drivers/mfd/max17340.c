@@ -274,10 +274,15 @@ static irqreturn_t max17340_irq_handler(int irq, void *data)
 	regmap_write(mfd->regmap, MAX17340_PROTALRT, 0);
 
 	/* Notify userspace of battery state change */
-	if (notify_battery && mfd->battery)
-		power_supply_changed(mfd->battery);
-	if (notify_battery && mfd->charger)
-		power_supply_changed(mfd->charger);
+	if (notify_battery) {
+		struct power_supply *battery = READ_ONCE(mfd->battery);
+		struct power_supply *charger = READ_ONCE(mfd->charger);
+
+		if (battery)
+			power_supply_changed(battery);
+		if (charger)
+			power_supply_changed(charger);
+	}
 
 	return IRQ_HANDLED;
 }

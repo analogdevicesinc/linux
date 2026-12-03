@@ -453,7 +453,7 @@ int max17340_mailbox_read_fw_version(struct max17340_dev *mfd,
 /* Unit conversion helper functions */
 static inline int max17340_raw_to_uv(unsigned int raw)
 {
-	return (raw * MAX17340_VOLTAGE_LSB_UV) / 1000;
+	return div_u64((u64)raw * MAX17340_VOLTAGE_LSB_UV, 1000);
 }
 
 static inline int max17340_raw_to_ua(u32 rsense, s16 raw)
