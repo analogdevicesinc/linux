@@ -28,6 +28,9 @@
 #define AD5706R_ADDR_MASK		GENMASK(11, 0)
 
 /* Registers */
+#define AD5706R_REG_LDAC_SYNC_ASYNC		0x16
+#define AD5706R_REG_OUT_OP_MODE			0x22
+#define AD5706R_REG_OUT_EN			0x26
 #define AD5706R_REG_DAC_INPUT_A_CH(x)		(0x60 + ((x) * 2))
 #define AD5706R_REG_DAC_DATA_READBACK_CH(x)	(0x68 + ((x) * 2))
 #define AD5706R_REG_BANDGAP_CONTROL		0x73
@@ -39,9 +42,13 @@
 #define AD5706R_MAX_REG			0x77
 #define AD5706R_DEV_ADDR_MAX		3
 
+#define AD5706R_CH_EN_BIT(ch)		BIT(ch)
+
 struct ad5706r_state {
 	struct spi_device *spi;
 	struct regmap *regmap;
+
+	struct gpio_desc *out_en_gpio;
 
 	u32 dev_addr;
 
@@ -163,13 +170,19 @@ static int ad5706r_read_raw(struct iio_dev *indio_dev,
 		ret = regmap_read(st->regmap, reg, &reg_val);
 		if (ret)
 			return ret;
-
 		*val = reg_val;
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_SCALE:
 		*val = 50;
 		*val2 = AD5706R_DAC_RESOLUTION;
 		return IIO_VAL_FRACTIONAL_LOG2;
+	case IIO_CHAN_INFO_ENABLE:
+		reg = st->out_en_gpio ? AD5706R_REG_OUT_EN : AD5706R_REG_OUT_OP_MODE;
+		ret = regmap_read(st->regmap, reg, &reg_val);
+		if (ret)
+			return ret;
+		*val = !!(reg_val & AD5706R_CH_EN_BIT(chan->channel));
+		return IIO_VAL_INT;
 	default:
 		return -EINVAL;
 	}
@@ -186,9 +199,14 @@ static int ad5706r_write_raw(struct iio_dev *indio_dev,
 	case IIO_CHAN_INFO_RAW:
 		if (val < 0 || val > AD5706R_DAC_MAX_CODE)
 			return -EINVAL;
-
 		reg = AD5706R_REG_DAC_INPUT_A_CH(chan->channel);
 		return regmap_write(st->regmap, reg, val);
+	case IIO_CHAN_INFO_ENABLE:
+		reg = st->out_en_gpio ? AD5706R_REG_OUT_EN : AD5706R_REG_OUT_OP_MODE;
+		if (val != 0 && val != 1)
+			return -EINVAL;
+		return regmap_update_bits(st->regmap, reg, AD5706R_CH_EN_BIT(chan->channel),
+					  val ? AD5706R_CH_EN_BIT(chan->channel) : 0);
 	default:
 		return -EINVAL;
 	}
@@ -213,13 +231,14 @@ static const struct iio_info ad5706r_info = {
 	.write_raw = ad5706r_write_raw,
 };
 
-#define AD5706R_CHAN(_channel) {				\
-	.type = IIO_CURRENT,					\
-	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |		\
-			      BIT(IIO_CHAN_INFO_SCALE),		\
-	.output = 1,						\
-	.indexed = 1,						\
-	.channel = _channel,					\
+#define AD5706R_CHAN(_channel) {					\
+	.type = IIO_CURRENT,						\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |			\
+			      BIT(IIO_CHAN_INFO_SCALE) |		\
+			      BIT(IIO_CHAN_INFO_ENABLE),		\
+	.output = 1,							\
+	.indexed = 1,							\
+	.channel = _channel,						\
 }
 
 static const struct iio_chan_spec ad5706r_channels[] = {
@@ -304,6 +323,30 @@ static int ad5706r_probe(struct spi_device *spi)
 		if (ret)
 			return dev_err_probe(dev, ret,
 					     "Failed to enable internal reference\n");
+	}
+
+	/* Enable async load mode: DAC output updates immediately on INPUT A write, no LDAC pulse needed */
+	ret = regmap_write(st->regmap, AD5706R_REG_LDAC_SYNC_ASYNC, GENMASK(3, 0));
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to set async load mode\n");
+
+	/* Put all channels in normal (non-SW-shutdown) operating mode */
+	ret = regmap_write(st->regmap, AD5706R_REG_OUT_OP_MODE, GENMASK(3, 0));
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Failed to set output operating mode\n");
+
+	st->out_en_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_LOW);
+	if (IS_ERR(st->out_en_gpio))
+		return dev_err_probe(dev, PTR_ERR(st->out_en_gpio),
+				     "Failed to get enable GPIO\n");
+
+	/* Enable OUT_EN pin control only when the pin is driven by enable-gpios */
+	if (st->out_en_gpio) {
+		ret = regmap_write(st->regmap, AD5706R_REG_OUT_EN, GENMASK(3, 0));
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to enable OUT_EN pin control\n");
 	}
 
 	indio_dev->name = "ad5706r";
