@@ -280,6 +280,11 @@ static void ggtt_set_low_4m_pte(struct xe_ggtt *ggtt, u64 addr, u64 pte)
 	__xe_ggtt_set_pte(ggtt, addr, pte);
 }
 
+static void ggtt_flush_pte_writes(struct xe_ggtt *ggtt)
+{
+	xe_mmio_read32(xe_root_tile_mmio(tile_to_xe(ggtt->tile)), VF_CAP_REG);
+}
+
 static void xe_ggtt_set_pte_and_flush(struct xe_ggtt *ggtt, u64 addr, u64 pte)
 {
 	xe_ggtt_set_pte(ggtt, addr, pte);
@@ -493,14 +498,22 @@ static bool ggtt_needs_low_4m_wa(struct xe_ggtt *ggtt)
 	       xe_gt_has_multi_queue(tile->primary_gt);
 }
 
+/* Wa_14028597154: the top 4MB chunk of the VF GGTT range is not usable */
+static void ggtt_init_vf_low_4m(struct xe_ggtt *ggtt, u64 start, u64 size)
+{
+	ggtt_init_ranges(ggtt, start, size, size - SZ_4M, 0);
+}
+
 static void ggtt_init_generic(struct xe_ggtt *ggtt, u64 start, u64 size)
 {
 	struct xe_device *xe = tile_to_xe(ggtt->tile);
 
-	if (!IS_SRIOV_PF(xe))
-		ggtt_init_native(ggtt, start, size);
-	else
+	if (IS_SRIOV_PF(xe))
 		ggtt_init_shared(ggtt, start, size);
+	else if (IS_SRIOV_VF(xe) && ggtt_needs_low_4m_wa(ggtt))
+		ggtt_init_vf_low_4m(ggtt, start, size);
+	else
+		ggtt_init_native(ggtt, start, size);
 
 	xe_tile_info(ggtt->tile, "GGTT usable %#llx-%#llx = %lluK\n",
 		     ggtt->start, ggtt->start + ggtt->size - 1,
@@ -520,6 +533,39 @@ int xe_ggtt_init_kunit(struct xe_ggtt *ggtt, u32 start, u32 size)
 	return 0;
 }
 EXPORT_SYMBOL_IF_KUNIT(xe_ggtt_init_kunit);
+
+/*
+ * Wa_14028597154: the PF provisions VF GGTT ranges 4MB aligned, above 4MB and
+ * of at least 8MB, and assigns the matching low-4MB PTEs to the VF. The VF can
+ * only modify these PTEs if the PF has assigned them, so write a non-present
+ * test PTE to each of them, read it back and restore the previous value.
+ */
+static bool ggtt_vf_low_4m_usable(struct xe_ggtt *ggtt, u64 start, u64 size)
+{
+	u64 mask = XE_PAGE_ADDR_MASK(XE_PTE_SHIFT);
+	u64 va;
+
+	if (start < SZ_4M || size < SZ_8M || !IS_ALIGNED(start | size, SZ_4M))
+		return false;
+
+	for (va = start; va < start + size; va += SZ_4M) {
+		u64 __iomem *pte = &ggtt->gsm[(va >> 10) >> XE_PTE_SHIFT];
+		u64 old = readq(pte);
+		u64 test = (old & mask) == XE_PAGE_SIZE ? 2 * XE_PAGE_SIZE : XE_PAGE_SIZE;
+		bool written;
+
+		writeq(test, pte);
+		ggtt_flush_pte_writes(ggtt);
+		written = (readq(pte) & mask) == test;
+		writeq(old, pte);
+		ggtt_flush_pte_writes(ggtt);
+
+		if (!written)
+			return false;
+	}
+
+	return true;
+}
 
 static void dev_fini_ggtt(void *arg)
 {
@@ -563,6 +609,18 @@ int xe_ggtt_init_early(struct xe_ggtt *ggtt)
 	else
 		ggtt->pt_ops = &xelp_pt_ops;
 
+	/*
+	 * Wa_14028597154: multi-queue is not used yet, so if the WA can't be
+	 * applied to the VF GGTT range, don't use multi-queue on the VF.
+	 */
+	if (IS_SRIOV_VF(xe) && ggtt_needs_low_4m_wa(ggtt) &&
+	    !ggtt_vf_low_4m_usable(ggtt, ggtt_start, ggtt_size)) {
+		xe_tile_warn(ggtt->tile,
+			     "Wa_14028597154 can't be applied to GGTT %#llx-%#llx, disabling multi-queue\n",
+			     ggtt_start, ggtt_start + ggtt_size - 1);
+		xe_gt_disable_multi_queue(ggtt->tile->primary_gt);
+	}
+
 	ggtt->wq = alloc_workqueue("xe-ggtt-wq", WQ_MEM_RECLAIM | WQ_PERCPU, 0);
 	if (!ggtt->wq)
 		return -ENOMEM;
@@ -580,6 +638,14 @@ ALLOW_ERROR_INJECTION(xe_ggtt_init_early, ERRNO); /* See xe_pci_probe() */
 
 static void xe_ggtt_invalidate(struct xe_ggtt *ggtt);
 static void xe_ggtt_invalidate_engine(struct xe_ggtt *ggtt);
+
+static u64 ggtt_get_low_4m_pte(struct xe_ggtt *ggtt, u64 addr)
+{
+	xe_tile_assert(ggtt->tile, addr >= XE_PAGE_SIZE && addr < SZ_4M);
+	xe_tile_assert(ggtt->tile, !(addr & XE_PTE_MASK));
+
+	return readq(&ggtt->gsm[addr >> XE_PTE_SHIFT]);
+}
 
 /*
  * Return the low-4MB PTEs of the VF chunks in [start, start + size) to the PF
@@ -662,8 +728,42 @@ static u64 ggtt_low_4m_hole_start(struct xe_ggtt *ggtt, u64 hole_start)
 	return hole_start + SZ_4M;
 }
 
+/*
+ * Map the VF dummy page into the low-4MB PTEs matching the whole VF GGTT
+ * range from @start. The VF can only modify them if the PF has assigned them
+ * to it, so read them back to verify the mapping.
+ */
+static int ggtt_vf_map_low_4m_locked(struct xe_ggtt *ggtt, u64 start)
+{
+	u64 mask = XE_PAGE_ADDR_MASK(XE_PTE_SHIFT) | XE_PAGE_PRESENT;
+	u64 end = start + ggtt->full_size;
+	u64 va;
+
+	xe_tile_assert(ggtt->tile, IS_SRIOV_VF(tile_to_xe(ggtt->tile)));
+	xe_tile_assert(ggtt->tile, ggtt->low_4m_pte);
+	lockdep_assert_held(&ggtt->lock);
+
+	if (start < SZ_4M || !IS_ALIGNED(start | ggtt->full_size, SZ_4M))
+		return -ERANGE;
+
+	for (va = start; va < end; va += SZ_4M)
+		ggtt_set_low_4m_pte(ggtt, va >> 10, ggtt->low_4m_pte);
+
+	ggtt_flush_pte_writes(ggtt);
+
+	for (va = start; va < end; va += SZ_4M) {
+		u64 pte = ggtt_get_low_4m_pte(ggtt, va >> 10);
+
+		if ((pte & mask) != (ggtt->low_4m_pte & mask))
+			return -EPERM;
+	}
+
+	return 0;
+}
+
 static void ggtt_restore_low_4m_locked(struct xe_ggtt *ggtt)
 {
+	struct xe_device *xe = tile_to_xe(ggtt->tile);
 	u64 low_start = max_t(u64, ALIGN_DOWN(ggtt->start, SZ_4M) >> 10,
 			      XE_PAGE_SIZE);
 	u64 low_end = min_t(u64,
@@ -675,6 +775,14 @@ static void ggtt_restore_low_4m_locked(struct xe_ggtt *ggtt)
 
 	if (!ggtt->low_4m_pte)
 		return;
+
+	/* A VF only owns the low-4MB PTEs matching its own GGTT range */
+	if (IS_SRIOV_VF(xe)) {
+		if (ggtt_vf_map_low_4m_locked(ggtt, ggtt->start))
+			xe_tile_err(ggtt->tile,
+				    "Failed to restore low-4MB GGTT PTEs for Wa_14028597154\n");
+		return;
+	}
 
 	for (addr = low_start; addr < low_end; addr += XE_PAGE_SIZE) {
 		if (test_bit(addr >> XE_PTE_SHIFT, ggtt->vf_chunks))
@@ -694,15 +802,8 @@ static int ggtt_map_low_4m_wa(struct xe_ggtt *ggtt)
 	struct xe_device *xe = tile_to_xe(tile);
 	u16 pat_index = xe_cache_pat_idx(xe, XE_CACHE_WB);
 	struct xe_bo *bo;
+	int err = 0;
 	u64 pte;
-
-	/*
-	 * TODO: SR-IOV VF support for Wa_14028597154 is deferred to a follow-up
-	 * (requires PF 4MB-aligned VF GGTT provisioning, low-4MB VFID PTE
-	 * assignment, and VF dummy-page mapping).
-	 */
-	if (IS_SRIOV_VF(xe))
-		return 0;
 
 	if (!ggtt_needs_low_4m_wa(ggtt))
 		return 0;
@@ -716,7 +817,21 @@ static int ggtt_map_low_4m_wa(struct xe_ggtt *ggtt)
 
 	scoped_guard(mutex, &ggtt->lock) {
 		ggtt->low_4m_pte = pte;
-		ggtt_restore_low_4m_locked(ggtt);
+		if (IS_SRIOV_VF(xe))
+			err = ggtt_vf_map_low_4m_locked(ggtt, ggtt->start);
+		else
+			ggtt_restore_low_4m_locked(ggtt);
+		if (err)
+			ggtt->low_4m_pte = 0;
+	}
+
+	/* Multi-queue is not used yet, so the VF can still go without it */
+	if (err) {
+		xe_tile_warn(tile,
+			     "Low-4MB GGTT range %#llx-%#llx not writable, disabling multi-queue (%pe)\n",
+			     ggtt->start >> 10,
+			     ((ggtt->start + ggtt->full_size) >> 10) - 1, ERR_PTR(err));
+		xe_gt_disable_multi_queue(tile->primary_gt);
 	}
 
 	return 0;
@@ -839,6 +954,11 @@ int xe_ggtt_init(struct xe_ggtt *ggtt)
 	struct xe_device *xe = tile_to_xe(ggtt->tile);
 	int err;
 
+	/* Before scratch, as the VF may disable multi-queue here */
+	err = ggtt_map_low_4m_wa(ggtt);
+	if (err)
+		return err;
+
 	/*
 	 * Multi-queue misses engine GGTT TLB invalidations (GuC lite-restore
 	 * skips the full context restore), so skip scratch: a stale translation
@@ -867,10 +987,6 @@ int xe_ggtt_init(struct xe_ggtt *ggtt)
 		xe_map_memset(xe, &ggtt->scratch->vmap, 0, 0,
 			      xe_bo_size(ggtt->scratch));
 	}
-
-	err = ggtt_map_low_4m_wa(ggtt);
-	if (err)
-		goto err;
 
 	/* Also invalidates GGTT TLBs for the low 4MB entries above */
 	xe_ggtt_initial_clear(ggtt);
@@ -945,23 +1061,48 @@ static void xe_ggtt_invalidate_engine(struct xe_ggtt *ggtt)
  * Ensure that all struct &xe_ggtt_node are moved to the @new_start base address
  * by changing the base offset of the GGTT.
  *
- * This function may be called multiple times during recovery, but if
- * @new_start is unchanged from the current base, it's a noop.
+ * This function may be called multiple times during recovery. If @new_start
+ * is unchanged from the current base, the nodes stay where they are.
+ *
+ * When Wa_14028597154 is applied, the low-4MB PTEs matching the VF GGTT range
+ * are mapped to the VF dummy page again on every call, even if the base is
+ * unchanged, as they are not migrated with the VF.
  *
  * @new_start should be a value between the WOPCM size and #GUC_GGTT_TOP. VFs
  * don't have access to the WOPCM size so we can't test against that.
+ *
+ * Return: 0 on success or a negative error code if the low-4MB PTEs for the
+ * new range can't be mapped, in which case the nodes are not moved.
  */
-void xe_ggtt_shift_nodes(struct xe_ggtt *ggtt, u64 new_start)
+int xe_ggtt_shift_nodes(struct xe_ggtt *ggtt, u64 new_start)
 {
+	int err;
+
 	guard(mutex)(&ggtt->lock);
 
-	xe_tile_assert(ggtt->tile, new_start + ggtt->size <= GUC_GGTT_TOP);
+	xe_tile_assert(ggtt->tile, new_start + ggtt->full_size <= GUC_GGTT_TOP);
 #ifdef CONFIG_PCI_IOV
 	xe_tile_assert(ggtt->tile, ggtt->shareable_size == 0);
 #endif
 
+	/*
+	 * Wa_14028597154: the low-4MB PTEs lie outside the VF GGTT range, so no
+	 * node covers them and they are not migrated with the VF. Map them again.
+	 */
+	if (ggtt->low_4m_pte) {
+		err = ggtt_vf_map_low_4m_locked(ggtt, new_start);
+		if (err) {
+			xe_tile_err(ggtt->tile,
+				    "Failed to map low-4MB GGTT PTEs for Wa_14028597154 (%pe)\n",
+				    ERR_PTR(err));
+			return err;
+		}
+	}
+
 	/* pairs with READ_ONCE in xe_ggtt_node_addr() */
 	WRITE_ONCE(ggtt->start, new_start);
+
+	return 0;
 }
 
 static int ggtt_insert_node_in_range_locked(struct xe_ggtt_node *node, u32 size,
