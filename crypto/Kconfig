@@ -701,7 +701,6 @@ config CRYPTO_HCTR2
 
 config CRYPTO_LRW
 	tristate "LRW (Liskov Rivest Wagner)"
-	select CRYPTO_LIB_GF128MUL
 	select CRYPTO_SKCIPHER
 	select CRYPTO_MANAGER
 	select CRYPTO_ECB
