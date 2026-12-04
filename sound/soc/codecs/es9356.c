@@ -1150,8 +1150,7 @@ static void es9356_sdw_remove(struct sdw_slave *slave)
 		cancel_delayed_work_sync(&es9356->button_detect_work);
 	}
 
-	if (es9356->first_hw_init)
-		pm_runtime_disable(&slave->dev);
+	pm_runtime_disable(&slave->dev);
 
 	mutex_destroy(&es9356->disable_irq_lock);
 	mutex_destroy(&es9356->pde_lock);
