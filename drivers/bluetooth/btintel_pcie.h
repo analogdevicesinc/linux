@@ -857,7 +857,7 @@ struct btintel_pcie_data {
 	u32	img_resp_cache;
 	u32	dbg_path_cache;
 	u32	log_mask;
-	bool	enable_ini;
+	bool	enable_yoyo;
 	struct btintel_pcie_fatal_err_cfg fatal_err;
 	struct btintel_pcie_yoyo_ctx yoyo;
 

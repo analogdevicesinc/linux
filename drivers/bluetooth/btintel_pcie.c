@@ -5368,7 +5368,7 @@ static int btintel_pcie_probe(struct pci_dev *pdev,
 	data->log_mask = BTINTEL_PCIE_LOG_ALIVE_INTR | BTINTEL_PCIE_LOG_SX;
 	btintel_pcie_fatal_err_init(data);
 	data->pcie_alloc_init = false;
-	data->enable_ini = false;
+	data->enable_yoyo = false;
 	btintel_pcie_yoyo_init(&data->yoyo);
 	/* FLR can be invoked by echoing to debugfs path, so explicitly
 	 * initialized
@@ -5384,7 +5384,7 @@ static int btintel_pcie_probe(struct pci_dev *pdev,
 	pcie_configured = true;
 
 	pci_set_drvdata(pdev, data);
-	if (data->enable_ini) {
+	if (data->enable_yoyo) {
 		err = btintel_pcie_yoyo_load_and_parse(&data->yoyo, &pdev->dev);
 		if (err) {
 			BT_WARN("YoYo (BDF - %s): yoyo is not configured (%d)",

@@ -62,16 +62,16 @@ static char *btintel_pcie_ini_next(char **cursor, char **key)
 	return NULL;
 }
 
-/* Loads optional "DBG_PATH=<value>", "ENABLE_INI=<value>" and
+/* Loads optional "DBG_PATH=<value>", "ENABLE_YOYO=<value>" and
  * "LOG_MASK=<value>" overrides from BTINTEL_PCIE_DBG_INI_FILE and applies
- * them to data->dbg_path_cache, data->enable_ini and data->log_mask.
+ * them to data->dbg_path_cache, data->enable_yoyo and data->log_mask.
  *
  * DBG_PATH accepts BTINTEL_PCIE_WIFI_DBGC (0x06, default) and
  * BTINTEL_PCIE_DRAM (0x01, legacy); an invalid or missing entry leaves
  * the cached value set by the caller unchanged.
  *
- * ENABLE_INI accepts 1 (enabled) or 0 (disabled); an invalid or missing
- * entry leaves data->enable_ini unchanged.
+ * ENABLE_YOYO accepts 1 (enabled) or 0 (disabled); an invalid or missing
+ * entry leaves data->enable_yoyo unchanged.
  *
  * LOG_MASK accepts any u32 bitmask (see BTINTEL_PCIE_DUMP_TX and friends).
  * The default enables alive interrupt and Sx logging; an invalid or missing
@@ -90,7 +90,7 @@ void btintel_pcie_load_dbg_path_from_ini(struct btintel_pcie_data *data)
 		       ini_file, PTR_ERR(buf), data->dbg_path_cache,
 		       data->log_mask);
 		if (data->dbg_path_cache != BTINTEL_PCIE_DRAM)
-			data->enable_ini = false;
+			data->enable_yoyo = false;
 		return;
 	}
 
@@ -122,28 +122,28 @@ void btintel_pcie_load_dbg_path_from_ini(struct btintel_pcie_data *data)
 				BT_WARN("Invalid LOG_MASK='%s' in %s, using log_mask=0x%08x",
 					val, ini_file, data->log_mask);
 			}
-		} else if (!strcasecmp(key, "ENABLE_INI")) {
-			BT_INFO("Read ENABLE_INI from %s: '%s'", ini_file, val);
+		} else if (!strcasecmp(key, "ENABLE_YOYO")) {
+			BT_INFO("Read ENABLE_YOYO from %s: '%s'", ini_file, val);
 			if (!kstrtouint(val, 0, &parsed) && parsed <= 1) {
-				data->enable_ini = !!parsed;
-				BT_INFO("WRT enable_ini accepted: %u",
-					data->enable_ini);
+				data->enable_yoyo = !!parsed;
+				BT_INFO("WRT enable_yoyo accepted: %u",
+					data->enable_yoyo);
 			} else {
-				BT_WARN("Invalid ENABLE_INI='%s' in %s, using enable_ini=%u",
-					val, ini_file, data->enable_ini);
+				BT_WARN("Invalid ENABLE_YOYO='%s' in %s, using enable_yoyo=%u",
+					val, ini_file, data->enable_yoyo);
 			}
 		}
 	}
 
 	if (data->dbg_path_cache != BTINTEL_PCIE_DRAM)
-		data->enable_ini = false;
+		data->enable_yoyo = false;
 
 	if (dbg_path_applied)
 		BT_DBG("Loaded dbg_path=0x%02x from %s", data->dbg_path_cache, ini_file);
 	else
 		BT_WARN("No valid DBG_PATH in %s, dbg_path=0x%02x", ini_file, data->dbg_path_cache);
 
-	BT_DBG("ENABLE_INI effective state: %u", data->enable_ini);
+	BT_DBG("ENABLE_YOYO effective state: %u", data->enable_yoyo);
 
 	if (log_mask_applied)
 		BT_DBG("Loaded log_mask=0x%08x from %s", data->log_mask, ini_file);
