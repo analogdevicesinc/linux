@@ -302,7 +302,7 @@ static bool notrace nmi_registers_valid(union mci mci)
 	 * appropriate actions. The host vector or FPU values have been
 	 * saved by KVM and will be restored by KVM.
 	 */
-	if (!mci.vr && !test_cpu_flag(CIF_MCCK_GUEST))
+	if (!mci.vr && !test_cpu_flag(CIF_MCCK_SIE))
 		return false;
 	if (!mci.ar)
 		return false;
@@ -319,7 +319,7 @@ static bool notrace nmi_registers_valid(union mci mci)
 	 * KVM and are not affected.
 	 */
 	cr2.reg = get_lowcore()->cregs_save_area[2];
-	if (cr2.gse && !mci.gs && !test_cpu_flag(CIF_MCCK_GUEST))
+	if (cr2.gse && !mci.gs && !test_cpu_flag(CIF_MCCK_SIE))
 		return false;
 	if (!mci.ms || !mci.pm || !mci.ia)
 		return false;
@@ -386,7 +386,7 @@ void notrace s390_do_machine_check(struct pt_regs *regs)
 	 * including Delayed Access Exception into the guest
 	 * instead of damaging the host if they happen in the guest.
 	 */
-	if (mci.pd && !test_cpu_flag(CIF_MCCK_GUEST)) {
+	if (mci.pd && !test_cpu_flag(CIF_MCCK_SIE)) {
 		if (mci.b) {
 			/* Processing backup -> verify if we can survive this */
 			u64 z_mcic, o_mcic, t_mcic;
@@ -437,7 +437,7 @@ void notrace s390_do_machine_check(struct pt_regs *regs)
 	 * Backup the machine check's info if it happens when the guest
 	 * is running.
 	 */
-	if (test_cpu_flag(CIF_MCCK_GUEST))
+	if (test_cpu_flag(CIF_MCCK_SIE))
 		s390_backup_mcck_info(regs);
 
 	if (mci.cd) {
@@ -456,7 +456,7 @@ void notrace s390_do_machine_check(struct pt_regs *regs)
 	 * Reinject storage related machine checks into the guest if they
 	 * happen when the guest is running.
 	 */
-	if (!test_cpu_flag(CIF_MCCK_GUEST)) {
+	if (!test_cpu_flag(CIF_MCCK_SIE)) {
 		/* Storage error uncorrected */
 		if (mci.se)
 			s390_handle_damage();
@@ -484,12 +484,12 @@ void notrace s390_do_machine_check(struct pt_regs *regs)
 	 * because they refer to host conditions only.
 	 */
 	mcck_dam_code = (mci.val & MCIC_SUBCLASS_MASK);
-	if (test_cpu_flag(CIF_MCCK_GUEST) &&
+	if (test_cpu_flag(CIF_MCCK_SIE) &&
 	(mcck_dam_code & MCCK_CODE_NO_GUEST) != mcck_dam_code) {
 		/* Set sie return code for host's later handling */
 		((struct stack_frame *)regs->gprs[15])->sie_return = SIE64_RETURN_MCCK;
 	}
-	clear_cpu_flag(CIF_MCCK_GUEST);
+	clear_cpu_flag(CIF_MCCK_SIE);
 
 	if (mcck_pending)
 		schedule_mcck_handler();

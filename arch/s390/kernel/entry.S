@@ -545,7 +545,7 @@ SYM_CODE_START(mcck_int_handler)
 	larl	%r14,.Lsie_leave
 	clgrjhe	%r9,%r14, 4f
 	lg	%r10,__LC_PCPU(%r13)
-	oi	__PCPU_FLAGS+7(%r10), _CIF_MCCK_GUEST
+	oi	__PCPU_FLAGS+7(%r10),_CIF_MCCK_SIE
 4:	BPENTER	__SF_SIE_FLAGS(%r15),_TIF_ISOLATE_BP_GUEST
 	SIEEXIT __SF_SIE_CONTROL(%r15),%r13
 #endif
