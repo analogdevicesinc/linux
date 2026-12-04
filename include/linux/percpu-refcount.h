@@ -51,6 +51,7 @@
 #define _LINUX_PERCPU_REFCOUNT_H
 
 #include <linux/atomic.h>
+#include <linux/llist.h>
 #include <linux/percpu.h>
 #include <linux/preempt.h>
 #include <linux/rcupdate.h>
@@ -112,7 +113,16 @@ struct percpu_ref_data {
 	percpu_ref_func_t	*confirm_switch;
 	bool			force_atomic:1;
 	bool			allow_reinit:1;
-	struct rcu_head		rcu;
+	union {
+		/* used while switching to atomic mode */
+		struct rcu_head		rcu;
+		/*
+		 * Queues the release when the last put is in NMI.  The count
+		 * can't reach zero while ->rcu is in use, because a switch
+		 * holds a reference until its RCU callback is done with it.
+		 */
+		struct llist_node	nmi_release_node;
+	};
 	struct percpu_ref	*ref;
 };
 
@@ -145,6 +155,7 @@ void percpu_ref_kill_and_confirm(struct percpu_ref *ref,
 void percpu_ref_resurrect(struct percpu_ref *ref);
 void percpu_ref_reinit(struct percpu_ref *ref);
 bool percpu_ref_is_zero(struct percpu_ref *ref);
+void __percpu_ref_release_nmi(struct percpu_ref *ref);
 
 /**
  * percpu_ref_kill - drop the initial ref
@@ -368,13 +379,29 @@ static inline bool percpu_ref_tryget_live(struct percpu_ref *ref)
 	return ret;
 }
 
+/*
+ * Internal helper.  Call the release function of @ref, whose count just
+ * dropped to zero.  Release functions are not written to run in NMI, so in
+ * NMI the call is deferred to irq_work.
+ */
+static inline void __percpu_ref_release(struct percpu_ref *ref)
+{
+	if (unlikely(in_nmi()))
+		__percpu_ref_release_nmi(ref);
+	else
+		ref->data->release(ref);
+}
+
 /**
  * percpu_ref_put_many - decrement a percpu refcount
  * @ref: percpu_ref to put
  * @nr: number of references to put
  *
  * Decrement the refcount, and if 0, call the release function (which was passed
- * to percpu_ref_init())
+ * to percpu_ref_init()).  If the count drops to 0 in NMI, the release function
+ * runs later from irq_work.  A user that can drop the last reference in NMI
+ * must wait for its release function before it frees, reinitializes or
+ * resurrects @ref.
  *
  * This function is safe to call as long as @ref is between init and exit.
  */
@@ -387,7 +414,7 @@ static inline void percpu_ref_put_many(struct percpu_ref *ref, unsigned long nr)
 	if (__ref_is_percpu(ref, &percpu_count))
 		__percpu_ref_sub(ref, percpu_count, nr);
 	else if (unlikely(atomic_long_sub_and_test(nr, &ref->data->count)))
-		ref->data->release(ref);
+		__percpu_ref_release(ref);
 
 	rcu_read_unlock();
 }
@@ -397,7 +424,8 @@ static inline void percpu_ref_put_many(struct percpu_ref *ref, unsigned long nr)
  * @ref: percpu_ref to put
  *
  * Decrement the refcount, and if 0, call the release function (which was passed
- * to percpu_ref_init())
+ * to percpu_ref_init()).  If the count drops to 0 in NMI, the release function
+ * runs later from irq_work, see percpu_ref_put_many().
  *
  * This function is safe to call as long as @ref is between init and exit.
  */

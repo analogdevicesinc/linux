@@ -3,6 +3,7 @@
 
 #include <linux/cache.h>
 #include <linux/hash.h>
+#include <linux/irq_work.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/wait.h>
@@ -91,7 +92,8 @@ static unsigned long __percpu *percpu_count_ptr(struct percpu_ref *ref)
  * to 0.  See the definitions of PERCPU_REF_INIT_* flags for flag behaviors.
  *
  * Note that @release must not sleep - it may potentially be called from RCU
- * callback context by percpu_ref_kill().
+ * callback context by percpu_ref_kill(), or from irq_work if the last
+ * reference is dropped in NMI.
  */
 int percpu_ref_init(struct percpu_ref *ref, percpu_ref_func_t *release,
 		    unsigned int flags, gfp_t gfp)
@@ -445,7 +447,9 @@ EXPORT_SYMBOL_GPL(percpu_ref_kill_and_confirm);
  * percpu_ref_is_zero - test whether a percpu refcount reached zero
  * @ref: percpu_ref to test
  *
- * Returns %true if @ref reached zero.
+ * Returns %true if @ref reached zero.  If the last reference was dropped in NMI,
+ * this can return %true before the release function has run, see
+ * percpu_ref_put_many().
  *
  * This function is safe to call as long as @ref is between init and exit.
  */
@@ -476,7 +480,9 @@ EXPORT_SYMBOL_GPL(percpu_ref_is_zero);
  *
  * Re-initialize @ref so that it's in the same state as when it finished
  * percpu_ref_init() ignoring %PERCPU_REF_INIT_DEAD.  @ref must have been
- * initialized successfully and reached 0 but not exited.
+ * initialized successfully and reached 0 but not exited.  If the last
+ * reference can be dropped in NMI, the release function must also have run,
+ * see percpu_ref_put_many().
  *
  * Note that percpu_ref_tryget[_live]() are safe to perform on @ref while
  * this function is in progress.
@@ -498,7 +504,8 @@ EXPORT_SYMBOL_GPL(percpu_ref_reinit);
  *
  * If @ref->release() frees @ref then the caller is responsible for
  * guaranteeing that @ref->release() does not get called while this
- * function is in progress.
+ * function is in progress.  That includes a release that
+ * percpu_ref_put_many() deferred from NMI.
  *
  * Note that percpu_ref_tryget[_live]() are safe to perform on @ref while
  * this function is in progress.
@@ -521,3 +528,47 @@ void percpu_ref_resurrect(struct percpu_ref *ref)
 	spin_unlock_irqrestore(lock, flags);
 }
 EXPORT_SYMBOL_GPL(percpu_ref_resurrect);
+
+/*
+ * Release functions take locks, free memory and queue work, none of which is
+ * safe in NMI.  When the last reference is dropped in NMI, the ref is queued
+ * here and its release function is called from irq_work on the same CPU.
+ */
+struct percpu_ref_nmi_release {
+	struct llist_head	refs;
+	struct irq_work		work;
+};
+
+static void percpu_ref_nmi_release_fn(struct irq_work *work);
+
+static DEFINE_PER_CPU(struct percpu_ref_nmi_release, percpu_ref_nmi_release) = {
+	.refs	= LLIST_HEAD_INIT(refs),
+	.work	= IRQ_WORK_INIT(percpu_ref_nmi_release_fn),
+};
+
+static void percpu_ref_nmi_release_fn(struct irq_work *work)
+{
+	struct percpu_ref_nmi_release *nmi_release =
+		container_of(work, struct percpu_ref_nmi_release, work);
+	struct percpu_ref_data *data, *next;
+	struct llist_node *pos;
+
+	pos = llist_del_all(&nmi_release->refs);
+	/* _safe because the release function may free @data */
+	llist_for_each_entry_safe(data, next, pos, nmi_release_node)
+		data->release(data->ref);
+}
+
+/*
+ * Called by percpu_ref_put_many() when the count of @ref drops to zero in
+ * NMI.  Don't use outside percpu-refcount proper.
+ */
+void __percpu_ref_release_nmi(struct percpu_ref *ref)
+{
+	struct percpu_ref_nmi_release *nmi_release =
+		this_cpu_ptr(&percpu_ref_nmi_release);
+
+	llist_add(&ref->data->nmi_release_node, &nmi_release->refs);
+	irq_work_queue(&nmi_release->work);
+}
+EXPORT_SYMBOL_GPL(__percpu_ref_release_nmi);
