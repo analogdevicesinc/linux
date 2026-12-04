@@ -1226,6 +1226,7 @@ properties:
               - samsung,gts9wifi
               - samsung,q5q
               - sony,pdx234
+              - xiaomi,ishtar
           - const: qcom,sm8550
 
       - items:
