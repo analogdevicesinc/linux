@@ -116,6 +116,9 @@ struct kvm_vcpu_arch {
 
 	struct kvm_s390_mmu_cache *mc;
 
+	/* Saved machine check info when mcck occurs during SAE execution */
+	struct mcck_volatile_info mcck_info;
+
 	void *debugfs_state_data;
 };
 

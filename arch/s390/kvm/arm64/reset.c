@@ -109,6 +109,9 @@ void kvm_reset_vcpu(struct kvm_vcpu *vcpu)
 	vcpu_reset_cnthctl(vcpu);
 	vcpu_reset_icc(vcpu);
 
+	/* Discard any pending mcck's */
+	memset(&vcpu->arch.mcck_info, 0, sizeof(vcpu->arch.mcck_info));
+
 	if (reset_state.reset) {
 		*vcpu_pc(vcpu) = reset_state.pc;
 		vcpu_clear_flag(vcpu, PENDING_EXCEPTION);
