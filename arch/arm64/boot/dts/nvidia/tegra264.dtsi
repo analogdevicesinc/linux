@@ -3597,6 +3597,12 @@
 				#address-cells = <3>;
 				#size-cells = <2>;
 				ranges;
+
+				gpu@0 {
+					compatible = "pci10de,2b00";
+					reg = <0x00010000 0x0 0x0 0x0 0x0>;
+					power-domains = <&bpmp TEGRA264_POWER_DOMAIN_GPU>;
+				};
 			};
 		};
 
