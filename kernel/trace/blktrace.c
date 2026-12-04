@@ -107,6 +107,8 @@ static void record_blktrace_event2(struct blk_io_trace2 *t2, pid_t pid, int cpu,
 	t2->error = error;
 	t2->pdu_len = pdu_len + cgid_len;
 
+	memset(t2->pad, 0, sizeof(t2->pad));
+
 	if (cgid_len)
 		memcpy((void *)t2 + sizeof(*t2), &cgid, cgid_len);
 	if (pdu_len)
