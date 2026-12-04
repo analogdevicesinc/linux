@@ -108,8 +108,7 @@ static void merge_final(void *priv, list_cmp_func_t cmp, struct list_head *head,
  * This is compatible with two styles of @cmp function:
  * - The traditional style which returns <0 / =0 / >0, or
  * - Returning a boolean 0/1.
- * The latter offers a chance to save a few cycles in the comparison
- * (which is used by e.g. plug_ctx_cmp() in block/blk-mq.c).
+ * The latter offers a chance to save a few cycles in the comparison.
  *
  * A good way to write a multi-word comparison is::
  *
