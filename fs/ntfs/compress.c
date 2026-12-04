@@ -408,9 +408,8 @@ do_next_tag:
 		/* Now calculate the length of the byte sequence. */
 		length = (pt & (0xfff >> lg)) + 3;
 
-		/* Advance destination position and verify it is in range. */
-		*dest_ofs += length;
-		if (*dest_ofs > do_sb_end)
+		/* Verify destination is in range. */
+		if (*dest_ofs + length > do_sb_end)
 			goto return_overflow;
 
 		/* The number of non-overlapping bytes. */
@@ -432,10 +431,13 @@ do_next_tag:
 			memcpy(dp_addr, dp_back_addr, max_non_overlap);
 			dp_addr += max_non_overlap;
 			dp_back_addr += max_non_overlap;
-			length -= max_non_overlap;
-			while (length--)
+			i = length - max_non_overlap;
+			while (i--)
 				*dp_addr++ = *dp_back_addr++;
 		}
+
+		/* Advance destination offset after the copy succeeds. */
+		*dest_ofs += length;
 
 		/* Advance source position and continue with the next token. */
 		cb += 2;
