@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/remoteproc/adi,adsp-sc598-rproc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Analog Devices ADSP-SC5xx and ADSP-SC8xx SHARC remote processors
+
+maintainers:
+  - Arturs Artamonovs <arturs.artamonovs@analog.com>
+
+description: |
+  The ADSP-SC5xx and ADSP-SC8xx SoCs combine ARM Cortex-A cores with SHARC+
+  (SC5xx) or SHARC-FX (SC8xx) DSP cores. The ARM side loads the firmware of a
+  SHARC core, starts and stops the core through the Reset Control Unit (RCU)
+  and can exchange rpmsg messages with it, using the Trigger Routing Unit
+  (TRU) as the doorbell in both directions.
+
+  Each SHARC core is described by one node. These nodes are children of a bus
+  node with #address-cells = <2> and #size-cells = <1>. A child address is the
+  index of the SHARC core followed by an address as seen by that core. The
+  "ranges" property of the bus translates every memory that firmware can be
+  loaded into to the address at which the ARM cores see it:
+
+    ranges = <core-index sharc-address arm-address size>, ...;
+
+properties:
+  compatible:
+    oneOf:
+      - enum:
+          - adi,adsp-sc598-rproc
+          - adi,adsp-sc846-rproc
+      - items:
+          - enum:
+              - adi,adsp-sc573-rproc
+              - adi,adsp-sc589-rproc
+              - adi,adsp-sc594-rproc
+          - const: adi,adsp-sc598-rproc
+
+  reg:
+    items:
+      - description: L1 memory of the core
+      - description: L2 memory shared between the cores
+
+  reg-names:
+    items:
+      - const: l1
+      - const: l2
+
+  core-id:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 2]
+    description:
+      Number of the core within the SoC. Core 0 is the ARM core, so the first
+      SHARC core is core 1.
+
+  firmware-name:
+    maxItems: 1
+    description:
+      Firmware to load, either an ADI loader stream (LDR) or, for SHARC-FX
+      cores only, an ELF file.
+
+  interrupts:
+    maxItems: 1
+    description:
+      TRU interrupt that the SHARC core raises to notify the ARM cores of new
+      rpmsg messages.
+
+  resets:
+    items:
+      - description: Core reset
+      - description: Core start/stop
+
+  reset-names:
+    items:
+      - const: crst
+      - const: start
+
+  mboxes:
+    maxItems: 1
+    description:
+      TRU trigger master used to notify the SHARC core of new rpmsg messages.
+
+  mbox-names:
+    items:
+      - const: kick
+
+  adi,svect:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    items:
+      - items:
+          - description: phandle to the Reset Control Unit
+          - description: offset of the SVECT register of this core
+    description:
+      RCU register holding the address at which the core starts executing
+      when it leaves reset.
+
+  adi,rsc-table:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Reserved memory region through which the resource table is shared with
+      the SHARC core. rpmsg is only available if this property is present.
+
+  vdev-vring:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Reserved memory region of at least 16 kB for the two rpmsg vrings, each
+      of which gets one half. If absent, the vrings are allocated from the
+      default DMA pool.
+
+  memory-region:
+    maxItems: 1
+    description:
+      Reserved memory region for the rpmsg message buffers. If absent, the
+      buffers are allocated from the default DMA pool.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - core-id
+  - firmware-name
+  - resets
+  - reset-names
+  - mboxes
+  - mbox-names
+  - adi,svect
+
+dependencies:
+  adi,rsc-table: [ interrupts ]
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    bus@28240000 {
+        #address-cells = <2>;
+        #size-cells = <1>;
+        ranges = <0x0 0x00240000 0x28240000 0x001c0000>,
+                 <0x0 0x20000000 0x20000000 0x00200000>,
+                 <0x1 0x00240000 0x28a40000 0x001c0000>,
+                 <0x1 0x20000000 0x20000000 0x00200000>;
+
+        sharc@0 {
+            compatible = "adi,adsp-sc598-rproc";
+            reg = <0x0 0x00240000 0x001c0000>,
+                  <0x0 0x20000000 0x00200000>;
+            reg-names = "l1", "l2";
+            core-id = <1>;
+            firmware-name = "adi/rpmsg_echo_sharc_core1.ldr";
+            interrupts = <GIC_SPI 337 IRQ_TYPE_EDGE_RISING>;
+            adi,svect = <&rcu 0x30>;
+            resets = <&rcu 1 0>, <&rcu 1 1>;
+            reset-names = "crst", "start";
+            mboxes = <&tru 135>;
+            mbox-names = "kick";
+            adi,rsc-table = <&rsc_tbl0>;
+            vdev-vring = <&vdev0vrings>;
+            memory-region = <&vdev0buffer>;
+        };
+
+        sharc@1 {
+            compatible = "adi,adsp-sc598-rproc";
+            reg = <0x1 0x00240000 0x001c0000>,
+                  <0x1 0x20000000 0x00200000>;
+            reg-names = "l1", "l2";
+            core-id = <2>;
+            firmware-name = "adi/rpmsg_echo_sharc_core2.ldr";
+            adi,svect = <&rcu 0x34>;
+            resets = <&rcu 2 0>, <&rcu 2 1>;
+            reset-names = "crst", "start";
+            mboxes = <&tru 136>;
+            mbox-names = "kick";
+        };
+    };
