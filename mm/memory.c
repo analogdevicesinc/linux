@@ -5390,10 +5390,12 @@ check_folio:
 	 * drop the marker for a non-exclusive page.
 	 */
 	if ((vmf->flags & FAULT_FLAG_WRITE) && !pte_write(pte) && !rwp_restore) {
+		/* do_wp_page() may wait for uffd, clean up first. */
+		put_swap_device(si);
 		ret |= do_wp_page(vmf);
 		if (ret & VM_FAULT_ERROR)
 			ret &= VM_FAULT_ERROR;
-		goto out;
+		return ret;
 	}
 
 	/* No need to invalidate - it was non-present before */
