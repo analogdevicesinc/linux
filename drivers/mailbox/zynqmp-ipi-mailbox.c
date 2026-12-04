@@ -800,15 +800,6 @@ static int xlnx_mbox_cpuhp_down(unsigned int cpu)
 	return 0;
 }
 
-static void xlnx_disable_percpu_irq(void *data)
-{
-	struct zynqmp_ipi_pdata *pdata;
-
-	pdata = *this_cpu_ptr(&per_cpu_pdata);
-
-	disable_percpu_irq(pdata->virq_sgi);
-}
-
 static int xlnx_mbox_init_sgi(struct platform_device *pdev,
 			      int sgi_num,
 			      struct zynqmp_ipi_pdata *pdata)
@@ -883,8 +874,6 @@ static void xlnx_mbox_cleanup_sgi(struct zynqmp_ipi_pdata *pdata)
 		cpuhp_remove_state(pdata->hp_state);
 
 	if (pdata->virq_sgi) {
-		on_each_cpu(xlnx_disable_percpu_irq, NULL, 1);
-
 		irq_clear_status_flags(pdata->virq_sgi, IRQ_PER_CPU);
 		free_percpu_irq(pdata->virq_sgi, &per_cpu_pdata);
 		irq_dispose_mapping(pdata->virq_sgi);
