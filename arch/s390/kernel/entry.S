@@ -506,6 +506,7 @@ INT_HANDLER io_int_handler,__LC_IO_OLD_PSW,do_io_irq
 SYM_CODE_START(mcck_int_handler)
 	BPOFF
 	GET_LC	%r13
+	xgr	%r12,%r12
 	lmg	%r8,%r9,__LC_MCK_OLD_PSW(%r13)
 	TSTMSK	__LC_MCCK_CODE(%r13),MCCK_CODE_SYSTEM_DAMAGE
 	jo	.Lmcck_panic		# yes -> rest of mcck code invalid
@@ -533,8 +534,10 @@ SYM_CODE_START(mcck_int_handler)
 	jno	.Lmcck_panic
 #if IS_ENABLED(CONFIG_KVM)
 	lg	%r10,__LC_CURRENT(%r13)
-	tm	__TI_guest(%r10),TI_GUEST_SIE
+	tm	__TI_guest(%r10),TI_GUEST_MASK
 	jz	.Lmcck_user
+	tm	__TI_guest(%r10),TI_GUEST_SIE
+	jz	.Lmcck_sae
 	# Need to compare the address instead of __TI_guest flag.
 	# Otherwise there would be a race between setting the flag
 	# and entering SIE (or leaving and clearing the flag). This
@@ -548,10 +551,22 @@ SYM_CODE_START(mcck_int_handler)
 	oi	__PCPU_FLAGS+7(%r10),_CIF_MCCK_SIE
 4:	BPENTER	__SF_SIE_FLAGS(%r15),_TIF_ISOLATE_BP_GUEST
 	SIEEXIT __SF_SIE_CONTROL(%r15),%r13
+	j	.Lmcck_user
+.Lmcck_sae:
+	larl	%r14,sae_entry
+	clgrjl	%r9,%r14,.Lmcck_user
+	larl	%r14,.Lsae_leave
+	clgrjhe	%r9,%r14,.Lmcck_user
+	mvi	__TI_guest(%r10),TI_GUEST_NONE
+	lg	%r10,__LC_PCPU(%r13)
+	oi	__PCPU_FLAGS+7(%r10),_CIF_MCCK_SAE
+	larl	%r9,sae_exit
+	lg	%r12,__SF_SAE_VCPU(%r15)
 #endif
 .Lmcck_user:
 	lg	%r15,__LC_MCCK_STACK(%r13)
 	la	%r11,STACK_FRAME_OVERHEAD(%r15)
+	stg	%r12,__PT_SAE_VCPU(%r11)		# store vcpu ptr, 0 if not in SAE
 	xc	__SF_BACKCHAIN(8,%r15),__SF_BACKCHAIN(%r15)
 	lay	%r14,__LC_GPREGS_SAVE_AREA(%r13)
 	mvc	__PT_R0(128,%r11),0(%r14)

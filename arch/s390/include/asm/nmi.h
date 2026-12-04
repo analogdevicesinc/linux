@@ -77,7 +77,9 @@ union mci {
 		u64 da :  1; /* 34 delayed access exception */
 		u64    :  1; /* 35 */
 		u64 gs :  1; /* 36 guarded storage registers validity */
-		u64    :  5; /* 37-41 */
+		u64    :  1; /* 37 */
+		u64 au :  1; /* 38 Arm unique CPU register validity */
+		u64    :  3; /* 39-41 */
 		u64 pr :  1; /* 42 tod programmable register validity */
 		u64 fc :  1; /* 43 fp control register validity */
 		u64 ap :  1; /* 44 ancillary report */
@@ -100,6 +102,8 @@ struct mcesa {
 
 struct pt_regs;
 
+struct mcck_volatile_info;
+extern void (*kvm_sae_backup_mci)(void *vcpu, struct mcck_volatile_info *mcck_info);
 void nmi_alloc_mcesa_early(u64 *mcesad);
 int nmi_alloc_mcesa(u64 *mcesad);
 void nmi_free_mcesa(u64 *mcesad);

@@ -14,6 +14,7 @@
 
 #include <linux/bits.h>
 
+#define CIF_MCCK_SAE		0	/* machine check happening in SAE guest */
 #define CIF_ENABLED_WAIT	5	/* in enabled wait state */
 #define CIF_MCCK_SIE		6	/* machine check happening in SIE guest */
 #define CIF_DEDICATED_CPU	7	/* this CPU is dedicated */
@@ -21,6 +22,7 @@
 #define _CIF_ENABLED_WAIT	BIT(CIF_ENABLED_WAIT)
 #define _CIF_MCCK_SIE		BIT(CIF_MCCK_SIE)
 #define _CIF_DEDICATED_CPU	BIT(CIF_DEDICATED_CPU)
+#define _CIF_MCCK_SAE		BIT(CIF_MCCK_SAE)
 
 #define RESTART_FLAG_CTLREGS	_AC(1 << 0, U)
 
