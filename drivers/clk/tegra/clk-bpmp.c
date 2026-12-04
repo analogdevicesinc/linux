@@ -648,14 +648,6 @@ static int tegra_bpmp_register_clocks(struct tegra_bpmp *bpmp,
 	return 0;
 }
 
-static void tegra_bpmp_unregister_clocks(struct tegra_bpmp *bpmp)
-{
-	unsigned int i;
-
-	for (i = 0; i < bpmp->num_clocks; i++)
-		clk_hw_unregister(&bpmp->clocks[i]->hw);
-}
-
 static struct clk_hw *tegra_bpmp_clk_of_xlate(struct of_phandle_args *clkspec,
 					      void *data)
 {
@@ -665,7 +657,7 @@ static struct clk_hw *tegra_bpmp_clk_of_xlate(struct of_phandle_args *clkspec,
 	for (i = 0; i < bpmp->num_clocks; i++) {
 		struct tegra_bpmp_clk *clk = bpmp->clocks[i];
 
-		if (!clk)
+		if (IS_ERR_OR_NULL(clk))
 			continue;
 
 		if (clk->id == id)
@@ -696,10 +688,6 @@ int tegra_bpmp_init_clocks(struct tegra_bpmp *bpmp)
 	err = of_clk_add_hw_provider(bpmp->dev->of_node,
 				     tegra_bpmp_clk_of_xlate,
 				     bpmp);
-	if (err < 0) {
-		tegra_bpmp_unregister_clocks(bpmp);
-		goto free;
-	}
 
 free:
 	kfree(clocks);
