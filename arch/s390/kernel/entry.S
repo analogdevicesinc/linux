@@ -258,10 +258,12 @@ SYM_FUNC_START(sae)
 	stg	%r3,__SF_SAE_BLOCK(%r15)	# save sae block for perf
 	stg	%r4,__SF_SAE_VCPU(%r15)		# save vcpu ptr for interrupt handling
 	stosm	__SF_SAE_IRQ(%r15),0x03
+SYM_INNER_LABEL(sae_entry, SYM_L_LOCAL)
 	.insn	rre,0xb9a50000,%r2,0		# Start Arm Execution
 # Let the next instruction be NOP to avoid triggering a machine check
 # and handling it in a guest as result of the instruction execution.
 	nopr	7
+SYM_INNER_LABEL(sae_exit, SYM_L_GLOBAL)
 	stnsm	__SF_SAE_IRQ(%r15),0xfc
 	LBEAR	__SF_SAE_BEAR(%r15)		# restore breaking event address register
 	lmg	%r6,%r14,__SF_GPRS(%r15)	# restore kernel registers
@@ -274,6 +276,7 @@ SYM_FUNC_START(sae)
 	BR_EX	%r14
 SYM_FUNC_END(sae)
 EXPORT_SYMBOL(sae)
+EXPORT_SYMBOL(sae_exit)
 #endif
 
 /*
