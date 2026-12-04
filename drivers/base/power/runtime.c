@@ -347,13 +347,13 @@ void pm_runtime_release_supplier(struct device_link *link)
 	pm_runtime_mark_last_busy(supplier);
 
 	/*
-	 * The additional power.usage_count check is a safety net in case
-	 * the rpm_active refcount becomes saturated, in which case
-	 * refcount_dec_not_one() would return true forever, but it is not
-	 * strictly necessary.
+	 * The rpm_active refcount value check is a safety net in
+	 * case it becomes saturated or underflows, which would cause
+	 * refcount_dec_not_one() to return true forever.  A valid
+	 * rpm_active value cast to an int is always greater than 0.
 	 */
 	while (refcount_dec_not_one(&link->rpm_active) &&
-	       atomic_read(&supplier->power.usage_count) > 0)
+	       (int)refcount_read(&link->rpm_active) > 0)
 		pm_runtime_put_noidle(supplier);
 }
 
