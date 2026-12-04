@@ -708,6 +708,8 @@ lock_retry_remap:
 			page = pages[cur_page];
 			if (page) {
 				memzero_page(page, cur_ofs, PAGE_SIZE - cur_ofs);
+				handle_bounds_compressed_page(page, i_size,
+							      initialized_size);
 				SetPageUptodate(page);
 				unlock_page(page);
 				if (cur_page == xpage)
