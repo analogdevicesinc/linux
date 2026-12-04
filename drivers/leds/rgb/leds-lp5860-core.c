@@ -24,7 +24,7 @@ static int lp5860_set_dot_onoff(struct lp5860_led *led, unsigned int dot, bool e
 	unsigned int offset = dot / LP5860_MAX_DOT_ONOFF_GROUP_NUM;
 	unsigned int mask = BIT(dot % LP5860_MAX_DOT_ONOFF_GROUP_NUM);
 
-	if (dot > LP5860_MAX_LED)
+	if (dot >= LP5860_MAX_LED)
 		return -EINVAL;
 
 	return regmap_update_bits(led->chip->regmap,
@@ -114,9 +114,18 @@ static int lp5860_iterate_subleds(struct lp5860_led *led, struct led_init_data *
 		}
 
 		ret = fwnode_property_read_u32(led_node, "reg", &channel);
-		if (ret < 0 || channel > LP5860_MAX_LED) {
-			dev_err_probe(led->chip->dev, ret,
-				      "%pfwP: 'reg' property is missing. Skipping.\n", led_node);
+		if (ret < 0) {
+			ret = dev_err_probe(led->chip->dev, ret,
+					     "%pfwP: 'reg' property is missing. Skipping.\n",
+					     led_node);
+			fwnode_handle_put(led_node);
+			return ret;
+		}
+
+		if (channel >= LP5860_MAX_LED) {
+			ret = dev_err_probe(led->chip->dev, -EINVAL,
+					     "%pfwP: invalid 'reg' channel %u\n",
+					     led_node, channel);
 			fwnode_handle_put(led_node);
 			return ret;
 		}
