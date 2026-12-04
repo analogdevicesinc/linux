@@ -802,7 +802,7 @@ lock_retry_remap:
 		 */
 		if (err) {
 			ntfs_error(vol->sb,
-				"ntfs_decompress() failed in inode 0x%llx with error code %i. Skipping this compression block.",
+				"ntfs_decompress() failed in inode 0x%llx with error code %i.",
 				ni->mft_no, -err);
 			/* Release the unfinished pages. */
 			for (; prev_cur_page < cur_page; prev_cur_page++) {
@@ -815,6 +815,7 @@ lock_retry_remap:
 					pages[prev_cur_page] = NULL;
 				}
 			}
+			nr_cbs = 0;
 		}
 	}
 
