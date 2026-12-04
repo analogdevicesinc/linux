@@ -5392,6 +5392,8 @@ void dwc2_hcd_remove(struct dwc2_hsotg *hsotg)
 	if (!IS_ERR_OR_NULL(hsotg->uphy))
 		otg_set_host(hsotg->uphy->otg, NULL);
 
+	timer_shutdown_sync(&hsotg->wkp_timer);
+
 	usb_remove_hcd(hcd);
 	hsotg->priv = NULL;
 
