@@ -1,0 +1,202 @@
+.. SPDX-License-Identifier: GPL-2.0-only
+
+==============
+AD5706R driver
+==============
+
+16-bit Current Output DAC driver for the Analog Devices Inc. AD5706R.
+The module name is ``ad5706r``.
+
+* `AD5706R <https://www.analog.com/en/products/ad5706r.html>`_
+
+The AD5706R is a quad-channel 16-bit current output DAC controlled over SPI.
+Each channel supports three mutually exclusive operating modes: direct output,
+toggle and dither. The driver exposes these through a hierarchy of typed IIO
+output channels.
+
+
+Channel hierarchy
+=================
+
+The driver exposes the following IIO output channels, each identified by a
+unique channel number and a human-readable label.
+
+.. flat-table::
+   :header-rows: 1
+
+   * - Channel
+     - Label
+     - Parent
+     - Description
+
+   * - ``out_current0`` ... ``out_current3``
+     - ``phy0`` ... ``phy3``
+     -
+     - Physical DAC output channels. Control the direct output code (INPUT A
+       register) and hardware output enable. See `Physical channels`_.
+
+   * - ``out_current100`` ... ``out_current103``
+     - ``toggle0`` ... ``toggle3``
+     - ``out_current0`` ... ``out_current3``
+     - Toggle mode channels. The index offset of 100 distinguishes toggle
+       channels from physical channels. See `Toggle mode`_.
+
+   * - ``out_altcurrent0`` ... ``out_altcurrent3``
+     - ``dither0`` ... ``dither3``
+     - ``out_current0`` ... ``out_current3``
+     - Dither mode channels. Use type ``IIO_ALTCURRENT`` to reflect the
+       AC/sine-wave nature of the dither signal. See `Dither mode`_.
+
+Toggle and dither modes are mutually exclusive per channel. Enabling one
+automatically selects the corresponding function mode in hardware; the driver
+clears the function enable bit before switching modes.
+
+
+Physical channels
+=================
+
+.. flat-table::
+   :header-rows: 1
+
+   * - Attribute
+     - Unit
+     - Description
+
+   * - ``raw``
+     - integer
+     - DAC output code written to INPUT A register. Range: :math:`[0, 65535]`.
+       The output is updated immediately (asynchronous load mode).
+
+   * - ``scale``
+     - mA/LSB
+     - Full-scale output current per code LSB, evaluated as
+       :math:`I_{FS} / 2^{16}`. Read-only.
+
+   * - ``en``
+     - boolean (0 or 1)
+     - Enable or disable the channel output. Writing 0 puts the output in
+       high-Z. Requires ``enable-gpios`` in the device tree to have effect.
+
+
+Toggle mode
+===========
+
+Toggle mode alternates the DAC output between two codes on each LDAC pulse.
+INPUT A holds the first level (set via the physical channel ``raw``); INPUT B
+holds the second level (set via the toggle channel ``raw``).
+
+Toggle channels are numbered 100–103 to distinguish them from the physical
+channels (0–3) in the sysfs namespace. Toggle channel N corresponds to
+physical channel N (e.g. ``out_current100`` is the toggle channel for
+``out_current0``).
+
+.. flat-table::
+   :header-rows: 1
+
+   * - Attribute
+     - Unit
+     - Description
+
+   * - ``raw``
+     - integer
+     - DAC code for the second output level, written to INPUT B register.
+       Range: :math:`[0, 65535]`.
+
+   * - ``en``
+     - boolean (0 or 1)
+     - Enable toggle mode on this channel. Requires ``pwms`` in the device
+       tree. Writing 1 selects toggle function mode and starts the LDAC PWM
+       at 50% duty cycle. Writing 0 stops the LDAC PWM and disables the
+       function.
+
+   * - ``sampling_frequency``
+     - Hz
+     - LDAC PWM rate, which controls how fast the output alternates between
+       INPUT A and INPUT B. Range: :math:`[1\,\text{kHz}, 25\,\text{MHz}]`.
+       Shared across all toggle channels since there is a single LDAC PWM.
+
+Usage examples
+--------------
+
+Alternate between 10000 and 40000 on channel 0 at 1 MHz:
+
+.. code-block:: bash
+
+  # Set INPUT A (first level) on physical channel
+  echo 10000 > /sys/bus/iio/devices/iio\:device0/out_current0_raw
+
+  # Set INPUT B (second level) on toggle channel
+  echo 40000 > /sys/bus/iio/devices/iio\:device0/out_current100_raw
+
+  # Set LDAC rate
+  echo 1000000 > /sys/bus/iio/devices/iio\:device0/out_current100_sampling_frequency
+
+  # Enable toggle mode
+  echo 1 > /sys/bus/iio/devices/iio\:device0/out_current100_en
+
+
+Dither mode
+===========
+
+Dither mode superimposes a sine wave on the DAC output. The sine wave
+amplitude is controlled by the INPUT B register (``raw``), and its frequency
+is derived from the LDAC PWM rate divided by an integer N (the DITHER_PERIOD
+register):
+
+.. math::
+
+   N \times \text{frequency} = \text{sampling\_frequency}
+
+where ``frequency`` is the dither sine wave frequency and
+``sampling_frequency`` is the LDAC PWM rate.
+
+.. flat-table::
+   :header-rows: 1
+
+   * - Attribute
+     - Unit
+     - Description
+
+   * - ``raw``
+     - integer
+     - Dither amplitude code, written to INPUT B register.
+       Range: :math:`[0, 65535]`.
+
+   * - ``en``
+     - boolean (0 or 1)
+     - Enable dither mode on this channel. Requires ``pwms`` in the device
+       tree.
+
+   * - ``frequency``
+     - Hz
+     - Dither sine wave frequency. The driver computes the N divider as
+       :math:`N = f_{LDAC} / \text{frequency}` and writes it to the
+       DITHER_PERIOD register. N is constrained to :math:`[1, 15]`.
+
+   * - ``sampling_frequency``
+     - Hz
+     - LDAC PWM rate. Shared with toggle channels. Setting this also affects
+       the effective dither frequency.
+
+   * - ``phase``
+     - integer
+     - Dither phase register code. Range: :math:`[0, 65535]`.
+
+Usage examples
+--------------
+
+Enable dither on channel 0 with a 500 kHz sine wave at 1 MHz LDAC rate:
+
+.. code-block:: bash
+
+  # Set dither amplitude
+  echo 32768 > /sys/bus/iio/devices/iio\:device0/out_altcurrent0_raw
+
+  # Set LDAC rate to 1 MHz (N = 2 gives 500 kHz dither)
+  echo 1000000 > /sys/bus/iio/devices/iio\:device0/out_altcurrent0_sampling_frequency
+
+  # Set dither frequency (N = 2)
+  echo 500000 > /sys/bus/iio/devices/iio\:device0/out_altcurrent0_frequency
+
+  # Enable dither mode
+  echo 1 > /sys/bus/iio/devices/iio\:device0/out_altcurrent0_en
