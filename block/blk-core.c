@@ -141,7 +141,7 @@ enum req_op str_to_blk_op(const char *op)
 
 	for (i = 0; i < ARRAY_SIZE(blk_op_name); i++)
 		if (blk_op_name[i] && !strcmp(blk_op_name[i], op))
-			return (enum req_op)i;
+			return (__force enum req_op)i;
 	return REQ_OP_LAST;
 }
 
