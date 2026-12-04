@@ -708,6 +708,25 @@ int dynptr_from_mem_invalid_api(void *ctx)
 	return 0;
 }
 
+__weak int write_through_dynptr(long *p __arg_nonnull)
+{
+	struct bpf_dynptr ptr;
+	long v = 42;
+
+	bpf_dynptr_from_mem(p, sizeof(*p), 0, &ptr);
+	return bpf_dynptr_write(&ptr, 0, &v, sizeof(v), 0);
+}
+
+SEC("?syscall")
+__success __retval(42)
+int dynptr_from_global_func_arg(void *ctx)
+{
+	long x = 0;
+
+	write_through_dynptr(&x);
+	return x;
+}
+
 /* Cannot create dynptr from dynptr data */
 SEC("?raw_tp")
 __failure __msg("Unsupported reg type mem for bpf_dynptr_from_mem data")

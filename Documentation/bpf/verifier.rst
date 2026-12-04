@@ -347,6 +347,7 @@ The *join* of two states has all values of both, see ``bpf_states_join()``::
   buf + 0      |  buf + 8       ->  buf + 0..8
   map_value    |  scalar        ->  unreadable
   buf          |  other_buf     ->  unreadable
+  map_value    |  other map's   ->  mem, see bpf_plain_mem_size()
   ctx + 0      |  ctx + 8       ->  unreadable, ctx has no range of offsets
 
 If an insn reads the unreadable xreg, the insn is unproven, and the next pass
@@ -399,7 +400,7 @@ This code is common::
 If the two states are joined, an error is almost sure, and it costs a pass. So
 states with two types or two objects in a live xreg stay apart already in pass
 0, see ``bpf_hash_live_types()``. The same holds for a packet pointer with and
-without checked bytes.
+without checked bytes. Values of two maps that have a join to mem are joined.
 
 N such xregs can make 2^N states. So this rule has a budget. If a pass is over
 it, the pass joins from there on, and so do the next passes. The states that the
@@ -1192,8 +1193,8 @@ calls this trace partitioning. More precision costs more. So
 this list that adds something.
 
 ADD_DEPS
-  Add the deps of the unproven insns. If the insn reads an unreadable xreg,
-  keep only the types apart first.
+  Add the deps of the unproven insns. If the insn reads an unreadable xreg
+  or joined mem, keep only the types apart first.
 
 PEEL
   Peel the suspects. If the last trip is known: all trips. Else one trip, then

@@ -28,7 +28,8 @@ char small[14] SEC(".data.small");
 	__imm_addr(map2k), __imm(bpf_get_prandom_u32),			\
 	__imm(bpf_map_lookup_elem), __imm(bpf_loop), __imm_addr(ringbuf),	\
 	__imm(bpf_ringbuf_reserve), __imm(bpf_ringbuf_discard),		\
-	__imm(bpf_get_current_comm), __imm_addr(small) : __clobber_all)
+	__imm(bpf_get_current_comm), __imm_addr(small),			\
+	__imm(bpf_ringbuf_output) : __clobber_all)
 
 /* r9 = value of map2k */
 #define VALUE_IN_R9							\
@@ -1307,6 +1308,92 @@ __naked void atomic_through_ptr(void)
 	ASM(ONE_OF_TWO_PTRS("r9", "r9") "r2 = 1; lock *(u64 *)(r1 + 8) += r2;" EXIT_AT_9);
 }
 
+/* r6 goes around in fp-264..fp-8. The widened range has fp-272, which nothing reads. */
+SEC("kprobe")
+__description("widen: the cursor of a ring has a dead slot in its range")
+__success INSNS(4)
+__naked void ring_above_dead_slot(void)
+{
+	ASM(VALUE_IN_R9
+	"*(u64 *)(r10 - 272) = 1;"
+	"r1 = r10; r1 += -264; r2 = 256; call %[bpf_get_current_comm];"
+	"r7 = 0; r8 = 0; r6 = r10; r6 += -136;"
+"1:	r1 = *(u32 *)(r6 + 0); r8 += r1; r6 += 4;"
+	"r1 = r10; r1 += -8;"
+	"if r6 < r1 goto +2; r6 = r10; r6 += -264;"
+	"r0 = *(u8 *)(r9 + 18);"
+	"if r0 != 1 goto +2; r6 = r10; r6 += -256;"
+	"if r7 != 1000 goto +2; r6 = r10; r6 += -264;"
+	"r7 += 1;"
+	"r0 = *(u8 *)(r9 + 19);"
+	"if r0 != 0 goto 1b;"
+	"*(u64 *)(r9 + 48) = r8;"
+	EXIT_AT_9);
+}
+
+SEC("tc")
+__description("widen: the cursor of a ring stores above a spilled pointer")
+__success
+__naked void ring_above_spill(void)
+{
+	ASM(VALUE_IN_R9
+	"*(u64 *)(r10 - 72) = r9;"
+	"r7 = r10; r7 += -64;"
+	"r1 = *(u64 *)(r9 + 8);"
+	"if r1 == 0 goto 2f;"
+	"r8 = r10; r6 = r10; r6 += -16;"
+	"goto 3f;"
+"1:	r1 = *(u64 *)(r9 + 8);"
+	"if r1 != 0 goto 3f;"
+"2:	r1 = %[ringbuf] ll; r2 = r7; r3 = 64; r4 = 0; call %[bpf_ringbuf_output];"
+	"r1 = *(u64 *)(r10 - 72);"
+	"r0 = *(u8 *)(r1 + 0);"
+	"exit;"
+"3:	*(u64 *)(r6 + 0) = r1; r6 += 8;"
+	"if r6 < r8 goto 1b;"
+	"r6 = r7;"
+	"goto 1b;"
+	EXIT_AT_9);
+}
+
+/* r6 goes over the words from @first in steps of @step. fp-40 is set on one path only. */
+#define WALK_STACK(first, step)						\
+	VALUE_IN_R9							\
+	"*(u64 *)(r10 - 16) = r9; *(u64 *)(r10 - 24) = r9; *(u64 *)(r10 - 32) = r9;" \
+	RANDOM_BIT							\
+	"if r0 == 0 goto +1;"						\
+	"*(u64 *)(r10 - 40) = r9;"					\
+	"r6 = r10; r6 += " #first "; r7 = 0;"				\
+"1:	r1 = *(u64 *)(r6 + 0);"						\
+	"r0 = *(u8 *)(r1 + 0);"						\
+	"r6 += " #step "; r7 += 1;"					\
+	"if r7 < 3 goto 1b;"						\
+	EXIT_AT_9
+
+SEC("tc")
+__description("fork: a pointer that moves up does not fill from the slots below")
+__success __log_level(2) __msg("from 15 to 16: pruned")
+__naked void walk_stack_up(void)
+{
+	ASM(WALK_STACK(-32, 8));
+}
+
+SEC("tc")
+__description("fork: a pointer that moves down")
+__success
+__naked void walk_stack_down(void)
+{
+	ASM(WALK_STACK(-16, -8));
+}
+
+SEC("tc")
+__description("fork: a pointer that moves down to a slot that is not set")
+__failure __msg("R1 invalid mem access 'scalar'")
+__naked void walk_stack_down_bad(void)
+{
+	ASM(WALK_STACK(-24, -8));
+}
+
 char large[64] SEC(".data.large");
 
 #define SUM_BY_BPF_FOR(off)						\
@@ -1333,6 +1420,165 @@ __failure __msg("invalid access to map value, value_size=14 off=14 size=1")
 int index_from_bpf_for_bad(void *ctx)
 {
 	SUM_BY_BPF_FOR(14);
+}
+
+#define HASH(name, flags, value_type)					\
+struct {								\
+	__uint(type, BPF_MAP_TYPE_HASH);				\
+	__uint(map_flags, flags);					\
+	__uint(max_entries, 2);						\
+	__type(key, int);						\
+	__type(value, value_type);					\
+} name SEC(".maps")
+
+struct locked2k {
+	struct bpf_spin_lock lock;
+	char b[2044];
+};
+
+HASH(first2k, 0, struct bytes2k);
+HASH(hash2k, 0, struct bytes2k);
+HASH(rdonly2k, BPF_F_RDONLY_PROG, struct bytes2k);
+HASH(locked2k, 0, struct locked2k);
+HASH(hash8, 0, long);
+
+#define LOOKUP(map)	"r1 = %[" #map "] ll; r2 = r10; r2 += -8; call %[bpf_map_lookup_elem];"
+#define RANDOM_KEY	"call %[bpf_get_prandom_u32]; *(u64 *)(r10 - 8) = r0;"
+
+#define MEM_ASM(map, ...)						\
+	asm volatile (__VA_ARGS__ EXIT_AT_9				\
+	:: __imm_addr(first2k), __imm_addr(hash2k), [other]"i"(&map),	\
+	__imm_addr(map2k),						\
+	__imm(bpf_get_prandom_u32), __imm(bpf_map_lookup_elem),		\
+	__imm(bpf_dynptr_from_mem) : __clobber_all)
+
+/* r0 = value of first2k or of @map */
+#define FIRST_OR(map, ...)						\
+	MEM_ASM(map, RANDOM_KEY						\
+	"if r0 > 9 goto 1f;" LOOKUP(first2k) "goto 2f;"			\
+"1:"	LOOKUP(other)							\
+"2:	if r0 == 0 goto 9f;" __VA_ARGS__)
+
+SEC("tc")
+__description("mem: values of two maps are joined")
+__success __log_level(2) __msg("R0=mem(id={{[0-9]+}},sz=2048)") __not_msg("pass 1")
+__naked void two_maps(void)
+{
+	FIRST_OR(hash2k, "*(u8 *)(r0 + 2047) = 0;");
+}
+
+SEC("tc")
+__description("mem: each trip has a new value")
+__success __log_level(2) __msg("R0=mem(id={{[0-9]+}},sz=2048)") __not_msg("pass 1")
+__naked void two_maps_loop(void)
+{
+	MEM_ASM(hash2k, RANDOM_KEY LOOKUP(first2k)
+"1:	if r0 == 0 goto 9f; *(u8 *)(r0 + 2047) = 0;" LOOKUP(other) MAY_GOTO(1) "goto 1b;");
+}
+
+SEC("tc")
+__description("mem: out of both values")
+__failure __msg("value_size=2048 off=2048 size=1")
+__naked void two_maps_bad(void)
+{
+	FIRST_OR(hash2k, "*(u8 *)(r0 + 2048) = 0;");
+}
+
+SEC("tc")
+__description("mem: dynptr to a value of one of two maps")
+__success __log_level(2) __msg("R0=mem(id={{[0-9]+}},sz=2048)") __not_msg("pass 1")
+__naked void two_maps_dynptr(void)
+{
+	FIRST_OR(hash2k, "r1 = r0; r2 = 2048; r3 = 0; r4 = r10; r4 += -24;"
+		 "call %[bpf_dynptr_from_mem];");
+}
+
+/* Only the maps are kept apart, not the 512 pairs of numbers */
+SEC("tc")
+__description("mem: the offset goes with the map")
+__success INSNS(3)
+__naked void offset_goes_with_map(void)
+{
+	MEM_ASM(hash2k, RANDOM_KEY
+	"if r0 > 9 goto 1f;" LOOKUP(first2k) "r6 = 0; r7 = 1000; goto 2f;"
+"1:"	LOOKUP(other) "r6 = 1000; r7 = 0;"
+"2:	if r0 == 0 goto 9f;"
+	".irp n, 1, 2, 4, 8, 16, 32, 64, 128, 256;"
+	"r3 = *(u8 *)(r0 + \\n);"
+	"if r3 == 0 goto +2; r6 += \\n; goto +1; r7 += \\n;"
+	".endr;"
+	"r0 += r6; r0 += r7; *(u8 *)(r0 + 0) = 0;");
+}
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, int);
+	__type(value, struct bytes2k);
+} array2k SEC(".maps");
+
+SEC("tc")
+__description("mem: the map tells that two pointers have one object")
+__success __log_level(2) __not_msg("pass 1")
+__naked void two_maps_one_value(void)
+{
+	MEM_ASM(array2k, RANDOM_KEY
+	"if r0 > 9 goto 1f;" LOOKUP(map2k) "r6 = r0;" LOOKUP(map2k) "goto 2f;"
+"1:"	LOOKUP(other) "r6 = r0;" LOOKUP(other)
+"2:	if r0 == 0 goto 9f; if r6 == 0 goto 9f;"
+	"r6 += 2048;"
+"3:	*(u8 *)(r0 + 0) = 0; r0 += 1;"
+	"if r0 < r6 goto 3b;");
+}
+
+SEC("tc")
+__description("mem: one value is read-only")
+__failure __msg("write into map forbidden")
+__naked void two_maps_rdonly(void)
+{
+	FIRST_OR(rdonly2k, "*(u8 *)(r0 + 0) = 0;");
+}
+
+SEC("tc")
+__description("mem: one value has a lock")
+__failure __msg("bpf_spin_lock cannot be accessed directly by load/store")
+__naked void two_maps_lock(void)
+{
+	FIRST_OR(locked2k, "*(u8 *)(r0 + 0) = 0;");
+}
+
+/* 1 << 40 states are over the budget of live types. From there on all states meet. */
+#define OVER_BUDGET							\
+	"r6 = r1; r8 = r10;"						\
+	".rept 40;"							\
+	"call %[bpf_get_prandom_u32];"					\
+	"r8 += -8; *(u64 *)(r8 - 8) = 0;"				\
+	"if r0 == 0 goto +1; *(u64 *)(r8 - 8) = r6;"			\
+	".endr;"							\
+	".rept 40; r1 = *(u64 *)(r8 - 8); r8 += 8; .endr;"
+
+SEC("tc")
+__description("mem: the small value comes after the join of two large ones")
+__failure __msg("value_size=8 off=8 size=1")
+__naked void two_sizes_bad(void)
+{
+	MEM_ASM(hash8, OVER_BUDGET RANDOM_KEY
+	"if r0 > 9 goto 1f;" LOOKUP(other) "goto 3f;"
+"1:	if r0 > 99 goto 2f;" LOOKUP(first2k) "goto 3f;"
+"2:"	LOOKUP(hash2k)
+"3:	if r0 == 0 goto 9f; *(u8 *)(r0 + 8) = 0;");
+}
+
+SEC("tc")
+__description("mem: two objects come after the join of two pointers to one object")
+__failure __msg("R0 invalid mem access 'map_value_or_null'")
+__naked void one_object_or_two(void)
+{
+	MEM_ASM(hash2k, OVER_BUDGET RANDOM_KEY
+	"if r0 > 9 goto 1f;" LOOKUP(first2k) "r6 = r0;" LOOKUP(first2k) "goto 3f;"
+"1:	if r0 > 99 goto 2f;" LOOKUP(first2k) "r6 = r0; goto 3f;"
+"2:"	LOOKUP(hash2k) "r6 = r0;"
+"3:	if r6 == 0 goto 9f; *(u8 *)(r0 + 0) = 0;");
 }
 
 static __naked __noinline __used void below_2k(void)

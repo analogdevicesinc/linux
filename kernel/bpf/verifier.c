@@ -13914,7 +13914,10 @@ static int check_helper_call(struct bpf_verifier_env *env, struct bpf_insn *insn
 		}
 		break;
 	case BPF_FUNC_dynptr_from_mem:
-		if (regs[BPF_REG_1].type != PTR_TO_MAP_VALUE) {
+		/* no insn invalidates such memory while the dynptr is alive */
+		if (regs[BPF_REG_1].type != PTR_TO_MAP_VALUE &&
+		    (regs[BPF_REG_1].type != PTR_TO_MEM ||
+		     reg_lifetime_id(env, &regs[BPF_REG_1]))) {
 			verbose(env, "Unsupported reg type %s for bpf_dynptr_from_mem data\n",
 				reg_type_str(env, regs[BPF_REG_1].type));
 			return -EACCES;
@@ -18913,13 +18916,7 @@ bool bpf_same_memory_origin(const struct bpf_reg_state *reg_a,
 			return false;
 		if (reg_a->id && reg_a->id == reg_b->id)
 			return true;
-		/*
-		 * A plain single-element array has one stable value address,
-		 * but not when BPF_F_INNER_MAP is set, see arraymap.c:array_map_meta_equal().
-		 */
-		if (reg_a->map_ptr->map_type == BPF_MAP_TYPE_ARRAY &&
-		    reg_a->map_ptr->max_entries == 1 &&
-		    !(reg_a->map_ptr->map_flags & BPF_F_INNER_MAP))
+		if (bpf_map_has_one_value(reg_a->map_ptr))
 			return true;
 		/*
 		 * The rules above can be simplified / relaxed if:

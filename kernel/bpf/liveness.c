@@ -828,10 +828,12 @@ static int print_instances(struct bpf_verifier_env *env)
  * Tracks which frame's FP a value is derived from
  * and the byte offset from that frame's FP.
  *
- * The .frame field forms a lattice with three levels of precision:
+ * The .frame field forms a lattice with four levels of precision:
  *
  *   precise {frame=N, off=V}      -- known absolute frame index and byte offset
  *        |
+ *   lower bound {frame=N, off=V, cnt=-1}
+ *        |                        -- V or more
  *   offset-imprecise {frame=N, cnt=0}
  *        |                        -- known frame identity, unknown offset
  *   fully-imprecise {frame=ARG_IMPRECISE, mask=bitmask}
@@ -841,12 +843,13 @@ static int print_instances(struct bpf_verifier_env *env)
  *
  * At CFG merge points, arg_track_join() moves down the lattice:
  *   - same frame + same offset  -> precise
- *   - same frame + different offset -> offset-imprecise
+ *   - same frame + more than 4 offsets -> lower bound, offset-imprecise if it moves down
  *   - different frames          -> fully-imprecise (bitmask OR)
  *
  * At memory access sites (LDX/STX/ST), offset-imprecise marks the known
  * frame as fully read, while fully-imprecise iterates bits in the bitmask
- * and routes each frame to its target.
+ * and routes each frame to its target. A lower bound marks the whole frame too,
+ * but it fills registers from V and up only.
  */
 #define MAX_ARG_OFFSETS 4
 
@@ -856,7 +859,7 @@ struct arg_track {
 		u64 mask;	/* arg bitmask if ARG_IMPRECISE. As wide as off[] for memcmp() */
 	};
 	s8 frame;	/* absolute frame index, or enum arg_track_state */
-	s8 off_cnt;	/* 0 = offset-imprecise, 1-4 = # of precise offsets */
+	s8 off_cnt;	/* 0 = offset-imprecise, 1-4 = # of precise offsets, -1 = lower bound */
 } __packed __aligned(2);
 
 enum arg_track_state {
@@ -912,6 +915,8 @@ static void verbose_arg_track(struct bpf_verifier_env *env, struct arg_track *at
 		/* frame >= 0: absolute frame index */
 		if (at->off_cnt == 0) {
 			verbose(env, "fp%d ?", at->frame);
+		} else if (at->off_cnt < 0) {
+			verbose(env, "fp%d%+d..", at->frame, at->off[0]);
 		} else {
 			for (i = 0; i < at->off_cnt; i++) {
 				if (i)
@@ -935,7 +940,7 @@ static bool arg_track_eq(const struct arg_track *a, const struct arg_track *b)
 		return true;
 	if (a->off_cnt != b->off_cnt)
 		return false;
-	for (i = 0; i < a->off_cnt; i++)
+	for (i = 0; i < abs(a->off_cnt); i++)
 		if (a->off[i] != b->off[i])
 			return false;
 	return true;
@@ -953,14 +958,21 @@ static struct arg_track arg_single(s8 arg, s16 off)
 
 /*
  * Merge two sorted offset arrays, deduplicate.
- * Returns off_cnt=0 if the result exceeds MAX_ARG_OFFSETS.
- * Both args must have the same frame and off_cnt > 0.
+ * Returns the lower bound if the result exceeds MAX_ARG_OFFSETS.
+ * Both args must have the same frame and off_cnt != 0. @a is the old value.
  */
 static struct arg_track arg_merge_offsets(struct arg_track a, struct arg_track b)
 {
 	struct arg_track result = { .frame = a.frame };
-	struct arg_track imp = { .frame = a.frame };
+	struct arg_track lower = arg_single(a.frame, min(a.off[0], b.off[0]));
 	int i = 0, j = 0, k = 0;
+
+	lower.off_cnt = -1;
+	/* a pointer that moves up in a loop keeps its lowest offset */
+	if (a.off_cnt < 0)
+		return a.off[0] <= b.off[0] ? a : (struct arg_track){ .frame = a.frame };
+	if (b.off_cnt < 0)
+		return lower;
 
 	while (i < a.off_cnt && j < b.off_cnt) {
 		s16 v;
@@ -975,17 +987,17 @@ static struct arg_track arg_merge_offsets(struct arg_track a, struct arg_track b
 		if (k > 0 && result.off[k - 1] == v)
 			continue;
 		if (k >= MAX_ARG_OFFSETS)
-			return imp;
+			return lower;
 		result.off[k++] = v;
 	}
 	while (i < a.off_cnt) {
 		if (k >= MAX_ARG_OFFSETS)
-			return imp;
+			return lower;
 		result.off[k++] = a.off[i++];
 	}
 	while (j < b.off_cnt) {
 		if (k >= MAX_ARG_OFFSETS)
-			return imp;
+			return lower;
 		result.off[k++] = b.off[j++];
 	}
 	result.off_cnt = k;
@@ -1039,7 +1051,7 @@ static struct arg_track __arg_track_join(struct arg_track a, struct arg_track b)
 		/* Both offset-imprecise: stay imprecise */
 		if (a.off_cnt == 0 || b.off_cnt == 0)
 			return (struct arg_track){ .frame = a.frame };
-		/* Merge offset sets; falls back to off_cnt=0 if >4 */
+		/* Merge offset sets; falls back to a lower bound if >4 */
 		return arg_merge_offsets(a, b);
 	}
 
@@ -1168,7 +1180,7 @@ static void arg_padd(struct arg_track *at, s64 delta)
 
 	if (at->off_cnt == 0)
 		return;
-	for (i = 0; i < at->off_cnt; i++) {
+	for (i = 0; i < abs(at->off_cnt); i++) {
 		s16 new_off;
 
 		if (arg_add(at->off[i], delta, &new_off)) {
@@ -1260,12 +1272,23 @@ static struct arg_track fill_from_stack(struct bpf_insn *insn,
 	cnt = at_out[reg].off_cnt;
 	if (cnt == 0)
 		return imp;
+	if (cnt < 0) {
+		i = at_out[reg].off[0] + insn->off;
+		if (i < -(int)(nslots * 8))
+			return imp;
+		for (i = DIV_ROUND_UP(-i, 8) - 1; i >= 0; i--)
+			result = __arg_track_join(result, at_stack_out[i]);
+		return result;
+	}
 
 	for (i = 0; i < cnt; i++) {
 		s16 fp_off, slot;
 
 		if (arg_add(at_out[reg].off[i], insn->off, &fp_off))
 			return imp;
+		/* out of the frame, see record_stack_access_off() */
+		if (fp_off >= 0)
+			continue;
 		slot = fp_off_to_slot(fp_off, nslots);
 		if (slot < 0)
 			return imp;
@@ -1296,7 +1319,7 @@ static void spill_to_stack(struct bpf_insn *insn, struct arg_track *at_out,
 		return;
 	}
 	cnt = at_out[reg].off_cnt;
-	if (cnt == 0) {
+	if (cnt <= 0) {
 		for (int slot = 0; slot < nslots; slot++)
 			at_stack_out[slot] = __arg_track_join(at_stack_out[slot], new_val);
 		return;
@@ -1358,8 +1381,8 @@ static void clear_stack_for_all_offs(struct bpf_insn *insn,
 		return;
 	}
 	cnt = at_out[reg].off_cnt;
-	if (cnt == 0) {
-		clear_overlapping_stack_slots(at_stack_out, nslots, 0, sz, cnt);
+	if (cnt <= 0) {
+		clear_overlapping_stack_slots(at_stack_out, nslots, 0, sz, 0);
 		return;
 	}
 	for (i = 0; i < cnt; i++) {
@@ -1682,9 +1705,10 @@ static int record_stack_access(struct bpf_verifier_env *env,
 
 	if (!info.size)
 		return 0;
-	if (arg->off_cnt == 0) {
+	if (arg->off_cnt <= 0) {
 		if (info.may_read) {
-			err = mark_stack_read_all(env, instance, frame, insn_idx, !info.bytes_only);
+			err = mark_stack_read_all(env, instance, frame, insn_idx,
+						  !info.bytes_only && !arg->off_cnt);
 			if (err)
 				return err;
 		}
@@ -1693,9 +1717,12 @@ static int record_stack_access(struct bpf_verifier_env *env,
 			if (err)
 				return err;
 		}
-		return 0;
+		if (!arg->off_cnt)
+			return 0;
+		/* The main pass can widen the range below the bound. It finds bytes there. */
+		info.size = U32_MAX;
 	}
-	for (i = 0; i < arg->off_cnt; i++) {
+	for (i = 0; i < abs(arg->off_cnt); i++) {
 		err = record_stack_access_off(instance, arg, i, info, frame, insn_idx);
 		if (err)
 			return err;
@@ -1793,10 +1820,10 @@ static int record_load_store_access(struct bpf_verifier_env *env,
 	}
 
 	/* Resolve offsets: fold insn->off into arg_track */
-	if (ptr->off_cnt > 0) {
+	if (ptr->off_cnt) {
 		resolved.off_cnt = ptr->off_cnt;
 		resolved.frame = ptr->frame;
-		for (oi = 0; oi < ptr->off_cnt; oi++) {
+		for (oi = 0; oi < abs(ptr->off_cnt); oi++) {
 			if (arg_add(ptr->off[oi], insn->off, &resolved.off[oi])) {
 				resolved.off_cnt = 0;
 				break;
@@ -1809,7 +1836,7 @@ static int record_load_store_access(struct bpf_verifier_env *env,
 	info.may_write = write;
 	info.must_write = write;
 	info.size = bpf_size_to_bytes(BPF_SIZE(insn->code));
-	info.bytes_only = class == BPF_LDX && info.size < BPF_REG_SIZE && !ptr->off_cnt;
+	info.bytes_only = class == BPF_LDX && info.size < BPF_REG_SIZE && ptr->off_cnt <= 0;
 	if (ptr->frame >= 0 && ptr->frame <= depth)
 		return record_stack_access(env, instance, ptr, info, ptr->frame, insn_idx);
 	if (ptr->frame == ARG_IMPRECISE)

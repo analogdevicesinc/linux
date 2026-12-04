@@ -155,6 +155,8 @@ static u64 hash_type(const struct bpf_reg_state *reg, u64 hash)
  *		\			/
  *		 if (r6 == 0) goto out;		two states
  *
+ * Plain memory of one size has a join, see join_plain_mem().
+ *
  * N such xregs can give 1 << N states. If a pass is over the budget, it joins from there on,
  * and so do the next passes. Then an error selects the xregs, see add_deps().
  */
@@ -167,6 +169,7 @@ u64 bpf_hash_live_types(struct bpf_verifier_env *env, const struct bpf_verifier_
 	unsigned long live[XREG_WORDS];
 	struct bpf_reg_state tmp;
 	u32 fr, xregno, bits;
+	u64 size;
 
 	if (env->path_sensitive)
 		return hash;
@@ -182,7 +185,15 @@ u64 bpf_hash_live_types(struct bpf_verifier_env *env, const struct bpf_verifier_
 			/* a slot with no spill hashes like a slot that is not allocated */
 			if (!reg || reg == &tmp || reg->type == SCALAR_VALUE)
 				continue;
-			hash = hash_type(reg, hash + fr * MAX_BPF_XREG + xregno);
+			hash += fr * MAX_BPF_XREG + xregno;
+			size = bpf_plain_mem_size(env, reg);
+			if (size) {
+				size |= (u64)reg->id << 32;
+				hash = bpf_hash64(&size, sizeof(size),
+						  hash + type_flag(reg->type));
+				continue;
+			}
+			hash = hash_type(reg, hash);
 			if (type_is_pkt_pointer(reg->type) && pkt_has_bytes_left(reg) &&
 			    pkt_bytes_left(reg) > 0)
 				hash = ~hash;
@@ -611,6 +622,7 @@ void bpf_note_unproven_insn(struct bpf_verifier_env *env,
 	struct bpf_subprog_info *sub = bpf_find_containing_subprog(env, idx);
 	struct bpf_precision *prec = env->precision;
 	const struct loop_stack_entry *e;
+	const struct bpf_reg_state *reg;
 	u32 i, fr;
 
 	if (!sub)
@@ -638,11 +650,16 @@ void bpf_note_unproven_insn(struct bpf_verifier_env *env,
 		__set_bit(idx, prec->bad_value_insns);
 	if (!st->holds_too_much)
 		__set_bit(idx, prec->err_insns);
-	for (i = BPF_REG_0; st->frame[0] && i < BPF_REG_FP; i++)
+	for (i = BPF_REG_0; st->frame[0] && i < BPF_REG_FP; i++) {
+		reg = &st->frame[st->curframe]->regs[i];
+		/* the insn can need what the join of two maps forgot */
 		if ((env->insn_aux_data[idx].use_regs & BIT(i)) &&
 		    !test_bit(idx, prec->bad_read_insns_done) &&
-		    st->frame[st->curframe]->regs[i].type == NOT_INIT)
+		    (reg->type == NOT_INIT ||
+		     (env->joined_mem && base_type(reg->type) == PTR_TO_MEM &&
+		      bpf_plain_mem_size(env, reg))))
 			__set_bit(idx, prec->this_pass.bad_read_insns);
+	}
 }
 
 /* The state that set the fixup is gone. The leftover of a loop possibly made it up. */
