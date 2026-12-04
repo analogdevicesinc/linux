@@ -425,23 +425,13 @@ int kvm_vm_ioctl_irq_line(struct kvm *kvm, struct kvm_irq_level *irq_level,
 	return -EINVAL;
 }
 
-static noinstr void arm_vcpu_enter_exit(phys_addr_t sae_block)
+static noinstr void arm_vcpu_enter_exit(struct kvm_sae_block *sae_block,
+					struct kvm_vcpu *vcpu)
 {
 	guest_timing_enter_irqoff();
 	guest_state_enter_irqoff();
 
-	/*
-	 * External interrupts may occur while the SAE instruction is executing
-	 * and must preempt guest execution to maintain responsiveness of the
-	 * host.
-	 *
-	 * As a temporary workaround, run SAE with interrupts enabled so that any
-	 * interrupt is taken via the normal host interrupt path rather than
-	 * being subsumed inside the SAE window.
-	 */
-	raw_local_irq_enable();
-	sae(sae_block);
-	raw_local_irq_disable();
+	sae(virt_to_phys(sae_block), sae_block, vcpu);
 
 	guest_state_exit_irqoff();
 	guest_timing_exit_irqoff();
@@ -522,7 +512,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
 		_vcpu_write_sys_reg(vcpu, vcpu->arch.ctxt.elr_el1, SYS_ELR_EL1);
 		_vcpu_write_sys_reg(vcpu, vcpu->arch.ctxt.spsr_el1, SYS_SPSR_EL1);
 
-		arm_vcpu_enter_exit(virt_to_phys(&vcpu->arch.sae_block));
+		arm_vcpu_enter_exit(&vcpu->arch.sae_block, vcpu);
 
 		vcpu->arch.ctxt.elr_el1 = _vcpu_read_sys_reg(vcpu, SYS_ELR_EL1);
 		vcpu->arch.ctxt.spsr_el1 = _vcpu_read_sys_reg(vcpu, SYS_SPSR_EL1);

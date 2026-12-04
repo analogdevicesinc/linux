@@ -9,7 +9,7 @@
 #ifndef __ASSEMBLER__
 
 /* defined in arch/s390/kernel/entry.S */
-asmlinkage void sae(phys_addr_t sae_block_phys);
+asmlinkage void sae(phys_addr_t sae_block_phys, void *sae_block, void *vcpu);
 
 #include <linux/io.h>
 #include <asm/extable.h>

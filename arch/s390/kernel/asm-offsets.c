@@ -71,6 +71,9 @@ int main(void)
 	OFFSET(__SF_SIE_GUEST_ASCE, stack_frame, sie_guest_asce);
 	OFFSET(__SF_SIE_IRQ, stack_frame, sie_irq);
 	OFFSET(__SF_SAE_BEAR, stack_frame, sae_bear);
+	OFFSET(__SF_SAE_BLOCK, stack_frame, sae_block);
+	OFFSET(__SF_SAE_VCPU, stack_frame, sae_vcpu);
+	OFFSET(__SF_SAE_IRQ, stack_frame, sae_irq);
 	DEFINE(STACK_FRAME_OVERHEAD, sizeof(struct stack_frame));
 	BLANK();
 	OFFSET(__SFUSER_BACKCHAIN, stack_frame_user, back_chain);

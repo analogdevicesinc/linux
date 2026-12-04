@@ -248,12 +248,21 @@ EXPORT_SYMBOL(sie_exit)
 #if IS_ENABLED(CONFIG_KVM)
 /*
  * SAE calling convention:
- * %r2 physical address of the SAE control block
+ * %r2 pointer to sae control block phys
+ * %r3 pointer to sae control block virt
+ * %r4 vcpu pointer
  */
 SYM_FUNC_START(sae)
 	stmg	%r6,%r14,__SF_GPRS(%r15)	# store kernel registers
 	STBEAR	__SF_SAE_BEAR(%r15)		# save breaking event address register
+	stg	%r3,__SF_SAE_BLOCK(%r15)	# save sae block for perf
+	stg	%r4,__SF_SAE_VCPU(%r15)		# save vcpu ptr for interrupt handling
+	stosm	__SF_SAE_IRQ(%r15),0x03
 	.insn	rre,0xb9a50000,%r2,0		# Start Arm Execution
+# Let the next instruction be NOP to avoid triggering a machine check
+# and handling it in a guest as result of the instruction execution.
+	nopr	7
+	stnsm	__SF_SAE_IRQ(%r15),0xfc
 	LBEAR	__SF_SAE_BEAR(%r15)		# restore breaking event address register
 	lmg	%r6,%r14,__SF_GPRS(%r15)	# restore kernel registers
 	xgr	%r0,%r0				# clear guest registers to
