@@ -736,6 +736,18 @@ static unsigned int blk_mq_housekeeping_cpu(void)
 	return cpu;
 }
 
+/*
+ * Return a hardware queue pointer. The caller must hold a q_usage_counter
+ * reference. q->queue_hw_ctx is allocated when the request queue is
+ * initialized and is only reallocated while the request queue is frozen.
+ */
+static inline struct blk_mq_hw_ctx *queue_hctx_entered(struct request_queue *q,
+						       unsigned int id)
+{
+	return rcu_dereference_protected(q->queue_hw_ctx,
+			!percpu_ref_is_zero(&q->q_usage_counter))[id];
+}
+
 struct request *blk_mq_alloc_request_hctx(struct request_queue *q,
 	blk_opf_t opf, blk_mq_req_flags_t flags, unsigned int hctx_idx)
 {
@@ -782,7 +794,7 @@ struct request *blk_mq_alloc_request_hctx(struct request_queue *q,
 	 * If not tell the caller that it should skip this queue.
 	 */
 	ret = -EXDEV;
-	data.hctx = q->queue_hw_ctx[hctx_idx];
+	data.hctx = queue_hctx_entered(q, hctx_idx);
 	if (!blk_mq_hw_queue_mapped(data.hctx))
 		goto out_queue_exit;
 	cpu = cpumask_first_and(data.hctx->cpumask, cpu_online_mask);
@@ -4476,7 +4488,7 @@ void blk_mq_release(struct request_queue *q)
 		kobject_put(&hctx->kobj);
 	}
 
-	kfree(q->queue_hw_ctx);
+	kfree(rcu_access_pointer(q->queue_hw_ctx));
 
 	/*
 	 * release .mq_kobj and sw queue's kobject now because
@@ -4621,7 +4633,9 @@ static void __blk_mq_realloc_hw_ctxs(struct blk_mq_tag_set *set,
 				     struct request_queue *q)
 {
 	int i, j, end;
-	struct blk_mq_hw_ctx **hctxs = q->queue_hw_ctx;
+	struct blk_mq_hw_ctx **hctxs =
+		rcu_dereference_protected(q->queue_hw_ctx,
+					  lockdep_is_held(&set->tag_list_lock));
 
 	if (q->nr_hw_queues < set->nr_hw_queues) {
 		struct blk_mq_hw_ctx **new_hctxs;
@@ -5352,7 +5366,7 @@ int blk_mq_poll(struct request_queue *q, blk_qc_t cookie,
 	 */
 	if (cookie >= q->nr_hw_queues)
 		return 0;
-	hctx = q->queue_hw_ctx[cookie];
+	hctx = queue_hctx_entered(q, cookie);
 	if (hctx->type != HCTX_TYPE_POLL)
 		return 0;
 	return blk_hctx_poll(q, hctx, iob, flags);
