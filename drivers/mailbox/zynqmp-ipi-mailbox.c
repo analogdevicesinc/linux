@@ -860,6 +860,7 @@ static int xlnx_mbox_init_sgi(struct platform_device *pdev,
 	WARN_ON(ret);
 	if (ret) {
 		irq_dispose_mapping(pdata->virq_sgi);
+		pdata->virq_sgi = 0;
 		return ret;
 	}
 
@@ -881,11 +882,13 @@ static void xlnx_mbox_cleanup_sgi(struct zynqmp_ipi_pdata *pdata)
 	if (pdata->hp_state >= CPUHP_AP_ONLINE_DYN)
 		cpuhp_remove_state(pdata->hp_state);
 
-	on_each_cpu(xlnx_disable_percpu_irq, NULL, 1);
+	if (pdata->virq_sgi) {
+		on_each_cpu(xlnx_disable_percpu_irq, NULL, 1);
 
-	irq_clear_status_flags(pdata->virq_sgi, IRQ_PER_CPU);
-	free_percpu_irq(pdata->virq_sgi, &per_cpu_pdata);
-	irq_dispose_mapping(pdata->virq_sgi);
+		irq_clear_status_flags(pdata->virq_sgi, IRQ_PER_CPU);
+		free_percpu_irq(pdata->virq_sgi, &per_cpu_pdata);
+		irq_dispose_mapping(pdata->virq_sgi);
+	}
 }
 
 /**
