@@ -3211,6 +3211,14 @@ static bool __init check_sb_ioapic(int devid)
 	u8 devfn = devid & 0xff;
 	u16 val;
 
+	/*
+	 * A virtual IOAPIC may use a source ID with no corresponding PCI
+	 * function. Skip the PCI class check in guests and accept the source
+	 * ID from IVRS.
+	 */
+	if (boot_cpu_has(X86_FEATURE_HYPERVISOR))
+		return true;
+
 	val = read_pci_config_16(bus, PCI_SLOT(devfn), PCI_FUNC(devfn),
 				 PCI_CLASS_DEVICE);
 
