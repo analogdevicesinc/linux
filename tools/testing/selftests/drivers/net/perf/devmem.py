@@ -87,7 +87,7 @@ def kperf(cfg) -> None:
 
 def main() -> None:
     """Run the devmem performance test."""
-    with NetDrvEpEnv(__file__, nsim_test=False) as cfg:
+    with NetDrvEpEnv(__file__, sw_test=False) as cfg:
         ksft_run([kperf], args=(cfg,))
     ksft_exit()
 

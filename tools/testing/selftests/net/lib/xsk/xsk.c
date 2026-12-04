@@ -421,6 +421,75 @@ int xsk_set_mtu(int ifindex, int mtu)
 	return ret;
 }
 
+/* A max MTU of 0 means no limit. */
+int xsk_get_max_mtu(int ifindex, u32 *max_mtu)
+{
+	struct nl_mtu_req req = {
+		.nh.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg)),
+		.nh.nlmsg_type = RTM_GETLINK,
+		.nh.nlmsg_flags = NLM_F_REQUEST,
+		.msg.ifi_family = AF_UNSPEC,
+		.msg.ifi_index = ifindex,
+	};
+	struct iovec iov = {};
+	struct msghdr mhdr = {
+		.msg_iov = &iov,
+		.msg_iovlen = 1,
+	};
+	struct nlmsghdr *nh;
+	struct rtattr *rta;
+	int fd, len, ret;
+
+	fd = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_ROUTE);
+	if (fd < 0)
+		return -errno;
+
+	if (send(fd, &req, req.nh.nlmsg_len, 0) < 0) {
+		ret = -errno;
+		goto out;
+	}
+
+	/* The reply carries all the link attributes, so size it first. */
+	len = netlink_recvmsg(fd, &mhdr, MSG_PEEK | MSG_TRUNC);
+	if (len < 0) {
+		ret = len;
+		goto out;
+	}
+	ret = alloc_iov(&iov, len);
+	if (ret)
+		goto out;
+	len = netlink_recvmsg(fd, &mhdr, 0);
+	if (len < 0) {
+		ret = len;
+		goto out;
+	}
+
+	ret = -EPROTO;
+	nh = iov.iov_base;
+	if (!NLMSG_OK(nh, len))
+		goto out;
+	if (nh->nlmsg_type == NLMSG_ERROR) {
+		ret = ((struct nlmsgerr *)NLMSG_DATA(nh))->error ?: -EPROTO;
+		goto out;
+	}
+	if (nh->nlmsg_type != RTM_NEWLINK)
+		goto out;
+
+	*max_mtu = 0;
+	len = IFLA_PAYLOAD(nh);
+	for (rta = IFLA_RTA(NLMSG_DATA(nh)); RTA_OK(rta, len);
+	     rta = RTA_NEXT(rta, len)) {
+		if (rta->rta_type == IFLA_MAX_MTU &&
+		    RTA_PAYLOAD(rta) == sizeof(*max_mtu))
+			memcpy(max_mtu, RTA_DATA(rta), sizeof(*max_mtu));
+	}
+	ret = 0;
+out:
+	free(iov.iov_base);
+	close(fd);
+	return ret;
+}
+
 int xsk_attach_xdp_program(struct bpf_program *prog, int ifindex, u32 xdp_flags)
 {
 	int prog_fd;
@@ -802,26 +871,61 @@ int get_hw_ring_size(char *ifname, struct ethtool_ringparam *ring_param)
 	return 0;
 }
 
-int set_hw_ring_size(char *ifname, struct ethtool_ringparam *ring_param)
+static int xsk_ifreq_ioctl(const char *ifname, unsigned long req, struct ifreq *ifr)
 {
-	struct ifreq ifr = {0};
-	int sockfd, err;
+	int fd, err = 0;
 
-	sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (sockfd < 0)
+	fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0)
 		return -errno;
 
-	memcpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name));
+	strncpy(ifr->ifr_name, ifname, sizeof(ifr->ifr_name) - 1);
+	if (ioctl(fd, req, ifr) < 0)
+		err = -errno;
+	close(fd);
+	return err;
+}
 
-	ring_param->cmd = ETHTOOL_SRINGPARAM;
-	ifr.ifr_data = (char *)ring_param;
+int xsk_get_mac(const char *ifname, u8 mac[ETH_ALEN])
+{
+	struct ifreq ifr = {};
+	int err;
 
-	if (ioctl(sockfd, SIOCETHTOOL, &ifr) < 0) {
-		err = errno;
-		close(sockfd);
-		return -err;
+	err = xsk_ifreq_ioctl(ifname, SIOCGIFHWADDR, &ifr);
+	if (!err)
+		memcpy(mac, ifr.ifr_hwaddr.sa_data, ETH_ALEN);
+	return err;
+}
+
+int xsk_get_mtu(const char *ifname, int *mtu)
+{
+	struct ifreq ifr = {};
+	int err;
+
+	err = xsk_ifreq_ioctl(ifname, SIOCGIFMTU, &ifr);
+	if (!err)
+		*mtu = ifr.ifr_mtu;
+	return err;
+}
+
+/* ETHTOOL_GLINK reports the carrier. SIOCGIFFLAGS cannot: IFF_LOWER_UP does
+ * not fit in ifr_flags, and IFF_RUNNING follows the carrier only once the link
+ * watch runs. A driver without .get_link has nothing to wait for, and one
+ * that resets detaches the device, which fails the ioctl until it is back.
+ */
+int xsk_wait_link_up(const char *ifname, int timeout_ms)
+{
+	struct ethtool_value edata = { .cmd = ETHTOOL_GLINK };
+	struct ifreq ifr = { .ifr_data = (void *)&edata };
+	int err;
+
+	for (;;) {
+		err = xsk_ifreq_ioctl(ifname, SIOCETHTOOL, &ifr);
+		if (err == -EOPNOTSUPP || (!err && edata.data))
+			return 0;
+		if (timeout_ms <= 0)
+			return err ?: -ETIMEDOUT;
+		usleep(100 * 1000);
+		timeout_ms -= 100;
 	}
-
-	close(sockfd);
-	return 0;
 }
