@@ -931,11 +931,8 @@ int bpf_bprintf_prepare(const char *fmt, u32 fmt_size, const u64 *raw_args,
 		while (fmt[i] == '0' || fmt[i] == '+'  || fmt[i] == '-' ||
 		       fmt[i] == ' ')
 			i++;
-		if (fmt[i] >= '1' && fmt[i] <= '9') {
+		while (isdigit(fmt[i]))
 			i++;
-			while (fmt[i] >= '0' && fmt[i] <= '9')
-				i++;
-		}
 
 		if (fmt[i] == 'p') {
 			sizeof_cur_arg = sizeof(long);
