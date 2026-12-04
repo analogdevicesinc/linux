@@ -2633,6 +2633,10 @@ static void tasdev_load_calibrated_data(struct tasdevice_priv *priv, int i)
 	if (!data || !cali_data->total_sz)
 		return;
 
+	/* On SPI each instance owns a single device; skip the others. */
+	if (priv->isspi && i != priv->index)
+		return;
+
 	if (data[k] != i) {
 		dev_err(priv->dev, "%s: no cal-data for dev %d from usr-spc\n",
 			__func__, i);
