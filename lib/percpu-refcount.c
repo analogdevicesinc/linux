@@ -210,6 +210,10 @@ static void percpu_ref_switch_to_atomic_rcu(struct rcu_head *rcu)
 
 	for_each_possible_cpu(cpu)
 		count += *per_cpu_ptr(percpu_count, cpu);
+#ifdef PERCPU_REF_NMI_COUNT
+	/* the gets and puts made in NMI, see __percpu_ref_add() */
+	count += atomic_long_xchg(&data->nmi_count, 0);
+#endif
 
 	pr_debug("global %lu percpu %lu\n",
 		 atomic_long_read(&data->count), count);

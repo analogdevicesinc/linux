@@ -52,6 +52,7 @@
 
 #include <linux/atomic.h>
 #include <linux/percpu.h>
+#include <linux/preempt.h>
 #include <linux/rcupdate.h>
 #include <linux/types.h>
 #include <linux/gfp.h>
@@ -92,8 +93,21 @@ enum {
 	PERCPU_REF_ALLOW_REINIT	= 1 << 2,
 };
 
+/*
+ * Where this_cpu operations are not NMI safe but atomics are, gets and puts
+ * made in NMI while the ref is in percpu mode go to ->nmi_count.  See
+ * __percpu_ref_add().
+ */
+#if !defined(CONFIG_ARCH_HAS_NMI_SAFE_THIS_CPU_OPS) && \
+	defined(CONFIG_ARCH_HAVE_NMI_SAFE_CMPXCHG)
+#define PERCPU_REF_NMI_COUNT
+#endif
+
 struct percpu_ref_data {
 	atomic_long_t		count;
+#ifdef PERCPU_REF_NMI_COUNT
+	atomic_long_t		nmi_count;
+#endif
 	percpu_ref_func_t	*release;
 	percpu_ref_func_t	*confirm_switch;
 	bool			force_atomic:1;
@@ -186,6 +200,46 @@ static inline bool __ref_is_percpu(struct percpu_ref *ref,
 	return true;
 }
 
+/*
+ * Internal helpers.  Add or subtract @nr while @ref is in percpu mode.
+ *
+ * Where this_cpu operations are not NMI safe, they only disable interrupts,
+ * which does not keep NMIs out.  If an NMI changed a percpu counter in the
+ * middle of such an operation on the same CPU, one of the two changes would
+ * be lost.  So in NMI, change ->nmi_count instead.  The switch to atomic mode
+ * adds it to ->count together with the percpu counters, after an RCU grace
+ * period that waits for this change to finish.  ->count itself must not take
+ * the change: it holds PERCPU_COUNT_BIAS until the switch, and
+ * percpu_ref_kill() tests it for zero before the switch is done.
+ *
+ * This needs NMI safe atomics.  Without them, percpu_ref is not NMI safe.
+ */
+static __always_inline void __percpu_ref_add(struct percpu_ref *ref,
+					     unsigned long __percpu *percpu_count,
+					     unsigned long nr)
+{
+#ifdef PERCPU_REF_NMI_COUNT
+	if (in_nmi()) {
+		atomic_long_add(nr, &ref->data->nmi_count);
+		return;
+	}
+#endif
+	this_cpu_add(*percpu_count, nr);
+}
+
+static __always_inline void __percpu_ref_sub(struct percpu_ref *ref,
+					     unsigned long __percpu *percpu_count,
+					     unsigned long nr)
+{
+#ifdef PERCPU_REF_NMI_COUNT
+	if (in_nmi()) {
+		atomic_long_sub(nr, &ref->data->nmi_count);
+		return;
+	}
+#endif
+	this_cpu_sub(*percpu_count, nr);
+}
+
 /**
  * percpu_ref_get_many - increment a percpu refcount
  * @ref: percpu_ref to get
@@ -202,7 +256,7 @@ static inline void percpu_ref_get_many(struct percpu_ref *ref, unsigned long nr)
 	rcu_read_lock();
 
 	if (__ref_is_percpu(ref, &percpu_count))
-		this_cpu_add(*percpu_count, nr);
+		__percpu_ref_add(ref, percpu_count, nr);
 	else
 		atomic_long_add(nr, &ref->data->count);
 
@@ -241,7 +295,7 @@ static inline bool percpu_ref_tryget_many(struct percpu_ref *ref,
 	rcu_read_lock();
 
 	if (__ref_is_percpu(ref, &percpu_count)) {
-		this_cpu_add(*percpu_count, nr);
+		__percpu_ref_add(ref, percpu_count, nr);
 		ret = true;
 	} else {
 		ret = atomic_long_add_unless(&ref->data->count, nr, 0);
@@ -281,7 +335,7 @@ static inline bool percpu_ref_tryget_live_rcu(struct percpu_ref *ref)
 	WARN_ON_ONCE(!rcu_read_lock_held());
 
 	if (likely(__ref_is_percpu(ref, &percpu_count))) {
-		this_cpu_inc(*percpu_count);
+		__percpu_ref_add(ref, percpu_count, 1);
 		ret = true;
 	} else if (!(ref->percpu_count_ptr & __PERCPU_REF_DEAD)) {
 		ret = atomic_long_inc_not_zero(&ref->data->count);
@@ -331,7 +385,7 @@ static inline void percpu_ref_put_many(struct percpu_ref *ref, unsigned long nr)
 	rcu_read_lock();
 
 	if (__ref_is_percpu(ref, &percpu_count))
-		this_cpu_sub(*percpu_count, nr);
+		__percpu_ref_sub(ref, percpu_count, nr);
 	else if (unlikely(atomic_long_sub_and_test(nr, &ref->data->count)))
 		ref->data->release(ref);
 
