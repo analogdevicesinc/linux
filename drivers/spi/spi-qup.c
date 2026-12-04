@@ -829,7 +829,8 @@ static int spi_qup_io_config(struct spi_device *spi, struct spi_transfer *xfer)
 	 * HS_MODE improves signal stability for spi-clk high rates,
 	 * but is invalid in loop back mode.
 	 */
-	if ((xfer->speed_hz >= SPI_HS_MIN_RATE) && !(spi->mode & SPI_LOOP))
+	if (clk_get_rate(controller->cclk) >= SPI_HS_MIN_RATE &&
+	    !(spi->mode & SPI_LOOP))
 		config |= SPI_CONFIG_HS_MODE;
 	else
 		config &= ~SPI_CONFIG_HS_MODE;
