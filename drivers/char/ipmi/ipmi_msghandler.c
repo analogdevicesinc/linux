@@ -2770,6 +2770,7 @@ retry_bmc_lock:
 			 * the next interface for the BMC.
 			 */
 			mutex_unlock(&intf->bmc_reg_mutex);
+			kref_put(&intf->refcount, intf_free);
 			mutex_lock(&bmc->dyn_mutex);
 			goto retry_bmc_lock;
 		}
