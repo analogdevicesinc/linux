@@ -416,8 +416,6 @@ static int arch_timer_set_user(struct kvm_vcpu *vcpu,
 			       const struct sys_reg_desc *rd,
 			       u64 val)
 {
-	u64 gpto;
-
 	switch (reg_to_encoding(rd)) {
 	case SYS_CNTV_CTL_EL0:
 	case SYS_CNTP_CTL_EL0:
@@ -426,9 +424,7 @@ static int arch_timer_set_user(struct kvm_vcpu *vcpu,
 	/* PTFF knows only one SAE guest counter offset */
 	case SYS_CNTVCT_EL0:
 	case SYS_CNTPCT_EL0:
-		gpto = ptff_qagto(val);
-		vcpu->arch.sae_block.gpto = gpto;
-		vcpu->kvm->arch.epd = gpto;
+		vcpu->kvm->arch.epd = ptff_qagto(val);
 		return 0;
 	}
 
@@ -444,7 +440,7 @@ static int arch_timer_get_user(struct kvm_vcpu *vcpu,
 	/* PTFF knows only one SAE guest counter offset */
 	case SYS_CNTVCT_EL0:
 	case SYS_CNTPCT_EL0:
-		*val = ptff_qagpt(vcpu->arch.sae_block.gpto);
+		*val = ptff_qagpt(vcpu->kvm->arch.epd);
 		break;
 	default:
 		*val = __vcpu_sys_reg(vcpu, rd->reg);
