@@ -327,6 +327,11 @@ static int ads7924_reset(struct iio_dev *indio_dev)
 		/* Educated guess: assert time not specified in datasheet... */
 		mdelay(100);
 		gpiod_set_value(data->reset_gpio, 0); /* Deassert. */
+		/*
+		 * Startup time after reset is not specified in the datasheet.
+		 * Need to wait before the first register access on some systems.
+		 */
+		fsleep(10 * USEC_PER_MSEC);
 		return 0;
 	}
 
