@@ -689,6 +689,7 @@ struct sock *tcp_check_req(struct sock *sk, struct sk_buff *skb,
 			   bool fastopen, bool *req_stolen,
 			   enum skb_drop_reason *drop_reason)
 {
+	enum sk_rst_reason rst_reason = SK_RST_REASON_INVALID_SYN;
 	struct tcp_options_received tmp_opt;
 	struct sock *child;
 	const struct tcphdr *th = tcp_hdr(skb);
@@ -960,6 +961,7 @@ listen_overflow:
 		inet_rsk(req)->acked = 1;
 		return NULL;
 	}
+	rst_reason = SK_RST_REASON_TCP_LISTEN_OVERFLOW;
 
 embryonic_reset:
 	if (!fastopen) {
@@ -975,7 +977,7 @@ embryonic_reset:
 		 * avoid becoming vulnerable to outside attack aiming at
 		 * resetting legit local connections.
 		 */
-		req->rsk_ops->send_reset(sk, skb, SK_RST_REASON_INVALID_SYN);
+		req->rsk_ops->send_reset(sk, skb, rst_reason);
 	} else if (fastopen) { /* received a valid RST pkt */
 		reqsk_fastopen_remove(sk, req, true);
 		tcp_reset(sk, skb);
