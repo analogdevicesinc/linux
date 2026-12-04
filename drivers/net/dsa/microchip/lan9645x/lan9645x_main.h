@@ -7,6 +7,7 @@
 
 #include <linux/dsa/lan9645x.h>
 #include <linux/if_bridge.h>
+#include <linux/if_vlan.h>
 #include <linux/regmap.h>
 #include <net/dsa.h>
 
@@ -36,6 +37,11 @@
  * See QSYS:RES_CTRL[*]:RES_CFG description
  */
 #define QSYS_Q_RSRV			95
+
+/* Reserved VLAN IDs. */
+#define HOST_PVID			0
+#define VLAN_RSV_RANGE_START		4032
+#define VLAN_MAX			(VLAN_RSV_RANGE_START - 1)
 
 /* Port Group Identifiers (PGID) are port-masks applied to all frames.
  *
@@ -78,6 +84,10 @@
 
 #define PGID_AGGR			64
 #define PGID_SRC			80
+
+/* General purpose PGIDs. PGID 57 is reserved for a later blackhole PGID. */
+#define PGID_GP_START			NUM_PHYS_PORTS
+#define PGID_GP_END			(PGID_AGGR - 7)
 
 /* Reserved PGIDs. */
 #define PGID_CPU			(PGID_AGGR - 6)
@@ -159,10 +169,31 @@ enum lan9645x_vlan_port_tag {
 	LAN9645X_TAG_ALL = 3,
 };
 
+struct lan9645x_vlan {
+	u32 portmask: 10, /* ports 0-8 + CPU port module */
+	    untagged: 9; /* ports 0-8 */
+};
+
+/* MAC table entry types.
+ * ENTRYTYPE_NORMAL is subject to aging.
+ * ENTRYTYPE_LOCKED is not subject to aging.
+ * ENTRYTYPE_MACV4 is not subject to aging. For IPv4 multicast.
+ * ENTRYTYPE_MACV6 is not subject to aging. For IPv6 multicast.
+ */
+enum macaccess_entry_type {
+	ENTRYTYPE_NORMAL = 0,
+	ENTRYTYPE_LOCKED,
+	ENTRYTYPE_MACV4,
+	ENTRYTYPE_MACV6,
+};
+
 struct lan9645x {
 	struct device *dev;
 	struct dsa_switch *ds;
 	struct regmap *rmap[NUM_TARGETS];
+
+	u16 host_flood_uc_mask;
+	u16 host_flood_mc_mask;
 
 	/* NPI chip_port */
 	int npi;
@@ -170,13 +201,35 @@ struct lan9645x {
 	u8 num_phys_ports;
 	struct lan9645x_port **ports;
 
+	u16 bridge_fwd_mask; /* Mask for ports in STP forwarding state */
+	/* lock forwarding configuration and vlan table */
+	struct mutex fwd_domain_lock;
+	struct mutex mact_lock; /* serialize mac table register access */
+
+	/* Multicast Forwarding Database */
+	struct list_head mdb_entries;
+	DECLARE_BITMAP(mdb_pgids, PGID_GP_END);
+	/* lock for mdb_entries and mdb_pgids. Must be taken before mact_lock
+	 * if both are taken.
+	 */
+	struct mutex mdb_lock;
+
 	int num_port_dis;
+
+	/* VLAN entries */
+	struct lan9645x_vlan vlans[VLAN_N_VID];
 };
 
 struct lan9645x_port {
 	struct lan9645x *lan9645x;
 
 	u8 chip_port;
+	u8 stp_state;
+	bool learn_ena;
+
+	unsigned int bridge_num;
+	bool vlan_aware;
+	u16 pvid;
 
 	bool rx_internal_delay;
 	bool tx_internal_delay;
@@ -226,6 +279,11 @@ static inline struct lan9645x_port *lan9645x_to_port(struct lan9645x *lan9645x,
 	return lan9645x->ports[port];
 }
 
+static inline bool lan9645x_port_is_bridged(struct lan9645x_port *p)
+{
+	return p->bridge_num;
+}
+
 static inline struct regmap *lan_tgt2rmap(struct lan9645x *lan9645x,
 					  enum lan9645x_target t, int tinst)
 {
@@ -249,6 +307,21 @@ static inline u32 lan_rel_addr(enum lan9645x_target t, int tinst, int tcnt,
 	WARN_ON(tinst >= tcnt);
 	return __lan_rel_addr(gbase, ginst, gcnt, gwidth, raddr, rinst,
 			      rcnt, rwidth);
+}
+
+static inline u32 lan_rd(struct lan9645x *lan9645x, enum lan9645x_target t,
+			 int tinst, int tcnt, int gbase, int ginst,
+			 int gcnt, int gwidth, int raddr, int rinst,
+			 int rcnt, int rwidth)
+{
+	u32 addr, val = 0;
+
+	addr = lan_rel_addr(t, tinst, tcnt, gbase, ginst, gcnt, gwidth,
+			    raddr, rinst, rcnt, rwidth);
+
+	WARN_ON_ONCE(regmap_read(lan_tgt2rmap(lan9645x, t, tinst), addr, &val));
+
+	return val;
 }
 
 static inline struct regmap *lan_rmap(struct lan9645x *lan9645x,
@@ -302,5 +375,38 @@ void lan9645x_port_cpu_init(struct lan9645x *lan9645x);
 void lan9645x_phylink_get_caps(struct lan9645x *lan9645x, int port,
 			       struct phylink_config *c);
 void lan9645x_phylink_port_down(struct lan9645x *lan9645x, int port);
+
+/* VLAN lan9645x_vlan.c */
+int lan9645x_vlan_init(struct lan9645x *lan9645x);
+u16 lan9645x_vlan_unaware_pvid(unsigned int bridge_num);
+void lan9645x_vlan_port_apply(struct lan9645x_port *p);
+void lan9645x_vlan_port_set_bridge_vid(struct lan9645x_port *p, bool member);
+int lan9645x_vlan_port_add_vlan(struct lan9645x_port *p, u16 vid, bool pvid,
+				bool untagged,
+				struct netlink_ext_ack *extack);
+int lan9645x_vlan_port_del_vlan(struct lan9645x_port *p, u16 vid);
+void lan9645x_vlan_set_hostmode(struct lan9645x_port *p);
+void lan9645x_vlan_clear_hostmode(struct lan9645x_port *p);
+
+/* MAC table: lan9645x_mac.c */
+int lan9645x_mact_flush(struct lan9645x *lan9645x, int port);
+int lan9645x_mact_learn(struct lan9645x *lan9645x, int port,
+			const unsigned char mac[ETH_ALEN], unsigned int vid,
+			enum macaccess_entry_type type, bool cpu_copy);
+int lan9645x_mact_forget(struct lan9645x *lan9645x,
+			 const unsigned char mac[ETH_ALEN], unsigned int vid,
+			 enum macaccess_entry_type type);
+int lan9645x_mac_init(struct lan9645x *lan9645x);
+void lan9645x_mac_deinit(struct lan9645x *lan9645x);
+int lan9645x_mact_dsa_dump(struct lan9645x *lan9645x, int port,
+			   dsa_fdb_dump_cb_t *cb, void *data);
+
+/* Multicast Database lan9645x_mdb.c */
+int lan9645x_mdb_add(struct lan9645x *lan9645x, int chip_port,
+		     const unsigned char addr[ETH_ALEN], u16 vid);
+void lan9645x_mdb_del(struct lan9645x *lan9645x, int chip_port,
+		      const unsigned char addr[ETH_ALEN], u16 vid);
+void lan9645x_mdb_init(struct lan9645x *lan9645x);
+void lan9645x_mdb_deinit(struct lan9645x *lan9645x);
 
 #endif /* __LAN9645X_MAIN_H__ */
