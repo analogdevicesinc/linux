@@ -67,10 +67,10 @@
  * family of functions.
  *
  * nodemask, migratetype and highest_zoneidx are initialized only once in
- * __alloc_pages() and then never change.
+ * __alloc_frozen_pages_noprof() and then never change.
  *
- * zonelist, preferred_zone and highest_zoneidx are set first in
- * __alloc_pages() for the fast path, and might be later changed
+ * zonelist, preferred_zoneref and highest_zoneidx are set first in
+ * __alloc_frozen_pages_noprof() for the fast path, and might be later changed
  * in __alloc_pages_slowpath(). All other functions pass the whole structure
  * by a const pointer.
  */
