@@ -1251,6 +1251,7 @@ config BATTERY_GL_E750_MCU
 	tristate "GL.iNet GL-E750 status MCU battery driver"
 	depends on SERIAL_DEV_BUS
 	depends on OF || COMPILE_TEST
+	depends on ATH79 || COMPILE_TEST
 	help
 	  Say Y or M here to enable the battery driver for the status
 	  microcontroller of the GL.iNet GL-E750 (Mudi) travel router.
