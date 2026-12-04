@@ -2276,18 +2276,23 @@ static int range_read(struct policydb *p, struct policy_file *fp)
 		rc = -EINVAL;
 		if (!mls_range_isvalid(p, r)) {
 			pr_warn("SELinux:  rangetrans:  invalid range\n");
-			goto out;
+			goto out_destroy;
 		}
 
 		rc = hashtab_insert(&p->range_tr, rt, r, rangetr_key_params);
 		if (rc)
-			goto out;
+			goto out_destroy;
 
 		rt = NULL;
 		r = NULL;
 	}
 	hash_eval(&p->range_tr, "rangetr", NULL);
-	rc = 0;
+
+	return 0;
+
+out_destroy:
+	ebitmap_destroy(&r->level[0].cat);
+	ebitmap_destroy(&r->level[1].cat);
 out:
 	kfree(rt);
 	kfree(r);
