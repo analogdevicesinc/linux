@@ -2887,7 +2887,7 @@ static int cpufreq_boost_trigger_state(int state)
 	struct cpufreq_policy *policy;
 	unsigned long flags;
 	bool boost_enabled;
-	int ret = -EOPNOTSUPP;
+	int ret = 0;
 
 	guard(mutex)(&cpufreq_boost_mutex);
 
