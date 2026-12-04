@@ -180,7 +180,7 @@ int fscrypt_derive_sw_secret(struct super_block *sb,
 	/* The filesystem must be mounted with -o inlinecrypt. */
 	if (!(sb->s_flags & SB_INLINECRYPT)) {
 		fscrypt_warn(NULL,
-			     "%s: filesystem not mounted with inlinecrypt\n",
+			     "%s: filesystem not mounted with inlinecrypt",
 			     sb->s_id);
 		return -EOPNOTSUPP;
 	}
@@ -189,7 +189,7 @@ int fscrypt_derive_sw_secret(struct super_block *sb,
 					  wrapped_key_size, sw_secret);
 	if (err == -EOPNOTSUPP)
 		fscrypt_warn(NULL,
-			     "%s: block device doesn't support hardware-wrapped keys\n",
+			     "%s: block device doesn't support hardware-wrapped keys",
 			     sb->s_id);
 	return err;
 }
