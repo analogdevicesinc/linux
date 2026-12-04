@@ -4,11 +4,6 @@
  *
  * Copyright (C) 2015, Google, Inc.
  * Copyright (C) 2015, Motorola Mobility
- *
- * Written by Uday Savagaonkar, 2014.
- * Modified by Jaegeuk Kim, 2015.
- *
- * This has not yet undergone a rigorous security audit.
  */
 
 #include <crypto/sha2.h>
@@ -190,8 +185,8 @@ bool __fscrypt_fname_encrypted_size(const union fscrypt_policy *policy,
  * Filenames that are shorter than the maximum length may have their lengths
  * increased slightly by encryption, due to padding that is applied.
  *
- * Return: false if the orig_len is greater than max_len. Otherwise, true and
- *	   fill out encrypted_len_ret with the length (up to max_len).
+ * Return: %false if @orig_len is greater than @max_len.  Otherwise, %true and
+ *	   fill out @encrypted_len_ret with the length (up to @max_len).
  */
 bool fscrypt_fname_encrypted_size(const struct inode *inode, u32 orig_len,
 				  u32 max_len, u32 *encrypted_len_ret)

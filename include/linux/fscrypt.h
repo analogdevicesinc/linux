@@ -1,14 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * fscrypt.h: declarations for per-file encryption
- *
- * Filesystems that implement per-file encryption must include this header
- * file.
+ * Declarations for per-file encryption
  *
  * Copyright (C) 2015, Google, Inc.
- *
- * Written by Michael Halcrow, 2015.
- * Modified by Jaegeuk Kim, 2015.
  */
 #ifndef _LINUX_FSCRYPT_H
 #define _LINUX_FSCRYPT_H
@@ -101,9 +95,9 @@ struct fscrypt_operations {
 	 * size that is less than the filesystem block size.  This is done via
 	 * the log2_data_unit_size field of the fscrypt policy.  This flag is
 	 * not compatible with filesystems that encrypt variable-length blocks
-	 * (i.e. blocks that aren't all equal to filesystem's block size), for
-	 * example as a result of compression.  It's also not compatible with
-	 * the fscrypt_encrypt_block_inplace() and
+	 * (i.e. blocks that aren't all equal to the filesystem's block size),
+	 * for example as a result of compression.  It's also not compatible
+	 * with the fscrypt_encrypt_block_inplace() and
 	 * fscrypt_decrypt_block_inplace() functions.
 	 */
 	unsigned int supports_subblock_data_units : 1;
@@ -146,7 +140,8 @@ struct fscrypt_operations {
 	 *	     Otherwise (i.e. when called from
 	 *	     FS_IOC_SET_ENCRYPTION_POLICY) this will be NULL.
 	 *
-	 * i_rwsem will be held for write.
+	 * When called from FS_IOC_SET_ENCRYPTION_POLICY, i_rwsem will be held
+	 * for write.
 	 *
 	 * Return: 0 on success, -errno on failure.
 	 */
@@ -192,10 +187,10 @@ struct fscrypt_operations {
 	 * This writes the block_device pointers to @devs and returns the count
 	 * (between 1 and FSCRYPT_MAX_DEVICES inclusively).
 	 *
-	 * If the filesystem can use multiple block devices (other than block
-	 * devices that aren't used for encrypted file contents, such as
-	 * external journal devices), and wants to support inline encryption,
-	 * then it must implement this function.  Otherwise it's not needed.
+	 * If the filesystem is block-based and can use multiple block devices
+	 * (other than block devices that aren't used for encrypted file
+	 * contents, such as external journal devices), then it must implement
+	 * this function.  Otherwise it's not needed.
 	 */
 	unsigned int (*get_devices)(
 		struct super_block *sb,
@@ -250,11 +245,11 @@ fscrypt_get_inode_info(const struct inode *inode)
  *					 contents encryption
  * @inode: the inode to check
  *
- * Return: %true iff the inode is an encrypted regular file and the kernel was
- * built with fscrypt support.
- *
  * If you need to know whether the encrypt bit is set even when the kernel was
  * built without fscrypt support, you must use IS_ENCRYPTED() directly instead.
+ *
+ * Return: %true iff the inode is an encrypted regular file and the kernel was
+ * built with fscrypt support.
  */
 static inline bool fscrypt_needs_contents_encryption(const struct inode *inode)
 {
@@ -323,7 +318,7 @@ static inline void fscrypt_prepare_dentry(struct dentry *dentry,
 	 * This code tries to only take ->d_lock when necessary to write
 	 * to ->d_flags.  We shouldn't be peeking on d_flags for
 	 * DCACHE_OP_REVALIDATE unlocked, but in the unlikely case
-	 * there is a race, the worst it can happen is that we fail to
+	 * there is a race, the worst that can happen is that we fail to
 	 * unset DCACHE_OP_REVALIDATE and pay the cost of an extra
 	 * d_revalidate.
 	 */
@@ -335,8 +330,8 @@ static inline void fscrypt_prepare_dentry(struct dentry *dentry,
 		   dentry->d_op->d_revalidate == fscrypt_d_revalidate) {
 		/*
 		 * Unencrypted dentries and encrypted dentries where the
-		 * key is available are always valid from fscrypt
-		 * perspective. Avoid the cost of calling
+		 * key is available are always valid from fscrypt's
+		 * perspective.  Avoid the cost of calling
 		 * fscrypt_d_revalidate unnecessarily.
 		 */
 		spin_lock(&dentry->d_lock);
@@ -654,7 +649,7 @@ static inline int fscrypt_drop_inode(struct inode *inode)
 	return 0;
 }
 
- /* fname.c */
+/* fname.c */
 static inline int fscrypt_setup_filename(struct inode *dir,
 					 const struct qstr *iname,
 					 int lookup, struct fscrypt_name *fname)
@@ -857,10 +852,11 @@ static inline int fscrypt_zeroout_range(const struct inode *inode, loff_t pos,
  * fscrypt_has_encryption_key() - check whether an inode has had its key set up
  * @inode: the inode to check
  *
- * Return: %true if the inode has had its encryption key set up, else %false.
+ * This does not try to set up the key if it isn't already set up; callers
+ * should usually have called an fscrypt_prepare_*() function or
+ * fscrypt_file_open() first.
  *
- * Usually this should be preceded by fscrypt_get_encryption_info() to try to
- * set up the key first.
+ * Return: %true if the inode has had its encryption key set up, else %false.
  */
 static inline bool fscrypt_has_encryption_key(const struct inode *inode)
 {
@@ -929,7 +925,7 @@ static inline int fscrypt_prepare_rename(struct inode *old_dir,
 }
 
 /**
- * fscrypt_prepare_lookup() - prepare to lookup a name in a possibly-encrypted
+ * fscrypt_prepare_lookup() - prepare to look up a name in a possibly-encrypted
  *			      directory
  * @dir: directory being searched
  * @dentry: filename being looked up
@@ -1024,7 +1020,7 @@ static inline int fscrypt_prepare_setattr(struct dentry *dentry,
  * If the symlink target needs to be encrypted, then this function encrypts it
  * into @disk_link->name.  fscrypt_prepare_symlink() must have been called
  * previously to compute @disk_link->len.  If the filesystem did not allocate a
- * buffer for @disk_link->name after calling fscrypt_prepare_link(), then one
+ * buffer for @disk_link->name after calling fscrypt_prepare_symlink(), then one
  * will be kmalloc()'ed and the filesystem will be responsible for freeing it.
  *
  * Return: 0 on success, -errno on failure

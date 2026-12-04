@@ -669,13 +669,13 @@ static struct key_type key_type_fscrypt_provisioning = {
  * it into 'secret'.
  *
  * The key must be of type "fscrypt-provisioning" and must have the 'type' and
- * 'flags' field of the payload set to the given values, indicating that the key
- * is intended for use for the specified purpose.  We don't use the "logon" key
- * type because there's no way to completely restrict the use of such keys; they
- * can be used by any kernel API that accepts "logon" keys and doesn't require a
- * specific service prefix.
+ * 'flags' fields of the payload set to the given values, indicating that the
+ * key is intended for use for the specified purpose.  We don't use the "logon"
+ * key type because there's no way to completely restrict the use of such keys;
+ * they can be used by any kernel API that accepts "logon" keys and doesn't
+ * require a specific service prefix.
  *
- * The ability to specify the key via Linux keyring key is intended for cases
+ * The ability to specify the key via a Linux keyring key is intended for cases
  * where userspace needs to re-add keys after the filesystem is unmounted and
  * re-mounted.  Most users should just provide the key directly instead.
  */
@@ -869,10 +869,10 @@ int fscrypt_add_test_dummy_key(struct super_block *sb,
  * enough for any use cases where encryption policies are being set using keys
  * that were chosen ahead of time but aren't available at the moment.
  *
- * Note that the key may have already removed by the time this returns, but
- * that's okay; we just care whether the key was there at some point.
+ * Note that the key may have already been removed by the time this returns,
+ * but that's okay; we just care whether the key was there at some point.
  *
- * Return: 0 if the key is added, -ENOKEY if it isn't, or another -errno code
+ * Return: 0 if the key is added, or -ENOKEY if it isn't
  */
 int fscrypt_verify_key_added(struct super_block *sb,
 			     const u8 identifier[FSCRYPT_KEY_IDENTIFIER_SIZE])
@@ -998,7 +998,7 @@ static int try_to_lock_encrypted_files(struct super_block *sb,
 	int err2;
 
 	/*
-	 * An inode can't be evicted while it is dirty or has dirty pages.
+	 * An inode can't be evicted while it is dirty or has dirty folios.
 	 * Thus, we first have to clean the inodes in ->mk_decrypted_inodes.
 	 *
 	 * Just do it the easy way: call sync_filesystem().  It's overkill, but
@@ -1084,7 +1084,9 @@ static int do_remove_key(struct file *filp, void __user *_uarg, bool all_users)
 		return -ENOKEY;
 	down_write(&mk->mk_sem);
 
-	/* If relevant, remove current user's (or all users) claim to the key */
+	/*
+	 * If relevant, remove current user's (or all users') claim to the key.
+	 */
 	if (!list_empty(&mk->mk_users)) {
 		if (all_users) {
 			clear_mk_users(mk);
