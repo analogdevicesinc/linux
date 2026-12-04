@@ -244,7 +244,7 @@ DECLARE_EVENT_CLASS(block_rq,
 TRACE_EVENT(block_rq_tag_wait,
 
 	TP_PROTO(struct request_queue *q, struct blk_mq_hw_ctx *hctx,
-		 bool is_sched_tag, unsigned int alloc_flags),
+		 bool is_sched_tag, blk_mq_req_flags_t alloc_flags),
 
 	TP_ARGS(q, hctx, is_sched_tag, alloc_flags),
 
