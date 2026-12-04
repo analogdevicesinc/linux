@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 
 #include <arm64/kvm_emulate.h>
+#include <arm64/esr.h>
 
 static void pend_sync_exception(struct kvm_vcpu *vcpu)
 {
@@ -79,4 +80,18 @@ void kvm_inject_sync(struct kvm_vcpu *vcpu, u64 esr)
 {
 	pend_sync_exception(vcpu);
 	vcpu_write_sys_reg(vcpu, esr, ESR_EL1);
+}
+
+/**
+ * kvm_inject_serror_esr() - inject a virtual SError into the guest
+ * @vcpu: The vCPU in which to inject the SError
+ * @esr: The ESR ISS value describing the SError
+ */
+int kvm_inject_serror_esr(struct kvm_vcpu *vcpu, u64 esr)
+{
+	lockdep_assert_held(&vcpu->mutex);
+
+	vcpu_write_host_sys_reg(vcpu, esr & ESR_ELx_ISS_MASK, SYS_VSESR_EL2);
+	vcpu->arch.hcr_el2 |= HCR_EL2_VSE;
+	return 1;
 }

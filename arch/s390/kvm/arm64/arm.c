@@ -525,6 +525,12 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
 		vcpu->arch.ctxt.elr_el1 = _vcpu_read_sys_reg(vcpu, SYS_ELR_EL1);
 		vcpu->arch.ctxt.spsr_el1 = _vcpu_read_sys_reg(vcpu, SYS_SPSR_EL1);
 
+		/* Cleared by hardware once the guest takes the vSError. */
+		if (vcpu->arch.hcr_el2 & HCR_EL2_VSE) {
+			vcpu->arch.hcr_el2 &= ~HCR_EL2_VSE;
+			vcpu->arch.hcr_el2 |= vcpu_read_host_sys_reg(vcpu, SYS_HCR_EL2) & HCR_EL2_VSE;
+		}
+
 		if (vcpu->mode != OUTSIDE_GUEST_MODE)
 			kvm_sae_exit_handler((unsigned long)vcpu);
 		vcpu->stat.exits++;
