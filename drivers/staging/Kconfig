@@ -49,5 +49,6 @@ source "drivers/staging/axis-fifo/Kconfig"
 source "drivers/staging/vme_user/Kconfig"
 
 source "drivers/staging/gpib/Kconfig"
+source "drivers/staging/ethosu_arm/Kconfig"
 
 endif # STAGING

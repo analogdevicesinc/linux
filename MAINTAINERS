@@ -837,6 +837,18 @@ F:	Documentation/devicetree/bindings/media/i2c/alliedvision,alvium-csi2.yaml
 F:	drivers/media/i2c/alvium-csi2.c
 F:	drivers/media/i2c/alvium-csi2.h
 
+ALIF ENSEMBLE CAMERA PARALLEL INTERFACE (CPI) DRIVER
+M:	Yogender Kumar Arya <yogender.kumar@alifsemi.com>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/media/alif,ensemble-cpi.yaml
+F:	drivers/media/platform/alif/
+
+ALIF ENSEMBLE LINUX LOGO
+M:	Yogender Kumar Arya <yogender.kumar@alifsemi.com>
+S:	Maintained
+F:	drivers/video/logo/logo_alif*
+
 ALLWINNER A10 CSI DRIVER
 M:	Maxime Ripard <mripard@kernel.org>
 L:	linux-media@vger.kernel.org
@@ -2344,6 +2356,64 @@ L:	linux-mediatek@lists.infradead.org (moderated for non-subscribers)
 S:	Odd Fixes
 F:	arch/arm/boot/dts/airoha/
 F:	arch/arm64/boot/dts/airoha/
+
+ARM/ALIF SEMICONDUCTOR MACHINE SUPPORT
+M:	Hemanth Kumar <hemanth@alifsemi.com>
+M:	Aravind Krishnan M <aravind.krishnan@alifsemi.com>
+F:	Documentation/devicetree/bindings/arm/alif/alif.yaml
+F:	Documentation/devicetree/bindings/misc/alif,adc-dac6.yaml
+F:	Documentation/devicetree/bindings/counter/alif,alif-utimer.yaml
+F:	Documentation/devicetree/bindings/cpufreq/alif,ensemble-cpufreq.yaml
+F:	Documentation/devicetree/bindings/crypto/alif,alif-crccode.yaml
+F:	Documentation/devicetree/bindings/dma/alif,event-router.yaml
+F:	Documentation/devicetree/bindings/hwlock/alif,hwsem.yaml
+F:	Documentation/devicetree/bindings/iio/adc/alif,adc-dev.yaml
+F:	Documentation/devicetree/bindings/iio/dac/alif,ensemble-dac.yaml
+F:	Documentation/devicetree/bindings/misc/alif,cmp-module.yaml
+F:	Documentation/devicetree/bindings/mmc/alif,sdhci-alif-reset.yaml
+F:	Documentation/devicetree/bindings/phy/snps,dphy.yaml
+F:	Documentation/devicetree/bindings/power/alif,a32-m55-shutdown.yaml
+F:	Documentation/devicetree/bindings/regulator/alif,ensemble-regulator.yaml
+F:	Documentation/devicetree/bindings/rpmsg/alif,mhu-client.yaml
+F:	Documentation/devicetree/bindings/rtc/snps,designware-rtc.yaml
+F:	Documentation/devicetree/bindings/sound/alif,alif-pcm-card.yaml
+F:	Documentation/devicetree/bindings/sound/alif,alif-pcm.yaml
+F:	Documentation/devicetree/bindings/sound/invensense,t5848.yaml
+F:	Documentation/devicetree/bindings/usb/alif,ensemble-usb3.yaml
+F:	arch/arm/boot/dts/alif/ensemble/
+F:	arch/arm/boot/dts/alif/ensemble/appkit/
+F:	arch/arm/boot/dts/alif/ensemble/common/
+F:	arch/arm/boot/dts/alif/ensemble/common/camera/
+F:	arch/arm/boot/dts/alif/ensemble/devkit/
+F:	arch/arm/configs/appkit_e6_defconfig
+F:	arch/arm/configs/appkit_e8_defconfig
+F:	arch/arm/configs/appkit_e8_unicore_defconfig
+F:	arch/arm/mach-ensemble/a32_m55_shutdown.c
+F:	arch/arm/mach-ensemble/a32_secondary.c
+F:	arch/arm/mach-ensemble/adc_dac6.c
+F:	arch/arm/mach-ensemble/include/mach/a32_pm.h
+F:	arch/arm/mach-ensemble/sdhci-alif-reset.c
+F:	drivers/counter/register_offsets.h
+F:	drivers/counter/utimer.c
+F:	drivers/cpufreq/ensemble-cpufreq.c
+F:	drivers/crypto/alif-crc.c
+F:	drivers/dma/alif/*
+F:	drivers/hwspinlock/alif_hwsem.c
+F:	drivers/iio/adc/alif_adc.c
+F:	drivers/iio/adc/alif_temp.h
+F:	drivers/iio/dac/ensemble-dac.c
+F:	drivers/iio/imu/bmi323/bmi323_i3c.c
+F:	drivers/misc/alif-comparator.c
+F:	drivers/misc/cmp.h
+F:	drivers/phy/synopsys/
+F:	drivers/regulator/ensemble-regulator.c
+F:	drivers/rpmsg/rpmsg_arm_mailbox.c
+F:	drivers/rpmsg/rpmsg_arm_mhu_client.c
+F:	drivers/rtc/rtc-dw-apb.c
+F:	drivers/usb/dwc3/dwc3-ensemble.c
+F:	include/linux/clk/ensemble-clk.h
+F:	sound/soc/alif/*
+F:	sound/soc/codecs/t5848.c
 
 ARM/Allwinner SoC Clock Support
 M:	Emilio López <emilio@elopez.com.ar>
@@ -7691,6 +7761,13 @@ F:	Documentation/accel/
 F:	drivers/accel/
 F:	include/drm/drm_accel.h
 
+DRM DRIVER FOR ALIF DESIGNWARE MIPI DSI
+M:	Yogender Kumar Arya <yogender.kumar@alifsemi.com>
+L:	dri-devel@lists.freedesktop.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/display/alif,ensemble-dsi.yaml
+F:	drivers/gpu/drm/alif/
+
 DRM DRIVER FOR ALLWINNER DE2 AND DE3 ENGINE
 M:	Maxime Ripard <mripard@kernel.org>
 M:	Chen-Yu Tsai <wens@csie.org>
@@ -8187,6 +8264,23 @@ T:	git https://gitlab.freedesktop.org/drm/misc/kernel.git
 F:	Documentation/devicetree/bindings/display/rockchip/rockchip,dw-dp.yaml
 F:	drivers/gpu/drm/bridge/synopsys/dw-dp.c
 F:	include/drm/bridge/dw_dp.h
+
+DRM DRIVER FOR TES CDC200
+M:	Yogender Kumar Arya <yogender.kumar@alifsemi.com>
+L:	dri-devel@lists.freedesktop.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/display/tes,cdc-2.1.yaml
+F:	Documentation/devicetree/bindings/display/tes,dswz.yaml
+F:	drivers/gpu/drm/tes/
+F:	drivers/gpu/drm/tes/cdc_*
+
+DRM DRIVER FOR TES D/AVE-2D
+M:	Yogender Kumar Arya <yogender.kumar@alifsemi.com>
+L:	dri-devel@lists.freedesktop.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/display/tes,d2d-1.0.yaml
+F:	drivers/gpu/drm/d2d/
+F:	include/uapi/drm/alif_drm.h
 
 DRM DRIVER FOR TI DLPC3433 MIPI DSI TO DMD BRIDGE
 M:	Jagan Teki <jagan@amarulasolutions.com>
@@ -15612,9 +15706,12 @@ F:	Documentation/admin-guide/media/imx7.rst
 F:	Documentation/devicetree/bindings/media/nxp,imx-mipi-csi2.yaml
 F:	Documentation/devicetree/bindings/media/nxp,imx7-csi.yaml
 F:	Documentation/devicetree/bindings/media/nxp,imx8mq-mipi-csi2.yaml
+F:	Documentation/devicetree/bindings/media/snps,dw-mipi-csi2-v150.yaml
+F:	drivers/media/platform/nxp/dwc-mipi-csi2.c
 F:	drivers/media/platform/nxp/imx-mipi-csis.c
 F:	drivers/media/platform/nxp/imx7-media-csi.c
 F:	drivers/media/platform/nxp/imx8mq-mipi-csi2.c
+F:	include/media/dwc/dw-mipi-csi-pltfrm.h
 
 MEDIA DRIVERS FOR HELENE
 M:	Abylay Ospan <aospan@amazon.com>
@@ -26925,9 +27022,11 @@ V4L2 CAMERA SENSOR DRIVERS
 M:	Sakari Ailus <sakari.ailus@linux.intel.com>
 L:	linux-media@vger.kernel.org
 S:	Maintained
+F:	Documentation/devicetree/bindings/media/i2c/onnn,arx3a0.yaml
 F:	Documentation/driver-api/media/camera-sensor.rst
 F:	Documentation/driver-api/media/tx-rx.rst
 F:	drivers/media/i2c/ar*
+F:	drivers/media/i2c/arx3a0*
 F:	drivers/media/i2c/gc*
 F:	drivers/media/i2c/hi*
 F:	drivers/media/i2c/imx*
