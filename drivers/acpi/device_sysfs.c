@@ -23,9 +23,8 @@ static ssize_t acpi_object_path(acpi_handle handle, char *buf)
 	struct acpi_buffer path = {ACPI_ALLOCATE_BUFFER, NULL};
 	int result;
 
-	result = acpi_get_name(handle, ACPI_FULL_PATHNAME, &path);
-	if (result)
-		return result;
+	if (ACPI_FAILURE(acpi_get_name(handle, ACPI_FULL_PATHNAME, &path)))
+		return -ENODATA;
 
 	result = sysfs_emit(buf, "%s\n", (char *)path.pointer);
 	kfree(path.pointer);
