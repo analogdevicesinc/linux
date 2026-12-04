@@ -412,6 +412,12 @@ static const struct i2s_soc_info x1600_i2s_soc_info = {
 	.dai = &jz4740_i2s_dai,
 	.field_rx_fifo_thresh	= REG_FIELD(JZ_REG_AIC_CONF, 24, 27),
 	.field_tx_fifo_thresh	= REG_FIELD(JZ_REG_AIC_CONF, 16, 20),
+	/*
+	 * I2SDIV has a receive divider in bits 24:16, but it is only used in
+	 * independent clock mode (AICFR.DMODE), which this driver never sets.
+	 * In shared clock mode capture runs from the transmit clocks, so
+	 * both fields point at the transmit divider.
+	 */
 	.field_i2sdiv_capture	= REG_FIELD(JZ_REG_AIC_CLK_DIV, 0, 8),
 	.field_i2sdiv_playback	= REG_FIELD(JZ_REG_AIC_CLK_DIV, 0, 8),
 	.i2sdiv_even = true,
