@@ -50,6 +50,14 @@ struct xe_bo {
 	/** @vm: VM this BO is attached to, for extobj this will be NULL */
 	struct xe_vm *vm;
 	/**
+	 * @lru_stamp: jiffies at the last LRU bump, done on a move into TT
+	 * and at exec time. Only describes the LRU position of a BO outside
+	 * a bulk move; BOs in one are aged by &xe_vm.lru_stamp instead.
+	 * Consulted by the shrinker's minimum age gate. Protected by BO's
+	 * dma-resv lock.
+	 */
+	unsigned long lru_stamp;
+	/**
 	 * @q: Queue this BO is attached to, mostly for LRC BO, NULL otherwise.
 	 * Protected by the BO dma_resv: readers must hold it across both the
 	 * read and xe_exec_queue_get_unless_zero(). The BO holds no reference

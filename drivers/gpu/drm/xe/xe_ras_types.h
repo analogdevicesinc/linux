@@ -20,6 +20,10 @@
 #define XE_RAS_MEMORY_DB_ECC			BIT(1)
 #define XE_RAS_MEMORY_POISON			BIT(2)
 #define XE_RAS_MEMORY_DATA_PARITY		BIT(5)
+/* Core compute fault codes */
+#define XE_RAS_CORE_COMPUTE_FAULT_CODE		GENMASK(11, 9)
+#define  XE_RAS_CORE_COMPUTE_ADDRESS_RANGE	2
+#define  XE_RAS_CORE_COMPUTE_PAGE_FAULT		3
 
 #define XE_RAS_INFO_QUEUE_MAX_CHUNK_SIZE	200
 #define XE_RAS_INFO_QUEUE_MAX_TOTAL_SIZE	5120
@@ -530,8 +534,8 @@ struct xe_ras_set_health_response {
 struct xe_ras_state {
 	/** @aer_internal_error: true if an uncorrectable internal error was reported via AER */
 	bool aer_internal_error;
-	/** @disable_vram_page_offline: cached configfs policy, immutable after init */
-	bool disable_vram_page_offline;
+	/** @enable_vram_page_offline: cached configfs policy, immutable after init */
+	bool enable_vram_page_offline;
 	/** @max_pages: Total number of pages that can be stored by firmware */
 	u32 max_pages;
 	/** @offlined_pages: XArray of pages offlined by firmware */

@@ -1300,10 +1300,11 @@ static int xe_bo_move(struct ttm_buffer_object *ttm_bo, bool evict,
 		else if (handle_system_ccs)
 			flags |= XE_MIGRATE_CLEAR_FLAG_CCS_DATA;
 
-		fence = xe_migrate_clear(migrate, bo, new_mem, flags);
+		fence = xe_migrate_clear(migrate, bo, new_mem, flags,
+					 ctx->interruptible);
 	} else {
 		fence = xe_migrate_copy(migrate, bo, bo, old_mem, new_mem,
-					handle_system_ccs);
+					handle_system_ccs, ctx->interruptible);
 	}
 	if (IS_ERR(fence)) {
 		ret = PTR_ERR(fence);
@@ -1359,7 +1360,94 @@ out:
 		xe_tt_unmap_sg(xe, ttm_bo->ttm);
 	}
 
+	/*
+	 * ttm_resource_alloc() already placed the new resource at the tail of
+	 * its LRU, or of @bo's bulk move, so only record when that happened.
+	 */
+	if (!ret && ttm_bo->resource && ttm_bo->resource->mem_type == XE_PL_TT)
+		bo->lru_stamp = jiffies;
+
 	return ret;
+}
+
+/**
+ * xe_bo_bump_lru_locked() - Bump a BO on the LRU and stamp its last use
+ * @bo: The buffer object, reserved by the caller.
+ *
+ * Move @bo to the tail of its LRU and record the time for the shrinker's
+ * minimum age gate. Only meaningful for BOs outside a bulk move, since a
+ * BO in one is anchored inside its range and is bumped, and aged, with it.
+ * The caller must hold the device LRU lock.
+ */
+void xe_bo_bump_lru_locked(struct xe_bo *bo)
+{
+	xe_bo_assert_held(bo);
+
+	bo->lru_stamp = jiffies;
+	ttm_bo_move_to_lru_tail(&bo->ttm);
+}
+
+/**
+ * xe_bo_shrink_backup_candidate() - Whether the shrinker may back up a BO
+ * @bo: The TTM buffer object, reserved by the caller.
+ *
+ * A BO is a backup candidate if backing it up is the only way to reclaim it.
+ * BOs advised DONTNEED, which sit at XE_BO_PRIORITY_LOW, and purgeable ones
+ * are not: their pages are simply dropped, which is cheap, and they are
+ * accounted to the purgeable shrinker. Neither are the BOs xe_bo_shrink()
+ * hands to xe_bo_shrink_purge() outright: ghost BOs, which aren't xe BOs,
+ * and BOs already freed and waiting to be reaped. Nor are BOs whose tt
+ * isn't TTM_TT_FLAG_EXTERNAL_MAPPABLE, which xe_bo_shrink() rejects.
+ *
+ * Return: true if @bo would be backed up by a non-purge shrink pass.
+ */
+bool xe_bo_shrink_backup_candidate(struct ttm_buffer_object *bo)
+{
+	struct xe_ttm_tt *xe_tt;
+
+	if (!xe_bo_is_xe_bo(bo) || !kref_read(&bo->base.refcount) || !bo->ttm ||
+	    !(bo->ttm->page_flags & TTM_TT_FLAG_EXTERNAL_MAPPABLE) ||
+	    bo->priority <= XE_BO_PRIORITY_LOW)
+		return false;
+
+	xe_tt = container_of(bo->ttm, struct xe_ttm_tt, ttm);
+
+	return !xe_tt->purgeable;
+}
+
+/**
+ * xe_bo_shrink_too_young() - Whether a BO was used too recently to shrink
+ * @bo: The TTM buffer object, reserved by the caller.
+ * @min_age: Minimum age in jiffies. 0 disables the check.
+ *
+ * The age is taken from whatever owns @bo's LRU position: &xe_vm.lru_stamp
+ * if @bo rides along with a VM's bulk move, its own &xe_bo.lru_stamp if not.
+ *
+ * BOs that the shrink walk would not back up anyway are never considered
+ * young, see xe_bo_shrink_backup_candidate(). Neither are BOs in
+ * XE_PL_SYSTEM: they are not GPU mapped, hence not part of a working set,
+ * and must be moved back to TT, refreshing the stamp, before use.
+ *
+ * Return: true if @bo was touched less than @min_age jiffies ago.
+ */
+bool xe_bo_shrink_too_young(struct ttm_buffer_object *bo, unsigned long min_age)
+{
+	struct xe_bo *xe_bo;
+	unsigned long stamp;
+
+	if (!min_age || bo->resource->mem_type == XE_PL_SYSTEM ||
+	    !xe_bo_shrink_backup_candidate(bo))
+		return false;
+
+	xe_bo = ttm_to_xe_bo(bo);
+	xe_bo_assert_held(xe_bo);
+
+	if (bo->bulk_move && xe_bo->vm)
+		stamp = xe_bo->vm->lru_stamp;
+	else
+		stamp = xe_bo->lru_stamp;
+
+	return stamp && time_before(jiffies, stamp + min_age);
 }
 
 static long xe_bo_shrink_purge(struct ttm_operation_ctx *ctx,
@@ -1596,7 +1684,7 @@ static int xe_bo_evict_pinned_copy(struct xe_bo *bo, struct xe_bo *backup)
 			goto out_backup;
 
 		fence = xe_migrate_copy(migrate, bo, backup, bo->ttm.resource,
-					backup->ttm.resource, false);
+					backup->ttm.resource, false, false);
 		if (IS_ERR(fence)) {
 			ret = PTR_ERR(fence);
 			goto out_backup;
@@ -1746,7 +1834,7 @@ int xe_bo_restore_pinned(struct xe_bo *bo)
 
 		fence = xe_migrate_copy(migrate, backup, bo,
 					backup->ttm.resource, bo->ttm.resource,
-					false);
+					false, ctx.interruptible);
 		if (IS_ERR(fence)) {
 			ret = PTR_ERR(fence);
 			goto out_unlock_bo;
@@ -2347,9 +2435,20 @@ static int xe_bo_vm_access(struct vm_area_struct *vma, unsigned long addr,
 	struct ttm_buffer_object *ttm_bo = vma->vm_private_data;
 	struct xe_bo *bo = ttm_to_xe_bo(ttm_bo);
 	struct xe_device *xe = xe_bo_device(bo);
+	int idx, ret;
 
-	guard(xe_pm_runtime)(xe);
-	return ttm_bo_vm_access(vma, addr, buf, len, write);
+	/*
+	 * A mapping can outlive the device. Once it's unplugged, VRAM is unmapped and the
+	 * migrate engines are gone, so refuse access, like the fault handler does.
+	 */
+	if (!drm_dev_enter(&xe->drm, &idx))
+		return -ENODEV;
+
+	scoped_guard(xe_pm_runtime, xe)
+		ret = ttm_bo_vm_access(vma, addr, buf, len, write);
+
+	drm_dev_exit(idx);
+	return ret;
 }
 
 /**

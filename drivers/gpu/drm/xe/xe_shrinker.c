@@ -39,6 +39,8 @@
  * @shrink: Pointer to the mm shrinker handling non-purgeable (shrinkable) objects.
  * @purge_shrink: Pointer to the mm shrinker handling purgeable objects.
  * @pm_worker: Worker to wake up the device if required.
+ * @min_age_ms: Minimum BO age before backup, in ms. 0 disables. Defaults to
+ * CONFIG_DRM_XE_SHRINKER_MIN_AGE_MS, overridable through sysfs.
  */
 struct xe_shrinker {
 	struct xe_device *xe;
@@ -50,6 +52,7 @@ struct xe_shrinker {
 	struct shrinker *shrink;
 	struct shrinker *purge_shrink;
 	struct work_struct pm_worker;
+	unsigned int min_age_ms;
 };
 
 static struct xe_shrinker *to_xe_shrinker(struct shrinker *shrink)
@@ -104,6 +107,7 @@ static void xe_shrinker_runtime_pm_put(struct xe_shrinker *shrinker, bool runtim
 static int __xe_shrinker_walk(struct xe_shrinker *shrinker,
 			      struct ttm_operation_ctx *ctx,
 			      const struct xe_bo_shrink_flags flags,
+			      unsigned long min_age,
 			      unsigned long to_scan, unsigned long *scanned,
 			      unsigned long *freed)
 {
@@ -135,6 +139,16 @@ static int __xe_shrinker_walk(struct xe_shrinker *shrinker,
 		ttm_bo_lru_for_each_reserved_guarded(&curs, man, &arg, ttm_bo) {
 			if (flags.purge && ttm_bo->priority > XE_BO_PRIORITY_LOW)
 				break;
+
+			/*
+			 * Each LRU priority is roughly age ordered, so the
+			 * rest of this priority is most likely young too.
+			 * Move on to the next priority.
+			 */
+			if (xe_bo_shrink_too_young(ttm_bo, min_age)) {
+				ttm_bo_lru_cursor_skip_priority(&curs);
+				continue;
+			}
 
 			if (!ttm_bo_shrink_suitable(ttm_bo, ctx))
 				continue;
@@ -171,6 +185,7 @@ out:
 static int xe_shrinker_walk(struct xe_shrinker *shrinker,
 			    struct ttm_operation_ctx *ctx,
 			    const struct xe_bo_shrink_flags flags,
+			    unsigned long min_age,
 			    unsigned long to_scan, unsigned long *scanned,
 			    unsigned long *freed)
 {
@@ -180,24 +195,124 @@ static int xe_shrinker_walk(struct xe_shrinker *shrinker,
 
 	swap(no_wait_gpu, ctx->no_wait_gpu);
 	save_flags.writeback = false;
-	ret = __xe_shrinker_walk(shrinker, ctx, save_flags, to_scan, scanned,
-				 freed);
+	ret = __xe_shrinker_walk(shrinker, ctx, save_flags, min_age,
+				 to_scan, scanned, freed);
 	swap(no_wait_gpu, ctx->no_wait_gpu);
 	if (ret || *scanned >= to_scan)
 		return ret;
 
 	if (!ctx->no_wait_gpu) {
-		ret = __xe_shrinker_walk(shrinker, ctx, save_flags, to_scan, scanned,
-					 freed);
+		ret = __xe_shrinker_walk(shrinker, ctx, save_flags, min_age,
+					 to_scan, scanned, freed);
 		if (ret || *scanned >= to_scan)
 			return ret;
 	}
 
 	if (flags.writeback)
-		ret = __xe_shrinker_walk(shrinker, ctx, flags, to_scan, scanned,
-					 freed);
+		ret = __xe_shrinker_walk(shrinker, ctx, flags, min_age,
+					 to_scan, scanned, freed);
 
 	return ret;
+}
+
+/**
+ * DOC: Shrinker minimum age
+ *
+ * The per-device shrinker_min_age_ms sysfs attribute, defaulting to
+ * CONFIG_DRM_XE_SHRINKER_MIN_AGE_MS, protects recently used BOs from backup.
+ * A BO's age is taken from whatever owns its position on the LRU, and is
+ * stamped wherever that position is updated: the VM-wide stamp for a BO
+ * riding along with a VM's bulk move, bumped on exec in xe_vm_bump_lru(),
+ * its own stamp otherwise, bumped there as well and on a move into TT in
+ * xe_bo_move(). BOs in XE_PL_SYSTEM are never young: they are not GPU
+ * mapped, so not part of a working set, and will be stamped again when
+ * moved back to TT for use.
+ *
+ * The gate is applied per LRU priority, each of which is roughly age
+ * ordered. xe_shrinker_count() snoops the first shrinkable BO of each
+ * priority on each TT-backed LRU. Only if all of them are young does it stop
+ * reporting shrinkable pages; anything else, including reaching no verdict
+ * at all, lets it report. The backup walk in xe_shrinker_scan() skips to the
+ * next priority at the first young BO, as a backstop since the count snoop
+ * is only a sample. A hot priority thus doesn't shield colder BOs in another
+ * priority. BOs that aren't backed up anyway have no say either way: those
+ * in XE_PL_SYSTEM are never young, and purgeable and DONTNEED ones, which
+ * belong to the purgeable shrinker, are ignored by the snoop entirely.
+ *
+ * The gate is hard and applies at every reclaim priority. A working set kept
+ * younger than the delay is never backed up, which can lead to OOM. This is
+ * intended for users who prefer that risk over thrashing a hot working set,
+ * hence it is disabled by default.
+ */
+static unsigned long xe_shrinker_min_age(struct xe_shrinker *shrinker)
+{
+	unsigned int ms = READ_ONCE(shrinker->min_age_ms);
+
+	return ms ? msecs_to_jiffies(ms) : 0;
+}
+
+/* Max shrink-unsuitable BOs to skip per LRU before giving up the snoop. */
+#define XE_SHRINKER_SNOOP_MAX	16
+
+/*
+ * Whether the first BO of every priority on every TT-backed LRU that this
+ * shrinker would back up is younger than @min_age. BOs are trylocked through
+ * the reserved LRU walker since their tt may be torn down while still on the
+ * LRU. Contended BOs are skipped by the walker, and may be all of them. If no
+ * verdict can be reached, because nothing was inspected or the snoop budget
+ * ran out, report not young and leave it to the scan side check.
+ */
+static bool xe_shrinker_lru_young(struct xe_shrinker *shrinker,
+				  unsigned long min_age)
+{
+	struct ttm_operation_ctx ctx = {
+		.interruptible = false,
+		.no_wait_gpu = false,
+	};
+	struct xe_device *xe = shrinker->xe;
+	unsigned int mem_type;
+	bool young = false;
+
+	for (mem_type = XE_PL_SYSTEM; mem_type <= XE_PL_TT; ++mem_type) {
+		struct ttm_resource_manager *man = ttm_manager_type(&xe->ttm, mem_type);
+		struct ttm_bo_lru_cursor curs;
+		struct ttm_buffer_object *ttm_bo;
+		struct ttm_lru_walk_arg arg = {
+			.ctx = &ctx,
+			.trylock_only = true,
+		};
+		unsigned int budget = XE_SHRINKER_SNOOP_MAX;
+
+		if (!man || !man->use_tt)
+			continue;
+
+		ttm_bo_lru_for_each_reserved_guarded(&curs, man, &arg, ttm_bo) {
+			/*
+			 * Nothing in the DONTNEED band is backed up, and it
+			 * is accounted to the purgeable shrinker, so it has
+			 * no say here. Skip the whole band in one go.
+			 */
+			if (ttm_bo->priority <= XE_BO_PRIORITY_LOW) {
+				ttm_bo_lru_cursor_skip_priority(&curs);
+				continue;
+			}
+
+			if (!ttm_bo_shrink_suitable(ttm_bo, &ctx) ||
+			    !xe_bo_shrink_backup_candidate(ttm_bo)) {
+				if (!--budget)
+					return false;
+				continue;
+			}
+
+			if (!xe_bo_shrink_too_young(ttm_bo, min_age))
+				return false;
+
+			young = true;
+			ttm_bo_lru_cursor_skip_priority(&curs);
+		}
+	}
+
+	return young;
 }
 
 static unsigned long
@@ -239,7 +354,7 @@ static unsigned long
 xe_shrinker_count(struct shrinker *shrink, struct shrink_control *sc)
 {
 	struct xe_shrinker *shrinker = to_xe_shrinker(shrink);
-	unsigned long num_pages;
+	unsigned long num_pages, min_age;
 	bool can_backup = !!(sc->gfp_mask & __GFP_FS);
 
 	if (!can_backup)
@@ -262,6 +377,10 @@ xe_shrinker_count(struct shrinker *shrink, struct shrink_control *sc)
 	}
 
 	write_unlock(&shrinker->lock);
+
+	min_age = xe_shrinker_min_age(shrinker);
+	if (num_pages && min_age && xe_shrinker_lru_young(shrinker, min_age))
+		return SHRINK_EMPTY;
 
 	return num_pages ? num_pages : SHRINK_EMPTY;
 }
@@ -297,7 +416,8 @@ static unsigned long xe_shrinker_scan_purgeable(struct shrinker *shrink,
 		.purge = true,
 	};
 
-	xe_shrinker_walk(shrinker, &ctx, shrink_flags, nr_to_scan, &nr_scanned, &freed);
+	xe_shrinker_walk(shrinker, &ctx, shrink_flags, 0, nr_to_scan, &nr_scanned,
+			 &freed);
 
 	sc->nr_scanned = nr_scanned;
 
@@ -322,7 +442,9 @@ static unsigned long xe_shrinker_scan(struct shrinker *shrink, struct shrink_con
 	/* Might need runtime PM to access backed-up or CCS-compressed data. */
 	runtime_pm = xe_shrinker_runtime_pm_get(shrinker);
 
-	xe_shrinker_walk(shrinker, &ctx, shrink_flags, nr_to_scan, &nr_scanned, &freed);
+	xe_shrinker_walk(shrinker, &ctx, shrink_flags,
+			 xe_shrinker_min_age(shrinker), nr_to_scan, &nr_scanned,
+			 &freed);
 
 	sc->nr_scanned = nr_scanned;
 	xe_shrinker_runtime_pm_put(shrinker, runtime_pm);
@@ -388,6 +510,29 @@ int xe_shrinker_set_non_purgeable_seeks(struct xe_shrinker *shrinker,
 }
 
 /**
+ * xe_shrinker_min_age_ms() - Get the shrinker minimum BO age
+ * @shrinker: Pointer to the struct xe_shrinker.
+ *
+ * Return: Minimum age, in ms, a BO must reach before it may be backed up.
+ */
+unsigned int xe_shrinker_min_age_ms(struct xe_shrinker *shrinker)
+{
+	return READ_ONCE(shrinker->min_age_ms);
+}
+
+/**
+ * xe_shrinker_set_min_age_ms() - Set the shrinker minimum BO age
+ * @shrinker: Pointer to the struct xe_shrinker.
+ * @ms: Minimum age, in ms. 0 disables the gate.
+ *
+ * See DOC: Shrinker minimum age. A non-zero value can lead to OOM.
+ */
+void xe_shrinker_set_min_age_ms(struct xe_shrinker *shrinker, unsigned int ms)
+{
+	WRITE_ONCE(shrinker->min_age_ms, ms);
+}
+
+/**
  * xe_shrinker_create() - Create an xe per-device shrinker
  * @xe: Pointer to the xe device.
  *
@@ -415,6 +560,7 @@ int xe_shrinker_create(struct xe_device *xe)
 
 	INIT_WORK(&shrinker->pm_worker, xe_shrinker_pm);
 	shrinker->xe = xe;
+	shrinker->min_age_ms = CONFIG_DRM_XE_SHRINKER_MIN_AGE_MS;
 	rwlock_init(&shrinker->lock);
 
 	shrinker->purge_shrink->count_objects = xe_shrinker_count_purgeable;

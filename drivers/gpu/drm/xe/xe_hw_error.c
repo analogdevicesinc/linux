@@ -460,7 +460,7 @@ static void hw_error_source_handler(struct xe_tile *tile, const enum hardware_er
 	 * system controller.
 	 */
 	if (xe->info.has_sysctrl) {
-		drm_err_ratelimited(&xe->drm, HW_ERR "Non-fatal %s reported\n", severity_str);
+		drm_dbg_ratelimited(&xe->drm, HW_ERR "Non-fatal %s reported\n", severity_str);
 		schedule_work(&tile->hw_error_work);
 		return;
 	}

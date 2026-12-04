@@ -1926,6 +1926,13 @@ int xe_exec_queue_contexts_hwsp_rebase(struct xe_exec_queue *q, void *scratch)
 
 		xe_lrc_update_memirq_regs_with_address(lrc, q->hwe, scratch);
 		xe_lrc_update_hwctx_regs_with_address(lrc);
+		if (xe_exec_queue_is_multi_queue_primary(q)) {
+			struct xe_bo *cgp_bo = q->multi_queue.group->cgp_bo;
+
+			/* Multi queue group primary always has a single LRC */
+			xe_assert(gt_to_xe(q->gt), !i);
+			xe_lrc_set_cgp_gfxaddress(lrc, xe_bo_ggtt_addr(cgp_bo));
+		}
 		err = xe_lrc_setup_wa_bb_with_scratch(lrc, q->hwe, scratch);
 		xe_lrc_put(lrc);
 		if (err)
