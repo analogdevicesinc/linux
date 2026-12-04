@@ -1163,6 +1163,9 @@ void __init ccio_cujo20_fixup(struct parisc_device *cujo, u32 iovp)
 	struct ioc *ioc = ccio_get_iommu(dev);
 	u8 *res_ptr;
 
+	if (!ioc)
+		return;
+
 	ioc->cujo20_bug = 1;
 	res_ptr = ioc->res_map;
 	idx = PDIR_INDEX(iovp) >> 3;
