@@ -1071,7 +1071,7 @@ static int axi_jesd204_rx_jesd204_link_enable(struct jesd204_dev *jdev,
 	return JESD204_STATE_CHANGE_DONE;
 }
 
-static int axi_jesd204_rx_jesd204_link_running(struct jesd204_dev *jdev,
+static int axi_jesd204_rx_jesd204_post_running(struct jesd204_dev *jdev,
 		enum jesd204_state_op_reason reason,
 		struct jesd204_link *lnk)
 {
@@ -1118,8 +1118,8 @@ static const struct jesd204_dev_data jesd204_axi_jesd204_rx_init = {
 		[JESD204_OP_LINK_ENABLE] = {
 			.per_link = axi_jesd204_rx_jesd204_link_enable,
 		},
-		[JESD204_OP_LINK_RUNNING] = {
-			.per_link = axi_jesd204_rx_jesd204_link_running,
+		[JESD204_OP_OPT_POST_RUNNING_STAGE] = {
+			.per_link = axi_jesd204_rx_jesd204_post_running,
 		},
 	},
 };
