@@ -191,12 +191,12 @@
 			#size-cells = <1>;
 
 			partition@0 {
-				label = "u-boot spl";
+				label = "u-boot-spl";
 				reg = <0x00000000 0x40000>;
 			};
 
 			partition@40000 {
-				label = "u-boot proper";
+				label = "u-boot";
 				reg = <0x00040000 0xc0000>;
 			};
 
@@ -225,7 +225,33 @@
 		spi-tx-bus-width = <8>;
 		spi-rx-bus-width = <8>;
 		m25p,fast-read;
-		label = "xspi0-nor";
+		label = "som-xspi";
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "som-u-boot-spl";
+				reg = <0x0 0x40000>;
+			};
+
+			partition@40000 {
+				label = "som-u-boot";
+				reg = <0x40000 0xc0000>;
+			};
+
+			partition@100000 {
+				label = "som-kernel";
+				reg = <0x100000 0x2000000>;
+			};
+
+			partition@2100000 {
+				label = "som-rootfs";
+				reg = <0x2100000 0x5f00000>;
+			};
+		};
 	};
 };
 
