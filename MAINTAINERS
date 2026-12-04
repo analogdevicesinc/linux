@@ -20940,6 +20940,7 @@ F:	include/linux/oa_tc6.h
 OPEN FIRMWARE AND FLATTENED DEVICE TREE
 M:	Rob Herring <robh@kernel.org>
 M:	Saravana Kannan <saravanak@kernel.org>
+R:	Marek Szyprowski <m.szyprowski@samsung.com>
 L:	devicetree@vger.kernel.org
 S:	Maintained
 Q:	http://patchwork.kernel.org/project/devicetree/list/
