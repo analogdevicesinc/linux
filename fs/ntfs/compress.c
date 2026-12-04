@@ -609,8 +609,15 @@ do_next_cb:
 	cb_end = cb + cb_size;
 
 	rl = NULL;
-	for (vcn = start_vcn, start_vcn += cb_clusters; vcn < start_vcn;
-			vcn++) {
+	vcn = start_vcn;
+	start_vcn += cb_clusters;
+	/*
+	 * A cb starting at or after EOF may be unallocated, so treat it
+	 * as sparse rather than failing the runlist lookup below.
+	 */
+	if (ntfs_cluster_to_bytes(vol, vcn) >= i_size)
+		goto sparse_cb;
+	for (; vcn < start_vcn; vcn++) {
 		bool is_retry = false;
 
 		if (!rl) {
@@ -669,6 +676,7 @@ lock_retry_remap:
 		cb_pos += vol->cluster_size;
 	}
 
+sparse_cb:
 	/* Release the lock if we took it. */
 	if (rl)
 		up_read(&ni->runlist.lock);
