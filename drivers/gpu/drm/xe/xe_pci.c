@@ -508,7 +508,6 @@ static const struct xe_device_desc cri_desc = {
 			  BIT(XE_LB_FW_OCODE),
 	.max_gt_per_tile = 2,
 	MULTI_LRC_MASK,
-	.require_force_probe = true,
 	.va_bits = 57,
 	.vm_max_level = 4,
 };
