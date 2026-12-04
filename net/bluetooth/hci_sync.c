@@ -7608,7 +7608,10 @@ static int hci_le_create_conn_sync(struct hci_dev *hdev, void *data)
 	int err;
 	struct hci_conn *conn = data;
 
-	if (!hci_conn_valid(hdev, conn))
+	/* Nothing to do if the connection is gone or is being aborted. In the
+	 * latter case abort_conn_sync() takes care of cleaning it up.
+	 */
+	if (!hci_conn_valid(hdev, conn) || conn->abort_reason)
 		return -ECANCELED;
 
 	bt_dev_dbg(hdev, "conn %p", conn);
@@ -7957,7 +7960,10 @@ static int hci_acl_create_conn_sync(struct hci_dev *hdev, void *data)
 	struct hci_cp_create_conn cp;
 	int err;
 
-	if (!hci_conn_valid(hdev, conn))
+	/* Nothing to do if the connection is gone or is being aborted. In the
+	 * latter case abort_conn_sync() takes care of cleaning it up.
+	 */
+	if (!hci_conn_valid(hdev, conn) || conn->abort_reason)
 		return -ECANCELED;
 
 	/* Many controllers disallow HCI Create Connection while it is doing
