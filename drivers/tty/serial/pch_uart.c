@@ -1416,7 +1416,7 @@ static int pch_uart_verify_port(struct uart_port *port,
 		priv->use_dma = 0;
 		serinfo->flags &= ~UPF_LOW_LATENCY;
 	} else {
-#ifndef CONFIG_PCH_DMA
+#if !IS_ENABLED(CONFIG_PCH_DMA)
 		dev_err(priv->port.dev, "%s : PCH DMA is not Loaded.\n",
 			__func__);
 		return -EOPNOTSUPP;
