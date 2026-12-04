@@ -3580,6 +3580,7 @@
 			iommu-map = <0x0 &smmu2 0x10000 0x10000>;
 			msi-map = <0x0 &its 0x210000 0x10000>;
 			dma-coherent;
+			ats-supported;
 
 			ranges = <0x81000000 0x00 0x84000000 0xd0 0x84000000 0x00 0x00200000>, /* I/O */
 				 <0x82000000 0x00 0x20000000 0x00 0x20000000 0x00 0x08000000>, /* non-prefetchable memory (128 MiB) */
@@ -3587,7 +3588,6 @@
 			bus-range = <0x0 0xff>;
 
 			nvidia,bpmp = <&bpmp 0>;
-			status = "disabled";
 
 			pcie@0 {
 				device_type = "pci";
