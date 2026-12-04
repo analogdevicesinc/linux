@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices baseline device tree for the AMD VPK120 evaluation board
+ *
+ * Processing system only: no programmable logic devices are described,
+ * so this device tree can be used with a boot image that does not
+ * configure the PL. PL designs are expected to be added at runtime
+ * through device tree overlays.
+ *
+ * hdl_project: <common/vpk120>
+ * board_revision: <B>
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+
+#include "versal-vpk120-revB.dts"
+
+/ {
+	chosen {
+		bootargs = "console=ttyAMA0 earlycon=pl011,mmio32,0xFF000000,115200n8 clk_ignore_unused root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait";
+	};
+};
