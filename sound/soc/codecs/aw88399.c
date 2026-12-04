@@ -728,8 +728,11 @@ static int aw88399_codec_probe(struct snd_soc_component *component)
 	INIT_DELAYED_WORK(&aw88399->start_work, aw88399_startup_work);
 
 	ret = aw88399_request_firmware_file(aw88399, AW88399_ACF_FILE);
-	if (ret)
+	if (ret) {
 		dev_err(aw88399->aw_pa->dev, "%s failed\n", __func__);
+		devm_kfree(aw88399->aw_pa->dev, aw88399->aw_cfg);
+		aw88399->aw_cfg = NULL;
+	}
 
 	return ret;
 }
@@ -739,6 +742,8 @@ static void aw88399_codec_remove(struct snd_soc_component *aw_codec)
 	struct aw88399 *aw88399 = snd_soc_component_get_drvdata(aw_codec);
 
 	cancel_delayed_work_sync(&aw88399->start_work);
+	devm_kfree(aw88399->aw_pa->dev, aw88399->aw_cfg);
+	aw88399->aw_cfg = NULL;
 }
 
 static const struct snd_soc_component_driver soc_codec_dev_aw88399 = {
