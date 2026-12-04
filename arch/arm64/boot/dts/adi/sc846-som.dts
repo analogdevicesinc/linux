@@ -79,7 +79,7 @@
 			reg-names = "l1", "l2";
 			core-id = <1>;
 			core-irq = <321>; /* SOFT1 */
-			firmware-name = "adi/rpmsg_echo_sharc_core1.ldr";
+			firmware-name = "adi/rpmsg_echo_sharc_core1.elf";
 			interrupts = <GIC_SPI 352 IRQ_TYPE_EDGE_RISING>; /* TRU0_RCV3 */
 			adi,svect = <&rcu 0x30>;
 			resets = <&rcu 1 0>, <&rcu 1 1>;
