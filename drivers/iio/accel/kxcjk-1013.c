@@ -1633,6 +1633,7 @@ static const struct i2c_device_id kxcjk1013_id[] = {
 	{ .name = "kxcj91008", .driver_data = (kernel_ulong_t)&kxcj91008_info },
 	{ .name = "kxtj21009", .driver_data = (kernel_ulong_t)&kxtj21009_info },
 	{ .name = "kxtf9", .driver_data = (kernel_ulong_t)&kxtf9_info },
+	{ .name = "kx022-1020", .driver_data = (kernel_ulong_t)&kx0231025_info },
 	{ .name = "kx023-1025", .driver_data = (kernel_ulong_t)&kx0231025_info },
 	{ }
 };
@@ -1643,6 +1644,7 @@ static const struct of_device_id kxcjk1013_of_match[] = {
 	{ .compatible = "kionix,kxcj91008", &kxcj91008_info },
 	{ .compatible = "kionix,kxtj21009", &kxtj21009_info },
 	{ .compatible = "kionix,kxtf9", &kxtf9_info },
+	{ .compatible = "kionix,kx022-1020", &kx0231025_info },
 	{ .compatible = "kionix,kx023-1025", &kx0231025_info },
 	{ }
 };
