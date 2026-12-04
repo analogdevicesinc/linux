@@ -2618,10 +2618,10 @@ static u64 swap_find_max_overage(struct mem_cgroup *memcg)
  * Get the number of jiffies that we should penalise a mischievous cgroup which
  * is exceeding its memory.high by checking both it and its ancestors.
  */
-static unsigned long calculate_high_delay(unsigned int nr_pages,
-					  u64 max_overage)
+static u64 calculate_high_delay(unsigned int nr_pages,
+				u64 max_overage)
 {
-	unsigned long penalty_jiffies;
+	u64 penalty_jiffies;
 
 	if (!max_overage)
 		return 0;
@@ -2655,7 +2655,7 @@ static unsigned long calculate_high_delay(unsigned int nr_pages,
  */
 void __mem_cgroup_handle_over_high(gfp_t gfp_mask)
 {
-	unsigned long penalty_jiffies;
+	u64 penalty_jiffies;
 	unsigned long pflags;
 	unsigned long nr_reclaimed;
 	unsigned int nr_pages = current->memcg_nr_pages_over_high;
