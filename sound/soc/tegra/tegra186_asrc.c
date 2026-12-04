@@ -1182,6 +1182,10 @@ static int tegra186_asrc_platform_probe(struct platform_device *pdev)
 
 	mutex_init(&asrc->ratio_lock);
 
+	err = devm_pm_runtime_enable(dev);
+	if (err)
+		return err;
+
 	err = devm_snd_soc_register_component(dev, &tegra186_asrc_cmpnt,
 					      tegra186_asrc_dais,
 					      ARRAY_SIZE(tegra186_asrc_dais));
@@ -1189,14 +1193,7 @@ static int tegra186_asrc_platform_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, err,
 				     "can't register ASRC component\n");
 
-	pm_runtime_enable(dev);
-
 	return 0;
-}
-
-static void tegra186_asrc_platform_remove(struct platform_device *pdev)
-{
-	pm_runtime_disable(&pdev->dev);
 }
 
 static const struct dev_pm_ops tegra186_asrc_pm_ops = {
@@ -1212,7 +1209,6 @@ static struct platform_driver tegra186_asrc_driver = {
 		.pm = pm_ptr(&tegra186_asrc_pm_ops),
 	},
 	.probe = tegra186_asrc_platform_probe,
-	.remove = tegra186_asrc_platform_remove,
 };
 module_platform_driver(tegra186_asrc_driver)
 
