@@ -150,6 +150,17 @@ static unsigned int calculate_alignment(slab_flags_t flags,
 }
 
 /*
+ * kmalloc caches guarantee alignment of at least the largest power-of-two
+ * divisor of the size. For power-of-two sizes, it is the size itself.
+ */
+static inline unsigned int kmalloc_cache_align(unsigned int size)
+{
+	unsigned int align = ARCH_KMALLOC_MINALIGN;
+
+	return max(align, 1U << (ffs(size) - 1));
+}
+
+/*
  * Find a mergeable slab cache
  */
 int slab_unmergeable(struct kmem_cache *s)
@@ -461,15 +472,19 @@ kmem_buckets *kmem_buckets_create(const char *name, slab_flags_t flags,
 		char *short_size, *cache_name;
 		unsigned int cache_useroffset, cache_usersize;
 		unsigned int size, aligned_idx;
+		struct kmem_cache *ref_kmalloc_cache;
 
-		if (!kmalloc_caches[KMALLOC_NORMAL][idx])
+		ref_kmalloc_cache = kmalloc_caches[KMALLOC_NORMAL][idx];
+
+		if (!ref_kmalloc_cache)
 			continue;
 
-		size = kmalloc_caches[KMALLOC_NORMAL][idx]->object_size;
+		/* Includes possible size adjustment due to __kmalloc_minalign() */
+		size = ref_kmalloc_cache->object_size;
 		if (!size)
 			continue;
 
-		short_size = strchr(kmalloc_caches[KMALLOC_NORMAL][idx]->name, '-');
+		short_size = strchr(ref_kmalloc_cache->name, '-');
 		if (WARN_ON(!short_size))
 			goto fail;
 
@@ -483,11 +498,18 @@ kmem_buckets *kmem_buckets_create(const char *name, slab_flags_t flags,
 
 		aligned_idx = __kmalloc_index(size, false);
 		if (!(*b)[aligned_idx]) {
+			/*
+			 * buckets should provide the same alignment guarantees
+			 * as kmalloc to prevent surprises when converting
+			 * kmalloc users to it
+			 */
+			unsigned int align = kmalloc_cache_align(size);
+
 			cache_name = kasprintf(GFP_KERNEL, "%s-%s", name, short_size + 1);
 			if (WARN_ON(!cache_name))
 				goto fail;
 			(*b)[aligned_idx] = kmem_cache_create_usercopy(cache_name, size,
-					0, flags, cache_useroffset,
+					align, flags, cache_useroffset,
 					cache_usersize, ctor);
 			kfree(cache_name);
 			if (WARN_ON(!(*b)[aligned_idx]))
@@ -713,16 +735,11 @@ void __init create_boot_cache(struct kmem_cache *s, const char *name,
 		unsigned int useroffset, unsigned int usersize)
 {
 	int err;
-	unsigned int align = ARCH_KMALLOC_MINALIGN;
+	unsigned int align = 0;
 	struct kmem_cache_args kmem_args = {};
 
-	/*
-	 * kmalloc caches guarantee alignment of at least the largest
-	 * power-of-two divisor of the size. For power-of-two sizes,
-	 * it is the size itself.
-	 */
 	if (flags & SLAB_KMALLOC)
-		align = max(align, 1U << (ffs(size) - 1));
+		align = kmalloc_cache_align(size);
 	kmem_args.align = calculate_alignment(flags, align, size);
 
 #ifdef CONFIG_HARDENED_USERCOPY
