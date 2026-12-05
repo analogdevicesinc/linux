@@ -2845,6 +2845,21 @@ config ERRSEQ_KUNIT_TEST
 
 	  If unsure, say N.
 
+config GENRADIX_KUNIT_TEST
+	tristate "KUnit test for generic radix trees" if !KUNIT_ALL_TESTS
+	depends on KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  This builds the generic radix tree KUnit test suite.
+	  It tests allocation, sparse lookup, forward and reverse iteration,
+	  non-power-of-two element sizes, preallocation, and cleanup of
+	  generic radix trees (lib/generic-radix-tree.c).
+
+	  For more information on KUnit and unit tests in general please refer
+	  to the KUnit documentation in Documentation/dev-tools/kunit/.
+
+	  If unsure, say N.
+
 config KFIFO_KUNIT_TEST
 	tristate "KUnit Test for the generic kernel FIFO implementation" if !KUNIT_ALL_TESTS
 	depends on KUNIT
