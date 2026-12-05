@@ -45,7 +45,7 @@ static int run(struct bpf_program *prog)
 }
 #endif
 
-/* One of the insns that set the may_goto count, in the stack or in per-cpu memory. */
+/* One of the insns that set up may_goto at the start of a function. */
 static bool is_may_goto_setup(const struct bpf_insn *insn)
 {
 	switch (insn->code) {
@@ -53,7 +53,14 @@ static bool is_may_goto_setup(const struct bpf_insn *insn)
 	case BPF_LD | BPF_IMM | BPF_DW:
 	case 0: /* the second half of ld_imm64 */
 	case BPF_ALU64 | BPF_MOV | BPF_X:
+	case BPF_JMP | BPF_CALL:
+	case BPF_ALU64 | BPF_ADD | BPF_K:
+	case BPF_ALU64 | BPF_LSH | BPF_K:
+	case BPF_LDX | BPF_MEM | BPF_DW:
+	case BPF_STX | BPF_MEM | BPF_DW:
 		return true;
+	case BPF_ALU64 | BPF_MOV | BPF_K:
+		return insn->dst_reg != BPF_REG_0;
 	}
 	return false;
 }
