@@ -36,35 +36,6 @@
 static void gfs2_log_shutdown(struct gfs2_sbd *sdp);
 
 /**
- * gfs2_struct2blk - compute stuff
- * @sdp: the filesystem
- * @nstruct: the number of structures
- *
- * Compute the number of log descriptor blocks needed to hold a certain number
- * of structures of a certain size.
- *
- * Returns: the number of blocks needed (minimum is always 1)
- */
-
-unsigned int gfs2_struct2blk(struct gfs2_sbd *sdp, unsigned int nstruct)
-{
-	unsigned int blks;
-	unsigned int first, second;
-
-	/* The initial struct gfs2_log_descriptor block */
-	blks = 1;
-	first = sdp->sd_ldptrs;
-
-	if (nstruct > first) {
-		/* Subsequent struct gfs2_meta_header blocks */
-		second = sdp->sd_inptrs;
-		blks += DIV_ROUND_UP(nstruct - first, second);
-	}
-
-	return blks;
-}
-
-/**
  * __gfs2_remove_from_ail - Remove an entry from the ail lists
  * @bd: The gfs2_bufdata to remove
  *

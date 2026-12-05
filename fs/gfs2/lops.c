@@ -851,20 +851,41 @@ static void buf_lo_after_scan(struct gfs2_jdesc *jd, int error, int pass)
 	        jd->jd_jid, jd->jd_replayed_blocks, jd->jd_found_blocks);
 }
 
+/**
+ * gfs2_log_descriptor_blocks - compute the number of log descriptor blocks
+ * @sdp: the filesystem
+ * @ptrs: the number of pointers
+ *
+ * Compute the number of log descriptor blocks needed to hold a certain number
+ * of pointers.
+ *
+ * Returns: the number of blocks needed (minimum is always 1)
+ */
+
+static unsigned int gfs2_log_descriptor_blocks(struct gfs2_sbd *sdp,
+                                              unsigned int ptrs)
+{
+	/* The initial struct gfs2_log_descriptor block */
+	if (ptrs <= sdp->sd_ldptrs)
+		return 1;
+	/* Subsequent struct gfs2_meta_header blocks */
+	return 2 + (ptrs - sdp->sd_ldptrs - 1) / sdp->sd_inptrs;
+}
+
 static void revoke_lo_before_commit(struct gfs2_sbd *sdp, struct gfs2_trans *tr)
 {
 	struct gfs2_meta_header *mh;
 	unsigned int offset;
 	struct gfs2_bufdata *bd;
 	struct page *page;
-	unsigned int length;
+	unsigned int blks;
 
 	gfs2_flush_revokes(sdp);
 	if (!sdp->sd_log_num_revoke)
 		return;
 
-	length = gfs2_struct2blk(sdp, sdp->sd_log_num_revoke);
-	page = gfs2_get_log_desc(sdp, GFS2_LOG_DESC_REVOKE, length, sdp->sd_log_num_revoke);
+	blks = gfs2_log_descriptor_blocks(sdp, sdp->sd_log_num_revoke);
+	page = gfs2_get_log_desc(sdp, GFS2_LOG_DESC_REVOKE, blks, sdp->sd_log_num_revoke);
 	offset = sizeof(struct gfs2_log_descriptor);
 
 	list_for_each_entry(bd, &sdp->sd_log_revokes, bd_list) {
