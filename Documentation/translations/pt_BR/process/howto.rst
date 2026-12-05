@@ -2,7 +2,7 @@
 
 .. _pt_process_howto:
 
-COMO FAZER o desenvolvimento do kernel Linux
+Como fazer o desenvolvimento do kernel Linux
 ============================================
 
 Este é o documento definitivo sobre este tópico. Ele contém instruções
