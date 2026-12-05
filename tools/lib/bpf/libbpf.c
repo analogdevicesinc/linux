@@ -5919,6 +5919,12 @@ retry:
 			}
 		}
 
+		if (map->reused && obj->gen_loader) {
+			pr_warn("map '%s': gen_loader does not support reused maps\n", map->name);
+			err = -EOPNOTSUPP;
+			goto err_out;
+		}
+
 		if (map->reused) {
 			pr_debug("map '%s': skipping creation (preset fd=%d)\n",
 				 map->name, map->fd);
@@ -5934,7 +5940,7 @@ retry:
 				err = bpf_object__populate_internal_map(obj, map);
 				if (err < 0)
 					goto err_out;
-			} else if (map->def.type == BPF_MAP_TYPE_ARENA) {
+			} else if (map->def.type == BPF_MAP_TYPE_ARENA && !obj->gen_loader) {
 				map->mmaped = mmap((void *)(long)map->map_extra,
 						   bpf_map_mmap_sz(map), PROT_READ | PROT_WRITE,
 						   map->map_extra ? MAP_SHARED | MAP_FIXED : MAP_SHARED,
@@ -6619,6 +6625,11 @@ static int create_jt_map(struct bpf_object *obj, struct bpf_program *prog, struc
 	__u64 *jt;
 	__u32 i;
 
+	if (obj->gen_loader) {
+		pr_warn("prog '%s': gen_loader does not support jump tables\n", prog->name);
+		return -EOPNOTSUPP;
+	}
+
 	map_fd = find_jt_map(obj, prog, sym_off);
 	if (map_fd >= 0)
 		return map_fd;
@@ -6881,7 +6892,7 @@ bpf_object__relocate_data(struct bpf_object *obj, struct bpf_program *prog)
 		switch (relo->type) {
 		case RELO_LD64:
 			map = &obj->maps[relo->map_idx];
-			if (obj->gen_loader) {
+			if (obj->gen_loader && map->autocreate) {
 				insn[0].src_reg = BPF_PSEUDO_MAP_IDX;
 				insn[0].imm = relo->map_idx;
 			} else if (map->autocreate) {
@@ -6912,7 +6923,7 @@ bpf_object__relocate_data(struct bpf_object *obj, struct bpf_program *prog)
 				insn[0].src_reg = obj->gen_loader ? BPF_PSEUDO_MAP_IDX_VALUE :
 								    BPF_PSEUDO_MAP_VALUE;
 				insn[0].imm = map_fd;
-			} else if (obj->gen_loader) {
+			} else if (obj->gen_loader && map->autocreate) {
 				insn[0].src_reg = BPF_PSEUDO_MAP_IDX_VALUE;
 				insn[0].imm = relo->map_idx;
 			} else if (map->autocreate) {
@@ -9140,16 +9151,14 @@ static int bpf_program_record_relos(struct bpf_program *prog)
 	return 0;
 }
 
-/* The loader keeps the fds of the programs in the order of bpf_object__load_progs() */
+/* The place of the program in a skeleton */
 static int bpf_program_gen_idx(const struct bpf_program *prog)
 {
 	const struct bpf_program *p;
 	int idx = 0;
 
 	for (p = prog->obj->programs; p != prog; p++)
-		if (!prog_is_subprog(prog->obj, p) &&
-		    p->load_strategy == BPF_PROG_LOAD_STRATEGY_AUTO)
-			idx++;
+		idx += !prog_is_subprog(prog->obj, p);
 	return idx;
 }
 
@@ -9429,6 +9438,9 @@ bpf_object__load_progs(struct bpf_object *obj, int log_level)
 			continue;
 		}
 		prog->log_level |= log_level;
+
+		if (obj->gen_loader)
+			obj->gen_loader->prog_idx = bpf_program_gen_idx(prog);
 
 		bpf_object_load_shared(obj, prog);
 		if (prog->fd >= 0)
@@ -10234,9 +10246,20 @@ static void bpf_object_post_load_cleanup(struct bpf_object *obj, bool force)
 static int bpf_object_check_gen_loader(struct bpf_object *obj)
 {
 	struct bpf_program *prog;
+	struct bpf_map *map;
 
 	if (!obj->gen_loader)
 		return 0;
+
+	/* nobody maps an arena before the programs are loaded */
+	bpf_object__for_each_map(map, obj) {
+		if (map->def.type != BPF_MAP_TYPE_ARENA || !map->autocreate ||
+		    (map->map_extra && !obj->arena_data))
+			continue;
+		pr_warn("map '%s': gen_loader needs an arena with map_extra and no variables\n",
+			map->name);
+		return -EOPNOTSUPP;
+	}
 
 	/*
 	 * gen_loader only records programs loaded by bpf_object__load_progs(),
@@ -10275,6 +10298,9 @@ static int bpf_object_prepare(struct bpf_object *obj, const char *target_btf_pat
 	err = err ? : bpf_object_prepare_progs(obj);
 
 	if (err) {
+		/* it's a fake fd 0 */
+		if (obj->gen_loader && obj->btf)
+			btf__set_fd(obj->btf, -1);
 		bpf_object_unpin(obj);
 		bpf_object_unload(obj);
 		obj->state = OBJ_LOADED;
@@ -10308,6 +10334,7 @@ static int bpf_object_load(struct bpf_object *obj, int extra_log_level, const ch
 		 * Every program that has callx may get a copy of every map with
 		 * pointers to functions. Which functions a program calls is not
 		 * known yet. Any of them may call the ones that have callx.
+		 * Nor is it known which programs struct_ops maps turn on.
 		 */
 		for (i = 0; i < obj->nr_maps; i++)
 			if (obj->maps[i].autocreate && obj->maps[i].func_ptr_cnt)
@@ -10317,7 +10344,8 @@ static int bpf_object_load(struct bpf_object *obj, int extra_log_level, const ch
 			    prog_has_callx(&obj->programs[i]))
 				text_has_callx = true;
 		for (i = 0; i < obj->nr_programs; i++)
-			if (obj->programs[i].load_strategy != BPF_PROG_LOAD_STRATEGY_DISABLED &&
+			if ((obj->programs[i].load_strategy != BPF_PROG_LOAD_STRATEGY_DISABLED ||
+			     obj->programs[i].type == BPF_PROG_TYPE_STRUCT_OPS) &&
 			    !prog_is_subprog(obj, &obj->programs[i]) &&
 			    (text_has_callx || prog_has_callx(&obj->programs[i])))
 				nr_progs++;
@@ -10344,7 +10372,7 @@ static int bpf_object_load(struct bpf_object *obj, int extra_log_level, const ch
 		if (obj->btf)
 			btf__set_fd(obj->btf, -1);
 		if (!err)
-			err = bpf_gen__finish(obj->gen_loader, obj->nr_programs, obj->nr_maps);
+			err = bpf_gen__finish(obj->gen_loader);
 	}
 
 	bpf_object_post_load_cleanup(obj, false /* !force */);
