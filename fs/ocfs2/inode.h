@@ -40,6 +40,8 @@ struct ocfs2_inode_info
 
 	/* Record unwritten extents during direct io. */
 	struct list_head		ip_unwritten_list;
+	/* Woken when entries leave ip_unwritten_list. */
+	wait_queue_head_t		ip_unwritten_wq;
 
 	/* protected by recovery_lock. */
 	struct inode			*ip_next_orphan;
