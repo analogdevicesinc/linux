@@ -9,6 +9,7 @@
 #include <linux/module.h>
 #include <linux/export.h>
 #include <sound/hdaudio.h>
+#include <sound/core.h>
 #include "local.h"
 #include "trace.h"
 
@@ -107,6 +108,9 @@ int snd_hdac_bus_exec_verb_unlocked(struct hdac_bus *bus, unsigned int addr,
 {
 	unsigned int tmp;
 	int err;
+
+	if (snd_BUG_ON(addr >= HDA_MAX_CODECS))
+		return -EINVAL;
 
 	if (cmd == ~0)
 		return -EINVAL;
