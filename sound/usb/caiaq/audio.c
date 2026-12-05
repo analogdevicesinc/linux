@@ -81,6 +81,8 @@ all_substreams_zero(struct snd_pcm_substream **subs)
 	return 1;
 }
 
+static void stream_stop(struct snd_usb_caiaqdev *cdev);
+
 static int stream_start(struct snd_usb_caiaqdev *cdev)
 {
 	int i, ret;
@@ -104,7 +106,7 @@ static int stream_start(struct snd_usb_caiaqdev *cdev)
 		if (ret) {
 			dev_err(dev, "unable to trigger read #%d! (ret %d)\n",
 				i, ret);
-			cdev->streaming = 0;
+			stream_stop(cdev);
 			return -EPIPE;
 		}
 	}
@@ -151,6 +153,7 @@ static int snd_usb_caiaq_substream_close(struct snd_pcm_substream *substream)
 	struct device *dev = caiaqdev_to_dev(cdev);
 
 	dev_dbg(dev, "%s(%p)\n", __func__, substream);
+	guard(mutex)(&cdev->stream_mutex);
 	if (all_substreams_zero(cdev->sub_playback) &&
 	    all_substreams_zero(cdev->sub_capture)) {
 		/* when the last client has stopped streaming,
@@ -214,6 +217,8 @@ static int snd_usb_caiaq_pcm_prepare(struct snd_pcm_substream *substream)
 		cdev->period_in_count[index] = in_pos;
 		cdev->audio_in_buf_pos[index] = in_pos;
 	}
+
+	guard(mutex)(&cdev->stream_mutex);
 
 	if (cdev->streaming)
 		return 0;
@@ -858,6 +863,7 @@ void snd_usb_caiaq_audio_disconnect(struct snd_usb_caiaqdev *cdev)
 	struct device *dev = caiaqdev_to_dev(cdev);
 
 	dev_dbg(dev, "%s(%p)\n", __func__, cdev);
+	guard(mutex)(&cdev->stream_mutex);
 	stream_stop(cdev);
 }
 
