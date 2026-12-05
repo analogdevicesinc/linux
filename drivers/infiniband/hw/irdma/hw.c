@@ -2025,8 +2025,10 @@ int irdma_rt_init_hw(struct irdma_device *iwdev,
 		 */
 		iwdev->cleanup_wq = alloc_workqueue("irdma-cleanup-wq",
 					WQ_UNBOUND, WQ_UNBOUND_MAX_ACTIVE);
-		if (!iwdev->cleanup_wq)
-			return -ENOMEM;
+		if (!iwdev->cleanup_wq) {
+			status = -ENOMEM;
+			break;
+		}
 		irdma_get_used_rsrc(iwdev);
 		init_waitqueue_head(&iwdev->suspend_wq);
 
