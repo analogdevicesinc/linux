@@ -2825,7 +2825,8 @@ __bpf_kfunc struct bpf_rb_node *bpf_rbtree_remove(struct bpf_rb_root *root,
 
 	rb_erase_cached(n, r);
 	RB_CLEAR_NODE(n);
-	WRITE_ONCE(node_internal->owner, NULL);
+	/* Ensure __bpf_rbtree_add() sees the node as unlinked. */
+	smp_store_release(&node_internal->owner, NULL);
 	return (struct bpf_rb_node *)n;
 }
 
