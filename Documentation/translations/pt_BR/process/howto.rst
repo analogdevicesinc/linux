@@ -316,8 +316,8 @@ a árvore -stable e como o processo de lançamento funciona.
 Árvores específicas de subsistemas
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Os mantenedores dos vários subsistemas do kernel — e também muitos
-desenvolvedores de subsistemas do kernel — expõem seu estado atual de
+Os mantenedores dos vários subsistemas do kernel, e também muitos
+desenvolvedores de subsistemas do kernel, expõem seu estado atual de
 desenvolvimento em repositórios de código-fonte. Dessa forma, outros
 podem ver o que está acontecendo nas diferentes áreas do kernel. Em
 áreas onde o desenvolvimento é rápido, um desenvolvedor pode ser
