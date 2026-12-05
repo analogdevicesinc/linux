@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 
 #include <linux/btf.h>
+#include <linux/keyctl.h>
 #include <test_progs.h>
 #include "network_helpers.h"
 #include "test_btf.h"
 #include "struct_ops_vmlinux.lskel.h"
 #include "struct_ops_mod.lskel.h"
+#include "struct_ops_places.lskel.h"
 
 static int set_tcp_ca_cb(int fd, void *opts)
 {
@@ -115,6 +117,34 @@ cleanup:
 	struct_ops_mod_lskel__destroy(skel);
 }
 
+static void test_places(void)
+{
+	LIBBPF_OPTS(bpf_test_run_opts, opts);
+	struct struct_ops_places_lskel *skel;
+
+	if (!env.has_testmod) {
+		test__skip();
+		return;
+	}
+
+	skel = struct_ops_places_lskel__open();
+	if (!ASSERT_OK_PTR(skel, "open"))
+		return;
+	skel->keyring_id = KEY_SPEC_SESSION_KEYRING;
+	if (!ASSERT_OK(struct_ops_places_lskel__load(skel), "load"))
+		goto cleanup;
+
+	ASSERT_EQ(skel->maps.not_created.map_fd, 0, "not_created");
+	ASSERT_EQ(skel->progs.not_attached.prog_fd, 0, "not_attached");
+	ASSERT_EQ(skel->progs.not_loaded.prog_fd, 0, "not_loaded");
+	ASSERT_OK(struct_ops_places_lskel__attach(skel), "attach");
+	ASSERT_EQ(skel->bss->mul_result, 4 * 6, "mul_result");
+	ASSERT_OK(bpf_prog_test_run_opts(skel->progs.alloc_arena_page.prog_fd, &opts), "run");
+	ASSERT_EQ(opts.retval, 7, "alloc_arena_page");
+cleanup:
+	struct_ops_places_lskel__destroy(skel);
+}
+
 static void check_crafted_btf(const char *field_name, __u32 int_off,
 			      __u32 int_bits, __u32 int_sz, __u32 member_bit_off)
 {
@@ -195,6 +225,8 @@ void test_struct_ops_lskel(void)
 		test_vmlinux();
 	if (test__start_subtest("module"))
 		test_module();
+	if (test__start_subtest("places"))
+		test_places();
 	if (test__start_subtest("invalid_local_btf"))
 		test_invalid_local_btf();
 }
