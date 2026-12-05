@@ -242,25 +242,29 @@ int spin_under_timer(void *ctx)
 	return 102;
 }
 
-/*
- * Extension prog. A function that can unwind cannot be replaced: an extension ends in its main
- * prog. With a loop that may_goto stops that is replaced_global(). plain_global() cannot unwind.
- */
-__noinline int replaced_global(int i)
+int nested, nested_cnt;
+
+/* The prog runs on top of itself on each trip. That doesn't give it more time. */
+SEC("tcx/egress")
+int nests(struct __sk_buff *skb)
 {
-	return spin() + i;
+	__u64 t0 = bpf_ktime_get_ns();
+
+	if (nested) {
+		nested_cnt = counts_to_1000();
+		return 2;
+	}
+	nested = 1;
+	while (can_loop) {
+		bpf_clone_redirect(skb, 1, 0);
+		/* give up, so that the test fails and doesn't lock up */
+		if (bpf_ktime_get_ns() - t0 > 2000 * 1000 * 1000)
+			break;
+	}
+	return 10;
 }
 
-SEC("tc")
-int freplace_target(void *ctx)
-{
-	int i, n = 10;
-
-	for (i = 0; i < TRIES; i++)
-		n += replaced_global(zero);
-	return n;
-}
-
+/* Extension prog */
 int plain_global_calls;
 
 /* It counts its calls: the compiler must not make one call of the calls in a loop */
@@ -278,6 +282,27 @@ int freplace_plain_target(void *ctx)
 	for (i = 0; i < TRIES; i++)
 		n += plain_global(zero);
 	return n;
+}
+
+/* Tracing progs run on each trip. Returns 10 when the loop gets to its end. */
+__u64 trips, traced_calls;
+
+__noinline int traced_global(int i)
+{
+	traced_calls++;
+	return i;
+}
+
+SEC("tc")
+int calls_in_loop(void *ctx)
+{
+	__u64 i;
+
+	for (i = zero; i < trips && can_loop; i++) {
+		bpf_get_prandom_u32();
+		traced_global(zero);
+	}
+	return 10;
 }
 
 /*
