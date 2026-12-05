@@ -2904,6 +2904,63 @@ int ocfs2_dio_zero_eof(struct inode *inode, loff_t pos, size_t count)
 }
 
 /*
+ * A direct write which does not cover whole pages leaves the rest of the
+ * page untouched, and iomap only zeroes the padding up to the file system
+ * block size.  That is safe only when the partial blocks at both ends are
+ * already allocated and written; a hole or an unwritten extent there would
+ * expose stale data once the cluster is marked written.  Let buffered I/O
+ * handle those.
+ *
+ * Called with the rw lock held, so no other node can punch or truncate the
+ * range underneath us.
+ */
+int ocfs2_dio_subpage_needs_buffered(struct inode *inode, loff_t pos,
+				     size_t count, bool nowait)
+{
+	unsigned int blkbits = inode->i_blkbits;
+	struct ocfs2_map_block map;
+	int ret;
+
+	if (i_blocksize(inode) >= PAGE_SIZE)
+		return 0;
+	if (IS_ALIGNED(pos, PAGE_SIZE) && IS_ALIGNED(pos + count, PAGE_SIZE))
+		return 0;
+	if (pos + count > i_size_read(inode))
+		return 1;
+
+	/*
+	 * The write does not cover whole pages, so the head block can be
+	 * unwritten even when pos is page aligned (count < PAGE_SIZE): probe
+	 * it regardless of alignment, and the tail block too when it is a
+	 * different block.  An unwritten end block means the cluster is
+	 * unwritten and a sub-page direct write would expose its unzeroed
+	 * blocks once it is converted.  A lookup error is returned as-is so
+	 * the caller fails the write rather than masking it as a demotion.
+	 */
+	map.lblk = pos >> blkbits;
+	map.len = 1;
+	map.flags = 0;
+	ret = ocfs2_lock_map_blocks(inode, &map, 0, nowait);
+	if (ret)
+		return ret;
+	if (!(map.flags & OCFS2_MAP_MAPPED))
+		return 1;
+
+	if (((pos + count - 1) >> blkbits) != (pos >> blkbits)) {
+		map.lblk = (pos + count - 1) >> blkbits;
+		map.len = 1;
+		map.flags = 0;
+		ret = ocfs2_lock_map_blocks(inode, &map, 0, nowait);
+		if (ret)
+			return ret;
+		if (!(map.flags & OCFS2_MAP_MAPPED))
+			return 1;
+	}
+
+	return 0;
+}
+
+/*
  * The most a single mapping handed out for a direct write spans.
  * It bounds the memory of the write context, one descriptor per
  * cluster.
