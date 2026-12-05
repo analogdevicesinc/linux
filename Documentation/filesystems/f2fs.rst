@@ -655,7 +655,7 @@ start block address of Main area with the zone size by reserving some segments
 in SSA area.
 
 Reference the following survey for additional technical details.
-https://wiki.linaro.org/WorkingGroups/Kernel/Projects/FlashCardSurvey
+https://web.archive.org/web/20171016194250/https://wiki.linaro.org/WorkingGroups/KernelArchived/Projects/FlashCardSurvey
 
 File System Metadata Structure
 ------------------------------
