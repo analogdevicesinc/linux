@@ -22,6 +22,7 @@ vma_flags_t ksm_vma_flags(struct mm_struct *mm, const struct file *file,
 int ksm_enable_merge_any(struct mm_struct *mm);
 int ksm_disable_merge_any(struct mm_struct *mm);
 int ksm_disable(struct mm_struct *mm);
+bool current_is_ksmd(void);
 
 int __ksm_enter(struct mm_struct *mm);
 void __ksm_exit(struct mm_struct *mm);
@@ -147,6 +148,11 @@ static inline int ksm_madvise(struct vm_area_struct *vma, unsigned long start,
 		unsigned long end, int advice, vm_flags_t *vm_flags)
 {
 	return 0;
+}
+
+static inline bool current_is_ksmd(void)
+{
+	return false;
 }
 
 static inline struct folio *ksm_might_need_to_copy(struct folio *folio,
