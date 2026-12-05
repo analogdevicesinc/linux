@@ -7,7 +7,7 @@
  * hdl_project: <ad9081_fmca_ebz/vck190>
  * board_revision: <>
  *
- * Copyright (C) 2023 Analog Devices Inc.
+ * Copyright (C) 2023, 2026 Analog Devices Inc.
  */
 
 // ad9082_204c_txmode1_rxmodeNA: 204C use case with low lane rate
@@ -23,12 +23,12 @@
 
 // HDL Synthesis Parameters:
 // JESD_MODE=64B66B
-// RX_RATE=5.28
+// RX_LANE_RATE=5.28
 // RX_JESD_M=16
 // RX_JESD_L=1
 // RX_JESD_S=1
 // RX_JESD_NP=16
-// TX_RATE=5.28
+// TX_LANE_RATE=5.28
 // TX_JESD_M=4
 // TX_JESD_L=1
 // TX_JESD_S=1
@@ -36,40 +36,6 @@
 // REF_CLK_RATE=80
 
 #include "versal-vck190-reva-ad9081.dts"
-
-/ {
-	fpga_axi: fpga-axi@0 {
-		clocks {
-			rx_fixed_linerate: clock@0 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <5280000>;
-				clock-output-names = "rx_lane_clk";
-			};
-
-			tx_fixed_linerate: clock@1 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <5280000>;
-				clock-output-names = "tx_lane_clk";
-			};
-
-			rx_fixed_link_clk: clock@2 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <80000000>;
-				clock-output-names = "rx_link_clk";
-			};
-
-			tx_fixed_link_clk: clock@3 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <80000000>;
-				clock-output-names = "tx_link_clk";
-			};
-		};
-	};
-};
 
 &axi_ad9081_core_tx {
 	adi,axi-dds-default-frequency = <1000000>; /* 1 MHz */
