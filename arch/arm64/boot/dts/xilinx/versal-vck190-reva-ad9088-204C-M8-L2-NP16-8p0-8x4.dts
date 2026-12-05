@@ -4,10 +4,14 @@
  * https://wiki.analog.com/resources/tools-software/linux-drivers/iio-mxfe/ad9084
  * https://wiki.analog.com/resources/eval/user-guides/ad9084_fmca_ebz/ad9084_fmca_ebz_hdl
  *
- * hdl_project: <ad9084_fmca_ebz/vck190>
+ * hdl_project: <ad9084_ebz/vck190>
  * board_revision: <Rev.C>
  *
  * Copyright (C) 2026 Analog Devices Inc.
+ *
+ * Needs a bitstream of the axi_adxcvr based ad9084_ebz/vck190 project built
+ * with: make RX_LANE_RATE=16.5 TX_LANE_RATE=16.5 REF_CLK_RATE=250 \
+ *            RX_JESD_M=8 RX_JESD_L=2 TX_JESD_M=8 TX_JESD_L=2
  */
 
 #define DEVICE_PROFILE_NAME     "ad9088/204C_8T8R_M8_L2_NP16_8p0_4x8.bin"
@@ -17,10 +21,6 @@
 
 #define SYSREF_CLK_MHz          (7812500)
 
-#define AD9084_RX_LANERATE_KHZ	16500000
-#define AD9084_RX_LINK_CLK	250000000
-#define AD9084_TX_LANERATE_KHZ	16500000
-#define AD9084_TX_LINK_CLK	250000000
 #define AD9084_TRX_DEVICE_CLK	250000000
 
 #define HMC7044_CORE_CLK_DIV	(HMC7044_PLL2_FREQ / AD9084_TRX_DEVICE_CLK)
