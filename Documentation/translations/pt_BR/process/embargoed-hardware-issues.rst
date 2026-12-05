@@ -191,8 +191,8 @@ problemas de segurança de hardware no passado.
 A lista de e-mail opera da mesma forma que o desenvolvimento normal do Linux.
 Os patches são publicados, discutidos, revisados e, se aprovados, aplicados a
 um repositório git não público que é acessível apenas aos desenvolvedores
-participantes por meio de uma conexão segura. O repositório contém o ramo
-(branch) principal de desenvolvimento contra o kernel mainline e ramos de
+participantes por meio de uma conexão segura. O repositório contém o branch
+principal de desenvolvimento contra o kernel mainline e branches de
 retroporte (backport) para versões estáveis do kernel conforme necessário.
 
 A equipe de resposta inicial identificará outros especialistas da comunidade
