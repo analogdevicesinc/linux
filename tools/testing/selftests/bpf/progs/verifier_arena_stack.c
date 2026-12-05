@@ -1002,7 +1002,7 @@ __naked void callback_of_drain(void)
 	: __clobber_all);
 }
 
-/* 200000 iterations: may_goto calls arch_bpf_timed_may_goto() three times */
+/* 200000 iterations: may_goto takes its slow path three times */
 SEC("syscall")
 __description("arena stack: may_goto doesn't change r12")
 __success __retval(42)
@@ -1069,10 +1069,11 @@ static __naked __noinline __used long spin_cb(void)
  */
 SEC("syscall")
 __description("arena stack: bpf_loop() ends when the time of may_goto is up")
+__arch_x86_64
 __success __retval(121)
 /* a call of the callback when the time is up returns 1 before it takes a stack */
-__xlated("if r0 != 0x0 goto pc+2")
-__xlated("r0 = 1")
+__xlated("r0 &= 1")
+__xlated("if r0 == 0x0 goto pc+1")
 __xlated("exit")
 __xlated("r6 = ")
 __xlated("r6 = &(void __percpu *)(r6)")

@@ -83,7 +83,6 @@ __naked void may_goto_batch_1(void)
 SEC("raw_tp")
 __description("may_goto batch with offsets 2/0")
 __load_if_JITed()
-__arch_x86_64
 __arch_s390x
 __arch_arm64
 __arch_riscv64
@@ -112,6 +111,34 @@ __xlated("19: r0 = 0")
 __xlated("20: exit")
 __success
 __naked void may_goto_batch_2(void)
+{
+	asm volatile (
+	".8byte %[may_goto1];"
+	".8byte %[may_goto3];"
+	"r0 = 1;"
+	"r0 = 2;"
+	"exit;"
+	:
+	: __imm_insn(may_goto1, BPF_RAW_INSN(BPF_JMP | BPF_JCOND, 0, 0, 2 /* offset */, 0)),
+	  __imm_insn(may_goto3, BPF_RAW_INSN(BPF_JMP | BPF_JCOND, 0, 0, 0 /* offset */, 0))
+	: __clobber_all);
+}
+
+SEC("raw_tp")
+__description("may_goto batch with offsets 2/0, JIT of may_goto")
+__load_if_JITed()
+__arch_x86_64
+__xlated("0: may_goto_init")
+/* when the time is up may_goto goes to the landing pad of the prog */
+__xlated("1: may_goto pc+3")
+__xlated("2: r0 = 1")
+__xlated("3: r0 = 2")
+__xlated("4: exit")
+/* the landing pad */
+__xlated("5: r0 = 0")
+__xlated("6: exit")
+__success
+__naked void may_goto_batch_2_insn(void)
 {
 	asm volatile (
 	".8byte %[may_goto1];"

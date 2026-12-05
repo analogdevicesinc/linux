@@ -3127,7 +3127,7 @@ int bpf_do_misc_fixups(struct bpf_verifier_env *env)
 	struct bpf_subprog_info *subprogs = env->subprog_info;
 	u16 stack_depth = subprogs[cur_subprog].stack_depth;
 	u16 stack_depth_extra = 0;
-	/* arch_bpf_timed_may_goto() takes and returns AX in a cpu register: for JITs only */
+	/* arch_bpf_timed_may_goto() has a calling convention of its own: for JITs only */
 	bool timed_may_goto = prog->jit_requested && bpf_jit_supports_timed_may_goto();
 	bool may_goto_insn = timed_may_goto && bpf_jit_supports_may_goto_insn();
 	struct bpf_timed_may_goto __percpu *tmg = NULL;
