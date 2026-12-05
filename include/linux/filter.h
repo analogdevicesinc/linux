@@ -900,17 +900,6 @@ struct bpf_binary_header {
 	u8 image[] __aligned(BPF_IMAGE_ALIGNMENT);
 };
 
-/*
- * Per-cpu memory of a prog. All may_goto of one invocation of the prog use it. An invocation is
- * one call from the kernel into the main prog, with the subprogs and sync callbacks it reaches.
- */
-struct bpf_timed_may_goto {
-	u64 count;
-	u64 timestamp;
-	/* the async callback that has set count and timestamp, see bpf_timed_may_goto_save() */
-	void *owner;
-};
-
 struct sk_filter {
 	refcount_t	refcnt;
 	struct rcu_head	rcu;
@@ -1550,12 +1539,8 @@ u32 bpf_jit_plan_arg_moves(const struct bpf_jit_arg_abi *abi,
 u64 bpf_arch_uaddress_limit(void);
 void arch_bpf_stack_walk(bool (*consume_fn)(void *cookie, u64 ip, u64 sp, u64 bp), void *cookie);
 u64 arch_bpf_timed_may_goto(void);
-u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *);
 u64 bpf_may_goto_slowpath(u64 state);
 void bpf_may_goto_clear_cnt(const struct bpf_prog *prog);
-void bpf_timed_may_goto_check_time(const struct bpf_prog *prog);
-void bpf_timed_may_goto_save(const struct bpf_prog *prog, struct bpf_timed_may_goto *saved);
-void bpf_timed_may_goto_restore(const struct bpf_prog *prog, struct bpf_timed_may_goto *saved);
 u64 bpf_prog_report_recursion(void);
 u64 bpf_prog_report_cancelled(struct bpf_prog_aux *aux);
 void bpf_prog_cancelled_to_kernel(unsigned long ip);

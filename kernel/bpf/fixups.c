@@ -281,8 +281,6 @@ static void patch_list_adj_aux(struct bpf_prog *prog, struct bpf_insn_patch *p,
 		slot[i].seen = last->seen ?: i > p->self;
 		/* messages name the insn of the original program */
 		slot[i].orig_idx = last->orig_idx;
-		/* for may_goto before the insn, see bpf_insert_sites() */
-		slot[i].live_regs_before = last->live_regs_before;
 		slot[i].zext_dst = bpf_insn_def32(prog, &patch[i]) >= 0;
 		/*
 		 * A copy of the patched insn keeps its marking. Any other
@@ -1016,10 +1014,6 @@ static int insert_slot_stores(struct bpf_verifier_env *env, struct bpf_insn *buf
  * pad:	the releases		each site has its own pad, see collect_pads()
  *	r0 = bpf_cancelled_retval()
  *	cancel_exit		or exit, see unwind_exit_insn()
- *
- * bpf_do_misc_fixups() keeps the address of the count of may_goto in a register that is
- * dead at the may_goto. What is live in front of the insn is live in front of its guard.
- * Nothing else is: a landing pad reads only locations that are live before the insn.
  */
 int bpf_insert_sites(struct bpf_verifier_env *env)
 {
@@ -1218,17 +1212,7 @@ int bpf_insert_recursion_checks(struct bpf_verifier_env *env)
 		if (err)
 			return err;
 	}
-	err = bpf_patch_list_commit(env);
-	if (err)
-		return err;
-	/* may_goto keeps the address of its count in a register that is dead: R0 */
-	for (s = 1; s < env->subprog_cnt; s++) {
-		if (!si[s].recursive)
-			continue;
-		n = si[s].start + is_arena_sp_adj(&env->prog->insnsi[si[s].start]);
-		env->insn_aux_data[n].live_regs_before = (u16)~BIT(BPF_REG_0);
-	}
-	return 0;
+	return bpf_patch_list_commit(env);
 }
 
 static void free_loop(struct bpf_loop *loop)
@@ -2692,38 +2676,61 @@ int bpf_fixup_call_args(struct bpf_verifier_env *env)
 }
 
 /*
- * Timed may_goto. All may_goto of a prog use one count and one timestamp: per-cpu memory of the
- * prog, set in the first insns of the main prog, and by the callers of async callbacks.
- * @reg holds the address. It is a register that is dead at the may_goto, or R0 that is saved at
- * @save_off in the stack. @jmp is the insn that goes where may_goto goes.
+ * Timed may_goto for a JIT without bpf_jit_supports_may_goto_insn(). The state of the invocation
+ * is in current->bpf_may_goto_state all the time. The JIT inlines the call that gets the task,
+ * which writes R0 only. Constant blinding of 'r0 += imm' uses AX, so the address of the state is
+ * computed before the state is loaded into AX.
  */
-static int may_goto_expand_timed(struct bpf_insn *insn_buf, int *jmp,
-				 struct bpf_timed_may_goto __percpu *tmg, int reg, int save_off)
-{
-	struct bpf_insn ld_tmg[] = { BPF_LD_IMM64(reg, (__force unsigned long)tmg) };
-	int cnt = 0;
+#define CALL_GET_CURRENT_TASK	\
+	BPF_RAW_INSN(BPF_JMP | BPF_CALL, 0, 0, 0, BPF_FUNC_get_current_task)
+#define ADD_MAY_GOTO_STATE_OFF	\
+	BPF_ALU64_IMM(BPF_ADD, BPF_REG_0, offsetof(struct task_struct, bpf_may_goto_state))
 
-	if (save_off)
-		insn_buf[cnt++] = BPF_STX_MEM(BPF_DW, BPF_REG_10, reg, save_off);
-	insn_buf[cnt++] = ld_tmg[0];
-	insn_buf[cnt++] = ld_tmg[1];
-	insn_buf[cnt++] = BPF_MOV64_PERCPU_REG(reg, reg);
-	insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_AX, reg, 0);
-	if (save_off) {
-		insn_buf[cnt++] = BPF_JMP_IMM(BPF_JNE, BPF_REG_AX, 0, 2);
-		insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, reg, BPF_REG_10, save_off);
+/*
+ * Main prog @sub saves the state that it finds in the task, inits its own and restores the saved
+ * one at each exit. A tail call can fall through: swap the two before it and after it.
+ */
+static int insert_may_goto_save_restore(struct bpf_verifier_env *env,
+					struct bpf_subprog_info *sub)
+{
+	int i, err, off = -(round_up(sub->stack_depth, 8) + 8);
+	/* R0 is dead at the entry */
+	const struct bpf_insn prologue[] = {
+		CALL_GET_CURRENT_TASK,
+		ADD_MAY_GOTO_STATE_OFF,
+		BPF_LDX_MEM(BPF_DW, BPF_REG_AX, BPF_REG_0, 0),
+		BPF_STX_MEM(BPF_DW, BPF_REG_FP, BPF_REG_AX, off),
+		BPF_MOV64_IMM(BPF_REG_AX, BPF_MAY_GOTO_INIT_STATE >> BPF_MAY_GOTO_CNT_SHIFT),
+		BPF_ALU64_IMM(BPF_LSH, BPF_REG_AX, BPF_MAY_GOTO_CNT_SHIFT),
+		BPF_STX_MEM(BPF_DW, BPF_REG_0, BPF_REG_AX, 0),
+	};
+	/* R4 and R5 are dead at exit and around a tail call */
+	struct bpf_insn swap[] = {
+		BPF_MOV64_REG(BPF_REG_4, BPF_REG_0),
+		CALL_GET_CURRENT_TASK,
+		ADD_MAY_GOTO_STATE_OFF,
+		BPF_LDX_MEM(BPF_DW, BPF_REG_5, BPF_REG_0, 0),
+		BPF_LDX_MEM(BPF_DW, BPF_REG_AX, BPF_REG_FP, off),
+		BPF_STX_MEM(BPF_DW, BPF_REG_FP, BPF_REG_5, off),
+		BPF_STX_MEM(BPF_DW, BPF_REG_0, BPF_REG_AX, 0),
+		BPF_MOV64_REG(BPF_REG_0, BPF_REG_4),
+		{},
+	};
+	const int n = ARRAY_SIZE(swap) - 1;
+
+	sub->stack_depth = -off;
+	/* jumps to the first insn of the subprog skip the prologue */
+	err = bpf_patch_list_insert(env, sub->start, prologue, ARRAY_SIZE(prologue));
+	for (i = sub->start; i < sub[1].start && !err; i++) {
+		swap[n] = env->prog->insnsi[i];
+		if (swap[n].code != (BPF_JMP | BPF_EXIT) &&
+		    swap[n].code != (BPF_JMP | BPF_TAIL_CALL))
+			continue;
+		err = PTR_ERR_OR_ZERO(bpf_patch_list_add(env, i, swap, n + 1));
+		if (!err && swap[n].code == (BPF_JMP | BPF_TAIL_CALL))
+			err = bpf_patch_list_append(env, i, swap, n);
 	}
-	*jmp = cnt;
-	insn_buf[cnt++] = save_off ? BPF_JMP32_A(0) : BPF_JMP_IMM(BPF_JEQ, BPF_REG_AX, 0, 0);
-	insn_buf[cnt++] = BPF_ALU64_IMM(BPF_SUB, BPF_REG_AX, 1);
-	insn_buf[cnt++] = BPF_JMP_IMM(BPF_JNE, BPF_REG_AX, 0, 2);
-	/* AX is the argument and the return value */
-	insn_buf[cnt++] = BPF_MOV64_REG(BPF_REG_AX, reg);
-	insn_buf[cnt++] = BPF_EMIT_CALL(arch_bpf_timed_may_goto);
-	insn_buf[cnt++] = BPF_STX_MEM(BPF_DW, reg, BPF_REG_AX, 0);
-	if (save_off)
-		insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, reg, BPF_REG_10, save_off);
-	return cnt;
+	return err;
 }
 
 /* Only bpf_loop() or bpf_for_each_map_elem() call it. Their loop ends when it returns 1. */
@@ -3130,7 +3137,6 @@ int bpf_do_misc_fixups(struct bpf_verifier_env *env)
 	/* arch_bpf_timed_may_goto() has a calling convention of its own: for JITs only */
 	bool timed_may_goto = prog->jit_requested && bpf_jit_supports_timed_may_goto();
 	bool may_goto_insn = timed_may_goto && bpf_jit_supports_may_goto_insn();
-	struct bpf_timed_may_goto __percpu *tmg = NULL;
 
 	for (i = 0; i < insn_cnt;) {
 		env->insn_aux_data[i].calls_sync_cb = bpf_is_sync_callback_calling_insn(insn);
@@ -3372,32 +3378,32 @@ int bpf_do_misc_fixups(struct bpf_verifier_env *env)
 			prog->aux->has_may_goto = true;
 			goto next_insn;
 		} else if (bpf_is_may_goto_insn(insn) && timed_may_goto) {
-			u16 live = env->insn_aux_data[i].live_regs_before;
-			int reg, jmp, save_off = 0, to = i + insn->off + 1;
+			int stack_off = -stack_depth - 8, to = i + insn->off + 1;
 
-			/* a register that is dead here holds the address of the count */
-			for (reg = BPF_REG_0; reg <= BPF_REG_9; reg++)
-				if (!(live & BIT(reg)))
-					break;
-			if (reg > BPF_REG_9) {
-				reg = BPF_REG_0;
-				save_off = -stack_depth - 8;
-				stack_depth_extra = 8;
-			}
-			if (!tmg) {
-				tmg = alloc_percpu_gfp(struct bpf_timed_may_goto,
-						       BPF_VERIFIER_GFP);
-				if (!tmg)
-					return -ENOMEM;
-				prog->aux->timed_may_goto = tmg;
-			}
+			if (verifier_bug_if(!bpf_jit_inlines_helper_call(BPF_FUNC_get_current_task),
+					    env, "JIT does not inline current"))
+				return -EFAULT;
+			stack_depth_extra = 8;
+			insn_buf[0] = BPF_STX_MEM(BPF_DW, BPF_REG_10, BPF_REG_0, stack_off);
+			insn_buf[1] = CALL_GET_CURRENT_TASK;
+			insn_buf[2] = ADD_MAY_GOTO_STATE_OFF;
+			insn_buf[3] = BPF_LDX_MEM(BPF_DW, BPF_REG_AX, BPF_REG_0, 0);
+			insn_buf[4] = BPF_ALU64_IMM(BPF_SUB, BPF_REG_AX, BPF_MAY_GOTO_CNT_ONE);
+			insn_buf[5] = BPF_JMP_IMM(BPF_JSGE, BPF_REG_AX, 0, 2);
+			/* Expired: skip the store. AX stays negative on this path only. */
+			insn_buf[6] = BPF_JMP_IMM(BPF_JSET, BPF_REG_AX, BPF_MAY_GOTO_EXPIRED, 2);
+			/* AX is the argument and the return value */
+			insn_buf[7] = BPF_EMIT_CALL(arch_bpf_timed_may_goto);
+			insn_buf[8] = BPF_STX_MEM(BPF_DW, BPF_REG_0, BPF_REG_AX, 0);
+			insn_buf[9] = BPF_LDX_MEM(BPF_DW, BPF_REG_0, BPF_REG_10, stack_off);
+			insn_buf[10] = BPF_JMP_IMM(BPF_JSLT, BPF_REG_AX, 0, 0);
 			prog->jit_required = 1;
-			cnt = may_goto_expand_timed(insn_buf, &jmp, tmg, reg, save_off);
+			prog->aux->has_may_goto = true;
 
-			insn = bpf_patch_list_add(env, i, insn_buf, cnt);
+			insn = bpf_patch_list_add(env, i, insn_buf, 11);
 			if (IS_ERR(insn))
 				return PTR_ERR(insn);
-			bpf_patch_list_jump(&env->patch_list, insn - (cnt - 1 - jmp), to, 0);
+			bpf_patch_list_jump(&env->patch_list, insn, to, 0);
 			goto next_insn;
 		} else if (bpf_is_may_goto_insn(insn)) {
 			int stack_off = -stack_depth - 8, to = i + insn->off + 1;
@@ -3948,18 +3954,20 @@ next_insn:
 		return ret;
 	prog = env->prog;
 
-	ret = prog->aux->has_may_goto ? bpf_insert_may_goto_spills(env) : 0;
+	ret = prog->aux->has_may_goto && may_goto_insn ? bpf_insert_may_goto_spills(env) : 0;
 	if (ret)
 		return ret;
 
-	env->prog->aux->stack_depth = subprogs[0].stack_depth;
 	for (i = 0; i < env->subprog_cnt; i++) {
 		int stack_slots = subprogs[i].stack_extra / 8;
-		/* an invocation begins, see bpf_timed_may_goto_save() for async callbacks */
-		bool main_prog = tmg && subprogs[i].main;
-		bool loop_cb = tmg && is_loop_cb_only(&subprogs[i]);
+		bool in_task = prog->aux->has_may_goto && !may_goto_insn;
 
-		if (timed_may_goto ? !main_prog && !loop_cb : !stack_slots)
+		/* an invocation begins, see bpf_run_async_cb() for async callbacks */
+		ret = in_task && subprogs[i].main ?
+		      insert_may_goto_save_restore(env, &subprogs[i]) : 0;
+		if (ret)
+			return ret;
+		if (timed_may_goto ? !in_task || !is_loop_cb_only(&subprogs[i]) : !stack_slots)
 			continue;
 		if (stack_slots > 1) {
 			verifier_bug(env, "stack_slots supports may_goto only");
@@ -3969,42 +3977,24 @@ next_insn:
 		cnt = 0;
 		stack_depth = subprogs[i].stack_depth;
 		if (timed_may_goto) {
-			struct bpf_insn ld_tmg[] = {
-				BPF_LD_IMM64(BPF_REG_0, (__force unsigned long)tmg)
-			};
-			int count_off = offsetof(struct bpf_timed_may_goto, count);
-			int timestamp_off = offsetof(struct bpf_timed_may_goto, timestamp);
-			int owner_off = offsetof(struct bpf_timed_may_goto, owner);
-
-			/* R0 has nothing at the entry */
-			insn_buf[cnt++] = ld_tmg[0];
-			insn_buf[cnt++] = ld_tmg[1];
-			insn_buf[cnt++] = BPF_MOV64_PERCPU_REG(BPF_REG_0, BPF_REG_0);
-			if (main_prog) {
-				insn_buf[cnt++] = BPF_ST_MEM(BPF_DW, BPF_REG_0, count_off,
-							     BPF_MAX_TIMED_LOOPS);
-				insn_buf[cnt++] = BPF_ST_MEM(BPF_DW, BPF_REG_0, timestamp_off, 0);
-				insn_buf[cnt++] = BPF_ST_MEM(BPF_DW, BPF_REG_0, owner_off, 0);
-			} else {
-				/*
-				 * The time is up, but the helper would call the function again and
-				 * again. End its loop. The verifier has seen that: the loop can end
-				 * after each call.
-				 *
-				 * This check is not a site, unlike a may_goto of the program, see
-				 * check_may_goto_site(). When it ends the loop, the helper returns
-				 * the number of calls that it made, and the program continues
-				 * until its next may_goto. The main pass cannot make the check a
-				 * site: no insn of the program stands for it, and only after the
-				 * pass is it known that only loop helpers call the function and
-				 * that the program has a timed may_goto.
-				 */
-				insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_0, BPF_REG_0,
-							      count_off);
-				insn_buf[cnt++] = BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 2);
-				insn_buf[cnt++] = BPF_MOV64_IMM(BPF_REG_0, 1);
-				insn_buf[cnt++] = BPF_EXIT_INSN();
-			}
+			/*
+			 * The time is up, but the helper would call the function again and again.
+			 * End its loop. The verifier has seen that: the loop can end after each
+			 * call.
+			 *
+			 * This check is not a site, unlike a may_goto of the program, see
+			 * check_may_goto_site(). When it ends the loop, the helper returns the
+			 * number of calls that it made, and the program continues until its next
+			 * may_goto. The main pass cannot make the check a site: no insn of the
+			 * program stands for it, and only after the pass is it known that only loop
+			 * helpers call the function and that the program has a timed may_goto.
+			 */
+			insn_buf[cnt++] = CALL_GET_CURRENT_TASK;
+			insn_buf[cnt++] = ADD_MAY_GOTO_STATE_OFF;
+			insn_buf[cnt++] = BPF_LDX_MEM(BPF_DW, BPF_REG_0, BPF_REG_0, 0);
+			insn_buf[cnt++] = BPF_ALU64_IMM(BPF_AND, BPF_REG_0, BPF_MAY_GOTO_EXPIRED);
+			insn_buf[cnt++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 1);
+			insn_buf[cnt++] = BPF_EXIT_INSN();
 		} else {
 			/* Add ST insn to subprog prologue to init extra stack */
 			insn_buf[cnt++] = BPF_ST_MEM(BPF_DW, BPF_REG_FP, -stack_depth,
@@ -4020,6 +4010,7 @@ next_insn:
 	if (ret)
 		return ret;
 	prog = env->prog;
+	prog->aux->stack_depth = subprogs[0].stack_depth;
 
 	/* Since poke tab is now finalized, publish aux to tracker. */
 	for (i = 0; i < prog->aux->size_poke_tab; i++) {

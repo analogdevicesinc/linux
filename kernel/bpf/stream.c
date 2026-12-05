@@ -562,7 +562,9 @@ int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
 	struct bpf_stream *stream;
 	int ret;
 
-	bpf_timed_may_goto_check_time(prog);
+	/* without the cpu register the state is always in the task */
+	if (!bpf_jit_supports_may_goto_insn())
+		bpf_may_goto_clear_cnt(prog);
 
 	stream = bpf_stream_get(stream_id, prog->aux);
 	if (!stream)

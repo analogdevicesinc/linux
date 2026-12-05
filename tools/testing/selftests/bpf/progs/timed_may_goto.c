@@ -546,8 +546,8 @@ int rbtree_add(void *ctx)
 }
 
 /*
- * All registers are live at the may_goto, so it saves one of them in the stack. They are the same
- * after 70000 iterations: the loop reads the clock.
+ * All registers are live at the may_goto. They are the same after 70000 iterations: the loop
+ * reads the clock.
  */
 __naked __noinline __used
 static long regs_across_may_goto(void)
@@ -593,7 +593,7 @@ __naked void regs_across_may_goto_main(void)
 }
 
 /*
- * may_goto uses a register that is dead. In live_r0_rN() R0 - RN are live at the may_goto and the
+ * may_goto keeps live registers. In live_r0_rN() R0 - RN are live at the may_goto and the
  * next one is not. The values come from memory, so the verifier doesn't know them. Return their sum
  * and the number of iterations.
  */
@@ -746,9 +746,9 @@ static long live_fall_through(void)
  * and 6. 12 * 70000 iterations: each function reads the clock.
  */
 SEC("tc")
-__description("timed may_goto: may_goto takes a register that is dead")
+__description("timed may_goto: live registers across may_goto")
 __success __retval(840180)
-__naked void dead_reg(void)
+__naked void live_regs(void)
 {
 	asm volatile (
 		"r6 = 0;"
@@ -796,9 +796,9 @@ static bool less_all_live(struct bpf_rb_node *a, const struct bpf_rb_node *b)
  * may_goto jumps) and 4 (R2 isn't stored).
  */
 SEC("tc")
-__description("timed may_goto: may_goto takes a register that is dead, the time is up")
+__description("timed may_goto: live registers across may_goto, the time is up")
 __success __retval(181)
-int dead_reg_time_is_up(void *ctx)
+int live_regs_time_is_up(void *ctx)
 {
 	return run_stuck(less_all_live) ?: stuck_ret;
 }

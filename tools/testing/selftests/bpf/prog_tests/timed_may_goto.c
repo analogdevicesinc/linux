@@ -225,7 +225,7 @@ void serial_test_timed_may_goto(void)
 	if (!ASSERT_OK_PTR(skel, "open_and_load"))
 		return;
 
-	/* Count and timestamp are per-cpu: all progs of a subtest run on one cpu. */
+	/* All progs of a subtest run on one cpu. */
 	if (!ASSERT_OK(sched_getaffinity(0, sizeof(old), &old), "getaffinity"))
 		goto out;
 	CPU_ZERO(&new);

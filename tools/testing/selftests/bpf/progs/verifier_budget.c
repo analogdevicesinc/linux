@@ -1137,10 +1137,7 @@ __naked void loop_without_exit(void)
 	);
 }
 
-/*
- * may_goto keeps the address of its count in a register that is dead. What is live in front
- * of the insn that gets may_goto is live in front of may_goto.
- */
+/* What is live in front of the insn that gets may_goto is live in front of may_goto. */
 SEC("socket")
 __description("budget: may_goto in front of a jump keeps R0")
 __arch_x86_64

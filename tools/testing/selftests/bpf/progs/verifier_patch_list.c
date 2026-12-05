@@ -432,20 +432,20 @@ __arch_s390x
 __arch_riscv64
 __arch_loongarch
 __success
-__xlated("23: call pc+7")
+__xlated("24: call pc+15")
 __xlated("...")
-__xlated("30: exit")
-__xlated("31: r0 = ")
-__xlated("33: r0 = &(void __percpu *)(r0)")
-__xlated("34: r0 = *(u64 *)(r0 +0)")
-__xlated("35: if r0 != 0x0 goto pc+2")
-__xlated("36: r0 = 1")
-__xlated("37: exit")
-__xlated("38: r1 += -1")
+__xlated("39: exit")
+__xlated("40: call bpf_get_current_task")
+__xlated("41: r0 += ")
+__xlated("42: r0 = *(u64 *)(r0 +0)")
+__xlated("43: r0 &= 1")
+__xlated("44: if r0 == 0x0 goto pc+1")
+__xlated("45: exit")
+__xlated("46: r1 += -1")
 __xlated("...")
-__xlated("49: if r1 != 0x0 goto pc-12")
-__xlated("50: r0 = 0")
-__xlated("51: exit")
+__xlated("58: if r1 != 0x0 goto pc-13")
+__xlated("59: r0 = 0")
+__xlated("60: exit")
 __naked void patch_list_insert_in_front_no_pads(void)
 {
 	INSERT_IN_FRONT;

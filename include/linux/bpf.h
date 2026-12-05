@@ -2000,9 +2000,7 @@ struct bpf_prog_aux {
 	bool arena_stack_entry;
 	struct bpf_prog **func;
 	struct bpf_prog_aux *main_prog_aux;
-	/* main prog: there when the prog has timed may_goto */
-	struct bpf_timed_may_goto __percpu *timed_may_goto;
-	/* main prog: the JIT gets may_goto as an insn */
+	/* main prog: the prog has timed may_goto */
 	bool has_may_goto;
 	/* the function keeps the state of may_goto in the cpu register */
 	bool may_goto_in_reg;
