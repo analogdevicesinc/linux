@@ -7,7 +7,11 @@
  * hdl_project: <ad9081_fmca_ebz/vck190>
  * board_revision: <>
  *
- * Copyright (C) 2019-2020 Analog Devices Inc.
+ * Copyright (C) 2019-2026 Analog Devices Inc.
+ *
+ * Needs a bitstream built from ad9081_fmca_ebz/vck190 with:
+ *   make RX_LANE_RATE=11.88 TX_LANE_RATE=11.88 REF_CLK_RATE=180 \
+ *        RX_JESD_M=2 RX_JESD_L=2 TX_JESD_M=2 TX_JESD_L=2
  */
 
 /*
@@ -25,40 +29,6 @@
  */
 
 #include "versal-vck190-reva-ad9081.dts"
-
-/ {
-	fpga_axi: fpga-axi@0 {
-		clocks {
-			rx_fixed_linerate: clock@0 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <11880000>;
-				clock-output-names = "rx_lane_clk";
-			};
-
-			tx_fixed_linerate: clock@1 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <11880000>;
-				clock-output-names = "tx_lane_clk";
-			};
-
-			rx_fixed_link_clk: clock@2 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <180000000>;
-				clock-output-names = "rx_link_clk";
-			};
-
-			tx_fixed_link_clk: clock@3 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <180000000>;
-				clock-output-names = "tx_link_clk";
-			};
-		};
-	};
-};
 
 &spi1 {
 	status = "okay";
