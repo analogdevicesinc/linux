@@ -1808,12 +1808,14 @@ static bool ocfs2_dio_foreign_unwritten(struct ocfs2_inode_info *oi,
  * write might get shortened afterwards.
  *
  * TODO:
- * Buffered writes or mmap page_mkwrite faults clear c_needs_zero and
- * c_clear_unwritten, relying on the in-flight direct write to zero the cluster
- * and convert the extent. If the direct write fails after
- * ocfs2_dio_wr_map_blocks() drops ip_alloc_sem and ocfs2_inode_lock() before
- * user pages are pinned or bios are submitted or rw_lock, they will lose data
- * or expose uninitialized disk blocks.
+ * mmap page_mkwrite faults clear c_needs_zero and c_clear_unwritten, relying
+ * on the in-flight direct write to zero the cluster and convert the extent.
+ * If the direct write fails after ocfs2_dio_wr_map_blocks() drops ip_alloc_sem
+ * and ocfs2_inode_lock() before user pages are pinned or bios are submitted or
+ * rw_lock, they will lose data or expose uninitialized disk blocks.  Buffered
+ * writes wait for the dio first, see ocfs2_wait_foreign_unwritten(), but
+ * page_mkwrite holds the inode cluster lock and ip_alloc_sem the conversion
+ * needs, so it cannot wait there.
  */
 static void ocfs2_unwritten_check_locked(struct inode *inode,
 					 struct ocfs2_write_ctxt *wc,
@@ -2628,6 +2630,39 @@ out:
 	return ret;
 }
 
+/*
+ * Wait for direct writes still in flight on [pos, pos + len) to finish.
+ * A buffered write must not defer its zeroing to a dio which may never
+ * convert the cluster: if that dio ends short or fails, the cluster stays
+ * unwritten on disk and the buffered data reads back as zeroes.
+ *
+ * Must be called without ip_alloc_sem or the inode cluster lock held,
+ * because ocfs2_dio_end_io_write() takes both to convert.  i_rwsem is held
+ * by every caller and all entries are added under it, so the set can only
+ * shrink while we wait and no retry is needed.
+ */
+static int ocfs2_wait_foreign_unwritten(struct inode *inode, loff_t pos,
+					unsigned int len)
+{
+	struct ocfs2_inode_info *oi = OCFS2_I(inode);
+	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
+	/*
+	 * An extending write zeroes the gap from i_size, so wait on the
+	 * cluster containing i_size too: a dio there may still convert it
+	 * after ocfs2_zero_extend() skipped it as unwritten, exposing the
+	 * unzeroed tail below the new i_size.
+	 */
+	u32 cstart = min_t(loff_t, pos, i_size_read(inode)) >>
+		     osb->s_clustersize_bits;
+	u32 cend = ocfs2_clusters_for_bytes(inode->i_sb, pos + len);
+
+	if (!ocfs2_dio_foreign_unwritten(oi, cstart, cend, NULL))
+		return 0;
+
+	return wait_event_killable(oi->ip_unwritten_wq,
+			!ocfs2_dio_foreign_unwritten(oi, cstart, cend, NULL));
+}
+
 static int ocfs2_write_begin(const struct kiocb *iocb,
 			     struct address_space *mapping,
 			     loff_t pos, unsigned len,
@@ -2636,6 +2671,10 @@ static int ocfs2_write_begin(const struct kiocb *iocb,
 	int ret;
 	struct buffer_head *di_bh = NULL;
 	struct inode *inode = mapping->host;
+
+	ret = ocfs2_wait_foreign_unwritten(inode, pos, len);
+	if (ret)
+		return ret;
 
 	ret = ocfs2_inode_lock(inode, &di_bh, 1);
 	if (ret) {
@@ -2977,6 +3016,7 @@ static int ocfs2_write_end(const struct kiocb *iocb,
 int ocfs2_dio_zero_eof(struct inode *inode, loff_t pos, size_t count)
 {
 	struct ocfs2_inode_info *oi = OCFS2_I(inode);
+	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
 	struct buffer_head *di_bh = NULL;
 	int ret;
 	loff_t isize = i_size_read(inode);
@@ -2989,8 +3029,31 @@ int ocfs2_dio_zero_eof(struct inode *inode, loff_t pos, size_t count)
 	 * volume there is nothing to do here and no need to take the cluster
 	 * lock. The non-sparse path below always has allocation work left.
 	 */
-	if (ocfs2_sparse_alloc(OCFS2_SB(inode->i_sb)) && pos <= isize)
+	if (ocfs2_sparse_alloc(osb) && pos <= isize)
 		return 0;
+
+	/*
+	 * An in-flight dio may own an unwritten cluster in the gap [i_size,
+	 * pos).  ocfs2_zero_extend() skips unwritten clusters, so that dio
+	 * would later convert the cluster to written with its tail past
+	 * i_size never zeroed, exposing stale blocks once this write extends
+	 * i_size beyond it.  Wait for those dios to finish first: afterwards
+	 * the cluster is either written (and gets zeroed here) or unwritten
+	 * and unowned (and stays unwritten, reading as zeroes).  i_rwsem is
+	 * held, so no new dio records clusters while we wait and the set only
+	 * shrinks.  Wait before taking the inode lock and ip_alloc_sem, which
+	 * ->end_io() needs to convert.
+	 */
+	if (pos > isize) {
+		u32 cstart = isize >> osb->s_clustersize_bits;
+		u32 cend = ocfs2_clusters_for_bytes(inode->i_sb, pos);
+
+		ret = wait_event_killable(oi->ip_unwritten_wq,
+				!ocfs2_dio_foreign_unwritten(oi, cstart, cend,
+							     NULL));
+		if (ret)
+			return ret;
+	}
 
 	ret = ocfs2_inode_lock(inode, &di_bh, 1);
 	if (ret) {
@@ -2999,7 +3062,7 @@ int ocfs2_dio_zero_eof(struct inode *inode, loff_t pos, size_t count)
 	}
 
 	down_write(&oi->ip_alloc_sem);
-	if (ocfs2_sparse_alloc(OCFS2_SB(inode->i_sb)))
+	if (ocfs2_sparse_alloc(osb))
 		ret = ocfs2_zero_tail(inode, di_bh, pos);
 	else
 		ret = ocfs2_expand_nonsparse_inode(inode, di_bh, pos, count,
