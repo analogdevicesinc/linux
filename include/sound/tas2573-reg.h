@@ -70,6 +70,7 @@ struct tasdev_reg_table {
 
 /* Register Array for the speaker calibration */
 static const __maybe_unused struct tasdev_reg_entry fct_status_regs[] = {
+	TASDEV_REG_ENTRY_B1(TAS2573_TDM_DET_REG),
 	TASDEV_REG_ENTRY_B1(TAS2573_FCT_INT_LATCH),
 	TASDEV_REG_ENTRY(TAS2573_FCT_STATUS_CTRL),
 	TASDEV_REG_ENTRY(TAS2573_FCT_STATUS_BINNING),

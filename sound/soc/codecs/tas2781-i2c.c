@@ -1637,11 +1637,11 @@ static int create_tas2573_cali_status_ktrl(struct tasdevice_priv
 	 * package structure for tas2573 fct status:
 	 *	Pkg len (1 byte)
 	 *	Reg id (1 byte, constant 'r')
-	 *	book, page, register for fct status (total 36 bytes)
+	 *	book, page, register for fct status (total 39 bytes)
 	 *	Data Start Flag (1 byte, constant 'D')
 	 *	for (i = 0; i < Device-Sum; i++) {
 	 *		Device #i index_info (1 byte)
-	 *		Sine gain for Device #i (48 bytes)
+	 *		Calibration data for Device #i (52 bytes)
 	 *	}
 	 */
 	ext_cali_start->max = calib_status_map.nentries * 3 + 3 +
