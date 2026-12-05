@@ -71,6 +71,10 @@
 	};
 };
 
+&sdmmc {
+	rockchip,default-sample-phase = <270>;
+};
+
 &usb_host0_ehci {
 	status = "okay";
 };
