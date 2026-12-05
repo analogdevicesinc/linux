@@ -91,6 +91,7 @@ __naked void patch_list_backward(void)
 SEC("raw_tp")
 __description("patch list: may_goto between patched insns")
 __arch_x86_64
+__arch_arm64
 __success
 __xlated("0: may_goto_init")
 __xlated("1: call")
@@ -314,6 +315,7 @@ int patch_list_indirect(void)
 SEC("raw_tp")
 __description("patch list: far may_goto")
 __arch_x86_64
+__arch_arm64
 __success
 __xlated("4: may_goto pc+32770")
 __xlated("...")
@@ -400,6 +402,7 @@ static unsigned long patch_list_loop_at_start(void)
 SEC("raw_tp")
 __description("patch list: call of and jump to an insn with insns inserted in front")
 __arch_x86_64
+__arch_arm64
 __success
 __xlated("22: call pc+10")
 __xlated("23: cancel_goto pc-15")

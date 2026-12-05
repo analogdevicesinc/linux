@@ -935,8 +935,9 @@ __naked void unconditional_jump_to_fill(void)
 
 SEC("raw_tp")
 __arch_x86_64
+__arch_arm64
 __log_level(4)
-__msg("subprog 0 (may_goto_interaction_x86_64) main {{.*}} stack 8")
+__msg("subprog 0 (may_goto_interaction_insn) main {{.*}} stack 8")
 __xlated("0: may_goto_init")
 __xlated("1: r1 = 1")
 __xlated("...")
@@ -948,7 +949,7 @@ __xlated("exit")
 __xlated("r0 = 0")
 __xlated("exit")
 __success
-__naked void may_goto_interaction_x86_64(void)
+__naked void may_goto_interaction_insn(void)
 {
 	asm volatile (
 	"r1 = 1;"
@@ -966,7 +967,6 @@ __naked void may_goto_interaction_x86_64(void)
 }
 
 SEC("raw_tp")
-__arch_arm64
 __arch_riscv64
 __arch_loongarch
 __log_level(4)

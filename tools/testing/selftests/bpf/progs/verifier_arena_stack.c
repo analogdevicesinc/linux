@@ -1069,7 +1069,6 @@ static __naked __noinline __used long spin_cb(void)
  */
 SEC("syscall")
 __description("arena stack: bpf_loop() ends when the time of may_goto is up")
-__arch_x86_64
 __success __retval(121)
 /* a call of the callback when the time is up returns 1 before it takes a stack */
 __xlated("r0 &= 1")

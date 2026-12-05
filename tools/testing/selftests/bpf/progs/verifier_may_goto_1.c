@@ -84,7 +84,6 @@ SEC("raw_tp")
 __description("may_goto batch with offsets 2/0")
 __load_if_JITed()
 __arch_s390x
-__arch_arm64
 __arch_riscv64
 __arch_loongarch
 /* the main prog sets count, timestamp, owner */
@@ -128,6 +127,7 @@ SEC("raw_tp")
 __description("may_goto batch with offsets 2/0, JIT of may_goto")
 __load_if_JITed()
 __arch_x86_64
+__arch_arm64
 __xlated("0: may_goto_init")
 /* when the time is up may_goto goes to the landing pad of the prog */
 __xlated("1: may_goto pc+3")
