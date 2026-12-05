@@ -459,7 +459,7 @@ struct msm_gem_submit {
 	 */
 	struct dma_fence *user_fence;
 
-	int fence_id;       /* key into queue->fence_idr */
+	u32 fence_id;       /* key into queue->fence_idr */
 	struct msm_gpu_submitqueue *queue;
 	struct pid *pid;    /* submitting process */
 	bool bos_pinned : 1;

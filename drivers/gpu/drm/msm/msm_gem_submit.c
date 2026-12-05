@@ -758,23 +758,25 @@ int msm_ioctl_gem_submit(struct drm_device *dev, void *data,
 		 * so if idr_alloc_u32 failed, it is a kernel bug
 		 */
 		WARN_ON(ret);
+		if (ret)
+			submit->fence_id = 0;
 	} else {
 		/*
 		 * Allocate an id which can be used by WAIT_FENCE ioctl to map
 		 * back to the underlying fence.
 		 */
-		submit->fence_id = idr_alloc_cyclic(&queue->fence_idr,
-						    submit->user_fence, 1,
-						    INT_MAX, GFP_NOWAIT);
+		int id = idr_alloc_cyclic(&queue->fence_idr,
+					  submit->user_fence, 1,
+					  INT_MAX, GFP_NOWAIT);
+
+		if (id < 0)
+			ret = id;
+		else
+			submit->fence_id = id;
 	}
 
 	spin_unlock(&queue->idr_lock);
 	idr_preload_end();
-
-	if (submit->fence_id < 0) {
-		ret = submit->fence_id;
-		submit->fence_id = 0;
-	}
 
 	if (ret == 0 && args->flags & MSM_SUBMIT_FENCE_FD_OUT) {
 		sync_file = sync_file_create(submit->user_fence);
