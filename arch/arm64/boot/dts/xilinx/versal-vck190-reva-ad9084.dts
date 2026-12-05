@@ -5,7 +5,7 @@
  * hdl_project: <ad9084_ebz/vck190>
  * board_revision: <>
  *
- * Copyright (C) 2025 Analog Devices Inc.
+ * Copyright (C) 2025-2026 Analog Devices Inc.
  */
 /dts-v1/;
 
@@ -33,24 +33,6 @@
 
 #ifndef HMC7044_CORE_CLK_DIV
 #define HMC7044_CORE_CLK_DIV	8
-#endif
-
-/* RX path */
-#ifndef AD9084_RX_LANERATE_KHZ
-#define AD9084_RX_LANERATE_KHZ	20625000
-#endif
-
-#ifndef AD9084_RX_LINK_CLK
-#define AD9084_RX_LINK_CLK	312500000
-#endif
-
-/* TX path */
-#ifndef AD9084_TX_LANERATE_KHZ
-#define AD9084_TX_LANERATE_KHZ	20625000
-#endif
-
-#ifndef AD9084_TX_LINK_CLK
-#define AD9084_TX_LINK_CLK	312500000
 #endif
 
 #if WITH_AION
@@ -211,36 +193,6 @@
 		#size-cells = <0x1>;
 		ranges = <0 0 0 0xffffffff>;
 
-		clocks {
-			rx_fixed_linerate: clock@1 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <AD9084_RX_LANERATE_KHZ>;
-				clock-output-names = "rx_lane_clk";
-			};
-
-			tx_fixed_linerate: clock@2 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <AD9084_TX_LANERATE_KHZ>;
-				clock-output-names = "tx_lane_clk";
-			};
-
-			rx_fixed_link_clk: clock@3 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <AD9084_RX_LINK_CLK>;
-				clock-output-names = "rx_link_clk";
-			};
-
-			tx_fixed_link_clk: clock@4 {
-				#clock-cells = <0>;
-				compatible = "fixed-clock";
-				clock-frequency = <AD9084_TX_LINK_CLK>;
-				clock-output-names = "tx_link_clk";
-			};
-		};
-
 		axi_gpio: gpio@a4000000 {
 			#gpio-cells = <2>;
 			#interrupt-cells = <2>;
@@ -384,7 +336,8 @@
 
 			interrupts = <0 95 IRQ_TYPE_LEVEL_HIGH>;
 
-			clocks = <&versal_clk PMC_PL0_REF>, <&hmc7044 9>, <&rx_fixed_link_clk>, <&rx_fixed_linerate>;
+			clocks = <&versal_clk PMC_PL0_REF>, <&hmc7044 9>,
+				 <&axi_ad9084_adxcvr_rx 1>, <&axi_ad9084_adxcvr_rx 0>;
 			clock-names = "s_axi_aclk", "device_clk", "link_clk", "lane_clk";
 
 			#clock-cells = <0>;
@@ -392,11 +345,7 @@
 
 			jesd204-device;
 			#jesd204-cells = <2>;
-			jesd204-inputs = <&hmc7044 0 FRAMER_LINK_A0_RX>;
-
-			reset-done-gpios = <&axi_gpio 32 0>;
-			pll-datapath-reset-gpios = <&axi_gpio 36 0>;
-			datapath-reset-gpios = <&axi_gpio 38 0>;
+			jesd204-inputs = <&axi_ad9084_adxcvr_rx 0 FRAMER_LINK_A0_RX>;
 		};
 
 		axi_ad9084_tx_jesd: axi-jesd204-tx@a4b90000 {
@@ -405,7 +354,8 @@
 
 			interrupts = <0 94 IRQ_TYPE_LEVEL_HIGH>;
 
-			clocks = <&versal_clk PMC_PL0_REF>, <&hmc7044 8>, <&tx_fixed_link_clk>, <&tx_fixed_linerate>;
+			clocks = <&versal_clk PMC_PL0_REF>, <&hmc7044 8>,
+				 <&axi_ad9084_adxcvr_tx 1>, <&axi_ad9084_adxcvr_tx 0>;
 			clock-names = "s_axi_aclk", "device_clk", "link_clk", "lane_clk";
 
 			#clock-cells = <0>;
@@ -413,10 +363,37 @@
 
 			jesd204-device;
 			#jesd204-cells = <2>;
+			jesd204-inputs = <&axi_ad9084_adxcvr_tx 0 DEFRAMER_LINK_A0_TX>;
+		};
+
+		axi_ad9084_adxcvr_rx: axi-adxcvr-rx@a4a60000 {
+			compatible = "adi,axi-adxcvr-1.0";
+			reg = <0xa4a60000 0x1000>;
+
+			clocks = <&hmc7044 10>;
+			clock-names = "conv";
+
+			#clock-cells = <1>;
+			clock-output-names = "rx_gt_clk", "rx_out_clk";
+
+			jesd204-device;
+			#jesd204-cells = <2>;
+			jesd204-inputs = <&hmc7044 0 FRAMER_LINK_A0_RX>;
+		};
+
+		axi_ad9084_adxcvr_tx: axi-adxcvr-tx@a4b60000 {
+			compatible = "adi,axi-adxcvr-1.0";
+			reg = <0xa4b60000 0x1000>;
+
+			clocks = <&hmc7044 10>;
+			clock-names = "conv";
+
+			#clock-cells = <1>;
+			clock-output-names = "tx_gt_clk", "tx_out_clk";
+
+			jesd204-device;
+			#jesd204-cells = <2>;
 			jesd204-inputs = <&hmc7044 0 DEFRAMER_LINK_A0_TX>;
-			reset-done-gpios = <&axi_gpio 33 0>;
-			pll-datapath-reset-gpios = <&axi_gpio 37 0>;
-			datapath-reset-gpios = <&axi_gpio 39 0>;
 		};
 
 		axi_sysid_0: axi-sysid-0@a5000000 {
