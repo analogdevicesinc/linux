@@ -203,7 +203,7 @@ struct adxl345_state {
 	u32 tap_latent_us;
 	u32 tap_window_us;
 
-	__le16 fifo_buf[ADXL345_DIRS * ADXL345_FIFO_SIZE + 1] __aligned(IIO_DMA_MINALIGN);
+	__le16 fifo_buf[ADXL345_DIRS * (ADXL345_FIFO_SIZE + 1)] __aligned(IIO_DMA_MINALIGN);
 };
 
 static const struct iio_event_spec adxl345_events[] = {
@@ -1599,7 +1599,12 @@ static int adxl345_get_samples(struct adxl345_state *st)
 	if (ret)
 		return ret;
 
-	return FIELD_GET(ADXL345_REG_FIFO_STATUS_MSK, regval);
+	/* 32 FIFO entries plus 1 entry at the output filter */
+	ret = FIELD_GET(ADXL345_REG_FIFO_STATUS_MSK, regval);
+	if (ret > ADXL345_FIFO_SIZE + 1)
+		return -EIO;
+
+	return ret;
 }
 
 /**
