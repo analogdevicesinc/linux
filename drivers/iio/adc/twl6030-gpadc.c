@@ -906,8 +906,10 @@ static int twl6030_gpadc_probe(struct platform_device *pdev)
 	gpadc->pdata = pdata;
 	gpadc->irq_mask = TWL6030_GPADC_RT_SW1_EOC_MASK;
 
-	platform_set_drvdata(pdev, indio_dev);
-	mutex_init(&gpadc->lock);
+	ret = devm_mutex_init(dev, &gpadc->lock);
+	if (ret)
+		return ret;
+
 	init_completion(&gpadc->irq_complete);
 
 	ret = pdata->calibrate(gpadc);
@@ -969,14 +971,7 @@ static int twl6030_gpadc_probe(struct platform_device *pdev)
 	indio_dev->channels = pdata->iio_channels;
 	indio_dev->num_channels = pdata->nchannels;
 
-	return iio_device_register(indio_dev);
-}
-
-static void twl6030_gpadc_remove(struct platform_device *pdev)
-{
-	struct iio_dev *indio_dev = platform_get_drvdata(pdev);
-
-	iio_device_unregister(indio_dev);
+	return devm_iio_device_register(dev, indio_dev);
 }
 
 static int twl6030_gpadc_suspend(struct device *pdev)
@@ -1008,7 +1003,6 @@ static DEFINE_SIMPLE_DEV_PM_OPS(twl6030_gpadc_pm_ops, twl6030_gpadc_suspend,
 
 static struct platform_driver twl6030_gpadc_driver = {
 	.probe		= twl6030_gpadc_probe,
-	.remove		= twl6030_gpadc_remove,
 	.driver		= {
 		.name	= DRIVER_NAME,
 		.pm	= pm_sleep_ptr(&twl6030_gpadc_pm_ops),
