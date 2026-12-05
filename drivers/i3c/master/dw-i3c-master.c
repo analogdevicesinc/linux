@@ -163,7 +163,7 @@
 #define PRESENT_STATE			0x54
 #define CCC_DEVICE_STATUS		0x58
 #define DEVICE_ADDR_TABLE_POINTER	0x5c
-#define DEVICE_ADDR_TABLE_DEPTH(x)	(((x) & GENMASK(31, 16)) >> 16)
+#define DEVICE_ADDR_TABLE_DEPTH(x)	FIELD_GET(GENMASK(31, 16), (x))
 #define DEVICE_ADDR_TABLE_ADDR(x)	((x) & GENMASK(7, 0))
 
 #define DEV_CHAR_TABLE_POINTER		0x60
@@ -1772,7 +1772,7 @@ int dw_i3c_common_probe(struct dw_i3c_master *master,
 
 	ret = readl(master->regs + DEVICE_ADDR_TABLE_POINTER);
 	master->datstartaddr = ret;
-	master->maxdevs = ret >> 16;
+	master->maxdevs = min(DEVICE_ADDR_TABLE_DEPTH(ret), DW_I3C_MAX_DEVS);
 	master->free_pos = GENMASK(master->maxdevs - 1, 0);
 
 	/*
