@@ -45,10 +45,22 @@
 	};
 };
 
+&combphy {
+	status = "okay";
+};
+
 &led1 {
 	default-state = "on";
 	function = LED_FUNCTION_STATUS;
 	linux,default-trigger = "default-on";
+};
+
+&pcie {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pciem1_pins>;
+	reset-gpios = <&gpio1 RK_PA2 GPIO_ACTIVE_HIGH>;
+	vpcie3v3-supply = <&vcc_3v3>;
+	status = "okay";
 };
 
 &pinctrl {
