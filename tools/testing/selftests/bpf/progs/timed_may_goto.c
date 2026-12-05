@@ -256,6 +256,88 @@ int loop_not_inlined(void *ctx)
 	return spun;
 }
 
+static int one_trip_cb(__u64 i, void *ctx)
+{
+	return !can_loop;
+}
+
+SEC("tc")
+__description("timed may_goto: the trips of a callback and of its caller add up")
+__success __retval(2)
+int count_over_callback(void *ctx)
+{
+	__u64 i;
+
+	for (i = zero; i < 1 << 29 && can_loop; i++)
+		bpf_loop(1, one_trip_cb, NULL, zero);
+	return 10;
+}
+
+/* x86 divides by R0 with a temporary register. Returns 1. */
+__u64 big = 1ULL << 62;
+
+static __always_inline __u64 divides(void)
+{
+	__u64 a = big;
+
+	asm volatile ("r0 = %[a]; %[a] /= r0" : [a]"+r"(a) :: "r0");
+	return a;
+}
+
+SEC("tc")
+__description("timed may_goto: division in a loop")
+__success __retval(2)
+int div_in_loop(void *ctx)
+{
+	__u64 i;
+
+	for (i = zero; i < 1ULL << 32 && can_loop;)
+		i += divides();
+	return 10;
+}
+
+/* The division by a constant becomes a high multiply, which x86 does with a temporary register */
+SEC("tc")
+__description("timed may_goto: high multiply in a loop")
+__success __retval(2)
+int hmul_in_loop(void *ctx)
+{
+	__u64 i, a;
+
+	for (i = zero; i < 1ULL << 32 && can_loop; i++) {
+		a = big;
+		asm volatile ("%[a] /= 7" : [a]"+r"(a));
+	}
+	return 10;
+}
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARENA);
+	__uint(map_flags, BPF_F_MMAPABLE);
+	__uint(max_entries, 2);
+} arena SEC(".maps");
+
+/* The arena has no pages. The access is skipped and fetches 0. */
+static bool less_faults(struct bpf_rb_node *a, const struct bpf_rb_node *b)
+{
+	__u64 *p = (void *)__PAGE_SIZE, n = zero;
+
+	asm volatile ("r0 = %[arena] ll" :: __imm_addr(arena) : "r0");
+	bpf_addr_space_cast(p, 0, 1);
+	while (n < 1 << 24 && can_loop)
+		n += 1 + __sync_fetch_and_or(p, 1);
+	stuck_ret = n > 100 && n < 1 << 24;
+	return false;
+}
+
+SEC("tc")
+__description("timed may_goto: fault of a fetching atomic in a loop")
+__success __retval(1)
+int fetch_fault_in_loop(void *ctx)
+{
+	return run_stuck(less_faults) ?: stuck_ret;
+}
+
 static int count_cb(__u64 i, int *calls)
 {
 	(*calls)++;
@@ -546,8 +628,8 @@ int rbtree_add(void *ctx)
 }
 
 /*
- * All registers are live at the may_goto, so it saves one of them in the stack. They are the same
- * after 70000 iterations: the loop reads the clock.
+ * All registers are live at the may_goto. They are the same after 70000 iterations: the loop
+ * reads the clock.
  */
 __naked __noinline __used
 static long regs_across_may_goto(void)
@@ -593,7 +675,7 @@ __naked void regs_across_may_goto_main(void)
 }
 
 /*
- * may_goto uses a register that is dead. In live_r0_rN() R0 - RN are live at the may_goto and the
+ * may_goto keeps live registers. In live_r0_rN() R0 - RN are live at the may_goto and the
  * next one is not. The values come from memory, so the verifier doesn't know them. Return their sum
  * and the number of iterations.
  */
@@ -746,9 +828,9 @@ static long live_fall_through(void)
  * and 6. 12 * 70000 iterations: each function reads the clock.
  */
 SEC("tc")
-__description("timed may_goto: may_goto takes a register that is dead")
+__description("timed may_goto: live registers across may_goto")
 __success __retval(840180)
-__naked void dead_reg(void)
+__naked void live_regs(void)
 {
 	asm volatile (
 		"r6 = 0;"
@@ -796,9 +878,9 @@ static bool less_all_live(struct bpf_rb_node *a, const struct bpf_rb_node *b)
  * may_goto jumps) and 4 (R2 isn't stored).
  */
 SEC("tc")
-__description("timed may_goto: may_goto takes a register that is dead, the time is up")
+__description("timed may_goto: live registers across may_goto, the time is up")
 __success __retval(181)
-int dead_reg_time_is_up(void *ctx)
+int live_regs_time_is_up(void *ctx)
 {
 	return run_stuck(less_all_live) ?: stuck_ret;
 }

@@ -713,7 +713,7 @@ SEC("tc")
 __description("peel: the state that continues is from an earlier trip of the outer loop")
 __arch_x86_64 __arch_arm64
 __success
-__xlated("call unknown")
+__xlated("{{(call unknown|may_goto pc)}}")
 __naked void prune_by_outer_loop(void)
 {
 	ASM(VALUE_IN_R9

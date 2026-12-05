@@ -29,6 +29,24 @@ static __noinline int counts_to_1000(void)
 	return cnt;
 }
 
+/* x86 divides by R0 with a temporary register. Returns 1. */
+__u64 big = 1ULL << 62;
+
+static __always_inline __u64 divides(void)
+{
+	__u64 a = big;
+
+	asm volatile ("r0 = %[a]; %[a] /= r0" : [a]"+r"(a) :: "r0");
+	return a;
+}
+
+SEC("?fentry")
+int tracer(void *ctx)
+{
+	divides();
+	return 0;
+}
+
 /* The calls that had the time for a short loop before they used it up */
 int calls, counted_to_1000;
 

@@ -444,6 +444,7 @@ __bpf_kfunc int bpf_stream_print_stack(int stream_id, struct bpf_prog_aux *aux)
 	bpf_stream_stage(ss, prog, stream_id, ({
 		bpf_stream_dump_stack(ss);
 	}));
+	bpf_may_goto_clear_cnt(prog);
 
 	return 0;
 }
@@ -561,7 +562,9 @@ int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
 	struct bpf_stream *stream;
 	int ret;
 
-	bpf_timed_may_goto_check_time(prog);
+	/* without the cpu register the state is always in the task */
+	if (!bpf_jit_supports_may_goto_insn())
+		bpf_may_goto_clear_cnt(prog);
 
 	stream = bpf_stream_get(stream_id, prog->aux);
 	if (!stream)

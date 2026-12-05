@@ -12068,6 +12068,9 @@ static int push_callback_call(struct bpf_verifier_env *env, struct bpf_insn *ins
 	 * callbacks
 	 */
 	env->subprog_info[subprog].is_cb = true;
+	if (bpf_pseudo_kfunc_call(insn) || insn->imm != BPF_FUNC_loop ||
+	    !env->insn_aux_data[insn_idx].loop_inline_state.fit_for_inline)
+		env->subprog_info[subprog].called_by_kernel = true;
 	enter_empty_handed(env, subprog);
 	if (bpf_pseudo_kfunc_call(insn) &&
 	    !is_callback_calling_kfunc(insn->imm)) {
@@ -14890,6 +14893,7 @@ enum special_kfunc_type {
 	KF_bpf_arena_alloc_pages,
 	KF_bpf_arena_free_pages,
 	KF_bpf_session_is_return,
+	KF_bpf_stream_print_stack,
 };
 
 BTF_ID_LIST(special_kfunc_list)
@@ -14991,6 +14995,16 @@ BTF_ID(func, bpf_session_is_return)
 #else
 BTF_ID_UNUSED
 #endif
+BTF_ID(func, bpf_stream_print_stack)
+
+/* The kfunc can call bpf_may_goto_clear_cnt() */
+bool bpf_kfunc_may_dump_stack(const struct bpf_insn *insn)
+{
+	return bpf_pseudo_kfunc_call(insn) && !insn->off &&
+	       (insn->imm == special_kfunc_list[KF_bpf_stream_print_stack] ||
+		insn->imm == special_kfunc_list[KF_bpf_res_spin_lock] ||
+		insn->imm == special_kfunc_list[KF_bpf_res_spin_lock_irqsave]);
+}
 
 static bool is_bpf_cast_to_kern_ctx_kfunc(const struct bpf_call_arg_meta *meta)
 {
@@ -26241,6 +26255,11 @@ int bpf_check_attach_target(struct bpf_verifier_log *log,
 		if (subprog && aux->arena_stack_size) {
 			bpf_log(log, "Cannot attach to a subprog of a program that uses R%d\n",
 				BPF_REG_ARENA_SP);
+			return -EOPNOTSUPP;
+		}
+		/* x86: the extension doesn't preserve the register with the state of may_goto */
+		if (subprog && aux->has_may_goto && prog_extension) {
+			bpf_log(log, "Cannot replace a subprog of a program with may_goto\n");
 			return -EOPNOTSUPP;
 		}
 		if (aux->entry_cnt && (!subprog || aux->func[subprog]->aux->is_entry)) {

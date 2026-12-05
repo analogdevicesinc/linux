@@ -98,9 +98,12 @@ static void test_value(void)
 	ASSERT_EQ(owner_of(bpf_program__fd(skel->progs.thrown_1)), 0, "copies");
 	fd = bpf_program__fd(skel->progs.value_2);
 	ASSERT_NEQ(owner_of(fd), 0, "shared");
-	/* the landing pad is 'r0 = 1; exit' */
-	if (ASSERT_OK(get_xlated_program(fd, &insns, &cnt), "xlated"))
-		ASSERT_EQ(insns[cnt - 2].imm, 1, "value");
+	/* the landing pad is the last 'r0 = 1' */
+	if (ASSERT_OK(get_xlated_program(fd, &insns, &cnt), "xlated")) {
+		while (--cnt && insns[cnt].code != (BPF_ALU64 | BPF_MOV | BPF_K))
+			;
+		ASSERT_EQ(insns[cnt].imm, 1, "value");
+	}
 	free(insns);
 out:
 	share_subprogs__destroy(skel);

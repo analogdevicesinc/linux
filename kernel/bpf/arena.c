@@ -1221,6 +1221,7 @@ err:
 	bpf_stream_stage(ss, aux->prog, BPF_STDERR, ({
 		bpf_stream_printk(ss, "ERROR: No memory for the stack in arena. The program didn't run\n");
 	}));
+	bpf_may_goto_clear_cnt(aux->prog);
 	return 0;
 }
 

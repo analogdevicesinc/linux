@@ -73,7 +73,7 @@ __description("walk: a loop with two entries")
 __success __retval(0)
 __arch_x86_64
 __arch_arm64
-__xlated("if r13 == 0x0 goto")
+__xlated("{{(if r13 == 0x0 goto|may_goto) pc}}")
 __xlated("...")
 __xlated("w3 += -1")
 __xlated("if w3 s< 0x0 goto pc+2")

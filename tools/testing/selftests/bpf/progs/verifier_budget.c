@@ -1137,10 +1137,7 @@ __naked void loop_without_exit(void)
 	);
 }
 
-/*
- * may_goto keeps the address of its count in a register that is dead. What is live in front
- * of the insn that gets may_goto is live in front of may_goto.
- */
+/* What is live in front of the insn that gets may_goto is live in front of may_goto. */
 SEC("socket")
 __description("budget: may_goto in front of a jump keeps R0")
 __arch_x86_64
@@ -1189,21 +1186,12 @@ __naked void guard_keeps_r0(void)
 		: __imm_addr(var)			\
 		: __clobber_all
 
-/* No register is dead: R0 waits in the stack */
+/* No register is dead */
 SEC("socket")
 __description("budget: may_goto where all registers are live")
 __arch_x86_64
 __arch_arm64
 __success __retval(36)
-__xlated("...")
-__xlated("*(u64 *)(r10 -8) = r0")
-__xlated("r0 = 0x{{.*}}")
-__xlated("r0 = &(void __percpu *)(r0)")
-__xlated("r13 = *(u64 *)(r0 +0)")
-__xlated("...")
-__xlated("*(u64 *)(r0 +0) = r13")
-__xlated("r0 = *(u64 *)(r10 -8)")
-__xlated("if r1 != 0x0 goto pc-{{[0-9]+}}")
 __naked void guard_all_regs_live(void)
 {
 	asm volatile (
@@ -1397,7 +1385,7 @@ __msg("processed {{[0-9][0-9]}} insns")
 __xlated("r8 += 1")
 __xlated("r7 <<= 1")
 __xlated("...")
-__xlated("if r13 == 0x0 goto")
+__xlated("{{(if r13 == 0x0 goto|if r13 s< 0x0 goto|may_goto) pc}}")
 __xlated("...")
 __xlated("if r7 != 0x400 goto pc-{{[0-9]+}}")
 __naked void ten_trips_that_differ(void)

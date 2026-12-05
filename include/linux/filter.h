@@ -311,6 +311,62 @@ static inline bool insn_is_mov_percpu_addr(const struct bpf_insn *insn)
 static_assert(BPF_CANCEL_GOTO > BPF_UNWIND_GOTO);
 static_assert(BPF_CANCEL_EXIT > BPF_UNWIND_EXIT);
 
+/*
+ * An invocation is one call from the kernel into the main prog or an async callback, with the
+ * subprogs and sync callbacks it reaches. All its may_goto share 64 bits of state: a 16-bit count
+ * of trips at bit BPF_MAY_GOTO_CNT_SHIFT, below it the time when the clock was read first, and
+ * BPF_MAY_GOTO_EXPIRED. The bits above the count are 0, so the state is never negative.
+ *
+ * A JIT that has bpf_jit_supports_may_goto_insn() keeps the state in a cpu register, which calls
+ * of BPF functions pass and return.
+ *
+ * may_goto: BPF_JMP32 | BPF_JCOND, the target in imm.
+ *	if the subtraction of BPF_MAY_GOTO_CNT_ONE from the state borrows:
+ *		old = state; state = bpf_may_goto_slowpath(state);
+ *		if (old & BPF_MAY_GOTO_EXPIRED) goto target;
+ *
+ * Moves of the state. BPF_REG_AX as dst_reg names the cpu register. They may clobber AX.
+ *	READ		dst_reg = the cpu register
+ *	INIT		dst_reg = BPF_MAY_GOTO_INIT_STATE
+ *	FILL		dst_reg = current->bpf_may_goto_state
+ *	SPILL		current->bpf_may_goto_state = dst_reg
+ *	SPILL_CALL	SPILL, and FILL after the call that follows and at its landing pads.
+ *			The JIT emits the FILL, since unwind_goto has to follow the call.
+ *	SAVE		*(u64 *)(r10 + imm) = current->bpf_may_goto_state
+ *	RESTORE		current->bpf_may_goto_state = *(u64 *)(r10 + imm)
+ */
+#define BPF_MAY_GOTO_CNT_SHIFT	23
+#define BPF_MAY_GOTO_CNT_ONE	BIT_ULL(BPF_MAY_GOTO_CNT_SHIFT)
+#define BPF_MAY_GOTO_EXPIRED	1
+#define BPF_MAY_GOTO_INIT_STATE	((BPF_MAX_TIMED_LOOPS - 1) * BPF_MAY_GOTO_CNT_ONE)
+
+enum {
+	BPF_MAY_GOTO_READ = -8,
+	BPF_MAY_GOTO_INIT,
+	BPF_MAY_GOTO_FILL,
+	BPF_MAY_GOTO_SPILL,
+	BPF_MAY_GOTO_SPILL_CALL,
+	BPF_MAY_GOTO_SAVE,
+	BPF_MAY_GOTO_RESTORE,
+};
+
+#define __BPF_MAY_GOTO_MOV(OP, REG, IMM)	\
+	BPF_RAW_INSN(BPF_ALU64 | BPF_MOV | BPF_X, REG, REG, OP, IMM)
+#define BPF_MAY_GOTO_MOV(OP, REG)	__BPF_MAY_GOTO_MOV(BPF_MAY_GOTO_##OP, REG, 0)
+#define BPF_MAY_GOTO_SAVE_INSN(OFF)	__BPF_MAY_GOTO_MOV(BPF_MAY_GOTO_SAVE, BPF_REG_FP, OFF)
+#define BPF_MAY_GOTO_RESTORE_INSN(OFF)	__BPF_MAY_GOTO_MOV(BPF_MAY_GOTO_RESTORE, BPF_REG_FP, OFF)
+
+static inline bool insn_is_may_goto_mov(const struct bpf_insn *insn)
+{
+	return insn->code == (BPF_ALU64 | BPF_MOV | BPF_X) &&
+	       insn->off >= BPF_MAY_GOTO_READ && insn->off <= BPF_MAY_GOTO_RESTORE;
+}
+
+static inline bool insn_is_jit_may_goto(const struct bpf_insn *insn)
+{
+	return insn->code == (BPF_JMP32 | BPF_JCOND) && insn->src_reg == BPF_MAY_GOTO;
+}
+
 /* gotol, cancel_goto and an unwind_goto that the verifier adds have a 32 bit offset, in imm */
 static inline bool bpf_jmp_offset_is_imm(const struct bpf_insn *insn)
 {
@@ -842,17 +898,6 @@ struct sock_fprog_kern {
 struct bpf_binary_header {
 	u32 size;
 	u8 image[] __aligned(BPF_IMAGE_ALIGNMENT);
-};
-
-/*
- * Per-cpu memory of a prog. All may_goto of one invocation of the prog use it. An invocation is
- * one call from the kernel into the main prog, with the subprogs and sync callbacks it reaches.
- */
-struct bpf_timed_may_goto {
-	u64 count;
-	u64 timestamp;
-	/* the async callback that has set count and timestamp, see bpf_timed_may_goto_save() */
-	void *owner;
 };
 
 struct sk_filter {
@@ -1444,6 +1489,7 @@ bool bpf_jit_supports_arena_stack(void);
 bool bpf_jit_supports_local_atomics(void);
 bool bpf_jit_supports_large_stack(void);
 bool bpf_jit_supports_timed_may_goto(void);
+bool bpf_jit_supports_may_goto_insn(void);
 bool bpf_jit_supports_fsession(void);
 
 /*
@@ -1493,10 +1539,8 @@ u32 bpf_jit_plan_arg_moves(const struct bpf_jit_arg_abi *abi,
 u64 bpf_arch_uaddress_limit(void);
 void arch_bpf_stack_walk(bool (*consume_fn)(void *cookie, u64 ip, u64 sp, u64 bp), void *cookie);
 u64 arch_bpf_timed_may_goto(void);
-u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *);
-void bpf_timed_may_goto_check_time(const struct bpf_prog *prog);
-void bpf_timed_may_goto_save(const struct bpf_prog *prog, struct bpf_timed_may_goto *saved);
-void bpf_timed_may_goto_restore(const struct bpf_prog *prog, struct bpf_timed_may_goto *saved);
+u64 bpf_may_goto_slowpath(u64 state);
+void bpf_may_goto_clear_cnt(const struct bpf_prog *prog);
 u64 bpf_prog_report_recursion(void);
 u64 bpf_prog_report_cancelled(struct bpf_prog_aux *aux);
 void bpf_prog_cancelled_to_kernel(unsigned long ip);

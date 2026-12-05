@@ -77,22 +77,25 @@ static void test_timer_on_top(struct timed_may_goto_user *skel)
 	ASSERT_LT(ticks, 100, "ticks");
 }
 
+static void test_nested(struct timed_may_goto_user *skel)
+{
+	struct netns_obj *ns = netns_new("timed_may_goto", true);
+	struct bpf_link *link;
+
+	if (!ASSERT_OK_PTR(ns, "netns_new"))
+		return;
+	link = bpf_program__attach_tcx(skel->progs.nests, 1, NULL);
+	if (ASSERT_OK_PTR(link, "attach_tcx")) {
+		ASSERT_EQ(run_tc(skel->progs.nests), 2, "nests");
+		ASSERT_EQ(skel->bss->nested_cnt, 1000, "nested_cnt");
+	}
+	bpf_link__destroy(link);
+	netns_free(ns);
+}
+
 static void test_freplace(struct timed_may_goto_user *skel)
 {
 	struct timed_may_goto_ext *ext;
-
-	/* replaced_global() is unwound, and the prog with it */
-	ASSERT_EQ(run_tc(skel->progs.freplace_target), 2, "not replaced");
-
-	/* so it cannot be replaced */
-	ext = timed_may_goto_ext__open();
-	if (!ASSERT_OK_PTR(ext, "ext_open"))
-		return;
-	bpf_program__set_attach_target(ext->progs.replacement,
-				       bpf_program__fd(skel->progs.freplace_target),
-				       "replaced_global");
-	ASSERT_ERR(timed_may_goto_ext__load(ext), "ext_load of what can unwind");
-	timed_may_goto_ext__destroy(ext);
 
 	ASSERT_EQ(run_tc(skel->progs.freplace_plain_target), 10, "not replaced");
 	ext = timed_may_goto_ext__open();
@@ -112,6 +115,38 @@ static void test_freplace(struct timed_may_goto_user *skel)
 out:
 	timed_may_goto_ext__destroy(ext);
 	ASSERT_EQ(run_tc(skel->progs.freplace_plain_target), 10, "not replaced");
+}
+
+static void test_freplace_refused(struct timed_may_goto_user *skel)
+{
+	struct timed_may_goto_ext *ext = timed_may_goto_ext__open();
+
+	if (!ASSERT_OK_PTR(ext, "ext_open"))
+		return;
+	bpf_program__set_attach_target(ext->progs.replacement,
+				       bpf_program__fd(skel->progs.calls_in_loop), "traced_global");
+	ASSERT_EQ(timed_may_goto_ext__load(ext), -EOPNOTSUPP, "ext_load");
+	timed_may_goto_ext__destroy(ext);
+}
+
+static void test_tracer(struct timed_may_goto_user *skel, int target_fd, const char *func)
+{
+	struct timed_may_goto_ext *ext = timed_may_goto_ext__open();
+
+	if (!ASSERT_OK_PTR(ext, "ext_open"))
+		return;
+	bpf_program__set_autoload(ext->progs.replacement, false);
+	bpf_program__set_autoload(ext->progs.tracer, true);
+	bpf_program__set_attach_target(ext->progs.tracer, target_fd, func);
+	if (!ASSERT_OK(timed_may_goto_ext__load(ext), "ext_load") ||
+	    !ASSERT_OK(timed_may_goto_ext__attach(ext), "ext_attach"))
+		goto out;
+	skel->bss->trips = 100000;
+	ASSERT_EQ(run_tc(skel->progs.calls_in_loop), 10, "short loop");
+	skel->bss->trips = 1 << 27;
+	ASSERT_EQ(run_tc(skel->progs.calls_in_loop), 2, "long loop");
+out:
+	timed_may_goto_ext__destroy(ext);
 }
 
 /* What a prog leaves behind when its time is up doesn't matter for the next one on the cpu. */
@@ -225,7 +260,7 @@ void serial_test_timed_may_goto(void)
 	if (!ASSERT_OK_PTR(skel, "open_and_load"))
 		return;
 
-	/* Count and timestamp are per-cpu: all progs of a subtest run on one cpu. */
+	/* All progs of a subtest run on one cpu. */
 	if (!ASSERT_OK(sched_getaffinity(0, sizeof(old), &old), "getaffinity"))
 		goto out;
 	CPU_ZERO(&new);
@@ -237,8 +272,16 @@ void serial_test_timed_may_goto(void)
 		test_async(skel);
 	if (test__start_subtest("timer_on_top"))
 		test_timer_on_top(skel);
+	if (test__start_subtest("nested"))
+		test_nested(skel);
 	if (test__start_subtest("freplace"))
 		test_freplace(skel);
+	if (test__start_subtest("freplace_refused"))
+		test_freplace_refused(skel);
+	if (test__start_subtest("fentry_helper"))
+		test_tracer(skel, 0, "bpf_user_rnd_u32");
+	if (test__start_subtest("fentry_subprog"))
+		test_tracer(skel, bpf_program__fd(skel->progs.calls_in_loop), "traced_global");
 	if (test__start_subtest("tail_call_and_throw"))
 		test_tail_call_and_throw(skel);
 	if (test__start_subtest("user_ringbuf"))

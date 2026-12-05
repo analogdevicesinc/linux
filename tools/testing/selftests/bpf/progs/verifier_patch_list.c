@@ -86,36 +86,28 @@ __naked void patch_list_backward(void)
 }
 
 /*
- * The jump of may_goto leaves its own patch and crosses another one, on the way to the landing pad
- * that follows the prog.
+ * The jump of may_goto crosses a patch on the way to the landing pad that follows the prog.
  */
 SEC("raw_tp")
 __description("patch list: may_goto between patched insns")
 __arch_x86_64
 __arch_arm64
 __success
-__xlated("0: r0 = ")
-__xlated("2: r0 = &(void __percpu *)(r0)")
-__xlated("3: *(u64 *)(r0 +0) = 65535")
-__xlated("...")
-__xlated("6: call")
-__xlated("7: r1 = r0")
+__xlated("0: may_goto_init")
+__xlated("1: call")
+__xlated("2: r1 = r0")
+__xlated("3: if r1 != 0x0 goto pc+2")
+__xlated("4: w0 ^= w0")
+__xlated("5: goto pc+1")
+__xlated("6: r0 /= r1")
+__xlated("7: may_goto pc+5")
 __xlated("8: if r1 != 0x0 goto pc+2")
 __xlated("9: w0 ^= w0")
 __xlated("10: goto pc+1")
 __xlated("11: r0 /= r1")
-__xlated("12: r2 = ")
-__xlated("14: r2 = &(void __percpu *)(r2)")
-__xlated("15: r13 = *(u64 *)(r2 +0)")
-__xlated("16: if r13 == 0x0 goto pc+10")
-__xlated("...")
-__xlated("22: if r1 != 0x0 goto pc+2")
-__xlated("23: w0 ^= w0")
-__xlated("24: goto pc+1")
-__xlated("25: r0 /= r1")
-__xlated("26: exit")
-__xlated("27: r0 = 0")
-__xlated("28: exit")
+__xlated("12: exit")
+__xlated("13: r0 = 0")
+__xlated("14: exit")
 __naked void patch_list_may_goto(void)
 {
 	asm volatile (
@@ -316,38 +308,35 @@ int patch_list_indirect(void)
 #endif
 
 /*
- * When the time is up may_goto goes to the landing pad, which follows the prog: over 8191
- * divisions, 32764 insns once each of them is guarded by a patch of 4 insns. That does not fit
- * the 16 bits of the jump that may_goto expands to, which has to become gotol.
+ * When the time is up may_goto goes to the landing pad, which follows the prog: over 8192
+ * divisions, 32768 insns once each of them is guarded by a patch of 4 insns. That does not fit
+ * 16 bits.
  */
 SEC("raw_tp")
-__description("patch list: far may_goto expanded to gotol")
+__description("patch list: far may_goto")
 __arch_x86_64
 __arch_arm64
 __success
-__xlated("12: r13 = *(u64 *)(r2 +0)")
-__xlated("13: if r13 == 0x0 goto pc+1")
-__xlated("14: goto pc+1")
-__xlated("15: gotol pc+32771")
+__xlated("4: may_goto pc+32770")
 __xlated("...")
-__xlated("32786: exit")
-__xlated("32787: r0 = 0")
-__xlated("32788: exit")
-__naked void patch_list_may_goto_gotol(void)
+__xlated("32774: exit")
+__xlated("32775: r0 = 0")
+__xlated("32776: exit")
+__naked void patch_list_may_goto_far(void)
 {
 	asm volatile ("					\
 	call %[bpf_get_prandom_u32];			\
 	r1 = r0;					\
 	r6 = 0;						\
 	.8byte %[may_goto];				\
-	.rept 8191;					\
+	.rept 8192;					\
 	r0 /= r1;					\
 	.endr;						\
 	r0 = 0;						\
 	exit;						\
 "	:
 	: __imm(bpf_get_prandom_u32),
-	  __imm_insn(may_goto, BPF_RAW_INSN(BPF_JMP | BPF_JCOND, 0, 0, 8191 /* offset */, 0))
+	  __imm_insn(may_goto, BPF_RAW_INSN(BPF_JMP | BPF_JCOND, 0, 0, 8192 /* offset */, 0))
 	: __clobber_all);
 }
 
@@ -403,7 +392,7 @@ static unsigned long patch_list_loop_at_start(void)
 	: __clobber_all)
 
 /*
- * The check of the may_goto count goes in front of the callback of bpf_loop().
+ * The check of the time of may_goto goes in front of the callback of bpf_loop().
  * The call of the inlined bpf_loop() lands on the check, the jump to the first
  * insn of the callback behind it.
  * This is the code for the JITs that support the timed may_goto and unwind programs: the callback
@@ -415,26 +404,22 @@ __description("patch list: call of and jump to an insn with insns inserted in fr
 __arch_x86_64
 __arch_arm64
 __success
-__xlated("27: call pc+10")
-__xlated("28: cancel_goto pc-15")
+__xlated("22: call pc+10")
+__xlated("23: cancel_goto pc-15")
 __xlated("...")
-__xlated("37: exit")
-__xlated("38: r0 = ")
-__xlated("40: r0 = &(void __percpu *)(r0)")
-__xlated("41: r0 = *(u64 *)(r0 +0)")
-__xlated("42: if r0 != 0x0 goto pc+2")
-__xlated("43: r0 = 1")
-__xlated("44: exit")
-__xlated("45: r1 += -1")
-__xlated("...")
-__xlated("50: if r13 == 0x0 goto pc+8")
-__xlated("...")
-__xlated("56: if r1 != 0x0 goto pc-12")
-__xlated("57: r0 = 0")
-__xlated("58: exit")
-__xlated("59: r0 = 0")
-__xlated("60: r2 = 0")
-__xlated("61: cancel_exit")
+__xlated("32: exit")
+__xlated("33: may_goto_read r0")
+__xlated("34: r0 &= 1")
+__xlated("35: if r0 == 0x0 goto pc+1")
+__xlated("36: exit")
+__xlated("37: r1 += -1")
+__xlated("38: may_goto pc+3")
+__xlated("39: if r1 != 0x0 goto pc-3")
+__xlated("40: r0 = 0")
+__xlated("41: exit")
+__xlated("42: r0 = 0")
+__xlated("43: r2 = 0")
+__xlated("44: cancel_exit")
 __naked void patch_list_insert_in_front(void)
 {
 	INSERT_IN_FRONT;
@@ -447,20 +432,20 @@ __arch_s390x
 __arch_riscv64
 __arch_loongarch
 __success
-__xlated("23: call pc+7")
+__xlated("24: call pc+15")
 __xlated("...")
-__xlated("30: exit")
-__xlated("31: r0 = ")
-__xlated("33: r0 = &(void __percpu *)(r0)")
-__xlated("34: r0 = *(u64 *)(r0 +0)")
-__xlated("35: if r0 != 0x0 goto pc+2")
-__xlated("36: r0 = 1")
-__xlated("37: exit")
-__xlated("38: r1 += -1")
+__xlated("39: exit")
+__xlated("40: call bpf_get_current_task")
+__xlated("41: r0 += ")
+__xlated("42: r0 = *(u64 *)(r0 +0)")
+__xlated("43: r0 &= 1")
+__xlated("44: if r0 == 0x0 goto pc+1")
+__xlated("45: exit")
+__xlated("46: r1 += -1")
 __xlated("...")
-__xlated("49: if r1 != 0x0 goto pc-12")
-__xlated("50: r0 = 0")
-__xlated("51: exit")
+__xlated("58: if r1 != 0x0 goto pc-13")
+__xlated("59: r0 = 0")
+__xlated("60: exit")
 __naked void patch_list_insert_in_front_no_pads(void)
 {
 	INSERT_IN_FRONT;

@@ -294,7 +294,6 @@ void __bpf_prog_free(struct bpf_prog *fp)
 		mutex_destroy(&fp->aux->used_maps_mutex);
 		mutex_destroy(&fp->aux->dst_mutex);
 		kfree(fp->aux->poke_tab);
-		free_percpu(fp->aux->timed_may_goto);
 		kfree(fp->aux);
 	}
 	free_percpu(fp->stats);
@@ -4117,6 +4116,11 @@ bool __weak bpf_jit_supports_timed_may_goto(void)
 	return false;
 }
 
+bool __weak bpf_jit_supports_may_goto_insn(void)
+{
+	return false;
+}
+
 u64 __weak arch_bpf_timed_may_goto(void)
 {
 	return 0;
@@ -4198,66 +4202,28 @@ void bpf_prog_cancelled_to_kernel(unsigned long ip)
 		st_ops->cancelled(prog);
 }
 
-u64 bpf_check_timed_may_goto(struct bpf_timed_may_goto *p)
+/* The count in @state ran out. Bit 1 of the state is 2^22 ns. The time slice is 256 ms. */
+u64 bpf_may_goto_slowpath(u64 state)
 {
-	u64 time = ktime_get_mono_fast_ns();
+	u32 mask = BPF_MAY_GOTO_CNT_ONE - 1, start = state & mask, now;
 
-	/* Populate the timestamp for this stack frame, and refresh count. */
-	if (!p->timestamp) {
-		p->timestamp = time;
-		return BPF_MAX_TIMED_LOOPS;
-	}
-	/*
-	 * Check if we've exhausted our time slice, and zero count. An invocation that preempted
-	 * this one after the clock was read could have stored a later timestamp.
-	 */
-	if (unlikely((s64)(time - p->timestamp) >= (s64)(NSEC_PER_SEC / 4))) {
-		bpf_prog_report_may_goto_violation();
-		return 0;
-	}
-	/* Refresh the count for the stack frame. */
-	return BPF_MAX_TIMED_LOOPS;
+	if (state & BPF_MAY_GOTO_EXPIRED)
+		return BPF_MAY_GOTO_EXPIRED;
+	now = (ktime_get_mono_fast_ns() >> 22 << 1) & mask;
+	if (!start)
+		return BPF_MAY_GOTO_INIT_STATE | now;
+	/* Both times are rounded down. The clock of another cpu can be one step behind. */
+	if (((now - start + 2) & mask) < (((NSEC_PER_SEC / 4) >> 22) + 3) << 1)
+		return BPF_MAY_GOTO_INIT_STATE | start;
+	bpf_prog_report_may_goto_violation();
+	return BPF_MAY_GOTO_EXPIRED;
 }
 
-/*
- * The main prog sets count and timestamp in its first insns. A call of an async callback is an
- * invocation of its own too, but it can interrupt an invocation of the prog on this cpu, or go on
- * next to one that is preempted. So its caller sets count and timestamp, and puts the old ones
- * back at the end. Not when another invocation has set them in the meantime: they are for that
- * one now.
- * The caller has disabled migration.
- */
-void bpf_timed_may_goto_save(const struct bpf_prog *prog, struct bpf_timed_may_goto *saved)
+/* A report is too slow for BPF_MAX_TIMED_LOOPS trips. The next may_goto reads the clock. */
+void bpf_may_goto_clear_cnt(const struct bpf_prog *prog)
 {
-	struct bpf_timed_may_goto *cur;
-
-	if (!prog->aux->timed_may_goto)
-		return;
-	cur = this_cpu_ptr(prog->aux->timed_may_goto);
-	*saved = *cur;
-	cur->count = BPF_MAX_TIMED_LOOPS;
-	cur->timestamp = 0;
-	cur->owner = saved;
-}
-
-void bpf_timed_may_goto_restore(const struct bpf_prog *prog, struct bpf_timed_may_goto *saved)
-{
-	struct bpf_timed_may_goto *cur;
-
-	if (!prog->aux->timed_may_goto)
-		return;
-	cur = this_cpu_ptr(prog->aux->timed_may_goto);
-	if (cur->owner == saved)
-		*cur = *saved;
-}
-
-/* A walk of the stack is too long for BPF_MAX_TIMED_LOOPS trips. The next one looks at the time. */
-void bpf_timed_may_goto_check_time(const struct bpf_prog *prog)
-{
-	struct bpf_timed_may_goto __percpu *tmg = prog->aux->main_prog_aux->timed_may_goto;
-
-	if (tmg && this_cpu_read(tmg->count))
-		this_cpu_write(tmg->count, 1);
+	if (prog->aux->main_prog_aux->has_may_goto)
+		current->bpf_may_goto_state &= BPF_MAY_GOTO_CNT_ONE - 1;
 }
 
 /* for configs without MMU or 32-bit */
