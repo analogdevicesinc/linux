@@ -2309,6 +2309,7 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 
 		func[i]->aux->name[0] = 'F';
 		func[i]->aux->stack_depth = env->subprog_info[i].stack_depth;
+		func[i]->aux->may_goto_in_reg = env->subprog_info[i].may_goto_in_reg;
 		if (env->subprog_info[i].priv_stack_mode == PRIV_STACK_ADAPTIVE)
 			func[i]->aux->jits_use_priv_stack = true;
 
@@ -2725,6 +2726,203 @@ static int may_goto_expand_timed(struct bpf_insn *insn_buf, int *jmp,
 	return cnt;
 }
 
+/* Only bpf_loop() or bpf_for_each_map_elem() call it. Their loop ends when it returns 1. */
+static bool is_loop_cb_only(const struct bpf_subprog_info *sub)
+{
+	return !sub->main && sub->is_loop_cb && !sub->is_called && !sub->is_other_cb &&
+	       !sub->is_async_cb;
+}
+
+/* Each bpf_loop() that calls it was inlined, so the calls are direct */
+static bool is_inlined_loop_cb(const struct bpf_subprog_info *sub)
+{
+	return sub->is_loop_cb && !sub->called_by_kernel && !sub->is_async_cb;
+}
+
+/* callx or a helper can call it. A call of an async callback is an invocation of its own. */
+static bool is_indirect_callee(const struct bpf_subprog_info *sub)
+{
+	return sub->addr_taken && (!is_inlined_loop_cb(sub) || sub->via_callx) &&
+	       (!sub->is_async_cb || sub->via_callx || sub->is_loop_cb || sub->is_other_cb);
+}
+
+/* Marks of the call graph of bpf_insert_may_goto_spills() */
+enum {
+	MAY_GOTO_MOD		= BIT(0), /* it or a callee writes the state */
+	MAY_GOTO_REF		= BIT(1), /* it or a callee tests BPF_MAY_GOTO_EXPIRED at entry */
+	MAY_GOTO_MOD_REF	= MAY_GOTO_MOD | MAY_GOTO_REF,
+	MAY_GOTO_SPILLS		= BIT(2), /* it or a callee spills the state to the task */
+	MAY_GOTO_ARG_IN_TASK	= BIT(3), /* the state is passed and returned in the task */
+};
+
+/* What the callee of insn @i does to the state in current->bpf_may_goto_state */
+static u16 task_slot_mod_ref(struct bpf_verifier_env *env, struct bpf_call_graph *cg, int i)
+{
+	const struct bpf_insn_aux_data *aux = &env->insn_aux_data[i];
+	struct bpf_insn *insn = &env->prog->insnsi[i];
+	u16 callee = 0;
+
+	if (aux->may_dump_stack)
+		return MAY_GOTO_MOD;
+	if (bpf_pseudo_call(insn))
+		callee = cg->marks[insn_callee(env, i)];
+	else if (bpf_is_callx(insn) || aux->calls_sync_cb)
+		callee = cg->marks[env->subprog_cnt];
+	return callee & MAY_GOTO_ARG_IN_TASK ? callee & MAY_GOTO_MOD_REF : 0;
+}
+
+/*
+ * Build the call graph and find the functions that modify or read the state. The last node stands
+ * for indirect calls: callx and helpers call it, it calls each subprog whose address is taken.
+ */
+static int mark_may_goto_mod_ref(struct bpf_verifier_env *env, struct bpf_call_graph *cg)
+{
+	struct bpf_subprog_info *si = env->subprog_info;
+	int i, s, indirect = env->subprog_cnt, err = 0;
+
+	for (s = 0; s < env->subprog_cnt; s++) {
+		cg->marks[s] = is_loop_cb_only(&si[s]) ? MAY_GOTO_REF : 0;
+		/* a direct call passes the state in the register: MOD keeps it there */
+		if (cg->marks[s] && is_inlined_loop_cb(&si[s]))
+			cg->marks[s] |= MAY_GOTO_MOD;
+		for (i = si[s].start; i < si[s + 1].start; i++) {
+			const struct bpf_insn_aux_data *aux = &env->insn_aux_data[i];
+			struct bpf_insn *insn = &env->prog->insnsi[i];
+
+			if (verifier_bug_if((aux->calls_sync_cb || aux->may_dump_stack) &&
+					    !is_call(insn), env, "insn %d is no call", i))
+				return -EFAULT;
+			if (bpf_pseudo_call(insn))
+				err = bpf_call_graph_add(cg, s, insn_callee(env, i));
+			else if (bpf_is_callx(insn) || aux->calls_sync_cb)
+				err = bpf_call_graph_add(cg, s, indirect);
+			if (err)
+				return err;
+			/* A report clears the count. So does a fault in arena that is skipped. */
+			if (insn_is_jit_may_goto(insn) || aux->may_dump_stack ||
+			    (is_arena_access(insn) && !aux->fault_unwinds &&
+			     !bpf_is_unwind_goto(insn + 1)))
+				cg->marks[s] |= MAY_GOTO_MOD;
+		}
+	}
+	for (s = 0; s < env->subprog_cnt && !err; s++)
+		if (is_indirect_callee(&si[s]))
+			err = bpf_call_graph_add(cg, indirect, s);
+	if (err)
+		return err;
+	bpf_call_graph_sort(cg, 0);
+	bpf_call_graph_mark_callers(cg, MAY_GOTO_MOD_REF, 0);
+	return 0;
+}
+
+/* Pick the calling convention of each function, and find the callers that have to spill for it */
+static void mark_may_goto_call_conv(struct bpf_verifier_env *env, struct bpf_call_graph *cg)
+{
+	struct bpf_subprog_info *si = env->subprog_info;
+	int i, s, indirect = env->subprog_cnt;
+	bool tail_call_reachable = false;
+
+	/* The target of a tail call need not preserve the register */
+	for (s = 0; s < env->subprog_cnt; s++)
+		tail_call_reachable |= si[s].tail_call_reachable;
+	/* All targets of indirect calls have one convention */
+	for (s = 0; s < env->subprog_cnt; s++)
+		if (tail_call_reachable ||
+		    (is_indirect_callee(&si[s]) && si[s].is_cb && !is_inlined_loop_cb(&si[s]) &&
+		     cg->marks[s] & MAY_GOTO_MOD_REF))
+			cg->marks[indirect] |= MAY_GOTO_ARG_IN_TASK;
+	for (s = 0; s < env->subprog_cnt; s++)
+		if (tail_call_reachable || (si[s].is_cb && !is_inlined_loop_cb(&si[s])) ||
+		    (is_indirect_callee(&si[s]) && cg->marks[indirect] & MAY_GOTO_ARG_IN_TASK))
+			cg->marks[s] |= MAY_GOTO_ARG_IN_TASK;
+	for (s = 0; s < env->subprog_cnt; s++)
+		for (i = si[s].start; i < si[s + 1].start; i++)
+			if (task_slot_mod_ref(env, cg, i))
+				cg->marks[s] |= MAY_GOTO_SPILLS;
+	bpf_call_graph_mark_callers(cg, MAY_GOTO_SPILLS, 0);
+}
+
+static int insert_subprog_may_goto_spills(struct bpf_verifier_env *env,
+					  struct bpf_call_graph *cg, int s)
+{
+	struct bpf_subprog_info *sub = &env->subprog_info[s];
+	struct bpf_insn prologue[6], epilogue = {}, patch[2];
+	u16 marks = cg->marks[s], callee;
+	int i, cnt = 0, err;
+
+	/* a callback that only tests BPF_MAY_GOTO_EXPIRED reads it from the task */
+	sub->may_goto_in_reg = sub->main || marks & (MAY_GOTO_MOD | MAY_GOTO_SPILLS);
+
+	if (sub->main && marks & MAY_GOTO_SPILLS) {
+		sub->stack_depth = round_up(sub->stack_depth, 8) + 8;
+		prologue[cnt++] = BPF_MAY_GOTO_SAVE_INSN(-sub->stack_depth);
+		epilogue = BPF_MAY_GOTO_RESTORE_INSN(-sub->stack_depth);
+	}
+	if (sub->main) {
+		prologue[cnt++] = BPF_MAY_GOTO_MOV(INIT, BPF_REG_AX);
+	} else if (sub->may_goto_in_reg && marks & MAY_GOTO_ARG_IN_TASK) {
+		prologue[cnt++] = BPF_MAY_GOTO_MOV(FILL, BPF_REG_AX);
+		epilogue = BPF_MAY_GOTO_MOV(SPILL, BPF_REG_AX);
+	}
+	/* The time is up: return 1, see the same check in bpf_do_misc_fixups() */
+	if (is_loop_cb_only(sub)) {
+		prologue[cnt++] = sub->may_goto_in_reg ? BPF_MAY_GOTO_MOV(READ, BPF_REG_0) :
+							 BPF_MAY_GOTO_MOV(FILL, BPF_REG_0);
+		prologue[cnt++] = BPF_ALU64_IMM(BPF_AND, BPF_REG_0, BPF_MAY_GOTO_EXPIRED);
+		prologue[cnt++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 1);
+		prologue[cnt++] = BPF_EXIT_INSN();
+	}
+	/* jumps to the first insn of the subprog skip the prologue */
+	err = cnt ? bpf_patch_list_insert(env, sub->start, prologue, cnt) : 0;
+
+	for (i = sub->start; i < sub[1].start && !err; i++) {
+		patch[1] = env->prog->insnsi[i];
+		callee = sub->may_goto_in_reg ? task_slot_mod_ref(env, cg, i) : 0;
+		if (callee & MAY_GOTO_MOD)
+			patch[0] = BPF_MAY_GOTO_MOV(SPILL_CALL, BPF_REG_AX);
+		else if (callee)
+			patch[0] = BPF_MAY_GOTO_MOV(SPILL, BPF_REG_AX);
+		else if (epilogue.code && (patch[1].code == (BPF_JMP | BPF_EXIT) ||
+					   patch[1].code == (BPF_JMP | BPF_TAIL_CALL)))
+			patch[0] = epilogue;
+		else
+			continue;
+		err = PTR_ERR_OR_ZERO(bpf_patch_list_add(env, i, patch, 2));
+	}
+	return err;
+}
+
+/*
+ * The state of may_goto is a hidden argument and return value of BPF functions, in a cpu register.
+ * Helpers and kfuncs don't pass it to their callbacks, so it goes through a slot in the task:
+ *
+ *   main: save; init                          cb: fill
+ *         spill                                   may_goto
+ *         call bpf_for_each_map_elem(cb)          spill
+ *         fill                                    exit
+ *         restore; exit
+ *
+ * The main prog saves and restores the slot, so invocations nest. A call gets no spill when the
+ * callee doesn't touch the state, and no fill when the callee doesn't modify it.
+ */
+static int bpf_insert_may_goto_spills(struct bpf_verifier_env *env)
+{
+	struct bpf_call_graph cg;
+	int s, err;
+
+	err = bpf_call_graph_init(&cg, env->subprog_cnt + 1) ?: mark_may_goto_mod_ref(env, &cg);
+	if (err)
+		goto out;
+	mark_may_goto_call_conv(env, &cg);
+	for (s = 0; s < env->subprog_cnt && !err; s++)
+		if (cg.marks[s] & MAY_GOTO_MOD_REF)
+			err = insert_subprog_may_goto_spills(env, &cg, s);
+	env->prog->aux->may_goto_in_reg = env->subprog_info[0].may_goto_in_reg;
+out:
+	bpf_call_graph_free(&cg);
+	return err;
+}
+
 #ifdef CONFIG_64BIT
 struct bpf_div_magic {
 	u64 m;		/* multiplier, sign extended for signed division */
@@ -2931,9 +3129,13 @@ int bpf_do_misc_fixups(struct bpf_verifier_env *env)
 	u16 stack_depth_extra = 0;
 	/* arch_bpf_timed_may_goto() takes and returns AX in a cpu register: for JITs only */
 	bool timed_may_goto = prog->jit_requested && bpf_jit_supports_timed_may_goto();
+	bool may_goto_insn = timed_may_goto && bpf_jit_supports_may_goto_insn();
 	struct bpf_timed_may_goto __percpu *tmg = NULL;
 
 	for (i = 0; i < insn_cnt;) {
+		env->insn_aux_data[i].calls_sync_cb = bpf_is_sync_callback_calling_insn(insn);
+		env->insn_aux_data[i].may_dump_stack = bpf_kfunc_may_dump_stack(insn);
+
 		if (is_addr_space_cast32(env->prog, insn)) {
 			/* convert to 32-bit mov that clears upper 32-bit */
 			insn->code = BPF_ALU | BPF_MOV | BPF_X;
@@ -3164,7 +3366,12 @@ int bpf_do_misc_fixups(struct bpf_verifier_env *env)
 			goto next_insn;
 		}
 
-		if (bpf_is_may_goto_insn(insn) && timed_may_goto) {
+		if (bpf_is_may_goto_insn(insn) && may_goto_insn) {
+			*insn = BPF_RAW_INSN(BPF_JMP32 | BPF_JCOND, 0, BPF_MAY_GOTO, 0, insn->off);
+			prog->jit_required = 1;
+			prog->aux->has_may_goto = true;
+			goto next_insn;
+		} else if (bpf_is_may_goto_insn(insn) && timed_may_goto) {
 			u16 live = env->insn_aux_data[i].live_regs_before;
 			int reg, jmp, save_off = 0, to = i + insn->off + 1;
 
@@ -3247,6 +3454,9 @@ int bpf_do_misc_fixups(struct bpf_verifier_env *env)
 			goto next_insn;
 		/* imm is not the id of a helper */
 		if (!insn->src_reg && insn->off == BPF_KERNEL_CALL) {
+			/* a main prog exits when it gets no stack, a callback returns to its loop */
+			env->insn_aux_data[i].may_dump_stack = !subprogs[cur_subprog].main &&
+				insn->imm == BPF_CALL_IMM(bpf_arena_stack_get);
 			insn->off = 0;
 			goto next_insn;
 		}
@@ -3738,14 +3948,16 @@ next_insn:
 		return ret;
 	prog = env->prog;
 
+	ret = prog->aux->has_may_goto ? bpf_insert_may_goto_spills(env) : 0;
+	if (ret)
+		return ret;
+
 	env->prog->aux->stack_depth = subprogs[0].stack_depth;
 	for (i = 0; i < env->subprog_cnt; i++) {
 		int stack_slots = subprogs[i].stack_extra / 8;
 		/* an invocation begins, see bpf_timed_may_goto_save() for async callbacks */
 		bool main_prog = tmg && subprogs[i].main;
-		/* only a helper calls it, in a loop that ends when it returns 1 */
-		bool loop_cb = tmg && i && subprogs[i].is_loop_cb && !subprogs[i].is_called &&
-			       !subprogs[i].is_other_cb && !subprogs[i].is_async_cb;
+		bool loop_cb = tmg && is_loop_cb_only(&subprogs[i]);
 
 		if (timed_may_goto ? !main_prog && !loop_cb : !stack_slots)
 			continue;
@@ -4003,6 +4215,9 @@ int bpf_optimize_bpf_loop(struct bpf_verifier_env *env)
 					      inline_state->callback_subprogno);
 			if (err)
 				return err;
+		} else if (is_bpf_loop_call(insn)) {
+			/* push_callback_call() skips a call while it is fit for inlining */
+			subprogs[inline_state->callback_subprogno].called_by_kernel = true;
 		}
 
 		if (subprogs[cur_subprog + 1].start == i + 1) {

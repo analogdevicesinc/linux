@@ -1238,10 +1238,13 @@ static void bpf_run_async_cb(struct bpf_prog *prog, bpf_callback_t callback_fn,
 {
 	struct bpf_run_ctx run_ctx, *old_ctx;
 	struct bpf_timed_may_goto saved;
+	u64 old_state = READ_ONCE(current->bpf_may_goto_state);
 
 	old_ctx = bpf_set_run_ctx_prog(&run_ctx, BPF_PROG_ASYNC_CB);
 	bpf_timed_may_goto_save(prog, &saved);
+	WRITE_ONCE(current->bpf_may_goto_state, BPF_MAY_GOTO_INIT_STATE);
 	callback_fn((u64)(long)map, (u64)(long)key, (u64)(long)value, 0, 0);
+	WRITE_ONCE(current->bpf_may_goto_state, old_state);
 	bpf_timed_may_goto_restore(prog, &saved);
 	bpf_reset_run_ctx(old_ctx);
 }

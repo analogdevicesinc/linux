@@ -1374,6 +1374,10 @@ struct bpf_insn_aux_data {
 	 * accepts callback function as a parameter.
 	 */
 	u32 calls_callback:1;
+	/* the helper or kfunc calls its callback before it returns */
+	u32 calls_sync_cb:1;
+	/* the callee can call bpf_may_goto_clear_cnt() */
+	u32 may_dump_stack:1;
 	/* true if some jump or call instruction targets this instruction */
 	u32 jump_target:1;
 	/* it can read or write the frame of a caller, in a call with a known callee */
@@ -1574,6 +1578,10 @@ struct bpf_subprog_info {
 	bool is_loop_cb: 1;
 	/* another helper or a kfunc calls it */
 	bool is_other_cb: 1;
+	/* a helper or a kfunc calls it, not counting a bpf_loop() that was inlined */
+	bool called_by_kernel: 1;
+	/* it keeps the state of may_goto in the cpu register */
+	bool may_goto_in_reg: 1;
 	/* a call insn or callx calls it */
 	bool is_called: 1;
 	bool args_cached: 1;
@@ -3089,6 +3097,7 @@ struct bpf_iarray *bpf_iarray_realloc(struct bpf_iarray *old, size_t n_elem);
 int bpf_copy_insn_array_uniq(struct bpf_map *map, u32 start, u32 end, u32 *off);
 bool bpf_insn_is_cond_jump(u8 code);
 bool bpf_is_may_goto_insn(struct bpf_insn *insn);
+bool bpf_kfunc_may_dump_stack(const struct bpf_insn *insn);
 
 void bpf_verbose_insn(struct bpf_verifier_env *env, struct bpf_insn *insn);
 bool bpf_get_call_summary(struct bpf_verifier_env *env, struct bpf_insn *call,

@@ -4117,6 +4117,11 @@ bool __weak bpf_jit_supports_timed_may_goto(void)
 	return false;
 }
 
+bool __weak bpf_jit_supports_may_goto_insn(void)
+{
+	return false;
+}
+
 u64 __weak arch_bpf_timed_may_goto(void)
 {
 	return 0;
@@ -4258,6 +4263,30 @@ void bpf_timed_may_goto_check_time(const struct bpf_prog *prog)
 
 	if (tmg && this_cpu_read(tmg->count))
 		this_cpu_write(tmg->count, 1);
+}
+
+/* The count in @state ran out. Bit 1 of the state is 2^22 ns. The time slice is 256 ms. */
+u64 bpf_may_goto_slowpath(u64 state)
+{
+	u32 mask = BPF_MAY_GOTO_CNT_ONE - 1, start = state & mask, now;
+
+	if (state & BPF_MAY_GOTO_EXPIRED)
+		return BPF_MAY_GOTO_EXPIRED;
+	now = (ktime_get_mono_fast_ns() >> 22 << 1) & mask;
+	if (!start)
+		return BPF_MAY_GOTO_INIT_STATE | now;
+	/* Both times are rounded down. The clock of another cpu can be one step behind. */
+	if (((now - start + 2) & mask) < (((NSEC_PER_SEC / 4) >> 22) + 3) << 1)
+		return BPF_MAY_GOTO_INIT_STATE | start;
+	bpf_prog_report_may_goto_violation();
+	return BPF_MAY_GOTO_EXPIRED;
+}
+
+/* A report is too slow for BPF_MAX_TIMED_LOOPS trips. The next may_goto reads the clock. */
+void bpf_may_goto_clear_cnt(const struct bpf_prog *prog)
+{
+	if (prog->aux->main_prog_aux->has_may_goto)
+		current->bpf_may_goto_state &= BPF_MAY_GOTO_CNT_ONE - 1;
 }
 
 /* for configs without MMU or 32-bit */
