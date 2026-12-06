@@ -164,7 +164,6 @@ static void alarmtimer_dequeue(struct alarm_base *base, struct alarm *alarm)
 	alarm->state &= ~ALARMTIMER_STATE_ENQUEUED;
 }
 
-
 /**
  * alarmtimer_fired - Handles alarm hrtimer being fired.
  * @timer: pointer to hrtimer being run
@@ -192,6 +191,7 @@ static enum hrtimer_restart alarmtimer_fired(struct hrtimer *timer)
 ktime_t alarm_expires_remaining(const struct alarm *alarm)
 {
 	struct alarm_base *base = &alarm_bases[alarm->type];
+
 	return ktime_sub(alarm->node.expires, base->get_ktime());
 }
 EXPORT_SYMBOL_GPL(alarm_expires_remaining);
@@ -199,7 +199,7 @@ EXPORT_SYMBOL_GPL(alarm_expires_remaining);
 #ifdef CONFIG_RTC_CLASS
 /**
  * alarmtimer_suspend - Suspend time callback
- * @dev: unused
+ * @dev:	The underlying device of the alarmtimer platform device
  *
  * When we are going into suspend, we look through the bases
  * to see which is the soonest timer to expire. We then
@@ -291,20 +291,12 @@ static int alarmtimer_resume(struct device *dev)
 }
 
 #else
-static int alarmtimer_suspend(struct device *dev)
-{
-	return 0;
-}
-
-static int alarmtimer_resume(struct device *dev)
-{
-	return 0;
-}
+static int alarmtimer_suspend(struct device *dev) { return 0; }
+static int alarmtimer_resume(struct device *dev) { return 0; }
 #endif
 
-static void
-__alarm_init(struct alarm *alarm, enum alarmtimer_type type,
-	     void (*function)(struct alarm *, ktime_t))
+static void __alarm_init(struct alarm *alarm, enum alarmtimer_type type,
+			 void (*function)(struct alarm *, ktime_t))
 {
 	timerqueue_init(&alarm->node);
 	alarm->node.expires = 0;
@@ -389,6 +381,7 @@ int alarm_cancel(struct alarm *alarm)
 {
 	for (;;) {
 		int ret = alarm_try_to_cancel(alarm);
+
 		if (ret >= 0)
 			return ret;
 		hrtimer_cancel_wait_running(&alarm->timer);
@@ -818,14 +811,14 @@ const struct k_clock alarm_clock = {
 
 /* Suspend hook structures */
 static const struct dev_pm_ops alarmtimer_pm_ops = {
-	.suspend = alarmtimer_suspend,
-	.resume = alarmtimer_resume,
+	.suspend	= alarmtimer_suspend,
+	.resume		= alarmtimer_resume,
 };
 
 static struct platform_driver alarmtimer_driver = {
 	.driver = {
-		.name = "alarmtimer",
-		.pm = &alarmtimer_pm_ops,
+		.name	= "alarmtimer",
+		.pm	= &alarmtimer_pm_ops,
 	}
 };
 
@@ -843,9 +836,6 @@ static void get_boottime_timespec(struct timespec64 *tp)
  */
 static int __init alarmtimer_init(void)
 {
-	int error;
-	int i;
-
 	alarmtimer_rtc_timer_init();
 
 	/* Initialize alarm bases */
@@ -855,22 +845,18 @@ static int __init alarmtimer_init(void)
 	alarm_bases[ALARM_BOOTTIME].base_clockid = CLOCK_BOOTTIME;
 	alarm_bases[ALARM_BOOTTIME].get_ktime = &ktime_get_boottime;
 	alarm_bases[ALARM_BOOTTIME].get_timespec = get_boottime_timespec;
-	for (i = 0; i < ALARM_NUMTYPE; i++) {
+	for (int i = 0; i < ALARM_NUMTYPE; i++) {
 		timerqueue_init_head(&alarm_bases[i].timerqueue);
 		spin_lock_init(&alarm_bases[i].lock);
 	}
 
-	error = alarmtimer_rtc_interface_setup();
+	int error = alarmtimer_rtc_interface_setup();
 	if (error)
 		return error;
 
 	error = platform_driver_register(&alarmtimer_driver);
 	if (error)
-		goto out_if;
-
-	return 0;
-out_if:
-	alarmtimer_rtc_interface_remove();
+		alarmtimer_rtc_interface_remove();
 	return error;
 }
 device_initcall(alarmtimer_init);
