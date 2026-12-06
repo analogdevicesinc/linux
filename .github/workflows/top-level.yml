@@ -262,30 +262,3 @@ jobs:
         adi_mb_defconfig-*
         adi_nios2_defconfig-*
         dtb-*
-
-  deploy_kuiper_binaries:
-    needs: [assert_build]
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push' }}
-    uses: analogdevicesinc/linux/.github/workflows/deploy-kuiper-artifacts.yml@ci
-    secrets: inherit
-    permissions:
-      id-token: write
-      contents: read
-      actions: read
-    with:
-      pr-number: ${{ github.event.pull_request.number }}
-      pr-target-branch: ${{ github.event.pull_request.base.ref }}
-      artifacts: >
-        adi_versal_defconfig-*
-        adi_zynqmp_defconfig-*
-        socfpga_adi_defconfig-*
-        zynq_m2k_defconfig-*
-        zynq_pluto_defconfig-*
-        zynq_xcomm_adv7511_defconfig-*
-        adi_mb_defconfig-*
-        adi_nios2_defconfig-*
-        dtb-*
-      exclude-artifacts: >
-        adi_mb_defconfig-*-devel
-        adi_nios2_defconfig-*-devel
-
