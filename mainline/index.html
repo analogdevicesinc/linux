@@ -8,8 +8,8 @@
 
     <title>ADI Linux version support &#8212; Linux Drivers  documentation</title>
     <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8e8a900e" />
-    <link rel="stylesheet" type="text/css" href="../_static/app.min.css?v=07ad7716" />
-    <script async="async" src="../_static/app.umd.js?v=2fe15c61"></script>
+    <link rel="stylesheet" type="text/css" href="../_static/app.min.css?v=ee5f9556" />
+    <script async="async" src="../_static/app.umd.js?v=caf7608a"></script>
     <link rel="icon" href="../_static/icon.svg"/>
     <link rel="index" title="Index" href="../genindex/" />
     <link rel="search" title="Search" href="../search/" />
@@ -99,7 +99,7 @@
 <li><a class="reference internal" href="#mainline-linux-versions">Mainline Linux versions</a></li>
 <li><a class="reference internal" href="#adi-support">ADI support</a></li>
 <li><a class="reference internal" href="#cve">CVE</a><ul>
-<li><a class="reference internal" href="#id2">Mainline</a></li>
+<li><a class="reference internal" href="#id3">Mainline</a></li>
 </ul>
 </li>
 </ul>
@@ -368,6 +368,10 @@ Content on this topic
 <p>Additionally, the Civil Infrastructure Platform (CIP) continues to maintain LTS
 releases once mainline support ends. <a class="footnote-reference brackets" href="#cip" id="id1" role="doc-noteref"><span class="fn-bracket">[</span>1<span class="fn-bracket">]</span></a> This is done to meet industrial grade
 requirements.</p>
+<p>Greg Kroah-Hartman, who maintains the stable and LTS releases, recommends that
+devices relying on out-of-tree changes, like most embedded devices, use the
+latest LTS release, since older LTS releases receive fewer security fixes and
+less community support. <a class="footnote-reference brackets" href="#what-stable" id="id2" role="doc-noteref"><span class="fn-bracket">[</span>2<span class="fn-bracket">]</span></a></p>
 <p>The latest releases are listed on <a class="icon link reference external" href="https://www.kernel.org/" target="_blank">kernel.org</a>. The <a class="icon link reference external" href="https://en.wikipedia.org/wiki/Linux_kernel_version_history" target="_blank">Linux kernel version
 history</a> article on Wikipedia provides helpful diagrams for understanding the
 various Linux kernel releases. For example, the following diagram shows all
@@ -392,13 +396,13 @@ versions.</p>
 <p>We address upstream CVEs by applying our changes onto the latest stable
 releases, which include fixes. Only CVEs targeting our changes will be applied
 in our tree.</p>
-<section id="id2">
-<h3>Mainline<a class="headerlink" href="#id2" title="Link to this heading"></a></h3>
+<section id="id3">
+<h3>Mainline<a class="headerlink" href="#id3" title="Link to this heading"></a></h3>
 <p>On February 13, 2024 kernel.org was added as a CVE Numbering Authority, giving
 the Linux development community more control over how CVEs are issued.
-<a class="footnote-reference brackets" href="#cna-announcement" id="id3" role="doc-noteref"><span class="fn-bracket">[</span>2<span class="fn-bracket">]</span></a> Greg K-H provided context to that announcement in his blog
-post, <a class="icon link reference external" href="http://www.kroah.com/log/blog/2024/02/13/linux-is-a-cna/" target="_blank">Linux is a CNA</a>, and it was covered by LWN in <a class="icon link reference external" href="https://lwn.net/Articles/961978/" target="_blank">A turning point for CVE
-numbers</a>.</p>
+<a class="footnote-reference brackets" href="#cna-announcement" id="id4" role="doc-noteref"><span class="fn-bracket">[</span>3<span class="fn-bracket">]</span></a> Greg Kroah-Hartman provided context to that announcement
+in his blog post, <a class="icon link reference external" href="http://www.kroah.com/log/blog/2024/02/13/linux-is-a-cna/" target="_blank">Linux is a CNA</a>, and it was covered by LWN in <a class="icon link reference external" href="https://lwn.net/Articles/961978/" target="_blank">A turning
+point for CVE numbers</a>.</p>
 <blockquote class="pull-quote">
 <div><p>Nobody who relies on backporting fixes to a non-mainline kernel will be able
 to keep up with this CVE stream. Any company that is using CVE numbers to
@@ -415,8 +419,12 @@ scripts to parse the data.</p>
 <span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id1">1</a><span class="fn-bracket">]</span></span>
 <p><a class="icon link reference external" href="https://wiki.linuxfoundation.org/civilinfrastructureplatform/cipkernelmaintenance" target="_blank">https://wiki.linuxfoundation.org/civilinfrastructureplatform/cipkernelmaintenance</a></p>
 </aside>
+<aside class="footnote brackets" id="what-stable" role="doc-footnote">
+<span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id2">2</a><span class="fn-bracket">]</span></span>
+<p><a class="icon link reference external" href="http://www.kroah.com/log/blog/2018/08/24/what-stable-kernel-should-i-use/" target="_blank">http://www.kroah.com/log/blog/2018/08/24/what-stable-kernel-should-i-use/</a></p>
+</aside>
 <aside class="footnote brackets" id="cna-announcement" role="doc-footnote">
-<span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id3">2</a><span class="fn-bracket">]</span></span>
+<span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id4">3</a><span class="fn-bracket">]</span></span>
 <p><a class="icon link reference external" href="https://www.cve.org/Media/News/item/news/2024/02/13/kernel-org-Added-as-CNA" target="_blank">https://www.cve.org/Media/News/item/news/2024/02/13/kernel-org-Added-as-CNA</a></p>
 </aside>
 </aside>

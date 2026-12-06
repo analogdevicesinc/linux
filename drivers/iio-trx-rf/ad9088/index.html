@@ -8,8 +8,8 @@
 
     <title>AD9084/AD9088 &#8212; Linux Drivers  documentation</title>
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8e8a900e" />
-    <link rel="stylesheet" type="text/css" href="../../../_static/app.min.css?v=07ad7716" />
-    <script async="async" src="../../../_static/app.umd.js?v=2fe15c61"></script>
+    <link rel="stylesheet" type="text/css" href="../../../_static/app.min.css?v=ee5f9556" />
+    <script async="async" src="../../../_static/app.umd.js?v=caf7608a"></script>
     <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     <script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.12.1/dist/mermaid.esm.min.mjs";
 
@@ -1288,9 +1288,16 @@ ADF4351 with <code class="docutils literal notranslate"><span class="pre">vcoin-
 a 2.5 GHz VCO can make the LTC6952 probe fail with <code class="docutils literal notranslate"><span class="pre">-EINVAL</span></code> on MicroBlaze.</p>
 <p>Use <code class="docutils literal notranslate"><span class="pre">vcu118_quad_ad9084_204C_M4_L2_NP16_20p0_8x4_revB.dts</span></code> as the 20 GSPS,
 M4 L2 NP16 S1 example. The device profile and HDL must use the same link
-parameters. For the quad HDL project:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>make<span class="w"> </span><span class="nv">JESD_MODE</span><span class="o">=</span>64B66B<span class="w"> </span><span class="nv">RX_RATE</span><span class="o">=</span><span class="m">20</span>.625<span class="w"> </span><span class="nv">TX_RATE</span><span class="o">=</span><span class="m">20</span>.625<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span><span class="nv">RX_JESD_M</span><span class="o">=</span><span class="m">4</span><span class="w"> </span><span class="nv">TX_JESD_M</span><span class="o">=</span><span class="m">4</span><span class="w"> </span><span class="nv">RX_JESD_L</span><span class="o">=</span><span class="m">2</span><span class="w"> </span><span class="nv">TX_JESD_L</span><span class="o">=</span><span class="m">2</span>
+parameters.</p>
+<p>Use the hdl project
+<a class="icon git reference external" href="https://github.com/analogdevicesinc/hdl/tree/dev_quad_apollo/projects/ad_xband16_ebz" target="_blank">ad_xband16_ebz</a>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># vcu118_quad_ad9084_204C_M4_L2_NP16_20p0_8x4_revB.dts</span>
+make<span class="w"> </span><span class="nv">JESD_MODE</span><span class="o">=</span>64B66B<span class="w"> </span><span class="nv">RX_RATE</span><span class="o">=</span><span class="m">20</span>.625<span class="w"> </span><span class="nv">TX_RATE</span><span class="o">=</span><span class="m">20</span>.625<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="nv">RX_JESD_M</span><span class="o">=</span><span class="m">8</span><span class="w"> </span><span class="nv">TX_JESD_M</span><span class="o">=</span><span class="m">8</span><span class="w"> </span><span class="nv">RX_JESD_L</span><span class="o">=</span><span class="m">4</span><span class="w"> </span><span class="nv">TX_JESD_L</span><span class="o">=</span><span class="m">4</span>
+
+<span class="c1"># vcu118_quad_ad9084_26p4_revB*.dts</span>
+make<span class="w"> </span><span class="nv">JESD_MODE</span><span class="o">=</span>64B66B<span class="w"> </span><span class="nv">RX_RATE</span><span class="o">=</span><span class="m">26</span>.4<span class="w"> </span><span class="nv">TX_RATE</span><span class="o">=</span><span class="m">26</span>.4<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="nv">RX_JESD_M</span><span class="o">=</span><span class="m">8</span><span class="w"> </span><span class="nv">TX_JESD_M</span><span class="o">=</span><span class="m">8</span><span class="w"> </span><span class="nv">RX_JESD_L</span><span class="o">=</span><span class="m">4</span><span class="w"> </span><span class="nv">TX_JESD_L</span><span class="o">=</span><span class="m">4</span>
 </pre></div>
 </div>
 </section>

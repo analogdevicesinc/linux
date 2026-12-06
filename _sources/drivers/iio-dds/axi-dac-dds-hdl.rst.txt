@@ -42,8 +42,7 @@ Evaluation Boards
 - :dokuwiki:`AD-FMCOMMS11-EBZ User Guide </resources/eval/user-guides/ad-fmcomms11-ebz>`
 - :dokuwiki:`AD-FMCDAQ2-EBZ FMC Card <resources/eval/user-guides/ad-fmcdaq2-ebz>`
 - :dokuwiki:`AD-FMCDAQ3-EBZ User Guide </resources/eval/user-guides/ad-fmcdaq3-ebz>`
-- :external+hdl:ref:`ad9739a_fmc`
-- :external+hdl:ref:`ad9739a_fmc`
+- :git+hdl:`ad9739a_fmc <hdl_2021_r2:projects/ad9739a_fmc>` (:git+hdl:`docs <54b2dab9291d1f8c1e73f51dc5bddf8ab05ea381:docs/projects/ad9739a_fmc/index.rst>`)
 - :dokuwiki:`EVALUATING THE AD9780/AD9781/AD9783 DIGITAL-TO-ANALOG CONVERTERS </resources/eval/dpg/eval-ad9783>`
 - :external+hdl:ref:`ad9783_ebz`
 - :dokuwiki:`ADRV9009 &amp; ADRV9008 Prototyping Platform User Guide </resources/eval/user-guides/adrv9009>`

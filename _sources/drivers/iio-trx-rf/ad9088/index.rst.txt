@@ -455,12 +455,20 @@ a 2.5 GHz VCO can make the LTC6952 probe fail with ``-EINVAL`` on MicroBlaze.
 
 Use ``vcu118_quad_ad9084_204C_M4_L2_NP16_20p0_8x4_revB.dts`` as the 20 GSPS,
 M4 L2 NP16 S1 example. The device profile and HDL must use the same link
-parameters. For the quad HDL project:
+parameters.
+
+Use the hdl project
+:git+hdl:`ad_xband16_ebz <dev_quad_apollo:projects/ad_xband16_ebz>`:
 
 .. code:: bash
 
+   # vcu118_quad_ad9084_204C_M4_L2_NP16_20p0_8x4_revB.dts
    make JESD_MODE=64B66B RX_RATE=20.625 TX_RATE=20.625 \
-       RX_JESD_M=4 TX_JESD_M=4 RX_JESD_L=2 TX_JESD_L=2
+       RX_JESD_M=8 TX_JESD_M=8 RX_JESD_L=4 TX_JESD_L=4
+
+   # vcu118_quad_ad9084_26p4_revB*.dts
+   make JESD_MODE=64B66B RX_RATE=26.4 TX_RATE=26.4 \
+       RX_JESD_M=8 TX_JESD_M=8 RX_JESD_L=4 TX_JESD_L=4
 
 
 Driver testing
