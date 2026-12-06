@@ -1343,6 +1343,8 @@ static void retire_capture_urb(struct snd_usb_substream *subs,
 					     i, bytes, urb->iso_frame_desc[i].length);
 			continue;
 		}
+		/* the bytes skipped by pkt_offset_adj are not frames */
+		bytes -= min(subs->pkt_offset_adj, bytes);
 		if (subs->stream_offset_adj > 0) {
 			unsigned int adj = min(subs->stream_offset_adj, bytes);
 			cp += adj;
