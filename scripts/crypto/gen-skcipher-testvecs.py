@@ -141,7 +141,23 @@ MODES = {
 def gen_monte_carlo_checksum(alg):
     encrypt, key_lens, iv_size, min_data_len, data_len_align = MODES[alg]
     blake2s = hashlib.blake2s()
-    for data_len in range(1025):
+    extra_lens = [
+        4096,
+        4111,
+        8192,
+        16384,
+        16400,
+        32752,
+        32767,
+        32768,
+        32769,
+        32784,
+        49152,
+        65520,
+        65535,
+        65536,
+    ]
+    for data_len in list(range(1025)) + extra_lens:
         if data_len < min_data_len or data_len % data_len_align != 0:
             continue
         rng = Rng(data_len)

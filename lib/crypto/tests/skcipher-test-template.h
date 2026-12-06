@@ -394,21 +394,26 @@ static void test_skcipher_all_key_lens(struct kunit *test)
 
 /*
  * Monte-Carlo test.  This deterministically generates random inputs for every
- * valid data length up to 1024 bytes, encrypts them, verifies decryption, and
- * computes and verifies the checksum of all the computed ciphertexts.  The
- * expected checksum was computed using an independent implementation of the
- * algorithm (see scripts/crypto/gen-skcipher-testvecs.py), so this test
- * provides known-answer test coverage for many inputs at once.
+ * valid data length up to 1024 bytes as well as some longer lengths up to 64
+ * KiB, encrypts them, verifies decryption, and computes and verifies the
+ * checksum of all the computed ciphertexts.  The expected checksum was computed
+ * using an independent implementation of the algorithm (see
+ * scripts/crypto/gen-skcipher-testvecs.py), so this test provides known-answer
+ * test coverage for many inputs at once.
  */
 static void test_skcipher_monte_carlo(struct kunit *test)
 {
-	const size_t max_data_len = 1024;
+	static const size_t extra_lens[] = {
+		4096,  4111,  8192,  16384, 16400, 32752, 32767,
+		32768, 32769, 32784, 49152, 65520, 65535, 65536,
+	};
+	const size_t max_data_len = 65536;
 	u8 raw_key[SKCIPHER_MAX_KEY_LEN];
 	u8 orig_iv[SKCIPHER_IV_BUF_SIZE];
 	u8 iv[SKCIPHER_IV_BUF_SIZE];
-	u8 *pt = alloc_buf(test, max_data_len);
-	u8 *ct = alloc_buf(test, max_data_len);
-	u8 *decrypted = alloc_buf(test, max_data_len);
+	u8 *pt = alloc_guarded_buf(test, max_data_len);
+	u8 *ct = alloc_guarded_buf(test, max_data_len);
+	u8 *decrypted = alloc_guarded_buf(test, max_data_len);
 	struct SKCIPHER_KEY *key = alloc_buf(test, sizeof(*key));
 	struct blake2s_ctx checksum_ctx;
 	u8 actual_checksum[BLAKE2S_HASH_SIZE];
@@ -428,7 +433,8 @@ static void test_skcipher_monte_carlo(struct kunit *test)
 
 	blake2s_init(&checksum_ctx, BLAKE2S_HASH_SIZE);
 
-	for (size_t data_len = 0; data_len <= max_data_len; data_len++) {
+	for (size_t i = 0; i < 1025 + ARRAY_SIZE(extra_lens); i++) {
+		size_t data_len = i <= 1024 ? i : extra_lens[i - 1025];
 		size_t key_len;
 
 		if (!skcipher_is_data_len_valid(data_len))
