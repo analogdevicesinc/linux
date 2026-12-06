@@ -704,12 +704,12 @@ static int ntfs_new_attr_flags(struct ntfs_inode *ni, __le32 fattr)
 	if (fattr & FILE_ATTR_SPARSE_FILE)
 		new_aflags |= ATTR_IS_SPARSE;
 	else
-		new_aflags &= ~ATTR_IS_SPARSE;
+		new_aflags &= cpu_to_le16(U16_MAX) ^ ATTR_IS_SPARSE;
 
 	if (fattr & FILE_ATTR_COMPRESSED)
 		new_aflags |= ATTR_IS_COMPRESSED;
 	else
-		new_aflags &= ~ATTR_IS_COMPRESSED;
+		new_aflags &= cpu_to_le16(U16_MAX) ^ ATTR_IS_COMPRESSED;
 
 	if (new_aflags == a->flags) {
 		err = 0;
