@@ -3334,7 +3334,7 @@ int ntfs_attr_open(struct ntfs_inode *ni, const __le32 type,
 		 * Also prevent compression on NTFS version < 3.0
 		 * or cluster size > 4K or compression is disabled
 		 */
-		a->flags &= ~ATTR_COMPRESSION_MASK;
+		a->flags &= cpu_to_le16(U16_MAX) ^ ATTR_COMPRESSION_MASK;
 		if (NInoCompressed(ni)
 				&& (ni->vol->major_ver >= 3)
 				&& NVolCompression(ni->vol)
