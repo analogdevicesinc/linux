@@ -4007,6 +4007,28 @@ static void alc294_fixup_um5606wa_headset_mode(struct hda_codec *codec,
 		snd_hda_apply_pincfgs(codec, pincfgs);
 
 	alc_fixup_headset_mode_no_hp_mic(codec, fix, action);
+
+	if (action == HDA_FIXUP_ACT_PROBE) {
+		hda_nid_t nid;
+
+		/* Keep the native 10 dB step, but exclude the noisy higher boosts. */
+		for (nid = 0x12; nid <= 0x13; nid++) {
+			unsigned int caps = query_amp_caps(codec, nid, HDA_INPUT);
+
+			caps &= ~AC_AMPCAP_NUM_STEPS;
+			caps |= 1 << AC_AMPCAP_NUM_STEPS_SHIFT;
+			snd_hda_override_amp_caps(codec, nid, HDA_INPUT, caps);
+		}
+
+		/* ADCs have 0.75 dB steps and 0 dB at step 23: step 55 is +24 dB. */
+		for (nid = 0x07; nid <= 0x09; nid++) {
+			unsigned int caps = query_amp_caps(codec, nid, HDA_INPUT);
+
+			caps &= ~AC_AMPCAP_NUM_STEPS;
+			caps |= 55 << AC_AMPCAP_NUM_STEPS_SHIFT;
+			snd_hda_override_amp_caps(codec, nid, HDA_INPUT, caps);
+		}
+	}
 }
 
 static void alc245_fixup_hp_spectre_x360_eu0xxx(struct hda_codec *codec,
