@@ -10,7 +10,6 @@
 #include <linux/array_size.h>
 #include <linux/bitfield.h>
 #include <linux/bits.h>
-#include <linux/circ_buf.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/errno.h>
