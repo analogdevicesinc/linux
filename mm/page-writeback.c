@@ -1380,13 +1380,13 @@ static void wb_update_dirty_ratelimit(struct dirty_throttle_control *dtc,
 	 * the dirty count meet the setpoint, but also where the slope of
 	 * pos_ratio is most flat and hence task_ratelimit is least fluctuated.
 	 */
-	balanced_dirty_ratelimit = div_u64((u64)task_ratelimit * write_bw,
-					   dirty_rate | 1);
 	/*
 	 * balanced_dirty_ratelimit ~= (write_bw / N) <= write_bw
 	 */
-	if (unlikely(balanced_dirty_ratelimit > write_bw))
-		balanced_dirty_ratelimit = write_bw;
+	balanced_dirty_ratelimit = min_t(u64,
+					 div_u64((u64)task_ratelimit * write_bw,
+						 dirty_rate | 1),
+					 write_bw);
 
 	/*
 	 * We could safely do this and return immediately:
