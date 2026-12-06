@@ -988,7 +988,8 @@ static int hwsim_add_one(struct genl_info *info, struct device *dev,
 err_subscribe:
 	ieee802154_unregister_hw(phy->hw);
 err_reg:
-	kfree(pib);
+	pib = rcu_access_pointer(phy->pib);
+	kfree_rcu(pib, rcu);
 err_pib:
 	ieee802154_free_hw(phy->hw);
 	return err;
