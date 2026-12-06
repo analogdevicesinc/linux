@@ -54,6 +54,7 @@
 #define DEFAULT_PROC_MAP_PARSE_TIMEOUT 500
 
 unsigned int proc_map_timeout = DEFAULT_PROC_MAP_PARSE_TIMEOUT;
+bool synthesize_procmap_query = true;
 
 int perf_tool__process_synth_event(const struct perf_tool *tool,
 				   union perf_event *event,
@@ -716,7 +717,7 @@ static void procmap_query__probe(void)
 		pr_debug("PROCMAP_QUERY not supported, reading maps files as text\n");
 }
 
-static bool procmap_query__supported(void)
+bool perf_event__procmap_query_supported(void)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
 
@@ -1016,7 +1017,7 @@ int perf_event__synthesize_mmap_events(const struct perf_tool *tool,
 	event->header.type = PERF_RECORD_MMAP2;
 	state.t = rdclock();
 
-	if (procmap_query__supported())
+	if (synthesize_procmap_query && perf_event__procmap_query_supported())
 		rc = synth_mmap2_state__procmap_query(&state, fd);
 
 	if (rc > 0)

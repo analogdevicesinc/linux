@@ -41,6 +41,8 @@ static const struct option options[] = {
 		"Number of iterations used to compute single-threaded average"),
 	OPT_UINTEGER('I', "multi-iterations", &multi_iterations,
 		"Number of iterations used to compute multi-threaded average"),
+	OPT_BOOLEAN(0, "procmap-query", &synthesize_procmap_query,
+		    "Use PROCMAP_QUERY, if supported, rather than /proc/pid/maps text"),
 	OPT_END()
 };
 
@@ -267,6 +269,11 @@ int bench_synthesize(int argc, const char **argv)
 		perf_env__exit(&host_env);
 		return err;
 	}
+
+	printf("Reading mmaps using %s\n",
+	       synthesize_procmap_query && perf_event__procmap_query_supported()
+			? "the PROCMAP_QUERY ioctl"
+			: "/proc/pid/maps text");
 
 	if (run_st)
 		err = run_single_threaded(&host_env);
