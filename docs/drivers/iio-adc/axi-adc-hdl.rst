@@ -40,12 +40,11 @@ This driver supports the
 - :dokuwiki:`AD-FMCOMMS4-EBZ FMC Card <resources/eval/user-guides/ad-fmcomms4-ebz>`
 - :dokuwiki:`AD-FMCOMMS5-EBZ FMC Card <resources/eval/user-guides/ad-fmcomms5-ebz>`
 - :dokuwiki:`AD-FMCOMMS6-EBZ FMC Card <resources/eval/user-guides/ad-fmcomms6-ebz>`
-- :external+hdl:ref:`fmcjesdadc1`
+- :git+hdl:`fmcjesdadc1 <hdl_2023_r2:projects/fmcjesdadc1>` (:git+hdl:`docs <54b2dab9291d1f8c1e73f51dc5bddf8ab05ea381:docs/projects/fmcjesdadc1/index.rst>`)
 - :dokuwiki:`AD-FMCADC2-EBZ FMC Card <resources/eval/user-guides/ad-fmcadc2-ebz>`
 - :dokuwiki:`AD-FMCDAQ2-EBZ FMC Card <resources/eval/user-guides/ad-fmcdaq2-ebz>`
 - :external+hdl:ref:`ad9467_fmc`
 - :external+hdl:ref:`ad9467_fmc`
-- :external+hdl:ref:`fmcjesdadc1`
 - :external+hdl:ref:`ad9265_fmc`
 - :dokuwiki:`ADRV9371 FMC Card <resources/eval/user-guides/mykonos>`
 
