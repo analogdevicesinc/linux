@@ -407,7 +407,7 @@ int fscrypt_setup_filename(struct inode *dir, const struct qstr *iname,
 	return 0;
 
 errout:
-	kfree(fname->crypto_buf.name);
+	fscrypt_free_filename(fname);
 	return ret;
 }
 EXPORT_SYMBOL(fscrypt_setup_filename);

@@ -421,6 +421,7 @@ int fscrypt_setup_filename(struct inode *inode, const struct qstr *iname,
 static inline void fscrypt_free_filename(struct fscrypt_name *fname)
 {
 	kfree(fname->crypto_buf.name);
+	fname->crypto_buf.name = NULL;
 }
 
 int fscrypt_fname_alloc_buffer(u32 max_encrypted_len,
