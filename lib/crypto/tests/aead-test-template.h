@@ -738,20 +738,28 @@ static void test_aead_inplace(struct kunit *test)
 
 /*
  * Monte-Carlo test for AEAD algorithms.  This deterministically generates
- * random AEAD inputs, encrypts them, verifies decryption, and computes and
- * verifies the checksum of all computed (ciphertext, tag) pairs.
+ * random AEAD inputs for every en/decrypted data length up to 1024 bytes and
+ * every associated data length up to 292 bytes as well as some longer lengths
+ * up to 64 KiB for both, encrypts them, verifies decryption, and computes and
+ * verifies the checksum of all computed (ciphertext, tag) pairs.  The expected
+ * checksum was computed using an independent implementation of the algorithm
+ * (see scripts/crypto/gen-aead-testvecs.py).
  */
 static void test_aead_monte_carlo(struct kunit *test)
 {
-	const size_t max_data_len = 1024;
-	const size_t max_ad_len = 293;
+	static const size_t extra_lens[] = {
+		4096,  4111,  8192,  16384, 16400, 32752, 32767,
+		32768, 32769, 32784, 49152, 65520, 65535, 65536,
+	};
+	const size_t max_data_len = 65536;
+	const size_t max_ad_len = 65536;
 	u8 raw_key[AEAD_MAX_KEY_LEN];
 	u8 nonce[AEAD_MAX_NONCE_LEN];
 	u8 tag[AEAD_MAX_TAG_LEN];
-	u8 *pt = alloc_buf(test, max_data_len);
-	u8 *ct = alloc_buf(test, max_data_len);
-	u8 *decrypted = alloc_buf(test, max_data_len);
-	u8 *ad = alloc_buf(test, max_ad_len);
+	u8 *pt = alloc_guarded_buf(test, max_data_len);
+	u8 *ct = alloc_guarded_buf(test, max_data_len);
+	u8 *decrypted = alloc_guarded_buf(test, max_data_len);
+	u8 *ad = alloc_guarded_buf(test, max_ad_len);
 	struct AEAD_KEY *key = alloc_buf(test, sizeof(*key));
 	struct blake2s_ctx checksum_ctx;
 	u8 actual_checksum[BLAKE2S_HASH_SIZE];
@@ -759,8 +767,9 @@ static void test_aead_monte_carlo(struct kunit *test)
 
 	blake2s_init(&checksum_ctx, BLAKE2S_HASH_SIZE);
 
-	for (size_t data_len = 0; data_len <= max_data_len; data_len++) {
-		size_t ad_len = data_len % max_ad_len;
+	for (size_t i = 0; i < 1025 + ARRAY_SIZE(extra_lens); i++) {
+		size_t data_len = i <= 1024 ? i : extra_lens[i - 1025];
+		size_t ad_len = data_len <= 1024 ? data_len % 293 : data_len;
 		size_t key_len =
 			AEAD_VALID_KEY_LENS[data_len %
 					    ARRAY_SIZE(AEAD_VALID_KEY_LENS)];
