@@ -266,32 +266,31 @@ static void receive_chars(struct uart_ma35d1_port *up)
 		}
 
 		ch = serial_in(up, MA35_RBR_REG);
-		if (uart_handle_sysrq_char(&up->port, ch))
-			continue;
-
-		uart_port_lock(&up->port);
-		uart_insert_char(&up->port, fsr, MA35_FSR_RX_OVER_IF, ch, flag);
-		uart_port_unlock(&up->port);
+		if (!uart_prepare_sysrq_char(&up->port, ch))
+			uart_insert_char(&up->port, fsr, MA35_FSR_RX_OVER_IF, ch, flag);
 
 		fsr = serial_in(up, MA35_FSR_REG);
 	} while (!(fsr & MA35_FSR_RX_EMPTY) && (max_count-- > 0));
 
-	uart_port_lock(&up->port);
 	tty_flip_buffer_push(&up->port.state->port);
-	uart_port_unlock(&up->port);
 }
 
 static irqreturn_t ma35d1serial_interrupt(int irq, void *dev_id)
 {
 	struct uart_port *port = dev_id;
 	struct uart_ma35d1_port *up = to_ma35d1_uart_port(port);
+	unsigned long flags;
 	u32 isr, fsr;
+
+	uart_port_lock_irqsave(&up->port, &flags);
 
 	isr = serial_in(up, MA35_ISR_REG);
 	fsr = serial_in(up, MA35_FSR_REG);
 
-	if (!(isr & MA35_ISR_IF_CHECK))
+	if (!(isr & MA35_ISR_IF_CHECK)) {
+		uart_port_unlock_irqrestore(&up->port, flags);
 		return IRQ_NONE;
+	}
 
 	if (isr & (MA35_ISR_RDA_IF | MA35_ISR_RXTO_IF))
 		receive_chars(up);
@@ -299,6 +298,8 @@ static irqreturn_t ma35d1serial_interrupt(int irq, void *dev_id)
 		transmit_chars(up);
 	if (fsr & MA35_FSR_TX_OVER_IF)
 		serial_out(up, MA35_FSR_REG, MA35_FSR_TX_OVER_IF);
+
+	uart_unlock_and_check_sysrq_irqrestore(&up->port, flags);
 
 	return IRQ_HANDLED;
 }
