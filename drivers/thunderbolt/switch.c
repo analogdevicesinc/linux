@@ -2850,10 +2850,18 @@ static int tb_switch_set_uuid(struct tb_switch *sw)
 		return 0;
 
 	if (tb_switch_is_usb4(sw)) {
-		ret = usb4_switch_read_uid(sw, &sw->uid);
-		if (ret)
-			return ret;
-		uid = true;
+		if (!tb_route(sw) && !tb_switch_is_icm(sw)) {
+			/*
+			 * The USB4 spec requires unique UUID so we
+			 * generate random one here.
+			 */
+			generate_random_uuid((u8 *)uuid);
+		} else {
+			ret = usb4_switch_read_uid(sw, &sw->uid);
+			if (ret)
+				return ret;
+			uid = true;
+		}
 	} else {
 		/*
 		 * The newer controllers include fused UUID as part of
