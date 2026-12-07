@@ -754,6 +754,7 @@ int fscrypt_prepare_new_inode(struct inode *dir, struct inode *inode,
 {
 	const union fscrypt_policy *policy;
 	u8 nonce[FSCRYPT_FILE_NONCE_SIZE];
+	bool need_dirhash_key;
 
 	policy = fscrypt_policy_to_inherit(dir);
 	if (policy == NULL)
@@ -776,12 +777,24 @@ int fscrypt_prepare_new_inode(struct inode *dir, struct inode *inode,
 	    !S_ISLNK(inode->i_mode))
 		return 0;
 
+	need_dirhash_key = IS_CASEFOLDED(dir) && S_ISDIR(inode->i_mode);
+
+	if (need_dirhash_key && policy->version == FSCRYPT_POLICY_V1) {
+		/*
+		 * Normally this case was already rejected.  However,
+		 * "test_dummy_encryption=v1" bypasses the normal checks.
+		 */
+		fscrypt_warn(
+			dir,
+			"v1 policies can't be used on casefolded directories");
+		return -EINVAL;
+	}
+
 	*encrypt_ret = true;
 
 	get_random_bytes(nonce, FSCRYPT_FILE_NONCE_SIZE);
 	return fscrypt_setup_encryption_info(inode, policy, nonce,
-					     IS_CASEFOLDED(dir) &&
-					     S_ISDIR(inode->i_mode));
+					     need_dirhash_key);
 }
 EXPORT_SYMBOL_GPL(fscrypt_prepare_new_inode);
 
