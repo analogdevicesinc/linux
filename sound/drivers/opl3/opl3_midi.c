@@ -384,6 +384,9 @@ void snd_opl3_note_on(void *p, int note, int vel, struct snd_midi_channel *chan)
 		connect_mask = (OPL3_RIGHT_4OP_0 << voice_offset) & 0x38;
 	}
 
+	if (instr_4op && voice_offset >= 3)
+		return;
+
 	/* kill voice on channel */
 	vp = &opl3->voices[voice];
 	if (vp->state > 0) {
