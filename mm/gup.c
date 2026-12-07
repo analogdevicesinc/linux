@@ -2068,16 +2068,20 @@ static long __get_user_pages_locked(struct mm_struct *mm, unsigned long start,
 size_t fault_in_writeable(char __user *uaddr, size_t size)
 {
 	const unsigned long start = (unsigned long)uaddr;
-	const unsigned long end = start + size;
-	unsigned long cur;
+	unsigned long end, cur;
 
 	if (unlikely(size == 0))
 		return 0;
 	if (!user_write_access_begin(uaddr, size))
 		return size;
 
-	/* Stop once we overflow to 0. */
-	for (cur = start; cur && cur < end; cur = PAGE_ALIGN_DOWN(cur + PAGE_SIZE))
+	/* Page-aligned end of the range, 0 if it reaches the top. */
+	if (check_add_overflow(start, size, &end))
+		end = 0;
+	else
+		end = PAGE_ALIGN(end);
+
+	for (cur = start; cur != end; cur = PAGE_ALIGN_DOWN(cur + PAGE_SIZE))
 		unsafe_put_user(0, (char __user *)cur, out);
 out:
 	user_write_access_end();
@@ -2137,17 +2141,21 @@ EXPORT_SYMBOL(fault_in_subpage_writeable);
 size_t fault_in_safe_writeable(const char __user *uaddr, size_t size)
 {
 	const unsigned long start = (unsigned long)uaddr;
-	const unsigned long end = start + size;
-	unsigned long cur;
+	unsigned long end, cur;
 	struct mm_struct *mm = current->mm;
 	bool unlocked = false;
 
 	if (unlikely(size == 0))
 		return 0;
 
+	/* Page-aligned end of the range, 0 if it reaches the top. */
+	if (check_add_overflow(start, size, &end))
+		end = 0;
+	else
+		end = PAGE_ALIGN(end);
+
 	mmap_read_lock(mm);
-	/* Stop once we overflow to 0. */
-	for (cur = start; cur && cur < end; cur = PAGE_ALIGN_DOWN(cur + PAGE_SIZE))
+	for (cur = start; cur != end; cur = PAGE_ALIGN_DOWN(cur + PAGE_SIZE))
 		if (fixup_user_fault(mm, cur, FAULT_FLAG_WRITE, &unlocked))
 			break;
 	mmap_read_unlock(mm);
@@ -2169,8 +2177,7 @@ EXPORT_SYMBOL(fault_in_safe_writeable);
 size_t fault_in_readable(const char __user *uaddr, size_t size)
 {
 	const unsigned long start = (unsigned long)uaddr;
-	const unsigned long end = start + size;
-	unsigned long cur;
+	unsigned long end, cur;
 	volatile char c;
 
 	if (unlikely(size == 0))
@@ -2178,8 +2185,13 @@ size_t fault_in_readable(const char __user *uaddr, size_t size)
 	if (!user_read_access_begin(uaddr, size))
 		return size;
 
-	/* Stop once we overflow to 0. */
-	for (cur = start; cur && cur < end; cur = PAGE_ALIGN_DOWN(cur + PAGE_SIZE))
+	/* Page-aligned end of the range, 0 if it reaches the top. */
+	if (check_add_overflow(start, size, &end))
+		end = 0;
+	else
+		end = PAGE_ALIGN(end);
+
+	for (cur = start; cur != end; cur = PAGE_ALIGN_DOWN(cur + PAGE_SIZE))
 		unsafe_get_user(c, (const char __user *)cur, out);
 out:
 	user_read_access_end();
