@@ -124,8 +124,9 @@ EXPORT_SYMBOL_GPL(fscrypt_fname_encrypt);
  * @inode: inode of the parent directory (for regular filenames)
  *	   or of the symlink (for symlink targets)
  * @iname: the encrypted filename to decrypt
- * @oname: (output) the decrypted filename.  The caller must have allocated
- *	   enough space for this, e.g. using fscrypt_fname_alloc_buffer().
+ * @oname: output buffer for the decrypted filename.  Its size, @oname->len,
+ *	   must be at least @iname->len.  On success, @oname->len is set to the
+ *	   actual length of the decrypted filename.
  *
  * Return: 0 on success, -errno on failure
  */
@@ -140,13 +141,16 @@ static int fname_decrypt(const struct inode *inode,
 	struct scatterlist src_sg, dst_sg;
 	int err;
 
+	if (WARN_ON_ONCE(oname->len < iname->len))
+		return -ENOBUFS;
+
 	fscrypt_generate_iv(&iv, 0, ci);
 
 	skcipher_request_set_callback(
 		req, CRYPTO_TFM_REQ_MAY_BACKLOG | CRYPTO_TFM_REQ_MAY_SLEEP,
 		NULL, NULL);
 	sg_init_one(&src_sg, iname->name, iname->len);
-	sg_init_one(&dst_sg, oname->name, oname->len);
+	sg_init_one(&dst_sg, oname->name, iname->len);
 	skcipher_request_set_crypt(req, &src_sg, &dst_sg, iname->len, &iv);
 	err = crypto_skcipher_decrypt(req);
 	if (err) {
@@ -250,8 +254,12 @@ EXPORT_SYMBOL(fscrypt_fname_free_buffer);
  * @iname: encrypted filename to convert.  May also be "." or "..", which
  *	   aren't actually encrypted.
  * @oname: output buffer for the user-presentable filename.  The caller must
- *	   have allocated enough space for this, e.g. using
- *	   fscrypt_fname_alloc_buffer().
+ *	   have allocated @oname->name and set @oname->len to its size.  If the
+ *	   inode's encryption key is known to have already been set up, then
+ *	   @iname->len bytes suffices; otherwise, max(@iname->len, NAME_MAX)
+ *	   bytes suffices (preferably just use fscrypt_fname_alloc_buffer()).
+ *	   On success, the user-presentable filename (not NUL-terminated) is
+ *	   written to @oname->name, and @oname->len is set to its actual length.
  *
  * If the key is available, we'll decrypt the disk name.  Otherwise, we'll
  * encode it for presentation in fscrypt_nokey_name format.
@@ -269,6 +277,8 @@ int fscrypt_fname_disk_to_usr(const struct inode *inode,
 	u32 size; /* size of the unencoded no-key name */
 
 	if (fscrypt_is_dot_dotdot(&qname)) {
+		if (WARN_ON_ONCE(oname->len < iname->len))
+			return -ENOBUFS;
 		oname->name[0] = '.';
 		oname->name[iname->len - 1] = '.';
 		oname->len = iname->len;
@@ -305,6 +315,8 @@ int fscrypt_fname_disk_to_usr(const struct inode *inode,
 		       nokey_name.sha256);
 		size = FSCRYPT_NOKEY_NAME_MAX;
 	}
+	if (WARN_ON_ONCE(oname->len < BASE64_CHARS(size)))
+		return -ENOBUFS;
 	oname->len = base64_encode((const u8 *)&nokey_name, size,
 				   oname->name, false, BASE64_URLSAFE);
 	return 0;
