@@ -21,4 +21,7 @@
 
 #define SYSREF_CLK_MHz		(2 * 6250000)
 
+#define ADF4382_FREQ_Hz		(12800000000)
+#define EXT_VCO_FREQ		(2000 * MHz)
+
 #include "vcu118_quad_ad9084_revB.dts"
