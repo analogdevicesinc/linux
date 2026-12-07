@@ -2983,13 +2983,28 @@ static int synchronous_wake_function(wait_queue_entry_t *wait,
 	return ret;
 }
 
-static bool __shmem_faults_blocked(struct inode *inode, pgoff_t pgoff)
+static bool __shmem_faults_blocked(struct inode *inode, pgoff_t start,
+				   pgoff_t end)
 {
 	struct shmem_falloc *falloc = inode->i_private;
 
 	lockdep_assert_held(&inode->i_lock);
 	return falloc && falloc->waitq &&
-	       pgoff >= falloc->start && pgoff < falloc->next;
+	       end >= falloc->start && start < falloc->next;
+}
+
+static bool shmem_faults_blocked(struct inode *inode, pgoff_t start,
+				 pgoff_t end)
+{
+	bool blocked;
+
+	if (likely(!READ_ONCE(inode->i_private)))
+		return false;
+
+	spin_lock(&inode->i_lock);
+	blocked = __shmem_faults_blocked(inode, start, end);
+	spin_unlock(&inode->i_lock);
+	return blocked;
 }
 
 /*
@@ -3017,7 +3032,7 @@ static vm_fault_t shmem_falloc_wait(struct vm_fault *vmf, struct inode *inode)
 
 	spin_lock(&inode->i_lock);
 	shmem_falloc = inode->i_private;
-	if (__shmem_faults_blocked(inode, vmf->pgoff)) {
+	if (__shmem_faults_blocked(inode, vmf->pgoff, vmf->pgoff)) {
 		wait_queue_head_t *shmem_falloc_waitq;
 		DEFINE_WAIT_FUNC(shmem_fault_wait, synchronous_wake_function);
 
@@ -3075,6 +3090,18 @@ static vm_fault_t shmem_fault(struct vm_fault *vmf)
 		ret |= VM_FAULT_LOCKED;
 	}
 	return ret;
+}
+
+static vm_fault_t shmem_map_pages(struct vm_fault *vmf, pgoff_t start_pgoff,
+				  pgoff_t end_pgoff)
+{
+	struct inode *inode = file_inode(vmf->vma->vm_file);
+
+	/* Leave the hole being punched to shmem_fault(), which waits */
+	if (shmem_faults_blocked(inode, start_pgoff, end_pgoff))
+		return 0;
+
+	return filemap_map_pages(vmf, start_pgoff, end_pgoff);
 }
 
 unsigned long shmem_get_unmapped_area(struct file *file,
@@ -3508,19 +3535,6 @@ static struct folio *shmem_mfill_folio_alloc(struct vm_area_struct *vma,
 	return folio;
 }
 
-static bool shmem_faults_blocked(struct inode *inode, pgoff_t pgoff)
-{
-	bool blocked;
-
-	if (likely(!READ_ONCE(inode->i_private)))
-		return false;
-
-	spin_lock(&inode->i_lock);
-	blocked = __shmem_faults_blocked(inode, pgoff);
-	spin_unlock(&inode->i_lock);
-	return blocked;
-}
-
 static int shmem_mfill_filemap_add(struct folio *folio,
 				   struct vm_area_struct *vma,
 				   unsigned long addr)
@@ -3531,7 +3545,7 @@ static int shmem_mfill_filemap_add(struct folio *folio,
 	gfp_t gfp = mapping_gfp_mask(mapping);
 	int err;
 
-	if (shmem_faults_blocked(inode, pgoff))
+	if (shmem_faults_blocked(inode, pgoff, pgoff))
 		return -EAGAIN;
 
 	__folio_set_locked(folio);
@@ -3573,7 +3587,7 @@ static struct folio *shmem_get_folio_noalloc(struct inode *inode, pgoff_t pgoff)
 	struct folio *folio;
 	int err;
 
-	if (shmem_faults_blocked(inode, pgoff))
+	if (shmem_faults_blocked(inode, pgoff, pgoff))
 		return ERR_PTR(-EAGAIN);
 
 	err = shmem_get_folio(inode, pgoff, 0, &folio, SGP_NOALLOC);
@@ -5656,7 +5670,7 @@ static const struct super_operations shmem_ops = {
 
 static const struct vm_operations_struct shmem_vm_ops = {
 	.fault		= shmem_fault,
-	.map_pages	= filemap_map_pages,
+	.map_pages	= shmem_map_pages,
 #ifdef CONFIG_NUMA
 	.set_policy     = shmem_set_policy,
 	.get_policy     = shmem_get_policy,
@@ -5668,7 +5682,7 @@ static const struct vm_operations_struct shmem_vm_ops = {
 
 static const struct vm_operations_struct shmem_anon_vm_ops = {
 	.fault		= shmem_fault,
-	.map_pages	= filemap_map_pages,
+	.map_pages	= shmem_map_pages,
 #ifdef CONFIG_NUMA
 	.set_policy     = shmem_set_policy,
 	.get_policy     = shmem_get_policy,
