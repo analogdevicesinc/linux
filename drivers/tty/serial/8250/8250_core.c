@@ -109,6 +109,8 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
  */
 static void serial_do_unlink(struct irq_info *i, struct uart_8250_port *up)
 {
+	lockdep_assert_held(&hash_mutex);
+
 	spin_lock_irq(&i->lock);
 
 	if (!list_empty(i->head)) {
@@ -137,7 +139,7 @@ static struct irq_info *serial_get_or_create_irq_info(const struct uart_8250_por
 {
 	struct irq_info *i;
 
-	guard(mutex)(&hash_mutex);
+	lockdep_assert_held(&hash_mutex);
 
 	hash_for_each_possible(irq_lists, i, node, up->port.irq)
 		if (i->irq == up->port.irq)
@@ -164,6 +166,8 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 {
 	struct irq_info *i;
 	int ret;
+
+	guard(mutex)(&hash_mutex);
 
 	i = serial_get_or_create_irq_info(up);
 	if (IS_ERR(i))
