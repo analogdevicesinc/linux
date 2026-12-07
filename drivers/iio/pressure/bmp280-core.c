@@ -2625,8 +2625,8 @@ static irqreturn_t bmp580_trigger_handler(int irq, void *p)
 	struct iio_dev *indio_dev = pf->indio_dev;
 	struct bmp280_data *data = iio_priv(indio_dev);
 	struct {
-		__le32 comp_temp;
 		__le32 comp_press;
+		__le32 comp_temp;
 		aligned_s64 timestamp;
 	} buffer = { };
 	int ret;
