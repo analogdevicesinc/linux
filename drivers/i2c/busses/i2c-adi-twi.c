@@ -216,7 +216,12 @@ static void adi_twi_handle_interrupt(struct adi_twi_iface *iface,
 		iowrite16(0, &iface->regs_base->int_mask);
 		iowrite16(0x3e, &iface->regs_base->master_stat);
 		iowrite16(0, &iface->regs_base->master_ctl);
-		iface->result = -EIO;
+		if (mast_stat & LOSTARB)
+			iface->result = -EAGAIN;
+		else if (mast_stat & ANAK)
+			iface->result = -ENXIO;
+		else
+			iface->result = -EIO;
 
 		if (mast_stat & LOSTARB)
 			dev_dbg(&iface->adap.dev, "Lost Arbitration\n");
