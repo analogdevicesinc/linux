@@ -4,7 +4,7 @@
  * https://analogdevicesinc.github.io/linux/drivers/iio-trx-rf/ad9088/
  * https://analogdevicesinc.github.io/hdl/projects/ad9084_ebz/
  *
- * hdl_project: <quad_apollo/vcu118>
+ * hdl_project: <ad_xband16_ebz/vcu118>
  * board_revision: <Rev.B>
  *
  * Copyright (C) 2026 Analog Devices Inc.
