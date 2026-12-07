@@ -33,6 +33,7 @@ description: |
     https://www.analog.com/media/en/technical-documentation/data-sheets/ad7983.pdf
     https://www.analog.com/media/en/technical-documentation/data-sheets/ad7984.pdf
     https://www.analog.com/media/en/technical-documentation/data-sheets/ad7988-1_7988-5.pdf
+    https://www.analog.com/media/en/technical-documentation/data-sheets/adaq7980-7988.pdf
 
 $ref: /schemas/spi/spi-peripheral-props.yaml#
 
@@ -81,6 +82,8 @@ properties:
               - adi,ad7685
               - adi,ad7686
               - adi,ad7980
+              - adi,adaq7980
+              - adi,adaq7988
               - adi,ad7988-1
               - adi,ad7988-5
           - const: adi,ad7983
