@@ -303,16 +303,22 @@ static void snd_cs46xx_ac97_write(struct snd_ac97 *ac97,
 
 int snd_cs46xx_download(struct snd_cs46xx *chip,
 			u32 *src,
-                        unsigned long offset,
-                        unsigned long len)
+			unsigned long offset,
+			unsigned long len)
 {
+	struct snd_cs46xx_region *region;
 	void __iomem *dst;
-	unsigned int bank = offset >> 16;
+	unsigned long bank = offset >> 16;
 	offset = offset & 0xffff;
 
 	if (snd_BUG_ON((offset & 3) || (len & 3)))
 		return -EINVAL;
-	dst = chip->region.idx[bank+1].remap_addr + offset;
+	if (bank >= ARRAY_SIZE(chip->region.idx) - 1)
+		return -EINVAL;
+	region = &chip->region.idx[bank + 1];
+	if (len > region->size || offset > region->size - len)
+		return -EINVAL;
+	dst = region->remap_addr + offset;
 	len /= sizeof(u32);
 
 	/* writel already converts 32-bit value to right endianness */
@@ -462,16 +468,22 @@ static int load_firmware(struct snd_cs46xx *chip,
 }
 
 int snd_cs46xx_clear_BA1(struct snd_cs46xx *chip,
-                         unsigned long offset,
-                         unsigned long len) 
+			 unsigned long offset,
+			 unsigned long len)
 {
+	struct snd_cs46xx_region *region;
 	void __iomem *dst;
-	unsigned int bank = offset >> 16;
+	unsigned long bank = offset >> 16;
 	offset = offset & 0xffff;
 
 	if (snd_BUG_ON((offset & 3) || (len & 3)))
 		return -EINVAL;
-	dst = chip->region.idx[bank+1].remap_addr + offset;
+	if (bank >= ARRAY_SIZE(chip->region.idx) - 1)
+		return -EINVAL;
+	region = &chip->region.idx[bank + 1];
+	if (len > region->size || offset > region->size - len)
+		return -EINVAL;
+	dst = region->remap_addr + offset;
 	len /= sizeof(u32);
 
 	/* writel already converts 32-bit value to right endianness */
