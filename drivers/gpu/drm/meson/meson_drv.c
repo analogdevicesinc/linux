@@ -17,6 +17,7 @@
 #include <linux/soc/amlogic/meson-canvas.h>
 
 #include <drm/clients/drm_client_setup.h>
+#include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_fbdev_dma.h>
@@ -109,14 +110,56 @@ err_free_fb:
 	return ERR_PTR(ret);
 }
 
+static int meson_atomic_commit(struct drm_device *dev,
+			       struct drm_atomic_commit *state, bool nonblock)
+{
+	struct drm_crtc_state *old, *new;
+	struct drm_crtc *crtc;
+	int i, ret;
+
+	/* A running CRTC has one register cache and one pending event. */
+	for_each_oldnew_crtc_in_state(state, crtc, old, new, i) {
+		if (!old->active || drm_atomic_crtc_needs_modeset(new) ||
+		    !old->commit || completion_done(&old->commit->flip_done))
+			continue;
+
+		if (nonblock)
+			return -EBUSY;
+
+		/* Input fences can delay programming the previous flip. */
+		ret = wait_for_completion_interruptible(&old->commit->hw_done);
+		if (ret)
+			return ret;
+
+		ret = drm_crtc_commit_wait(old->commit);
+		if (ret)
+			return ret;
+	}
+
+	return drm_atomic_helper_commit(dev, state, nonblock);
+}
+
 static const struct drm_mode_config_funcs meson_mode_config_funcs = {
 	.atomic_check        = drm_atomic_helper_check,
-	.atomic_commit       = drm_atomic_helper_commit,
+	.atomic_commit       = meson_atomic_commit,
 	.fb_create           = meson_fb_create,
 };
 
+static void meson_atomic_commit_tail(struct drm_atomic_commit *state)
+{
+	struct drm_device *dev = state->dev;
+
+	drm_atomic_helper_commit_modeset_disables(dev, state);
+	drm_atomic_helper_commit_modeset_enables(dev, state);
+	drm_atomic_helper_commit_planes(dev, state, DRM_PLANE_COMMIT_ACTIVE_ONLY);
+	drm_atomic_helper_fake_vblank(state);
+	drm_atomic_helper_commit_hw_done(state);
+	drm_atomic_helper_wait_for_flip_done(dev, state);
+	drm_atomic_helper_cleanup_planes(dev, state);
+}
+
 static const struct drm_mode_config_helper_funcs meson_mode_config_helpers = {
-	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
+	.atomic_commit_tail = meson_atomic_commit_tail,
 };
 
 static irqreturn_t meson_irq(int irq, void *arg)
