@@ -214,6 +214,9 @@ int ad9088_parse_dt(struct ad9088_phy *phy)
 	if (of_property_read_bool(node, "adi,hsci-disable-after-boot-en"))
 		phy->hsci_disable_after_initial_configuration = true;
 
+	phy->adc_init_cal_nvm_disable = of_property_read_bool(node,
+							      "adi,adc-init-cal-nvm-disable");
+
 	phy->multidevice_instance_count = 1;
 	of_property_read_u32(node, "adi,multidevice-instance-count",
 			     &phy->multidevice_instance_count);

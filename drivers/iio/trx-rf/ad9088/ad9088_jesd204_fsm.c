@@ -351,6 +351,9 @@ static int ad9088_jesd204_setup_stage1(struct jesd204_dev *jdev,
 			return ret;
 		}
 
+		if (phy->adc_init_cal_nvm_disable)
+			is_adc_nvm_fused = 0;
+
 		if (is_adc_nvm_fused)
 			init_cal_cfg = ADI_APOLLO_INIT_CAL_ENABLED_WARMBOOT_FROM_NVM;
 		else

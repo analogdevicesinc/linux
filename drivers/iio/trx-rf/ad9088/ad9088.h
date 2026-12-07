@@ -290,6 +290,7 @@ struct ad9088_phy {
 
 	bool hsci_use_auto_linkup_mode;
 	bool hsci_disable_after_initial_configuration;
+	bool adc_init_cal_nvm_disable;
 	bool aion_background_serial_alignment_en;
 	bool fnco_dual_modulus_mode_en;
 	bool cnco_dual_modulus_mode_en;
