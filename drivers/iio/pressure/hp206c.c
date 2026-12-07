@@ -399,18 +399,11 @@ static const struct i2c_device_id hp206c_id[] = {
 };
 MODULE_DEVICE_TABLE(i2c, hp206c_id);
 
-static const struct acpi_device_id hp206c_acpi_match[] = {
-	{ .id = "HOP206C" },
-	{ }
-};
-MODULE_DEVICE_TABLE(acpi, hp206c_acpi_match);
-
 static struct i2c_driver hp206c_driver = {
 	.probe = hp206c_probe,
 	.id_table = hp206c_id,
 	.driver = {
 		.name = "hp206c",
-		.acpi_match_table = hp206c_acpi_match,
 	},
 };
 
