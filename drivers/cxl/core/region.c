@@ -2922,16 +2922,6 @@ struct cxl_poison_context {
 	u64 offset;
 };
 
-/*
- * A device may answer a Get Poison List request with "physical address
- * specified is invalid" (-EFAULT). That answer is tolerated for a RAM
- * partition and the poison walk continues.
- */
-static inline bool poison_efault_forgiven(int rc, enum cxl_partition_mode mode)
-{
-	return rc == -EFAULT && mode == CXL_PARTMODE_RAM;
-}
-
 static int cxl_get_poison_unmapped(struct cxl_memdev *cxlmd,
 				   struct cxl_poison_context *ctx)
 {
