@@ -492,7 +492,11 @@ static int add_existing_master_key(struct fscrypt_master_key *mk,
 			 * Raced with the last active ref being dropped, so the
 			 * key has become, or is about to become, "absent".
 			 * Therefore, we need to allocate a new key struct.
+			 *
+			 * For v2 keys, the key quota was already charged.
+			 * Release it to avoid temporarily double-charging.
 			 */
+			clear_mk_users(mk);
 			return KEY_DEAD;
 		}
 		move_master_key_secret(&mk->mk_secret, secret);
@@ -526,6 +530,7 @@ static int do_add_master_key(struct super_block *sb,
 		down_write(&mk->mk_sem);
 		err = add_existing_master_key(mk, secret);
 		up_write(&mk->mk_sem);
+		fscrypt_put_master_key(mk);
 		if (err == KEY_DEAD) {
 			/*
 			 * We found a key struct, but it's already been fully
@@ -535,7 +540,6 @@ static int do_add_master_key(struct super_block *sb,
 			 */
 			err = add_new_master_key(sb, secret, mk_spec);
 		}
-		fscrypt_put_master_key(mk);
 	}
 	return err;
 }
