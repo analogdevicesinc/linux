@@ -1762,6 +1762,26 @@ static inline void hci_conn_put(struct hci_conn *conn)
 	put_device(&conn->dev);
 }
 
+static inline void hci_conn_queue_le_timeout(struct hci_conn *conn)
+{
+	hci_conn_get(conn);
+	if (!queue_delayed_work(conn->hdev->workqueue, &conn->le_conn_timeout,
+				conn->conn_timeout))
+		hci_conn_put(conn);
+}
+
+static inline void hci_conn_cancel_le_timeout(struct hci_conn *conn)
+{
+	if (cancel_delayed_work(&conn->le_conn_timeout))
+		hci_conn_put(conn);
+}
+
+static inline void hci_conn_disable_le_timeout(struct hci_conn *conn)
+{
+	if (disable_delayed_work(&conn->le_conn_timeout))
+		hci_conn_put(conn);
+}
+
 static inline struct hci_conn *hci_conn_hold(struct hci_conn *conn)
 {
 	BT_DBG("hcon %p orig refcnt %d", conn, atomic_read(&conn->refcnt));

@@ -1643,9 +1643,7 @@ static u8 hci_cc_le_set_adv_enable(struct hci_dev *hdev, void *data,
 
 		conn = hci_lookup_le_connect(hdev);
 		if (conn)
-			queue_delayed_work(hdev->workqueue,
-					   &conn->le_conn_timeout,
-					   conn->conn_timeout);
+			hci_conn_queue_le_timeout(conn);
 	} else {
 		hci_dev_clear_flag(hdev, HCI_LE_ADV);
 	}
@@ -1721,9 +1719,7 @@ static u8 hci_cc_le_set_ext_adv_enable(struct hci_dev *hdev, void *data,
 
 		conn = hci_lookup_le_connect(hdev);
 		if (conn)
-			queue_delayed_work(hdev->workqueue,
-					   &conn->le_conn_timeout,
-					   conn->conn_timeout);
+			hci_conn_queue_le_timeout(conn);
 	} else {
 		if (cp->num_of_sets) {
 			hci_le_ext_adv_set_enabled(hdev, set->handle, false);
@@ -3684,6 +3680,22 @@ unlock:
 	hci_dev_unlock(hdev);
 }
 
+/* Authentication Complete and Read Remote (Extended) Features Complete
+ * are only defined for BR/EDR links. Their handlers complete the setup of
+ * an ACL link and drop the reference it took in BT_CONFIG, so ignore them
+ * for a handle that belongs to any other link type.
+ */
+static bool hci_conn_is_acl(struct hci_dev *hdev, struct hci_conn *conn,
+			    u8 event)
+{
+	if (conn->type == ACL_LINK)
+		return true;
+
+	bt_dev_err_ratelimited(hdev, "event 0x%2.2x for non-ACL handle 0x%4.4x",
+			       event, conn->handle);
+	return false;
+}
+
 static void hci_auth_complete_evt(struct hci_dev *hdev, void *data,
 				  struct sk_buff *skb)
 {
@@ -3696,6 +3708,9 @@ static void hci_auth_complete_evt(struct hci_dev *hdev, void *data,
 
 	conn = hci_conn_hash_lookup_handle(hdev, __le16_to_cpu(ev->handle));
 	if (!conn)
+		goto unlock;
+
+	if (!hci_conn_is_acl(hdev, conn, HCI_EV_AUTH_COMPLETE))
 		goto unlock;
 
 	if (!ev->status) {
@@ -4094,6 +4109,9 @@ static void hci_remote_features_evt(struct hci_dev *hdev, void *data,
 
 	conn = hci_conn_hash_lookup_handle(hdev, __le16_to_cpu(ev->handle));
 	if (!conn)
+		goto unlock;
+
+	if (!hci_conn_is_acl(hdev, conn, HCI_EV_REMOTE_FEATURES))
 		goto unlock;
 
 	if (!ev->status)
@@ -5527,6 +5545,9 @@ static void hci_remote_ext_features_evt(struct hci_dev *hdev, void *data,
 	if (!conn)
 		goto unlock;
 
+	if (!hci_conn_is_acl(hdev, conn, HCI_EV_REMOTE_EXT_FEATURES))
+		goto unlock;
+
 	if (ev->page < HCI_MAX_PAGES)
 		memcpy(conn->features[ev->page], ev->features, 8);
 
@@ -6474,7 +6495,7 @@ static void le_conn_complete_evt(struct hci_dev *hdev, u8 status,
 			}
 		}
 	} else {
-		cancel_delayed_work(&conn->le_conn_timeout);
+		hci_conn_cancel_le_timeout(conn);
 	}
 
 	/* The HCI_LE_Connection_Complete event is only sent once per connection.

@@ -2131,7 +2131,7 @@ static void btusb_free_deferred(struct btusb_data *data)
 	/* Deferred URBs were never submitted, so their completion won't run. */
 	while ((urb = usb_get_from_anchor(&data->deferred))) {
 		kfree(urb->setup_packet);
-		kfree_skb(urb->context);
+		dev_kfree_skb_any(urb->context);
 		usb_free_urb(urb);
 	}
 }
@@ -5014,7 +5014,7 @@ static void play_deferred(struct btusb_data *data)
 				BT_ERR("%s urb %p submission failed (%d)",
 				       data->hdev->name, urb, -err);
 			kfree(urb->setup_packet);
-			kfree_skb(urb->context);
+			dev_kfree_skb_any(urb->context);
 			usb_unanchor_urb(urb);
 			usb_free_urb(urb);
 			break;

@@ -6318,7 +6318,7 @@ int hci_dev_close_sync(struct hci_dev *hdev)
 		disable_delayed_work(&conn->disc_work);
 		disable_delayed_work(&conn->auto_accept_work);
 		disable_delayed_work(&conn->idle_work);
-		disable_delayed_work(&conn->le_conn_timeout);
+		hci_conn_disable_le_timeout(conn);
 	}
 	hci_dev_unlock(hdev);
 
@@ -8055,6 +8055,13 @@ static void create_le_conn_complete(struct hci_dev *hdev, void *data, int err)
 	if (err == -ECANCELED)
 		goto done;
 
+	/* Flush to make sure we send create conn cancel command if needed.
+	 * Flush before taking hdev->lock since le_conn_timeout() acquires
+	 * hdev->lock.
+	 */
+	if (err)
+		flush_delayed_work(&conn->le_conn_timeout);
+
 	hci_dev_lock(hdev);
 
 	if (!hci_conn_valid(hdev, conn))
@@ -8074,8 +8081,6 @@ static void create_le_conn_complete(struct hci_dev *hdev, void *data, int err)
 	if (conn->state != BT_CONNECT)
 		goto unlock;
 
-	/* Flush to make sure we send create conn cancel command if needed */
-	flush_delayed_work(&conn->le_conn_timeout);
 	hci_conn_failed(conn, bt_status(err));
 
 unlock:
