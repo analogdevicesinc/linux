@@ -271,7 +271,8 @@ static void adi_twi_handle_interrupt(struct adi_twi_iface *iface,
 	if (twi_int_status & MCOMP) {
 		if (twi_int_status & (XMTSERV | RCVSERV) &&
 			(ioread16(&iface->regs_base->master_ctl) & MEN) == 0 &&
-			(iface->cur_mode == TWI_I2C_MODE_REPEAT ||
+			((iface->cur_mode == TWI_I2C_MODE_REPEAT &&
+			  iface->cur_msg + 1 < iface->msg_num) ||
 			iface->cur_mode == TWI_I2C_MODE_COMBINED)) {
 			iface->result = -EIO;
 			iowrite16(0, &iface->regs_base->int_mask);
