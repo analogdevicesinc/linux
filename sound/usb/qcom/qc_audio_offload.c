@@ -1563,7 +1563,7 @@ static void handle_uaudio_stream_req(struct qmi_handle *handle,
 	int datainterval = -EINVAL;
 	int info_idx = -EINVAL;
 	struct intf_info *info;
-	u8 pcm_card_num;
+	u16 pcm_card_num;
 	u8 pcm_dev_num;
 	u8 direction;
 	int ret = 0;
