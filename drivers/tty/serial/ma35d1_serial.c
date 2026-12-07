@@ -734,8 +734,12 @@ static int ma35d1serial_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_put_clk;
 
-	if (up->port.line != 0)
-		up->port.uartclk = clk_get_rate(up->clk);
+	up->port.uartclk = clk_get_rate(up->clk);
+	if (!up->port.uartclk) {
+		dev_err(&pdev->dev, "failed to get core clk rate\n");
+		ret = -EINVAL;
+		goto err_clk_disable;
+	}
 
 	ret = platform_get_irq(pdev, 0);
 	if (ret < 0)
