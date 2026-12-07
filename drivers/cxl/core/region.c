@@ -2937,12 +2937,8 @@ static int cxl_get_poison_unmapped(struct cxl_memdev *cxlmd,
 {
 	struct cxl_dev_state *cxlds = cxlmd->cxlds;
 	const struct resource *res;
-	struct resource *p, *last;
 	u64 offset, length;
 	int rc = 0;
-
-	if (ctx->part < 0)
-		return 0;
 
 	/*
 	 * Collect poison for the remaining unmapped resources after
@@ -2950,10 +2946,8 @@ static int cxl_get_poison_unmapped(struct cxl_memdev *cxlmd,
 	 */
 	for (int i = ctx->part; i < cxlds->nr_partitions; i++) {
 		res = &cxlds->part[i].res;
-		for (p = res->child, last = NULL; p; p = p->sibling)
-			last = p;
-		if (last)
-			offset = last->end + 1;
+		if (i == ctx->part)
+			offset = ctx->offset;
 		else
 			offset = res->start;
 		length = res->end - offset + 1;
@@ -3011,14 +3005,14 @@ static int poison_by_decoder(struct device *dev, void *arg)
 		rc = cxl_mem_get_poison(cxlmd, offset, length, cxled->cxld.region);
 		if (rc && !poison_efault_forgiven(rc, mode))
 			return rc;
+
+		ctx->offset = cxled->dpa_res->end + 1;
+		ctx->part = cxled->part;
 	}
 
 	/* Iterate until commit_end is reached */
-	if (cxled->cxld.id == ctx->port->commit_end) {
-		ctx->offset = cxled->dpa_res->end + 1;
-		ctx->part = cxled->part;
+	if (cxled->cxld.id == ctx->port->commit_end)
 		return 1;
-	}
 
 	return 0;
 }
