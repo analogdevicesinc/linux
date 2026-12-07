@@ -162,6 +162,7 @@ typedef struct {
 #include "../../include/linux/device-id/scmi.h"
 #include "../../include/linux/device-id/sdio.h"
 #include "../../include/linux/device-id/sdw.h"
+#include "../../include/linux/device-id/serdev.h"
 #include "../../include/linux/device-id/serio.h"
 #include "../../include/linux/device-id/slim.h"
 #include "../../include/linux/device-id/spi.h"

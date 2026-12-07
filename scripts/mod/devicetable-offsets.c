@@ -43,6 +43,7 @@
 #include <linux/device-id/scmi.h>
 #include <linux/device-id/sdio.h>
 #include <linux/device-id/sdw.h>
+#include <linux/device-id/serdev.h>
 #include <linux/device-id/serio.h>
 #include <linux/device-id/slim.h>
 #include <linux/device-id/spi.h>
