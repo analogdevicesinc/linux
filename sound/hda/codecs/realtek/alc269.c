@@ -687,12 +687,14 @@ static void alc225_shutup(struct hda_codec *codec)
 
 		msleep(75);
 
-		if (hp1_pin_sense)
-			snd_hda_codec_write(codec, hp_pin, 0,
-				    AC_VERB_SET_PIN_WIDGET_CONTROL, 0x0);
-		if (hp2_pin_sense)
-			snd_hda_codec_write(codec, 0x16, 0,
-				    AC_VERB_SET_PIN_WIDGET_CONTROL, 0x0);
+		if (!spec->no_shutup_pins) {
+			if (hp1_pin_sense)
+				snd_hda_codec_write(codec, hp_pin, 0,
+					    AC_VERB_SET_PIN_WIDGET_CONTROL, 0x0);
+			if (hp2_pin_sense)
+				snd_hda_codec_write(codec, 0x16, 0,
+					    AC_VERB_SET_PIN_WIDGET_CONTROL, 0x0);
+		}
 
 		msleep(75);
 		alc_update_coef_idx(codec, 0x4a, 3 << 10, 0);
