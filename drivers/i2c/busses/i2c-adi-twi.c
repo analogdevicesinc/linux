@@ -404,6 +404,8 @@ static int adi_twi_do_master_xfer(struct i2c_adapter *adap,
 
 	if (iface->msg_num > 1)
 		iface->cur_mode = TWI_I2C_MODE_REPEAT;
+	else
+		iface->cur_mode = TWI_I2C_MODE_STANDARD;
 	iface->manual_stop = 0;
 	iface->transPtr = pmsg->buf;
 	iface->writeNum = iface->readNum = pmsg->len;
