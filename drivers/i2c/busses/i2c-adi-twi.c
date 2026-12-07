@@ -268,7 +268,7 @@ static void adi_twi_handle_interrupt(struct adi_twi_iface *iface,
 			(ioread16(&iface->regs_base->master_ctl) & MEN) == 0 &&
 			(iface->cur_mode == TWI_I2C_MODE_REPEAT ||
 			iface->cur_mode == TWI_I2C_MODE_COMBINED)) {
-			iface->result = -1;
+			iface->result = -EIO;
 			iowrite16(0, &iface->regs_base->int_mask);
 			iowrite16(0, &iface->regs_base->master_ctl);
 		} else if (iface->cur_mode == TWI_I2C_MODE_COMBINED) {
@@ -456,7 +456,7 @@ static int adi_twi_do_master_xfer(struct i2c_adapter *adap,
 			if (handled == IRQ_HANDLED && iface->result)
 				break;
 			if (--timeout == 0) {
-				iface->result = -1;
+				iface->result = -ETIMEDOUT;
 				dev_err(&adap->dev, "master polling timeout");
 				break;
 			}
@@ -465,7 +465,7 @@ static int adi_twi_do_master_xfer(struct i2c_adapter *adap,
 		while (!iface->result) {
 			if (!wait_for_completion_timeout(&iface->complete,
 				adap->timeout)) {
-				iface->result = -1;
+				iface->result = -ETIMEDOUT;
 				dev_err(&adap->dev, "master transfer timeout");
 			}
 		}
@@ -580,7 +580,7 @@ int adi_twi_do_smbus_xfer(struct i2c_adapter *adap, u16 addr,
 		iface->transPtr = (u8 *)&data->block[1];
 		break;
 	default:
-		return -1;
+		return -EOPNOTSUPP;
 	}
 
 	iface->result = 0;
@@ -697,7 +697,7 @@ int adi_twi_do_smbus_xfer(struct i2c_adapter *adap, u16 addr,
 			if (handled == IRQ_HANDLED && iface->result)
 				break;
 			if (--timeout == 0) {
-				iface->result = -1;
+				iface->result = -ETIMEDOUT;
 				dev_err(&adap->dev, "smbus polling timeout");
 				break;
 			}
@@ -706,13 +706,13 @@ int adi_twi_do_smbus_xfer(struct i2c_adapter *adap, u16 addr,
 		while (!iface->result) {
 			if (!wait_for_completion_timeout(&iface->complete,
 				adap->timeout)) {
-				iface->result = -1;
+				iface->result = -ETIMEDOUT;
 				dev_err(&adap->dev, "smbus transfer timeout");
 			}
 		}
 	}
 
-	rc = (iface->result >= 0) ? 0 : -1;
+	rc = (iface->result >= 0) ? 0 : iface->result;
 
 	return rc;
 }
