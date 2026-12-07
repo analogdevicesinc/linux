@@ -24,10 +24,10 @@ sua entrada na comunidade do kernel.
 .. toctree::
    :maxdepth: 1
 
-   Como começar <howto>
-   Guia do Processo de Desenvolvimento <development-process>
-   Enviando patches: o guia essencial para colocar o seu código no kernel <submitting-patches>
-   Lista de verificação para submissão de patches do kernel Linux <submit-checklist>
+   howto
+   development-process
+   submitting-patches
+   submit-checklist
 
 Ferramentas e guias técnicos para desenvolvedores do kernel
 -----------------------------------------------------------
@@ -38,16 +38,16 @@ devem estar familiarizados.
 .. toctree::
    :maxdepth: 1
 
-   Requisitos mínimos <changes>
-   Linguagem de programação <programming-language>
-   Estilo de codificação do kernel Linux <coding-style>
-   Guia PGP para mantenedores do kernel <maintainer-pgp-guide>
-   Informações sobre clientes de email para Linux <email-clients>
-   Como aplicar patches <applying-patches>
-   Backporting e resolução de conflitos <backporting>
-   Adicionando uma nova chamada de Sistema <adding-syscalls>
-   Por que a classe de tipo "volatile" não deve ser usada <volatile-considered-harmful>
-   Como não Deixar as ioctls malfeitas <botching-up-ioctls>
+   changes
+   programming-language
+   coding-style
+   maintainer-pgp-guide
+   email-clients
+   applying-patches
+   backporting
+   adding-syscalls
+   volatile-considered-harmful
+   botching-up-ioctls
 
 Guias de políticas e declarações de desenvolvedores
 ---------------------------------------------------
@@ -58,18 +58,18 @@ Estas são as regras pelas quais tentamos viver na comunidade do kernel
 .. toctree::
    :maxdepth: 1
 
-   Regras de licenciamento <license-rules>
-   Código de Conduta de Compromisso do Colaborador <code-of-conduct>
-   Interpretação do Código de Conduta do Kernel Linux <code-of-conduct-interpretation>
-   Modelos de Maturidade para Contribuição no Kernel Linux <contribution-maturity-model.rst>
-   Declaração de Aplicação do Kernel Linux <kernel-enforcement-statement>
-   Declaração sobre Drivers do Kernel <kernel-driver-statement>
-   A interface de drivers do kernel Linux <stable-api-nonsense>
-   Estilo de gerenciamento do kernel Linux <management-style>
-   Diretrizes para pesquisadores <researcher-guidelines>
-   Assistentes de código <coding-assistants>
-   O manual da árvore tip <maintainer-tip>
-   Conclave (Continuidade do projeto) <conclave>
+   license-rules
+   code-of-conduct
+   code-of-conduct-interpretation
+   contribution-maturity-model
+   kernel-enforcement-statement
+   kernel-driver-statement
+   stable-api-nonsense
+   management-style
+   researcher-guidelines
+   coding-assistants
+   maintainer-tip
+   conclave
 
 Lidando com bugs
 ----------------
@@ -81,10 +81,10 @@ gerenciamento de bugs e vulnerabilidades.
 .. toctree::
    :maxdepth: 1
 
-   Dicas de depuração para desenvolvedores do Kernel Linux <debugging/index>
-   Falhas de segurança <security-bugs>
-   Problemas de hardware sob embargo <embargoed-hardware-issues>
-   CVEs <cve>
+   debugging/index
+   security-bugs
+   embargoed-hardware-issues
+   cve
 
 Informações para mantenedores
 -----------------------------
@@ -95,12 +95,12 @@ mantenedores de subsistemas.
 .. toctree::
    :maxdepth: 1
 
-   Manuais dos mantenedores <maintainer-handbooks>
-   Processo do subsistema de rede (netdev) <maintainer-netdev>
-   Processo do subsistema SoC <maintainer-soc>
-   Conformidade de DTS para SoC <maintainer-soc-clean-dts>
-   Processo do subsistema KVM x86 <maintainer-kvm-x86>
-   Subsistema de Devicetree e Open Firmware <maintainer-devicetree>
+   maintainer-handbooks
+   maintainer-netdev
+   maintainer-soc
+   maintainer-soc-clean-dts
+   maintainer-kvm-x86
+   maintainer-devicetree
 
 Outros materiais
 ----------------
@@ -111,5 +111,5 @@ a maioria dos desenvolvedores:
 .. toctree::
    :maxdepth: 1
 
-   Index de documentos do Kernel <kernel-docs>
-   Interfaces, recursos de linguagem, atributos e convenções obsoletos <deprecated>
+   kernel-docs
+   deprecated
