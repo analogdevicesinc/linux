@@ -736,6 +736,29 @@ static void adsp_gpio_irq_eoi(struct irq_data *data)
 		parent->chip->irq_eoi(parent);
 }
 
+static int adsp_gpio_irq_reqres(struct irq_data *data)
+{
+	struct gpio_chip *gc = irq_data_get_irq_chip_data(data);
+	struct adsp_port *port = gpiochip_get_data(gc);
+	irq_hw_number_t gpio = irqd_to_hwirq(data);
+	int ret;
+
+	ret = gpiochip_reqres_irq(gc, gpio);
+	if (ret)
+		return ret;
+
+	writel(BIT(gpio), port->regs + ADSP_PORT_INEN_SET);
+
+	return 0;
+}
+
+static void adsp_gpio_irq_relres(struct irq_data *data)
+{
+	struct gpio_chip *gc = irq_data_get_irq_chip_data(data);
+
+	gpiochip_relres_irq(gc, irqd_to_hwirq(data));
+}
+
 static const struct irq_chip adsp_gpio_irq_chip = {
 	.name = "adsp-gpio",
 	.irq_enable = adsp_gpio_irq_enable,
@@ -744,11 +767,12 @@ static const struct irq_chip adsp_gpio_irq_chip = {
 	.irq_set_type = irq_chip_set_type_parent,
 	.irq_ack = adsp_gpio_irq_ack,
 	.irq_eoi = adsp_gpio_irq_eoi,
+	.irq_request_resources = adsp_gpio_irq_reqres,
+	.irq_release_resources = adsp_gpio_irq_relres,
 	.flags = IRQCHIP_SET_TYPE_MASKED |
 		 IRQCHIP_EOI_IF_HANDLED |
 		 IRQCHIP_EOI_THREADED |
 		 IRQCHIP_IMMUTABLE,
-	GPIOCHIP_IRQ_RESOURCE_HELPERS,
 };
 
 static int adsp_pinctrl_register_port(struct adsp_port *port)
