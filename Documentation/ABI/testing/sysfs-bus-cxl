@@ -352,9 +352,11 @@ Description:
 		not actively decoding, or no DPA allocation policy has been
 		set.
 
-		'mode' can be written, when the decoder is in the 'disabled'
-		state, with either 'ram' or 'pmem' to set the boundaries for the
-		next allocation.
+		When the decoder is disabled, write 'ram' or 'pmem' to 'mode'
+		to select the partition for the next DPA allocation. Changing
+		the mode while DPA is allocated fails with -EBUSY. To change
+		the mode, first release the allocation by writing 0 to
+		'dpa_size'.
 
 
 What:		/sys/bus/cxl/devices/decoderX.Y/dpa_resource
