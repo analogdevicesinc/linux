@@ -761,10 +761,8 @@ int cs35l56_runtime_resume_common(struct cs35l56_base *cs35l56_base, bool is_sou
 		cs35l56_issue_wake_event(cs35l56_base);
 
 	ret = cs35l56_wait_for_firmware_boot(cs35l56_base);
-	if (ret) {
-		dev_err(cs35l56_base->dev, "Hibernate wake failed: %d\n", ret);
+	if (ret)
 		goto err;
-	}
 
 	regcache_cache_only(cs35l56_base->regmap, false);
 
