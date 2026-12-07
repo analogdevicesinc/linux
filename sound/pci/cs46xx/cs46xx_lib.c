@@ -1254,7 +1254,10 @@ static int snd_cs46xx_capture_hw_params(struct snd_pcm_substream *substream,
 #ifdef CONFIG_SND_CS46XX_NEW_DSP
 	cs46xx_dsp_pcm_ostream_set_period (chip, params_period_bytes(hw_params));
 #endif
-	if (runtime->periods == CS46XX_FRAGS) {
+	if (params_periods(hw_params) == CS46XX_FRAGS &&
+	    params_buffer_bytes(hw_params) ==
+	    params_period_bytes(hw_params) * CS46XX_FRAGS &&
+	    params_buffer_bytes(hw_params) <= chip->capt.hw_buf.bytes) {
 		if (runtime->dma_area != chip->capt.hw_buf.area)
 			snd_pcm_lib_free_pages(substream);
 		snd_pcm_set_runtime_buffer(substream, &chip->capt.hw_buf);
