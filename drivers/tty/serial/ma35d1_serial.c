@@ -588,7 +588,7 @@ static void ma35d1serial_console_write(struct console *co, const char *s, u32 co
 		uart_port_unlock_irqrestore(&up->port, flags);
 }
 
-static int __init ma35d1serial_console_setup(struct console *co, char *options)
+static int ma35d1serial_console_setup(struct console *co, char *options)
 {
 	struct device_node *np;
 	struct uart_ma35d1_port *p;
