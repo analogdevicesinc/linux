@@ -1,6 +1,6 @@
 soc/arm
 	arm/boards
-		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/soc/soc tags/board-remove-for-7
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/soc/soc tags/board-remove-for-7.5
 	frank.li/arm-mach
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-soc-7.5
 
@@ -45,20 +45,28 @@ soc/defconfig
 soc/late
 
 arm/fixes
-	<no branch> (09fd63fe687ffa2d6594cd31d6fcf5fa7740a63c)
-		git://git.kernel.org/pub/scm/linux/kernel/git/sudeep.holla/linux tags/arm-fw-fixes-7.4
-	<no branch> (8ca80811c3ba01691b424f4fef4db8960955df4f)
-		git://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-fixes-for-v7.4-tag1
-	<no branch> (a6b33da67ef16a4bdf359d4e76870b1ba1a1360a)
-		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux tags/samsung-fixes-7.4
-	<no branch> (acba37c2e2df26ad722d470777044fd21620834e)
-		https://git.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-fixes-7.4
-	<no branch> (f172beb64c26e2f4f3a1e7e92e6e710241a29c1e)
-		https://github.com/Broadcom/stblinux tags/arm-soc/for-7.4/maintainers-fixes
-	<no branch> (1a509eca07176bc3363031c030d038ca9be9dfc0)
-		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux-mem-ctrl tags/memory-controller-drv-fixes-7.4
-	<no branch> (109d5fda6c07649d4bb9270fd99f5c75e3e49fde)
-		https://github.com/Broadcom/stblinux tags/arm-soc/for-7.4/drivers-fixes
+	<no branch> (5f1bad1c10cbd008a6b2042cc4cb486f6b2e29e2)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/qtee-fix-for-v7.4
+	<no branch> (c44eef6401b625f292f51e854e5a829e2e6748e1)
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-fixes-for-7.4
+	<no branch> (67b58fac77db8d2653e53266f62964cba96397fb)
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-fixes-for-7.4
+	<no branch> (76313284b6a34ae7fde7ce18f815d25bdb1f5e62)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix-for-v7.4
+	<no branch> (e4284bb8eb05d78cd1d79f618bd4c931d9ad33d5)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix2-for-v7.4
+	<no branch> (12f2ff98369b3b1072e8ceb98f3bdc13154304bd)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix3-for-v7.4
+	<no branch> (6a03553ffeb58e618b8938b11f59b8c8729f278c)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix4-for-v7.4
+	<no branch> (a06ba9d002b09160f99b19996ea244726765811a)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/optee-fix-for-v7.4
+	patch
+		pinctrl: spear: replace GPLv2 license headers with SPDX-License-Identifier
+	<no branch> (c810a7d641c5daea788fd1e6e88cd9ca6d393006)
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.4-soc-fixes
+	<no branch> (8ba5d858f3477d70ac5da09b7b887e79f5fa6cea)
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.4-arm64-dt-fixes
 
 soc/newsoc
 	newsoc/ambarella
