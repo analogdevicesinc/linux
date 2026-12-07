@@ -164,6 +164,18 @@ static const struct ad4000_time_spec ad7980_t_spec = {
 	.t_quiet2_ns = 0,
 };
 
+/* ADAQ7980 */
+static const struct ad4000_time_spec adaq7980_t_spec = {
+	.t_conv_ns = 550,
+	.t_quiet2_ns = 0,
+};
+
+/* ADAQ7988 */
+static const struct ad4000_time_spec adaq7988_t_spec = {
+	.t_conv_ns = 1000,
+	.t_quiet2_ns = 0,
+};
+
 /* AD7946, AD7686, AD7688, AD7988-5, AD7693 */
 static const struct ad4000_time_spec ad7686_t_spec = {
 	.t_conv_ns = 1600,
@@ -484,6 +496,22 @@ static const struct ad4000_chip_info ad7988_5_chip_info = {
 	.chan_spec = AD4000_PSEUDO_DIFF_CHANNELS('u', 16, 0),
 	.offload_chan_spec = AD4000_PSEUDO_DIFF_CHANNEL('u', 16, 0, 1),
 	.time_spec = &ad7686_t_spec,
+	.max_rate_hz = 500 * KILO,
+};
+
+static const struct ad4000_chip_info adaq7980_chip_info = {
+	.dev_name = "adaq7980",
+	.chan_spec = AD4000_PSEUDO_DIFF_CHANNELS('u', 16, 0),
+	.offload_chan_spec = AD4000_PSEUDO_DIFF_CHANNEL('u', 16, 0, 1),
+	.time_spec = &adaq7980_t_spec,
+	.max_rate_hz = 1 * MEGA,
+};
+
+static const struct ad4000_chip_info adaq7988_chip_info = {
+	.dev_name = "adaq7988",
+	.chan_spec = AD4000_PSEUDO_DIFF_CHANNELS('u', 16, 0),
+	.offload_chan_spec = AD4000_PSEUDO_DIFF_CHANNEL('u', 16, 0, 1),
+	.time_spec = &adaq7988_t_spec,
 	.max_rate_hz = 500 * KILO,
 };
 
@@ -1107,6 +1135,19 @@ static int ad4000_probe(struct spi_device *spi)
 
 		break;
 	case AD4000_SDI_VIO:
+		/*
+		 * The ADC SDI line must be kept high at all times. If it is
+		 * routed to the controller MOSI instead of being tied to VIO,
+		 * request the SPI controller to make MOSI idle high. This must
+		 * be set before the SPI messages are optimized.
+		 */
+		if (spi->controller->mode_bits & SPI_MOSI_IDLE_HIGH) {
+			spi->mode |= SPI_MOSI_IDLE_HIGH;
+			ret = spi_setup(spi);
+			if (ret < 0)
+				return ret;
+		}
+
 		if (st->using_offload) {
 			indio_dev->info = &ad4000_offload_info;
 			indio_dev->channels = &chip->offload_chan_spec;
@@ -1192,6 +1233,8 @@ static const struct spi_device_id ad4000_id[] = {
 	{ "ad4022", (kernel_ulong_t)&ad4022_chip_info },
 	{ "adaq4001", (kernel_ulong_t)&adaq4001_chip_info },
 	{ "adaq4003", (kernel_ulong_t)&adaq4003_chip_info },
+	{ "adaq7980", (kernel_ulong_t)&adaq7980_chip_info },
+	{ "adaq7988", (kernel_ulong_t)&adaq7988_chip_info },
 	{ "ad7685", (kernel_ulong_t)&ad7685_chip_info },
 	{ "ad7686", (kernel_ulong_t)&ad7686_chip_info },
 	{ "ad7687", (kernel_ulong_t)&ad7687_chip_info },
@@ -1228,6 +1271,8 @@ static const struct of_device_id ad4000_of_match[] = {
 	{ .compatible = "adi,ad4022", .data = &ad4022_chip_info },
 	{ .compatible = "adi,adaq4001", .data = &adaq4001_chip_info },
 	{ .compatible = "adi,adaq4003", .data = &adaq4003_chip_info },
+	{ .compatible = "adi,adaq7980", .data = &adaq7980_chip_info },
+	{ .compatible = "adi,adaq7988", .data = &adaq7988_chip_info },
 	{ .compatible = "adi,ad7685", .data = &ad7685_chip_info },
 	{ .compatible = "adi,ad7686", .data = &ad7686_chip_info },
 	{ .compatible = "adi,ad7687", .data = &ad7687_chip_info },
