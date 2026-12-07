@@ -1967,35 +1967,38 @@ static int qc_usb_audio_probe(struct auxiliary_device *auxdev,
 		goto free_svc;
 	}
 
+	ret = qc_usb_audio_offload_init_qmi_dev();
+	if (ret)
+		goto free_qmi_hdl;
+
+	uaudio_qdev->auxdev = auxdev;
+	uaudio_svc = svc;
+
 	ret = qmi_handle_init(svc->uaudio_svc_hdl,
 			      QMI_UAUDIO_STREAM_REQ_MSG_V01_MAX_MSG_LEN,
 			      &uaudio_svc_ops_options,
 			      uaudio_stream_req_handlers);
 	if (ret)
-		goto free_qmi_hdl;
+		goto cleanup_qmi_dev;
 
 	ret = qmi_add_server(svc->uaudio_svc_hdl, UAUDIO_STREAM_SERVICE_ID_V01,
 			     UAUDIO_STREAM_SERVICE_VERS_V01, 0);
 	if (ret)
 		goto release_qmi_hdl;
 
-	uaudio_svc = svc;
-
-	qc_usb_audio_offload_init_qmi_dev();
-	uaudio_qdev->auxdev = auxdev;
-
 	ret = snd_usb_register_platform_ops(&offload_ops);
 	if (ret < 0)
-		goto release_qmi;
+		goto release_qmi_hdl;
 
 	snd_usb_rediscover_devices();
 
 	return 0;
 
-release_qmi:
-	qc_usb_audio_cleanup_qmi_dev();
 release_qmi_hdl:
 	qmi_handle_release(svc->uaudio_svc_hdl);
+cleanup_qmi_dev:
+	uaudio_svc = NULL;
+	qc_usb_audio_cleanup_qmi_dev();
 free_qmi_hdl:
 	kfree(svc->uaudio_svc_hdl);
 free_svc:
@@ -2019,12 +2022,12 @@ static void qc_usb_audio_remove(struct auxiliary_device *auxdev)
 	for (idx = 0; idx < SNDRV_CARDS; idx++)
 		qc_usb_audio_offload_disconnect(uadev[idx].chip);
 
+	qmi_handle_release(svc->uaudio_svc_hdl);
+	uaudio_svc = NULL;
 	qc_usb_audio_cleanup_qmi_dev();
 
-	qmi_handle_release(svc->uaudio_svc_hdl);
 	kfree(svc->uaudio_svc_hdl);
 	kfree(svc);
-	uaudio_svc = NULL;
 }
 
 static const struct auxiliary_device_id qc_usb_audio_table[] = {
