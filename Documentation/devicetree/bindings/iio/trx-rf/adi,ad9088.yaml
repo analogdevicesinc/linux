@@ -70,6 +70,12 @@ properties:
     type: boolean
     description: Disable HSCI after initial configuration.
 
+  adi,adc-init-cal-nvm-disable:
+    type: boolean
+    description:
+      Run the full ADC init calibration instead of the warm boot from the
+      calibration data fused in NVM.
+
   adi,multidevice-instance-count:
     $ref: /schemas/types.yaml#/definitions/uint32
     description: Number of multidevice instances.
