@@ -123,7 +123,7 @@ amdxdna_gem_heap_alloc(struct amdxdna_gem_obj *abo)
 	mutex_lock(&client->mm_lock);
 
 	if (!mem->size || mem->size > xdna->dev_info->dev_heap_max_size) {
-		XDNA_ERR(xdna, "Invalid dev bo size 0x%lx, max heap 0x%lx",
+		XDNA_DBG(xdna, "Invalid dev bo size 0x%lx, max heap 0x%lx",
 			 mem->size, xdna->dev_info->dev_heap_max_size);
 		ret = -EINVAL;
 		goto unlock_out;
@@ -1111,7 +1111,7 @@ amdxdna_gem_create_cbuf_object(struct drm_device *dev, struct amdxdna_drm_create
 	u64 align;
 
 	if (!size) {
-		XDNA_ERR(xdna, "Invalid BO size 0x%llx", args->size);
+		XDNA_DBG(xdna, "Invalid BO size 0x%llx", args->size);
 		return ERR_PTR(-EINVAL);
 	}
 
@@ -1220,7 +1220,7 @@ amdxdna_drm_create_dev_heap_bo(struct drm_device *dev,
 	WARN_ON(!is_power_of_2(xdna->dev_info->dev_mem_size));
 	XDNA_DBG(xdna, "Requested dev heap size 0x%llx", args->size);
 	if (!args->size || !IS_ALIGNED(args->size, xdna->dev_info->dev_mem_size)) {
-		XDNA_ERR(xdna, "The dev heap size 0x%llx is not multiple of 0x%lx",
+		XDNA_DBG(xdna, "The dev heap size 0x%llx is not multiple of 0x%lx",
 			 args->size, xdna->dev_info->dev_mem_size);
 		return ERR_PTR(-EINVAL);
 	}
@@ -1235,14 +1235,14 @@ amdxdna_drm_create_dev_heap_bo(struct drm_device *dev,
 
 	if (!xdna->dev_info->ops->hwctx_heap_expand &&
 	    client->dev_heap_nid > 0) {
-		XDNA_ERR(xdna, "Heap expansion is not supported");
+		XDNA_DBG(xdna, "Heap expansion is not supported");
 		ret = -EOPNOTSUPP;
 		goto mm_unlock;
 	}
 
 	if (client->total_heap_size + abo->mem.size >
 	    xdna->dev_info->dev_heap_max_size) {
-		XDNA_ERR(xdna, "Heap size 0x%lx + 0x%lx exceeds max 0x%lx",
+		XDNA_DBG(xdna, "Heap size 0x%lx + 0x%lx exceeds max 0x%lx",
 			 client->total_heap_size, abo->mem.size,
 			 xdna->dev_info->dev_heap_max_size);
 		ret = -ENOSPC;
@@ -1282,7 +1282,7 @@ amdxdna_drm_create_dev_bo(struct drm_device *dev,
 	int ret;
 
 	if (!aligned_sz) {
-		XDNA_ERR(xdna, "Invalid BO size 0x%llx", args->size);
+		XDNA_DBG(xdna, "Invalid BO size 0x%llx", args->size);
 		return ERR_PTR(-EINVAL);
 	}
 
@@ -1541,7 +1541,7 @@ int amdxdna_drm_sync_bo_ioctl(struct drm_device *dev,
 
 	gobj = drm_gem_object_lookup(filp, args->handle);
 	if (!gobj) {
-		XDNA_ERR(xdna, "Lookup GEM object failed");
+		XDNA_DBG(xdna, "Lookup GEM object failed");
 		return -ENOENT;
 	}
 	abo = to_xdna_obj(gobj);
@@ -1572,7 +1572,7 @@ int amdxdna_drm_sync_bo_ioctl(struct drm_device *dev,
 	} else {
 		ret = amdxdna_gem_pin(abo);
 		if (ret) {
-			XDNA_ERR(xdna, "Pin BO %d failed, ret %d", args->handle, ret);
+			XDNA_DBG(xdna, "Pin BO %d failed, ret %d", args->handle, ret);
 			goto put_obj;
 		}
 

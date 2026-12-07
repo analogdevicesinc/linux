@@ -6,14 +6,18 @@
 #ifndef _AIE4_MSG_PRIV_H_
 #define _AIE4_MSG_PRIV_H_
 
+#include <linux/bits.h>
 #include <linux/sizes.h>
 #include <linux/types.h>
 
 enum aie4_msg_opcode {
 	AIE4_MSG_OP_IDENTIFY                         = 0x10002,
 	AIE4_MSG_OP_SUSPEND                          = 0x10003,
+	AIE4_MSG_OP_ASYNC_EVENT_REPORT               = 0x10004,
 	AIE4_MSG_OP_SET_RUNTIME_CONFIG               = 0x10007,
 	AIE4_MSG_OP_QUERY_CERT_FIRMWARE_VERSION      = 0x1000F,
+	/* Sent by firmware with message ID 0; no response is expected. */
+	AIE4_MSG_OP_ASYNC_EVENT_NOTE                 = 0x10012,
 
 	AIE4_MSG_OP_CREATE_VFS                       = 0x20001,
 	AIE4_MSG_OP_DESTROY_VFS                      = 0x20002,
@@ -37,6 +41,7 @@ enum aie4_msg_status {
 	AIE4_MSG_STATUS_SUCCESS = 0x0,
 	AIE4_MSG_STATUS_ERROR = 0x1,
 	AIE4_MSG_STATUS_NOTSUPP = 0x2,
+	AIE4_MSG_STATUS_ASYNC_EVENT_MSGS_FULL = 0x3,
 	MAX_AIE4_MSG_STATUS_CODE = 0x4,
 };
 
@@ -320,6 +325,112 @@ struct aie4_msg_start_fw_log_req {
 
 struct aie4_msg_start_fw_log_resp {
 	enum aie4_msg_status status;
+} __packed;
+
+#define AIE4_ASYNC_BUF_SIZE		SZ_8K
+
+/* AIE4_MSG_OP_ASYNC_EVENT_REPORT: register one async event report buffer. */
+struct aie4_msg_async_event_config_req {
+	__u64 buff_addr;
+	__u32 pasid;
+	__u32 buff_size;
+} __packed;
+
+/* Sent by firmware once it has written an event into the buffer. */
+struct aie4_msg_async_event_config_resp {
+	enum aie4_msg_status status;
+	__u32 type;
+} __packed;
+
+enum aie4_msg_async_event_type {
+	AIE4_ASYNC_EVENT_TYPE_AIE_ERROR,
+	AIE4_ASYNC_EVENT_TYPE_RESERVED1,
+	AIE4_ASYNC_EVENT_TYPE_CTX_ERROR,
+	AIE4_ASYNC_EVENT_TYPE_RESERVED2,
+	MAX_AIE4_ASYNC_EVENT_TYPE,
+};
+
+/* Maximum number of uCs in an app health report. */
+#define AIE4_MPNPUFW_MAX_UC_COUNT	6
+
+/* Field masks for the packed version and ctx_num_uc words. */
+#define AIE4_APP_HEALTH_MAJOR_VER	GENMASK(15, 0)
+#define AIE4_APP_HEALTH_MINOR_VER	GENMASK(31, 16)
+#define AIE4_APP_HEALTH_CTX_STATUS	GENMASK(15, 0)
+#define AIE4_APP_HEALTH_NUM_UC		GENMASK(31, 16)
+
+/* Context error types in struct aie4_async_ctx_error. */
+enum aie4_msg_async_ctx_error_type {
+	AIE4_ASYNC_EVENT_CTX_ERR_HWSCH_FAILURE,
+	AIE4_ASYNC_EVENT_CTX_ERR_STOP_FAILURE,
+	AIE4_ASYNC_EVENT_CTX_ERR_AIE_FAILURE,
+	AIE4_ASYNC_EVENT_CTX_ERR_PREEMPTION_TIMEOUT,
+	AIE4_ASYNC_EVENT_CTX_ERR_NEW_PROCESS_FAILURE,
+	AIE4_ASYNC_EVENT_CTX_ERR_UC_CRITICAL_ERROR,
+	AIE4_ASYNC_EVENT_CTX_ERR_UC_COMPLETION_TIMEOUT,
+};
+
+struct aie4_uc_health_info {
+	__u32 uc_idx;
+	__u32 uc_idle_status;
+	__u32 misc_status;
+	__u32 fw_state;
+	__u32 page_idx;
+	__u32 offset;
+	__u32 restore_page;
+	__u32 restore_offset;
+	__u32 uc_ear;
+	__u32 uc_esr;
+	__u32 uc_pc;
+};
+
+/*
+ * App health report written with a context error. version is 0 when firmware
+ * could not collect one. runlist_read_idx is the index of the run list entry
+ * that was running.
+ */
+struct aie4_msg_app_health_report {
+	__u32 version;
+	__u32 context_id;
+	__u32 ctx_num_uc;
+	__u32 runlist_read_idx;
+	struct aie4_uc_health_info uc_info[AIE4_MPNPUFW_MAX_UC_COUNT];
+};
+
+/* Report in the buffer for a context event. */
+struct aie4_async_ctx_error {
+	__u32 ctx_id;
+	__u32 error_type;
+	struct aie4_msg_app_health_report app_health_report;
+};
+
+/* Events reported with AIE4_MSG_OP_ASYNC_EVENT_NOTE. */
+enum aie4_msg_async_note_id {
+	AIE4_ASYNC_NOTE_FW_LOG_WATERMARK,
+	AIE4_ASYNC_NOTE_FW_TRACE_WATERMARK,
+	AIE4_ASYNC_NOTE_DEBUG_MODE_ACTIVATED,
+	AIE4_ASYNC_NOTE_CONTEXT_ERROR,
+	AIE4_ASYNC_NOTE_REPORT_DROPPED,
+	AIE4_ASYNC_NOTE_POWER_ERROR,
+};
+
+/*
+ * AIE4_MSG_OP_ASYNC_EVENT_NOTE: an event small enough to fit in the message.
+ * @event_id selects the union member.
+ */
+struct aie4_msg_async_note {
+	__u32 event_id;
+	union {
+		__u32 reserved[4];
+		struct {
+			__u32 ctx_id;
+		} context_error;
+		/* A report that firmware had no async event buffer for. */
+		struct {
+			__u32 async_event_type;
+			__u32 ctx_id;
+		} report_dropped;
+	};
 } __packed;
 
 #endif /* _AIE4_MSG_PRIV_H_ */

@@ -453,8 +453,8 @@ out:
 	if (ret) {
 		amdxdna_io_stats_job_done(job->hwctx->client);
 		dma_fence_put(job->fence);
+		mmput_async(job->mm);
 		aie2_job_put(job);
-		mmput(job->mm);
 		fence = ERR_PTR(ret);
 	} else {
 		/*
@@ -536,7 +536,7 @@ static int aie2_hwctx_col_list(struct amdxdna_hwctx *hwctx)
 	int i;
 
 	if (!hwctx->num_tiles) {
-		XDNA_ERR(xdna, "Number of tiles is zero");
+		XDNA_DBG(xdna, "Number of tiles is zero");
 		return -EINVAL;
 	}
 
@@ -548,7 +548,7 @@ static int aie2_hwctx_col_list(struct amdxdna_hwctx *hwctx)
 
 	hwctx->num_col = hwctx->num_tiles / ndev->aie.metadata.core.row_count;
 	if (!hwctx->num_col || hwctx->num_col > ndev->total_col) {
-		XDNA_ERR(xdna, "Invalid num_col %d", hwctx->num_col);
+		XDNA_DBG(xdna, "Invalid num_col %d", hwctx->num_col);
 		return -EINVAL;
 	}
 
@@ -575,7 +575,7 @@ static int aie2_hwctx_col_list(struct amdxdna_hwctx *hwctx)
 		 start, end, first, last);
 
 	if (unlikely(!entries)) {
-		XDNA_ERR(xdna, "Start %d end %d width %d",
+		XDNA_DBG(xdna, "Start %d end %d width %d",
 			 start, end, width);
 		return -EINVAL;
 	}
@@ -821,7 +821,7 @@ int aie2_hwctx_init(struct amdxdna_hwctx *hwctx)
 
 	ret = aie2_hwctx_col_list(hwctx);
 	if (ret) {
-		XDNA_ERR(xdna, "Create col list failed, ret %d", ret);
+		XDNA_DBG(xdna, "Create col list failed, ret %d", ret);
 		goto free_cmd_bufs;
 	}
 
@@ -953,18 +953,18 @@ static int aie2_hwctx_cu_config(struct amdxdna_hwctx *hwctx, void *buf, u32 size
 		return -EINVAL;
 
 	if (hwctx->cus) {
-		XDNA_ERR(xdna, "Not support re-config CU");
+		XDNA_DBG(xdna, "Not support re-config CU");
 		return -EINVAL;
 	}
 
 	if (!config->num_cus) {
-		XDNA_ERR(xdna, "Number of CU is zero");
+		XDNA_DBG(xdna, "Number of CU is zero");
 		return -EINVAL;
 	}
 
 	total_size = struct_size(config, cu_configs, config->num_cus);
 	if (total_size > size) {
-		XDNA_ERR(xdna, "CU config larger than size");
+		XDNA_DBG(xdna, "CU config larger than size");
 		return -EINVAL;
 	}
 
