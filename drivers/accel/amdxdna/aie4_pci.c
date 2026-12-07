@@ -111,6 +111,11 @@ static void aie4_mailbox_fini(struct amdxdna_dev_hdl *ndev)
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
 
 	aie_destroy_chann(&ndev->aie, &ndev->aie.mgmt_chann);
+	/*
+	 * Ignore late events from this channel; the next hardware start
+	 * registers the buffers again.
+	 */
+	aie4_async_events_stop(ndev);
 	drmm_kfree(&xdna->ddev, ndev->mbox);
 	ndev->mbox = NULL;
 }
@@ -245,6 +250,7 @@ static int aie4_mailbox_start(struct amdxdna_dev *xdna,
 		XDNA_ERR(xdna, "failed to alloc mailbox channel");
 		return -ENODEV;
 	}
+	xdna_mailbox_set_async_cb(ndev->aie.mgmt_chann, ndev, aie4_async_note_cb);
 
 	mgmt_mb_irq = pci_irq_vector(pdev, ndev->aie.mgmt_chan_idx);
 	if (mgmt_mb_irq < 0) {
@@ -389,11 +395,9 @@ static int aie4_config_fw(struct amdxdna_dev_hdl *ndev)
 	 * Give the firmware high performance DRAM to log into with less
 	 * verbose level.
 	 */
-	if (ndev->fw_log_buf) {
-		ret = aie4_start_fw_log(ndev, AIE4_FW_LOG_LEVEL_ERR);
-		if (ret == -ETIME)
-			return ret;
-	}
+	ret = aie4_start_fw_log(ndev, AIE4_FW_LOG_LEVEL_ERR);
+	if (ret == -ETIME)
+		return ret;
 
 	return 0;
 }
@@ -485,10 +489,17 @@ static int aie4_vf_hw_start(struct amdxdna_dev_hdl *ndev)
 	if (ret)
 		goto mbox_fini;
 
+	/*
+	 * A VF registers no async event buffers, so firmware keeps none of
+	 * its memory across a VF reset or driver reload.
+	 * Firmware reports VF context errors with notifications instead.
+	 */
+
 	ret = aie4_restore_power_mode(ndev);
 	if (ret)
 		goto partition_fini;
 
+	AIE4_UPDATE_LAST_ACTIVE_TS(ndev);
 	return 0;
 
 partition_fini:
@@ -532,10 +543,16 @@ static int aie4_classic_hw_start(struct amdxdna_dev_hdl *ndev)
 	if (ret)
 		goto mbox_fini;
 
+	/* One async event buffer per column. */
+	ret = aie4_async_events_register(ndev, ndev->total_col);
+	if (ret)
+		goto partition_fini;
+
 	ret = aie4_restore_power_mode(ndev);
 	if (ret)
 		goto partition_fini;
 
+	AIE4_UPDATE_LAST_ACTIVE_TS(ndev);
 	return 0;
 
 partition_fini:
@@ -947,7 +964,7 @@ static int aie4_get_info(struct amdxdna_client *client, struct amdxdna_drm_get_i
 		ret = aie4_query_resource_info(client, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 	}
 
@@ -973,7 +990,7 @@ static int aie4_set_power_mode(struct amdxdna_client *client,
 
 	if (copy_from_user(&power_state, u64_to_user_ptr(args->buffer),
 			   sizeof(power_state))) {
-		XDNA_ERR(xdna, "Failed to copy power mode request into kernel");
+		XDNA_DBG(xdna, "Failed to copy power mode request into kernel");
 		return -EFAULT;
 	}
 
@@ -982,7 +999,7 @@ static int aie4_set_power_mode(struct amdxdna_client *client,
 
 	power_mode = power_state.power_mode;
 	if (power_mode > POWER_MODE_TURBO) {
-		XDNA_ERR(xdna, "Invalid power mode %d", power_mode);
+		XDNA_DBG(xdna, "Invalid power mode %d", power_mode);
 		return -EINVAL;
 	}
 
@@ -1014,7 +1031,7 @@ static int aie4_set_state(struct amdxdna_client *client,
 		ret = aie4_set_power_mode(client, args);
 		break;
 	default:
-		XDNA_ERR(xdna, "Not supported request parameter %u", args->param);
+		XDNA_DBG(xdna, "Not supported request parameter %u", args->param);
 		ret = -EOPNOTSUPP;
 		break;
 	}
@@ -1026,73 +1043,55 @@ dev_exit:
 	return ret;
 }
 
-static int aie4_alloc_work_buffer(struct amdxdna_dev_hdl *ndev)
+/* Only the last context error is kept, so return one element. */
+static int aie4_get_array(struct amdxdna_client *client,
+			  struct amdxdna_drm_get_array *args)
 {
-	struct amdxdna_dev *xdna = ndev->aie.xdna;
-	u32 buf_size = AIE4_WORK_BUFFER_MIN_SIZE;
+	struct amdxdna_dev_hdl *ndev = client->xdna->dev_handle;
 
-	ndev->work_buf = amdxdna_alloc_msg_buffer(xdna, &buf_size,
-						  &ndev->work_buf_addr);
-	if (IS_ERR(ndev->work_buf)) {
-		int ret = PTR_ERR(ndev->work_buf);
+	if (args->param != DRM_AMDXDNA_HW_LAST_ASYNC_ERR)
+		return -EOPNOTSUPP;
 
-		XDNA_ERR(xdna, "Failed to alloc work buffer, size 0x%x",
-			 AIE4_WORK_BUFFER_MIN_SIZE);
-		ndev->work_buf = NULL;
-		return ret;
-	}
-
-	ndev->work_buf_size = buf_size;
-	XDNA_DBG(xdna, "Work buffer allocated: size 0x%x", buf_size);
+	args->num_element = 1;
+	args->element_size = min_t(u32, args->element_size,
+				   sizeof(ndev->last_async_err));
+	if (copy_to_user(u64_to_user_ptr(args->buffer), &ndev->last_async_err,
+			 args->element_size))
+		return -EFAULT;
 
 	return 0;
 }
 
-static void aie4_free_work_buffer(struct amdxdna_dev_hdl *ndev)
+static int aie4_alloc_work_buffer(struct amdxdna_dev_hdl *ndev)
 {
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
+	int ret;
 
-	if (!ndev->work_buf)
-		return;
-
-	amdxdna_free_msg_buffer(xdna, ndev->work_buf_size, ndev->work_buf,
-				ndev->work_buf_addr);
-	ndev->work_buf = NULL;
-}
-
-/*
- * Firmware logging is best effort: a device that cannot spare the buffer still
- * runs, it just does not log. Never fail hw start or probe on this.
- */
-static void aie4_alloc_fw_log_buffer(struct amdxdna_dev_hdl *ndev)
-{
-	struct amdxdna_dev *xdna = ndev->aie.xdna;
-	u32 buf_size = AIE4_FW_LOG_BUF_SIZE;
-
-	ndev->fw_log_buf = amdxdna_alloc_msg_buffer(xdna, &buf_size,
-						    &ndev->fw_log_buf_addr);
-	if (IS_ERR(ndev->fw_log_buf)) {
-		XDNA_WARN(xdna, "Failed to alloc fw log buffer, size 0x%x",
-			  AIE4_FW_LOG_BUF_SIZE);
-		ndev->fw_log_buf = NULL;
-		return;
+	ret = aie4_alloc_msg_buffer(xdna, &ndev->work_buf, AIE4_WORK_BUFFER_MIN_SIZE);
+	if (ret) {
+		XDNA_ERR(xdna, "Failed to alloc work buffer, size 0x%x",
+			 AIE4_WORK_BUFFER_MIN_SIZE);
+		return ret;
 	}
 
-	ndev->fw_log_buf_size = buf_size;
-	XDNA_DBG(xdna, "FW log buffer allocated: size 0x%x", buf_size);
+	XDNA_DBG(xdna, "Work buffer allocated: size 0x%x", ndev->work_buf.size);
+	return 0;
 }
 
-/* Free logging buffer after firmware execution has stopped. */
-static void aie4_free_fw_log_buffer(struct amdxdna_dev_hdl *ndev)
+static int aie4_alloc_fw_log_buffer(struct amdxdna_dev_hdl *ndev)
 {
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
+	int ret;
 
-	if (!ndev->fw_log_buf)
-		return;
+	ret = aie4_alloc_msg_buffer(xdna, &ndev->fw_log_buf, AIE4_FW_LOG_BUF_SIZE);
+	if (ret) {
+		XDNA_ERR(xdna, "Failed to alloc fw log buffer, size 0x%x",
+			 AIE4_FW_LOG_BUF_SIZE);
+		return ret;
+	}
 
-	amdxdna_free_msg_buffer(xdna, ndev->fw_log_buf_size, ndev->fw_log_buf,
-				ndev->fw_log_buf_addr);
-	ndev->fw_log_buf = NULL;
+	XDNA_DBG(xdna, "FW log buffer allocated: size 0x%x", ndev->fw_log_buf.size);
+	return 0;
 }
 
 static int aie4_pf_init(struct amdxdna_dev *xdna)
@@ -1107,17 +1106,20 @@ static int aie4_pf_init(struct amdxdna_dev *xdna)
 	if (ret)
 		return ret;
 
-	aie4_alloc_fw_log_buffer(xdna->dev_handle);
-
-	ret = aie4_pf_hw_start(xdna->dev_handle);
+	ret = aie4_alloc_fw_log_buffer(xdna->dev_handle);
 	if (ret)
 		goto free_work_buf;
 
+	ret = aie4_pf_hw_start(xdna->dev_handle);
+	if (ret)
+		goto free_fw_log_buf;
+
 	return 0;
 
+free_fw_log_buf:
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->fw_log_buf);
 free_work_buf:
-	aie4_free_fw_log_buffer(xdna->dev_handle);
-	aie4_free_work_buffer(xdna->dev_handle);
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->work_buf);
 	return ret;
 }
 
@@ -1129,7 +1131,16 @@ static int aie4_vf_init(struct amdxdna_dev *xdna)
 	if (ret)
 		return ret;
 
-	return aie4_vf_hw_start(xdna->dev_handle);
+	/* A VF registers no buffers with firmware; allocate only the workqueue. */
+	ret = aie4_async_events_alloc(xdna->dev_handle, 0);
+	if (ret)
+		return ret;
+
+	ret = aie4_vf_hw_start(xdna->dev_handle);
+	if (ret)
+		aie4_async_events_free(xdna->dev_handle);
+
+	return ret;
 }
 
 static int aie4_classic_init(struct amdxdna_dev *xdna)
@@ -1144,18 +1155,27 @@ static int aie4_classic_init(struct amdxdna_dev *xdna)
 	if (ret)
 		return ret;
 
-	aie4_alloc_fw_log_buffer(xdna->dev_handle);
+	ret = aie4_alloc_fw_log_buffer(xdna->dev_handle);
+	if (ret)
+		goto free_work_buf;
+
+	ret = aie4_async_events_alloc(xdna->dev_handle, AMDXDNA_MAX_ASYNC_EVENT_BUFS);
+	if (ret)
+		goto free_fw_log_buf;
 
 	ret = aie4_classic_hw_start(xdna->dev_handle);
 	if (ret)
-		goto free_work_buf;
+		goto free_events_buffer;
 
 	amdxdna_pm_init(xdna);
 	return 0;
 
+free_events_buffer:
+	aie4_async_events_free(xdna->dev_handle);
+free_fw_log_buf:
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->fw_log_buf);
 free_work_buf:
-	aie4_free_fw_log_buffer(xdna->dev_handle);
-	aie4_free_work_buffer(xdna->dev_handle);
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->work_buf);
 	return ret;
 }
 
@@ -1163,21 +1183,23 @@ static void aie4_pf_fini(struct amdxdna_dev *xdna)
 {
 	aie4_sriov_stop(xdna->dev_handle);
 	aie4_pf_hw_stop(xdna->dev_handle);
-	aie4_free_fw_log_buffer(xdna->dev_handle);
-	aie4_free_work_buffer(xdna->dev_handle);
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->fw_log_buf);
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->work_buf);
 }
 
 static void aie4_vf_fini(struct amdxdna_dev *xdna)
 {
 	aie4_vf_hw_stop(xdna->dev_handle);
+	aie4_async_events_free(xdna->dev_handle);
 }
 
 static void aie4_classic_fini(struct amdxdna_dev *xdna)
 {
 	amdxdna_pm_fini(xdna);
 	aie4_classic_hw_stop(xdna->dev_handle);
-	aie4_free_fw_log_buffer(xdna->dev_handle);
-	aie4_free_work_buffer(xdna->dev_handle);
+	aie4_async_events_free(xdna->dev_handle);
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->fw_log_buf);
+	aie4_free_msg_buffer(xdna, &xdna->dev_handle->work_buf);
 }
 
 static int aie4_ctx_hysteresis_get(void *data, u64 *val)
@@ -1282,6 +1304,10 @@ int aie4_hwctx_resume_all(struct amdxdna_dev_hdl *ndev)
 	amdxdna_for_each_client(xdna, client) {
 		idx = srcu_read_lock(&client->hwctx_srcu);
 		amdxdna_for_each_hwctx(client, hwctx_id, hwctx) {
+			/* Skip recreating a context marked dead by a failed reset. */
+			if (AIE4_HWCTX_HAS_RESET(hwctx) &&
+			    !READ_ONCE(hwctx->priv->resetting))
+				continue;
 			ret = aie4_hwctx_create(hwctx);
 			if (ret)
 				goto error;
@@ -1504,6 +1530,7 @@ const struct amdxdna_dev_ops aie4_vf_ops = {
 	.cmd_wait		= aie4_cmd_wait,
 	.get_aie_info		= aie4_get_info,
 	.set_aie_state		= aie4_set_state,
+	.get_array		= aie4_get_array,
 	.resume			= pm_ptr(aie4_vf_resume),
 	.suspend		= pm_ptr(aie4_vf_suspend),
 };
@@ -1521,6 +1548,7 @@ const struct amdxdna_dev_ops aie4_classic_ops = {
 	.cmd_wait		= aie4_cmd_wait,
 	.get_aie_info		= aie4_get_info,
 	.set_aie_state		= aie4_set_state,
+	.get_array		= aie4_get_array,
 	.resume			= pm_ptr(aie4_classic_resume),
 	.suspend		= pm_ptr(aie4_classic_suspend),
 	.runtime_resume		= pm_ptr(aie4_classic_resume),

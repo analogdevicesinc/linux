@@ -25,6 +25,31 @@ u32 aie4_msg_pasid(struct amdxdna_client *client)
 	       FIELD_PREP(AIE4_MSG_PASID_VLD, 1);
 }
 
+int aie4_alloc_msg_buffer(struct amdxdna_dev *xdna, struct aie4_msg_buf *buf, u32 size)
+{
+	void *vaddr;
+
+	vaddr = amdxdna_alloc_msg_buffer(xdna, &size, &buf->dma_addr);
+	if (IS_ERR(vaddr)) {
+		/* Leave the buffer empty, so aie4_free_msg_buffer() skips it. */
+		buf->vaddr = NULL;
+		return PTR_ERR(vaddr);
+	}
+
+	buf->vaddr = vaddr;
+	buf->size = size;
+	return 0;
+}
+
+void aie4_free_msg_buffer(struct amdxdna_dev *xdna, struct aie4_msg_buf *buf)
+{
+	if (!buf->vaddr)
+		return;
+
+	amdxdna_free_msg_buffer(xdna, buf->size, buf->vaddr, buf->dma_addr);
+	buf->vaddr = NULL;
+}
+
 int aie4_suspend_fw(struct amdxdna_dev_hdl *ndev)
 {
 	DECLARE_AIE_MSG(aie4_msg_suspend, AIE4_MSG_OP_SUSPEND);
@@ -235,7 +260,7 @@ int aie4_attach_work_buffer(struct amdxdna_dev_hdl *ndev)
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
 	int ret;
 
-	req.buff_addr = ndev->work_buf_addr;
+	req.buff_addr = ndev->work_buf.dma_addr;
 	req.buff_size = AIE4_WORK_BUFFER_MIN_SIZE;
 
 	ret = aie_send_mgmt_msg_wait(&ndev->aie, &msg);
@@ -253,8 +278,8 @@ int aie4_start_fw_log(struct amdxdna_dev_hdl *ndev, u32 level)
 	struct amdxdna_dev *xdna = ndev->aie.xdna;
 	int ret;
 
-	req.buff_addr = ndev->fw_log_buf_addr;
-	req.buff_size = ndev->fw_log_buf_size;
+	req.buff_addr = ndev->fw_log_buf.dma_addr;
+	req.buff_size = ndev->fw_log_buf.size;
 	req.log_level = level;
 
 	ret = aie_send_mgmt_msg_wait(&ndev->aie, &msg);
@@ -262,7 +287,7 @@ int aie4_start_fw_log(struct amdxdna_dev_hdl *ndev, u32 level)
 		XDNA_WARN(xdna, "Failed to start fw log, ret %d", ret);
 	else
 		XDNA_DBG(xdna, "Started fw log, level %u size 0x%x",
-			 level, ndev->fw_log_buf_size);
+			 level, ndev->fw_log_buf.size);
 
 	return ret;
 }
@@ -345,4 +370,30 @@ int aie4_configure_hw_context_cert_log(struct amdxdna_dev_hdl *ndev,
 			 hw_context_id, property, ret);
 
 	return ret;
+}
+
+int aie4_register_async_event_msg(struct amdxdna_dev_hdl *ndev, dma_addr_t addr,
+				  u32 size, void *handle,
+				  int (*cb)(void *, void __iomem *, size_t))
+{
+	struct aie4_msg_async_event_config_req req = { 0 };
+	struct xdna_mailbox_msg msg = {
+		.send_data = (u8 *)&req,
+		.send_size = sizeof(req),
+		.handle = handle,
+		.opcode = AIE4_MSG_OP_ASYNC_EVENT_REPORT,
+		.notify_cb = cb,
+	};
+
+	/* A mailbox timeout leaves no channel. */
+	if (!ndev->aie.mgmt_chann)
+		return -ENODEV;
+
+	/* Management buffers are in the default domain, so pasid stays 0. */
+	req.buff_addr = addr;
+	req.buff_size = size;
+
+	XDNA_DBG(ndev->aie.xdna, "Register async event buffer 0x%llx size 0x%x",
+		 addr, size);
+	return xdna_mailbox_send_msg(ndev->aie.mgmt_chann, &msg);
 }

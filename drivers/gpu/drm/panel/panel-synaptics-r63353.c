@@ -97,7 +97,14 @@ static int r63353_panel_power_on(struct r63353_panel *rpanel)
 static int r63353_panel_power_off(struct r63353_panel *rpanel)
 {
 	gpiod_set_value(rpanel->reset_gpio, 0);
+
+	/*
+	 * Sharp requires 300 ms after the reset and 300 ms more
+	 * between the two supplies.
+	 */
+	msleep(300);
 	regulator_disable(rpanel->dvdd);
+	msleep(300);
 	regulator_disable(rpanel->avdd);
 
 	return 0;
@@ -182,7 +189,7 @@ static int r63353_panel_unprepare(struct drm_panel *panel)
 }
 
 static const struct drm_display_mode sharp_ls068b3sx02_timing = {
-	.clock = 70000,
+	.clock = 63861,
 	.hdisplay = 640,
 	.hsync_start = 640 + 35,
 	.hsync_end = 640 + 35 + 2,
@@ -190,7 +197,7 @@ static const struct drm_display_mode sharp_ls068b3sx02_timing = {
 	.vdisplay = 1280,
 	.vsync_start = 1280 + 2,
 	.vsync_end = 1280 + 2 + 4,
-	.vtotal = 1280 + 2 + 4 + 0,
+	.vtotal = 1280 + 2 + 4 + 1,
 };
 
 static int r63353_panel_get_modes(struct drm_panel *panel,

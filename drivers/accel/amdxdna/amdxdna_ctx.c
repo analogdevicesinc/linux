@@ -241,7 +241,7 @@ int amdxdna_drm_create_hwctx_ioctl(struct drm_device *dev, void *data, struct dr
 		return -ENOMEM;
 
 	if (copy_from_user(&hwctx->qos, u64_to_user_ptr(args->qos_p), sizeof(hwctx->qos))) {
-		XDNA_ERR(xdna, "Access QoS info failed");
+		XDNA_DBG(xdna, "Access QoS info failed");
 		kfree(hwctx);
 		return -EFAULT;
 	}
@@ -263,7 +263,7 @@ int amdxdna_drm_create_hwctx_ioctl(struct drm_device *dev, void *data, struct dr
 
 	ret = xdna->dev_info->ops->hwctx_init(hwctx);
 	if (ret) {
-		XDNA_ERR(xdna, "Init hwctx failed, ret %d", ret);
+		XDNA_DBG(xdna, "Init hwctx failed, ret %d", ret);
 		goto release_expanded_heap;
 	}
 
@@ -369,7 +369,7 @@ int amdxdna_drm_config_hwctx_ioctl(struct drm_device *dev, void *data, struct dr
 	case DRM_AMDXDNA_HWCTX_REMOVE_FW_BUF:
 		/* For those types that param_val is pointer */
 		if (buf_size > PAGE_SIZE) {
-			XDNA_ERR(xdna, "Config param buffer too large");
+			XDNA_DBG(xdna, "Config param buffer too large");
 			return -E2BIG;
 		}
 
@@ -615,7 +615,7 @@ int amdxdna_cmd_submit(struct amdxdna_client *client,
 	if (cmd_bo_hdl != AMDXDNA_INVALID_BO_HANDLE) {
 		job->cmd_bo = amdxdna_gem_get_obj(client, cmd_bo_hdl, AMDXDNA_BO_SHARE);
 		if (!job->cmd_bo) {
-			XDNA_ERR(xdna, "Failed to get cmd bo from %d", cmd_bo_hdl);
+			XDNA_DBG(xdna, "Failed to get cmd bo from %d", cmd_bo_hdl);
 			ret = -EINVAL;
 			goto free_job;
 		}
@@ -633,7 +633,7 @@ int amdxdna_cmd_submit(struct amdxdna_client *client,
 
 	ret = amdxdna_arg_bos_lookup(client, job, arg_bo_hdls, arg_bo_cnt);
 	if (ret) {
-		XDNA_ERR(xdna, "Argument BOs lookup failed, ret %d", ret);
+		XDNA_DBG(xdna, "Argument BOs lookup failed, ret %d", ret);
 		goto cmd_put;
 	}
 
@@ -709,13 +709,13 @@ static int amdxdna_drm_submit_execbuf(struct amdxdna_client *client,
 	int ret;
 
 	if (args->arg_count > MAX_ARG_COUNT) {
-		XDNA_ERR(xdna, "Invalid arg bo count %d", args->arg_count);
+		XDNA_DBG(xdna, "Invalid arg bo count %d", args->arg_count);
 		return -EINVAL;
 	}
 
 	/* Only support single command for now. */
 	if (args->cmd_count != 1) {
-		XDNA_ERR(xdna, "Invalid cmd bo count %d", args->cmd_count);
+		XDNA_DBG(xdna, "Invalid cmd bo count %d", args->cmd_count);
 		return -EINVAL;
 	}
 
@@ -759,7 +759,7 @@ int amdxdna_drm_submit_cmd_ioctl(struct drm_device *dev, void *data, struct drm_
 		return amdxdna_drm_submit_execbuf(client, args);
 	}
 
-	XDNA_ERR(client->xdna, "Invalid command type %d", args->type);
+	XDNA_DBG(client->xdna, "Invalid command type %d", args->type);
 	return -EINVAL;
 }
 
