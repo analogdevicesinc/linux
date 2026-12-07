@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2024 Linus Walleij <linus.walleij@linaro.org>
 
+#include <linux/bits.h>
 #include <linux/io.h>
+#include <linux/irqchip/arm-gic.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
+#include <linux/of_irq.h>
 #include <linux/smp.h>
 
+#include <asm/cputype.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
 #include <asm/smp_plat.h>
@@ -29,15 +34,19 @@ static void __init bcmbca_map_io(void)
 }
 
 #ifdef CONFIG_SMP
+#define BCMBCA_GIC_CPU_IFS	8
+#define BCMBCA_SGIR_TARGET_SHIFT	16
+#define BCMBCA_WAKEUP_SGI	0
+
 static int bcmbca_boot_secondary(unsigned int cpu, struct task_struct *idle)
 {
-	struct device_node *np;
-	void __iomem *mailbox;
+	unsigned int gic_cpu = MPIDR_AFFINITY_LEVEL(cpu_logical_map(cpu), 0);
+	struct device_node *np, *gic_node;
+	void __iomem *mailbox, *gic_dist;
 	u32 release_addr;
 	int ret;
 
-	/* CFE has already powered up CPU1 and left it waiting in WFI. */
-	if (cpu_logical_map(cpu) != 1)
+	if (gic_cpu >= BCMBCA_GIC_CPU_IFS)
 		return -EINVAL;
 
 	np = of_get_cpu_node(cpu, NULL);
@@ -45,15 +54,30 @@ static int bcmbca_boot_secondary(unsigned int cpu, struct task_struct *idle)
 		return -ENODEV;
 
 	ret = of_property_read_u32(np, "cpu-release-addr", &release_addr);
-	of_node_put(np);
 	if (ret) {
+		of_node_put(np);
 		pr_err("CPU%u: missing or invalid cpu-release-addr property\n", cpu);
 		return ret;
 	}
 
-	mailbox = ioremap(release_addr, sizeof(u32));
-	if (!mailbox)
+	gic_node = of_irq_find_parent(np);
+	of_node_put(np);
+	if (!of_device_is_compatible(gic_node, "arm,cortex-a7-gic") ||
+	    !of_device_is_available(gic_node)) {
+		of_node_put(gic_node);
+		return -ENODEV;
+	}
+
+	gic_dist = of_iomap(gic_node, 0);
+	of_node_put(gic_node);
+	if (!gic_dist)
 		return -ENOMEM;
+
+	mailbox = ioremap(release_addr, sizeof(u32));
+	if (!mailbox) {
+		iounmap(gic_dist);
+		return -ENOMEM;
+	}
 
 	/*
 	 * The CFE stub reads GPIO GeneralPurpose after an interrupt and
@@ -62,8 +86,16 @@ static int bcmbca_boot_secondary(unsigned int cpu, struct task_struct *idle)
 	 */
 	writel(__pa_symbol(secondary_startup_arm) & ~1, mailbox);
 	dsb(sy);
-	arch_send_wakeup_ipi_mask(cpumask_of(cpu));
+
+	/*
+	 * The integrated Cortex-A7 GIC uses the hardware core ID as its
+	 * target bit. Linux has yet to discover the secondary's GIC target.
+	 * Use SGI 0, the same interrupt as the ARM GICv2 wakeup IPI.
+	 */
+	writel_relaxed(BIT(BCMBCA_SGIR_TARGET_SHIFT + gic_cpu) | BCMBCA_WAKEUP_SGI,
+		       gic_dist + GIC_DIST_SOFTINT);
 	iounmap(mailbox);
+	iounmap(gic_dist);
 
 	return 0;
 }
