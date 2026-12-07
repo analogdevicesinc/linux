@@ -13383,8 +13383,8 @@ F:	drivers/mtd/devices/mtd_intel_dg.c
 F:	include/linux/intel_dg_nvm_aux.h
 
 INTEL DRM DISPLAY FOR XE AND I915 DRIVERS
-M:	Jani Nikula <jani.nikula@linux.intel.com>
 M:	Rodrigo Vivi <rodrigo.vivi@intel.com>
+M:	Uma Shankar <uma.shankar@intel.com>
 L:	intel-gfx@lists.freedesktop.org
 L:	intel-xe@lists.freedesktop.org
 S:	Supported
@@ -13394,10 +13394,10 @@ F:	drivers/gpu/drm/xe/compat-i915-headers
 F:	include/drm/intel/
 
 INTEL DRM I915 DRIVER (Meteor Lake, DG2 and older excluding Poulsbo, Moorestown and derivative)
-M:	Jani Nikula <jani.nikula@linux.intel.com>
 M:	Joonas Lahtinen <joonas.lahtinen@linux.intel.com>
 M:	Rodrigo Vivi <rodrigo.vivi@intel.com>
 M:	Tvrtko Ursulin <tursulin@ursulin.net>
+M:	Uma Shankar <uma.shankar@intel.com>
 L:	intel-gfx@lists.freedesktop.org
 S:	Supported
 W:	https://drm.pages.freedesktop.org/intel-docs/

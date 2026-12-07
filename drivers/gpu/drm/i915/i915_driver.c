@@ -737,6 +737,11 @@ static bool has_fenced_regions(struct drm_device *drm)
 	return intel_gt_support_legacy_fencing(to_gt(to_i915(drm)));
 }
 
+static void __iomem *mmio_regs(struct drm_device *drm)
+{
+	return to_intel_uncore(drm)->regs;
+}
+
 static bool vgpu_active(struct drm_device *drm)
 {
 	return intel_vgpu_active(to_i915(drm));
@@ -763,6 +768,7 @@ static const struct intel_display_parent_interface parent = {
 	.fence_priority_display = fence_priority_display,
 	.has_auxccs = has_auxccs,
 	.has_fenced_regions = has_fenced_regions,
+	.mmio_regs = mmio_regs,
 	.vgpu_active = vgpu_active,
 };
 

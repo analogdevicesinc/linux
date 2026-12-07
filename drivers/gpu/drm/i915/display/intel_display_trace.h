@@ -959,6 +959,31 @@ TRACE_EVENT(intel_frontbuffer_flush,
 		      __get_str(dev), __entry->frontbuffer_bits, __entry->origin)
 );
 
+TRACE_EVENT(intel_reg_rw,
+	TP_PROTO(bool write, intel_reg_t reg, u32 val, int len),
+
+	TP_ARGS(write, reg, val, len),
+
+	TP_STRUCT__entry(
+		__field(u32, val)
+		__field(u32, reg)
+		__field(u16, write)
+		__field(u16, len)
+		),
+
+	TP_fast_assign(
+		__entry->val = val;
+		__entry->reg = intel_reg_offset(reg);
+		__entry->write = write;
+		__entry->len = len;
+		),
+
+	TP_printk("%5s reg=0x%x, len=%d, val=0x%0*x",
+		  __entry->write ? "write" : "read",
+		  __entry->reg, __entry->len,
+		  __entry->len * 2, __entry->val)
+);
+
 #endif /* __INTEL_DISPLAY_TRACE_H__ */
 
 /* This part must be outside protection */

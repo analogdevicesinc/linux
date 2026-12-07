@@ -314,6 +314,9 @@ struct intel_display_parent_interface {
 		/** @has_fenced_regions: Support legacy fencing? Optional. */
 		bool (*has_fenced_regions)(struct drm_device *drm);
 
+		/** @mmio_regs: Return the pointer to the memory mapped registers. */
+		void __iomem *(*mmio_regs)(struct drm_device *drm);
+
 		/** @transient_data_flush: Transient data flush. Optional. */
 		void (*transient_data_flush)(struct drm_device *drm);
 

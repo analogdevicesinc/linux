@@ -85,9 +85,6 @@ int xe_display_init_early(struct xe_device *xe)
 	if (!xe->info.probe_display)
 		return 0;
 
-	/* Fake uncore lock */
-	spin_lock_init(&xe->uncore.lock);
-
 	intel_display_driver_early_probe(display);
 
 	intel_display_device_info_runtime_init(display);
@@ -447,6 +444,13 @@ static bool has_auxccs(struct drm_device *drm)
 	return xe->info.platform == XE_ALDERLAKE_P;
 }
 
+static void __iomem *mmio_regs(struct drm_device *drm)
+{
+	struct xe_device *xe = to_xe_device(drm);
+
+	return xe->mmio.regs;
+}
+
 /*
  * TDF (Transient-Data-Flush) is needed for Xe2+ where special L3:XD caching can
  * be enabled through various PAT index modes. Idea is to use this caching mode
@@ -475,6 +479,7 @@ static const struct intel_display_parent_interface parent = {
 	.stolen = &xe_display_stolen_interface,
 	.wa = &xe_display_wa_interface,
 	.has_auxccs = has_auxccs,
+	.mmio_regs = mmio_regs,
 	.transient_data_flush = transient_data_flush,
 };
 
