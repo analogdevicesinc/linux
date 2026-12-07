@@ -903,6 +903,7 @@ struct capture_control {
 	 * original allocation order so prep_new_page() is consistent.
 	 */
 	int order;
+	unsigned int alloc_flags;
 	struct page *page;
 };
 

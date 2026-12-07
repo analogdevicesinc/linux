@@ -740,6 +740,15 @@ compaction_capture(struct capture_control *capc, struct page *page,
 		return false;
 
 	/*
+	 * Under ALLOC_NOFRAGMENT the freelists give a request below
+	 * pageblock_order only its own migratetype, or a whole block to
+	 * claim. Do not hand out what they would refuse.
+	 */
+	if ((capc->alloc_flags & ALLOC_NOFRAGMENT) &&
+	    order < pageblock_order && migratetype != capc->migratetype)
+		return false;
+
+	/*
 	 * Do not let lower order allocations pollute a movable pageblock
 	 * unless compaction is also requesting movable pages.
 	 * This might let an unmovable request use a reclaimable pageblock
@@ -4207,6 +4216,7 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order,
 		.zone = NULL,
 		.migratetype = ac->migratetype,
 		.order = order,
+		.alloc_flags = alloc_flags,
 		.page = NULL,
 	};
 	int compact_order = ac->reclaim_compact_order;
