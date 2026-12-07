@@ -5631,7 +5631,7 @@ static vm_fault_t do_anonymous_page(struct vm_fault *vmf)
 	if (IS_ERR(folio))
 		return 0;
 	if (!folio)
-		goto oom;
+		return VM_FAULT_OOM;
 
 	nr_pages = folio_nr_pages(folio);
 	addr = ALIGN_DOWN(vmf->address, nr_pages * PAGE_SIZE);
@@ -5673,8 +5673,6 @@ unlock:
 release:
 	folio_put(folio);
 	goto unlock;
-oom:
-	return VM_FAULT_OOM;
 }
 
 /*
