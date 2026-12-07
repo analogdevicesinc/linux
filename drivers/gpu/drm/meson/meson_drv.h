@@ -173,6 +173,7 @@ struct meson_drm {
 		struct meson_afbcd_ops *ops;
 		u64 modifier;
 		u32 format;
+		u32 aligned_height;
 	} afbcd;
 };
 
