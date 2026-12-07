@@ -1002,7 +1002,7 @@ struct snd_soc_card {
 	struct snd_soc_dai_link *dai_link;  /* predefined links only */
 	int num_links;  /* predefined links only */
 
-	struct list_head rtd_list;
+	struct list_head rtd_list_head;
 	int num_rtd;
 
 	/* optional codec specific configuration */
@@ -1015,7 +1015,7 @@ struct snd_soc_card {
 	 */
 	struct snd_soc_aux_dev *aux_dev;
 	int num_aux_devs;
-	struct list_head aux_comp_list;
+	struct list_head aux_list_head;
 
 	const struct snd_kcontrol_new *controls;
 	int num_controls;
@@ -1038,13 +1038,13 @@ struct snd_soc_card {
 	int num_of_ignore_suspend_widgets;
 
 	/* lists of probed devices belonging to this card */
-	struct list_head component_dev_list;
-	struct list_head list;
+	struct list_head component_list_head;
+	struct list_head widget_list_head;
+	struct list_head path_list_head;
+	struct list_head dapm_list_head;
+	struct list_head dapm_dirty_list_head;
 
-	struct list_head widgets;
-	struct list_head paths;
-	struct list_head dapm_list;
-	struct list_head dapm_dirty;
+	struct list_head unbound_list;
 
 	/* Generic DAPM context for the card */
 	struct snd_soc_dapm_context *dapm;
@@ -1075,26 +1075,26 @@ struct snd_soc_card {
 	     (i)++)
 
 #define for_each_card_rtds(card, rtd)			\
-	list_for_each_entry(rtd, &(card)->rtd_list, list)
+	list_for_each_entry(rtd, &(card)->rtd_list_head, rtd_list)
 #define for_each_card_rtds_safe(card, rtd, _rtd)	\
-	list_for_each_entry_safe(rtd, _rtd, &(card)->rtd_list, list)
+	list_for_each_entry_safe(rtd, _rtd, &(card)->rtd_list_head, rtd_list)
 
 #define for_each_card_auxs(card, component)			\
-	list_for_each_entry(component, &card->aux_comp_list, card_aux_list)
+	list_for_each_entry(component, &card->aux_list_head, aux_list)
 #define for_each_card_auxs_safe(card, component, _comp)	\
 	list_for_each_entry_safe(component, _comp,	\
-				 &card->aux_comp_list, card_aux_list)
+				 &card->aux_list_head, aux_list)
 
 #define for_each_card_components(card, component)			\
-	list_for_each_entry(component, &(card)->component_dev_list, card_list)
+	list_for_each_entry(component, &(card)->component_list_head, component_list)
 
 #define for_each_card_dapms(card, dapm)					\
-	list_for_each_entry(dapm, &card->dapm_list, list)
+	list_for_each_entry(dapm, &card->dapm_list_head, dapm_list)
 
 #define for_each_card_widgets(card, w)\
-	list_for_each_entry(w, &card->widgets, list)
+	list_for_each_entry(w, &card->widget_list_head, widget_list)
 #define for_each_card_widgets_safe(card, w, _w)	\
-	list_for_each_entry_safe(w, _w, &card->widgets, list)
+	list_for_each_entry_safe(w, _w, &card->widget_list_head, widget_list)
 
 
 static inline int snd_soc_card_is_instantiated(struct snd_soc_card *card)
@@ -1142,7 +1142,7 @@ struct snd_soc_pcm_runtime {
 #endif
 
 	unsigned int id; /* 0-based and monotonic increasing */
-	struct list_head list; /* rtd list of the soc card */
+	struct list_head rtd_list; /* rtd list of the soc card */
 
 	/* function mark */
 	struct snd_pcm_substream *mark_startup;

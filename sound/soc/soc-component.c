@@ -31,10 +31,10 @@ static inline int _soc_component_ret_reg_rw(struct snd_soc_component *component,
 			   func, component->name, reg);
 }
 
-static LIST_HEAD(component_list);
-struct list_head *snd_soc_component_get_list_head(void)
+static LIST_HEAD(component_total_list_head);
+struct list_head *snd_soc_component_total_list_head(void)
 {
-	return &component_list;
+	return &component_total_list_head;
 }
 
 const char *snd_soc_component_name(struct snd_soc_component *component)
@@ -117,8 +117,8 @@ EXPORT_SYMBOL_GPL(snd_soc_component_num_dai);
 
 void snd_soc_component_connect_dai(struct snd_soc_component *component, struct snd_soc_dai *dai)
 {
-	/* dai->list <-> component->dai_list */
-	list_add_tail(snd_soc_dai_to_list(dai), &component->dai_list);
+	/* dai->dai_list <-> component->dai_list_head */
+	list_add_tail(snd_soc_dai_to_dai_list(dai), &component->dai_list_head);
 	component->num_dai++;
 }
 
@@ -1529,7 +1529,7 @@ void snd_soc_component_remove(struct snd_soc_component *component, int probed)
 	if (probed && component->driver->remove)
 		component->driver->remove(component);
 
-	list_del_init(&component->card_list);
+	list_del_init(&component->component_list);
 	snd_soc_dapm_free(snd_soc_component_to_dapm(component));
 	snd_soc_component_debugfs_cleanup(component);
 	component->card = NULL;
@@ -1620,7 +1620,7 @@ int snd_soc_component_probe(struct snd_soc_component *component, struct snd_soc_
 		goto err_probe;
 
 	/* see for_each_card_components */
-	list_add(&component->card_list, &card->component_dev_list);
+	list_add(&component->component_list, &card->component_list_head);
 
 err_probe:
 	if (ret < 0)
@@ -1782,11 +1782,11 @@ struct snd_soc_component *snd_soc_component_new(struct device *dev, const char *
 	component->name = name;
 	component->driver = driver;
 
-	INIT_LIST_HEAD(&component->dai_list);
-	INIT_LIST_HEAD(&component->dobj_list);
-	INIT_LIST_HEAD(&component->card_list);
-	INIT_LIST_HEAD(&component->list);
-	INIT_LIST_HEAD(&component->card_aux_list);
+	INIT_LIST_HEAD(&component->dai_list_head);
+	INIT_LIST_HEAD(&component->dobj_list_head);
+	INIT_LIST_HEAD(&component->component_list);
+	INIT_LIST_HEAD(&component->aux_list);
+	INIT_LIST_HEAD(&component->component_total_list);
 	mutex_init(&component->io_mutex);
 
 	return component;
@@ -1802,7 +1802,7 @@ static void snd_soc_component_unregister_unlocked(struct snd_soc_component *comp
 	if (card)
 		snd_soc_card_unbind(card, true);
 
-	list_del(&component->list);
+	list_del(&component->component_total_list);
 }
 
 void snd_soc_component_unregister(struct snd_soc_component *component)
@@ -1842,7 +1842,7 @@ int snd_soc_component_register(struct snd_soc_component *component,
 	}
 
 	/* see for_each_component */
-	list_add(&component->list, snd_soc_component_get_list_head());
+	list_add(&component->component_total_list, snd_soc_component_total_list_head());
 
 	snd_soc_card_rebind();
 

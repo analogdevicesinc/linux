@@ -17,7 +17,7 @@
 #include <sound/jack.h>
 #include "soc-internal.h"
 
-static LIST_HEAD(unbind_card_list);
+static LIST_HEAD(unbound_list_head);
 
 #define soc_card_ret(dai, ret) _soc_card_ret(dai, __func__, ret)
 static inline int _soc_card_ret(struct snd_soc_card *card,
@@ -248,7 +248,7 @@ static void snd_soc_card_aux_unbind(struct snd_soc_card *card)
 	for_each_card_auxs_safe(card, component, _component) {
 		/* for snd_soc_component_init() */
 		snd_soc_component_set_aux(component, NULL);
-		list_del(&component->card_aux_list);
+		list_del(&component->aux_list);
 	}
 }
 
@@ -267,7 +267,7 @@ static int snd_soc_card_aux_bind(struct snd_soc_card *card)
 		/* for snd_soc_component_init() */
 		snd_soc_component_set_aux(component, aux);
 		/* see for_each_card_auxs */
-		list_add(&component->card_aux_list, &card->aux_comp_list);
+		list_add(&component->aux_list, &card->aux_list_head);
 	}
 	return 0;
 }
@@ -898,11 +898,11 @@ void snd_soc_card_unbind(struct snd_soc_card *card, bool reuse)
 		snd_soc_card_cleanup_resources(card);
 
 		if (reuse)
-			list_add(&card->list, &unbind_card_list);
+			list_add(&card->unbound_list, &unbound_list_head);
 	}
 
 	if (!reuse)
-		list_del(&card->list);
+		list_del(&card->unbound_list);
 }
 
 static int snd_soc_card_bind(struct snd_soc_card *card)
@@ -916,7 +916,7 @@ static int snd_soc_card_bind(struct snd_soc_card *card)
 	snd_soc_card_fill_dummy_dai(card);
 
 	snd_soc_dapm_init(dapm, card, NULL);
-	list_del_init(&card->list);
+	list_del_init(&card->unbound_list);
 
 	/* check whether any platform is ignore machine FE and using topology */
 	soc_card_check_tplg_fes(card);
@@ -1081,7 +1081,7 @@ probe_end:
 	}
 
 	if (ret == -EPROBE_DEFER) {
-		list_add(&card->list, &unbind_card_list);
+		list_add(&card->unbound_list, &unbound_list_head);
 		ret = 0;
 	}
 	snd_soc_card_mutex_unlock(card);
@@ -1093,7 +1093,7 @@ void snd_soc_card_rebind(void)
 {
 	struct snd_soc_card *card, *c;
 
-	list_for_each_entry_safe(card, c, &unbind_card_list, list)
+	list_for_each_entry_safe(card, c, &unbound_list_head, unbound_list)
 		snd_soc_card_bind_call(card);
 }
 
