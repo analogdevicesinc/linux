@@ -2646,6 +2646,29 @@ static void timekeeping_adjust(struct timekeeper *tk, s64 offset)
 	}
 }
 
+/* Re-size the proportional ntp_error drain for this second */
+static inline void tk_resize_err_drain(struct timekeeper *tk)
+{
+	s64 lsb_sec = ((s64)tk->cycle_interval << tk->ntp_error_shift) * NTP_INTERVAL_FREQ;
+
+	tk->err_drain = 0;
+	if (abs(tk->ntp_error) <= lsb_sec * TK_NTP_ERR_THRESH)
+		return;
+
+	s32 max_drain = (s32)div_u64((u64)tk->tkr_mono.clock->mult * TK_NTP_ERR_MAX_PPM, 1000000);
+
+	tk->err_drain = clamp_t(s64, div64_s64(tk->ntp_error, lsb_sec * TK_NTP_ERR_HORIZON),
+				-max_drain, max_drain);
+
+	/*
+	 * This accumulation may be running from an idle CPU's interrupt
+	 * (jiffies catch-up). Make sure some CPU will honour the per-second
+	 * deferment bound while the drain is active.
+	 */
+	if (tk->err_drain)
+		tick_nohz_claim_do_timer();
+}
+
 /*
  * accumulate_nsecs_to_secs - Accumulates nsecs into secs
  *
@@ -2696,34 +2719,12 @@ static inline unsigned int accumulate_nsecs_to_secs(struct timekeeper *tk)
 
 	/*
 	 * Core timekeeper only; aux timekeepers are not covered by the
-	 * timekeeping_max_deferment() wakeup which re-sizes the drain
-	 * each second before it can overshoot.
+	 * timekeeping_max_deferment() wakeup which re-sizes the drain each
+	 * second before it can overshoot.
 	 */
-	if (crossed && tk->id == TIMEKEEPER_CORE) {
-		/* Re-size the proportional ntp_error drain for this second */
-		s64 lsb_sec = ((s64)tk->cycle_interval <<
-			       tk->ntp_error_shift) * NTP_INTERVAL_FREQ;
+	if (crossed && tk->id == TIMEKEEPER_CORE)
+		tk_resize_err_drain(tk);
 
-		tk->err_drain = 0;
-		if (abs(tk->ntp_error) > lsb_sec * TK_NTP_ERR_THRESH) {
-			s32 max_drain = (u64)tk->tkr_mono.clock->mult *
-					TK_NTP_ERR_MAX_PPM / 1000000;
-
-			tk->err_drain = clamp_t(s64,
-						div64_s64(tk->ntp_error,
-							  lsb_sec * TK_NTP_ERR_HORIZON),
-						-max_drain, max_drain);
-
-			/*
-			 * This accumulation may be running from an idle
-			 * CPU's interrupt (jiffies catch-up). Make sure
-			 * some CPU will honour the per-second deferment
-			 * bound while the drain is active.
-			 */
-			if (tk->err_drain)
-				tick_nohz_claim_do_timer();
-		}
-	}
 	return clock_set;
 }
 
