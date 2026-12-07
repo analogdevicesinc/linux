@@ -792,6 +792,7 @@ static int __serial8250_register_8250_port(struct uart_8250_port *uart,
 	 * Only call mctrl_gpio_init(), if the device has no ACPI
 	 * companion device
 	 */
+	uart->gpios = NULL;
 	if (uart->port.dev && !has_acpi_companion(uart->port.dev)) {
 		struct mctrl_gpios *gpios = mctrl_gpio_init(&uart->port, 0);
 		if (IS_ERR(gpios))
@@ -921,6 +922,7 @@ struct uart_8250_port *serial8250_register_8250_port(const struct uart_8250_port
 	ret = __serial8250_register_8250_port(uart, up);
 	if (ret < 0) {
 		uart->port.dev = NULL;
+		uart->gpios = NULL;
 		return ERR_PTR(ret);
 	}
 
@@ -945,6 +947,7 @@ void serial8250_unregister_port(struct uart_8250_port *uart)
 	}
 
 	uart_remove_one_port(&serial8250_reg, &uart->port);
+	uart->gpios = NULL;
 	if (serial8250_isa_devs) {
 		uart->port.flags &= ~UPF_BOOT_AUTOCONF;
 		uart->port.type = PORT_UNKNOWN;
