@@ -15,6 +15,9 @@ struct {
 	__uint(type, BPF_MAP_TYPE_ARENA);
 	__uint(map_flags, BPF_F_MMAPABLE);
 	__uint(max_entries, 1);
+#ifdef ARENA_VM_START
+	__ulong(map_extra, ARENA_VM_START);
+#endif
 } arena SEC(".maps");
 
 /*
