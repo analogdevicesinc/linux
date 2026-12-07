@@ -1874,15 +1874,8 @@ static void qc_usb_audio_cleanup_qmi_dev(void)
 	uaudio_qdev = NULL;
 }
 
-/**
- * qc_usb_audio_offload_disconnect() - platform op disconnect handler
- * @chip: USB SND device
- *
- * Platform disconnect handler.  Will ensure that any pending stream is
- * halted by issuing a QMI disconnect indication packet to the adsp.
- *
- */
-static void qc_usb_audio_offload_disconnect(struct snd_usb_audio *chip)
+static void __qc_usb_audio_offload_disconnect(struct snd_usb_audio *chip,
+					      bool force)
 {
 	struct uaudio_dev *dev;
 	int card_num;
@@ -1913,7 +1906,7 @@ done:
 	 * If num_interfaces == 1, the last USB SND interface is being removed.
 	 * This is to accommodate for devices w/ multiple UAC functions.
 	 */
-	if (chip->num_interfaces == 1) {
+	if (force || chip->num_interfaces == 1) {
 		snd_soc_usb_disconnect(uaudio_qdev->auxdev->dev.parent, dev->sdev);
 		xhci_sideband_unregister(dev->sb);
 		dev->chip = NULL;
@@ -1921,6 +1914,19 @@ done:
 		kfree(dev->sdev);
 		dev->sdev = NULL;
 	}
+}
+
+/**
+ * qc_usb_audio_offload_disconnect() - platform op disconnect handler
+ * @chip: USB SND device
+ *
+ * Platform disconnect handler.  Will ensure that any pending stream is
+ * halted by issuing a QMI disconnect indication packet to the adsp.
+ *
+ */
+static void qc_usb_audio_offload_disconnect(struct snd_usb_audio *chip)
+{
+	__qc_usb_audio_offload_disconnect(chip, false);
 }
 
 /**
@@ -2027,7 +2033,7 @@ static void qc_usb_audio_remove(struct auxiliary_device *auxdev)
 	 */
 	snd_usb_unregister_platform_ops();
 	for (idx = 0; idx < SNDRV_CARDS; idx++)
-		qc_usb_audio_offload_disconnect(uadev[idx].chip);
+		__qc_usb_audio_offload_disconnect(uadev[idx].chip, true);
 
 	qmi_handle_release(svc->uaudio_svc_hdl);
 	uaudio_svc = NULL;
