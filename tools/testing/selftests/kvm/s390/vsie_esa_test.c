@@ -52,7 +52,7 @@ static void guest_code(void)
 		asm volatile("	sie	0(%[scb])\n"
 			     :
 			     : [scb] "a" (scb_real)
-			     : "memory", "cc");
+			     : "0", "memory", "cc");
 		GUEST_SYNC(0);
 	}
 }
