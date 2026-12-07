@@ -491,7 +491,7 @@ static int get_adi_addr_translation_ranges(struct device *dev,
 		r->mem_size = range.size;
 		r->devmem = devm_ioremap_wc(dev, r->arm_base, r->mem_size);
 		if (!r->devmem) {
-			dev_err(dev, "Cannot map shared memmory 0x%llx\n", r->arm_base);
+			dev_err(dev, "Cannot map shared memory %pa\n", &r->arm_base);
 			ret = -ENOMEM;
 			goto free_mem;
 		}
