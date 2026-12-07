@@ -770,9 +770,18 @@ compaction_capture(struct capture_control *capc, struct page *page,
 	    capc->migratetype != MIGRATE_MOVABLE)
 		return false;
 
-	if (migratetype != capc->migratetype)
+	if (migratetype != capc->migratetype) {
+		/*
+		 * The freelists convert a whole block they hand to another
+		 * migratetype, see try_to_claim_block(). Do the same, so that
+		 * pages freed from it later go to the right freelist.
+		 */
+		if (order >= pageblock_order)
+			change_pageblock_range(page, order, capc->migratetype);
+
 		trace_mm_page_alloc_extfrag(page, capc->order, order,
 					    capc->migratetype, migratetype);
+	}
 
 	capc->page = page;
 	return true;
