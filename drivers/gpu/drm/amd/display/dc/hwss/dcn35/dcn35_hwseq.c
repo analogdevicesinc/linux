@@ -171,6 +171,8 @@ void dcn35_init_hw(struct dc *dc)
 	if (dc->ctx->dc_bios->fw_info_valid) {
 		res_pool->ref_clocks.xtalin_clock_inKhz =
 				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
+		res_pool->ref_clocks.dmub_timer_refclk_khz =
+				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
 
 		if (res_pool->hubbub) {
 
@@ -1806,9 +1808,9 @@ void dcn35_notify_cursor_offload_drr_update(struct dc *dc, struct dc_state *cont
 	dc_dmub_srv_control_cursor_offload(dc, context, stream, true);
 }
 
-void dcn35_program_cursor_offload_now(struct dc *dc, const struct pipe_ctx *pipe)
+void dcn35_program_cursor_offload_now(struct dc_dmub_srv *dc_dmub_srv, uint32_t otg_inst)
 {
-	dc_dmub_srv_program_cursor_now(dc, pipe);
+	dc_dmub_srv_program_cursor_now(dc_dmub_srv, otg_inst);
 }
 
 static void disable_link_output_symclk_on_tx_off(struct dc_link *link, enum dp_link_encoding link_encoding)

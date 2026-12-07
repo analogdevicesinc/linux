@@ -444,6 +444,7 @@ struct dmub_soc_bb_params {
 	uint32_t fams2_lock_timeout_us;
 	uint32_t fams2_recovery_timeout_us;
 	uint32_t fams2_flip_programming_delay_us;
+	uint32_t max_lsdma_bandwidth_kbps;
 };
 #pragma pack(pop)
 

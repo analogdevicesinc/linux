@@ -929,9 +929,11 @@ static unsigned int gmc_v7_0_get_vbios_fb_size(struct amdgpu_device *adev)
 	} else {
 		u32 viewport = RREG32(mmVIEWPORT_SIZE);
 
-		size = (REG_GET_FIELD(viewport, VIEWPORT_SIZE, VIEWPORT_HEIGHT) *
-			REG_GET_FIELD(viewport, VIEWPORT_SIZE, VIEWPORT_WIDTH) *
-			4);
+		size = REG_GET_FIELD(viewport, VIEWPORT_SIZE, VIEWPORT_HEIGHT) *
+		       RREG32(mmGRPH_PITCH) * 4;
+		if (size)
+			size += RREG32(mmGRPH_PRIMARY_SURFACE_ADDRESS) -
+				lower_32_bits(adev->gmc.vram_start);
 	}
 
 	return size;
@@ -999,7 +1001,7 @@ static int gmc_v7_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	r = gmc_v7_0_gart_init(adev);
 	if (r)
-		return r;
+		goto err_bo_fini;
 
 	/*
 	 * number of VMs
@@ -1026,11 +1028,20 @@ static int gmc_v7_0_sw_init(struct amdgpu_ip_block *ip_block)
 	}
 
 	adev->gmc.vm_fault_info = kmalloc_obj(struct kfd_vm_fault_info);
-	if (!adev->gmc.vm_fault_info)
-		return -ENOMEM;
+	if (!adev->gmc.vm_fault_info) {
+		r = -ENOMEM;
+		goto err_vm_fini;
+	}
 	atomic_set_release(&adev->gmc.vm_fault_info_updated, 0);
 
 	return 0;
+
+err_vm_fini:
+	amdgpu_vm_manager_fini(adev);
+err_bo_fini:
+	amdgpu_gart_table_vram_free(adev);
+	amdgpu_bo_fini(adev);
+	return r;
 }
 
 static int gmc_v7_0_sw_fini(struct amdgpu_ip_block *ip_block)

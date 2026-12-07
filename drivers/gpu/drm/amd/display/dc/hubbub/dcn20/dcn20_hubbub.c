@@ -656,6 +656,12 @@ void hubbub2_read_state(struct hubbub *hubbub, struct dcn_hubbub_state *hubbub_s
 
 	if (REG(DCHUBBUB_ARB_DRAM_STATE_CNTL))
 		hubbub_state->dram_state_cntl = REG_READ(DCHUBBUB_ARB_DRAM_STATE_CNTL);
+
+	if (REG(DCHUBBUB_TIMEOUT_DETECTION_CTRL2))
+		hubbub_state->timeout_detection_ctrl2 = REG_READ(DCHUBBUB_TIMEOUT_DETECTION_CTRL2);
+
+	if (REG(DCHUBBUB_TIMEOUT_INTERRUPT_STATUS))
+		hubbub_state->timeout_interrupt_status = REG_READ(DCHUBBUB_TIMEOUT_INTERRUPT_STATUS);
 }
 
 static const struct hubbub_funcs hubbub2_funcs = {

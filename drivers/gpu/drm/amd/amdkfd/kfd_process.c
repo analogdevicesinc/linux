@@ -1179,11 +1179,12 @@ static void kfd_process_profiler_release(struct kfd_process *p, struct kfd_proce
 {
 	struct amdgpu_device *adev = pdd->dev->adev;
 	int puts = 0;
+	bool release = false;
 
 	mutex_lock(&pdd->dev->kfd->profiler_lock);
 	if (pdd->dev->kfd->profiler_process == p) {
-		pdd->qpd.dqm->ops.set_perfcount(pdd->qpd.dqm, 0);
 		pdd->dev->kfd->profiler_process = NULL;
+		release = true;
 		puts++;
 	}
 	if (pdd->perfmon_clk_req) {
@@ -1191,6 +1192,9 @@ static void kfd_process_profiler_release(struct kfd_process *p, struct kfd_proce
 		puts++;
 	}
 	mutex_unlock(&pdd->dev->kfd->profiler_lock);
+
+	if (release)
+		pdd->qpd.dqm->ops.set_perfcount(pdd->qpd.dqm, 0);
 
 	/*
 	 * Nothing is held on the kfd_create_process() error path, which holds
@@ -1254,7 +1258,7 @@ static void kfd_process_destroy_pdds(struct kfd_process *p)
 		kfd_process_profiler_release(p, pdd);
 
 		if (pdd->ptl_disable_req)
-			kfd_ptl_disable_release(pdd, p);
+			kfd_ptl_disable_release(pdd, true);
 
 		kfd_process_device_destroy_cwsr_dgpu(pdd);
 		kfd_process_device_destroy_ib_mem(pdd);

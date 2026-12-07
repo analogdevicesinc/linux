@@ -4471,7 +4471,7 @@ static void commit_planes_do_stream_update_sequence(struct dc *dc,
 
 				if (should_program_abm) {
 					if (*stream_update->abm_level == ABM_LEVEL_IMMEDIATE_DISABLE) {
-						hwss_add_abm_set_immediate_disable(&seq_state, dc, pipe_ctx);
+						hwss_add_abm_immediate_disable_and_store_backlight(&seq_state, pipe_ctx);
 					} else {
 						hwss_add_abm_set_level(&seq_state, pipe_ctx->stream_res.abm, stream->abm_level);
 					}
@@ -5435,7 +5435,8 @@ static void commit_planes_for_stream(struct dc *dc,
 			continue;
 
 		if (dc->hwss.program_cursor_offload_now)
-			dc->hwss.program_cursor_offload_now(dc, pipe_ctx);
+			dc->hwss.program_cursor_offload_now(dc->ctx->dmub_srv,
+					pipe_ctx->stream_res.tg->inst);
 		if (pipe_ctx->stream_res.tg->funcs->program_manual_trigger)
 			pipe_ctx->stream_res.tg->funcs->program_manual_trigger(pipe_ctx->stream_res.tg);
 	}

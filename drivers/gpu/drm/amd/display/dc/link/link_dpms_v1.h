@@ -51,4 +51,33 @@ void link_set_dsc_on_stream(struct pipe_ctx *pipe_ctx, bool enable);
 bool link_set_dsc_enable(struct pipe_ctx *pipe_ctx, bool enable);
 bool link_update_dsc_config(struct pipe_ctx *pipe_ctx);
 void link_wait_for_unlocked(struct dc_link *link);
+
+// Temporarily exposed function during migration v1 -> v2, not public API
+enum dc_status link_dpms_impl_allocate_mst_payload(struct pipe_ctx *pipe_ctx);
+bool link_dpms_impl_allocate_usb4_bandwidth_for_stream(
+	struct dc_stream_state *stream, int stream_bw);
+enum dc_status link_dpms_impl_deallocate_mst_payload(struct pipe_ctx *pipe_ctx);
+bool link_dpms_impl_deallocate_usb4_bandwidth(struct dc_stream_state *stream);
+void link_dpms_impl_disable_link(struct dc_link *link,
+				 const struct link_resource *link_res,
+				 enum signal_type signal);
+bool link_dpms_impl_get_ext_hdmi_settings(const struct integrated_info *info,
+					  enum engine_id eng_id,
+					  struct ext_hdmi_settings *settings);
+struct vpg *link_dpms_impl_get_vpg(struct pipe_ctx *pipe_ctx);
+bool link_dpms_impl_is_master_pipe_for_link(const struct dc_link *link,
+					    const struct pipe_ctx *pipe);
+void link_dpms_impl_set_avmute(struct pipe_ctx *pipe_ctx, bool enable);
+void link_dpms_impl_update_psp_stream_config(struct pipe_ctx *pipe_ctx,
+					     bool dpms_off);
+enum dc_status link_dpms_impl_update_sst_payload(struct pipe_ctx *pipe_ctx,
+						 bool allocate);
+bool link_dpms_impl_write_i2c_default_retimer_setting(
+	const struct dc_link *link, bool is_vga_mode, bool is_over_340mhz);
+bool link_dpms_impl_write_i2c_redriver_setting(const struct dc_link *link,
+					       bool is_over_340mhz);
+bool link_dpms_impl_write_i2c_retimer_setting(
+	const struct dc_link *link, bool is_vga_mode, bool is_over_340mhz,
+	struct ext_hdmi_settings *settings);
+
 #endif

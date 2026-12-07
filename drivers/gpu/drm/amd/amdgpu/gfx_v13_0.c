@@ -959,6 +959,7 @@ static int gfx_v13_0_gpu_early_init(struct amdgpu_device *adev)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->gfx.config.max_hw_contexts = 8;
 		adev->gfx.config.sc_prim_fifo_size_frontend = 0x20;
 		adev->gfx.config.sc_prim_fifo_size_backend = 0x100;
@@ -1411,6 +1412,7 @@ static int gfx_v13_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->gfx.me.num_me = 1;
 		adev->gfx.me.num_pipe_per_me = 2;
 		adev->gfx.me.num_queue_per_pipe = 8;
@@ -1430,6 +1432,7 @@ static int gfx_v13_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		if (!adev->gfx.disable_uq) {
 			adev->userq_funcs[AMDGPU_HW_IP_GFX] = &userq_mes_funcs;
 			adev->userq_funcs[AMDGPU_HW_IP_COMPUTE] = &userq_mes_funcs;
@@ -1441,6 +1444,7 @@ static int gfx_v13_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->gfx.enable_cleaner_shader = true;
 		break;
 	default:
@@ -1547,6 +1551,7 @@ static int gfx_v13_0_sw_init(struct amdgpu_ip_block *ip_block)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->gfx.compute_supported_reset |= AMDGPU_RESET_TYPE_PER_QUEUE;
 		adev->gfx.gfx_supported_reset |= AMDGPU_RESET_TYPE_PER_QUEUE;
 		break;
@@ -3551,6 +3556,7 @@ static void gfx_v13_0_init_golden_registers(struct amdgpu_device *adev)
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		soc15_program_register_sequence(adev,
 						golden_settings_gc_13_0,
 						(const u32)ARRAY_SIZE(golden_settings_gc_13_0));
@@ -4021,6 +4027,7 @@ static int gfx_v13_0_set_powergating_state(struct amdgpu_ip_block *ip_block,
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_gfx_off_ctrl(adev, enable);
 		break;
 	default:
@@ -4285,6 +4292,7 @@ static int gfx_v13_0_set_clockgating_state(struct amdgpu_ip_block *ip_block,
 
 	switch (amdgpu_ip_version(adev, GC_HWIP, 0)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		gfx_v13_0_update_gfx_clock_gating(adev,
 						  state == AMD_CG_STATE_GATE);
 		break;
@@ -5791,6 +5799,7 @@ static int gfx_v13_0_get_cu_info(struct amdgpu_device *adev,
 
 	cu_info->number = active_cu_number;
 	cu_info->simd_per_cu = NUM_SIMD_PER_CU;
+	cu_info->lds_size = 96;
 
 	return 0;
 }

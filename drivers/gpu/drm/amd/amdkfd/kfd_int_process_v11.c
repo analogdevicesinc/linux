@@ -259,6 +259,7 @@ static inline u32 gc_vm_fault_client_id(struct kfd_node *dev)
 {
 	switch (KFD_GC_VERSION(dev)) {
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		return SOC_V2_0_IH_CLIENTID_GC_UTCL2;
 	default:
 		return SOC21_IH_CLIENTID_GFX;

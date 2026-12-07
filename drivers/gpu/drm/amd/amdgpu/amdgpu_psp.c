@@ -1913,6 +1913,26 @@ static enum amdgpu_ptl_fmt str_to_ptl_fmt(const char *str)
 	return AMDGPU_PTL_FMT_INVALID;
 }
 
+int amdgpu_ptl_parse_formats(const char *buf, enum amdgpu_ptl_fmt *fmt1,
+		enum amdgpu_ptl_fmt *fmt2)
+{
+	char fmt1_str[8], fmt2_str[8];
+	enum amdgpu_ptl_fmt f1, f2;
+
+	if (sscanf(buf, "%7[^,],%7s", fmt1_str, fmt2_str) != 2)
+		return -EINVAL;
+
+	f1 = str_to_ptl_fmt(fmt1_str);
+	f2 = str_to_ptl_fmt(fmt2_str);
+	if (f1 >= AMDGPU_PTL_FMT_INVALID || f2 >= AMDGPU_PTL_FMT_INVALID ||
+	    f1 == f2)
+		return -EINVAL;
+
+	*fmt1 = f1;
+	*fmt2 = f2;
+	return 0;
+}
+
 static ssize_t ptl_supported_formats_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -2012,7 +2032,6 @@ static ssize_t ptl_format_store(struct device *dev,
 {
 	struct drm_device *ddev = dev_get_drvdata(dev);
 	struct amdgpu_device *adev = drm_to_adev(ddev);
-	char fmt1_str[8], fmt2_str[8];
 	enum amdgpu_ptl_fmt fmt1_enum, fmt2_enum;
 	struct amdgpu_ptl *ptl = &adev->psp.ptl;
 	uint32_t ptl_state, fmt1, fmt2;
@@ -2023,18 +2042,7 @@ static ssize_t ptl_format_store(struct device *dev,
 		return -EPERM;
 
 	mutex_lock(&ptl->mutex);
-	/* Parse input, expecting "FMT1,FMT2" */
-	if (sscanf(buf, "%7[^,],%7s", fmt1_str, fmt2_str) != 2) {
-		mutex_unlock(&ptl->mutex);
-		return -EINVAL;
-	}
-
-	fmt1_enum = str_to_ptl_fmt(fmt1_str);
-	fmt2_enum = str_to_ptl_fmt(fmt2_str);
-
-	if (fmt1_enum >= AMDGPU_PTL_FMT_INVALID ||
-			fmt2_enum >= AMDGPU_PTL_FMT_INVALID ||
-			fmt1_enum == fmt2_enum) {
+	if (amdgpu_ptl_parse_formats(buf, &fmt1_enum, &fmt2_enum)) {
 		mutex_unlock(&ptl->mutex);
 		return -EINVAL;
 	}

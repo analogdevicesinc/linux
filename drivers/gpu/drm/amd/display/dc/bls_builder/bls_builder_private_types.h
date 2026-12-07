@@ -150,7 +150,19 @@ struct dcn401_commit_step_meta {
 		bool scaling_unchanged;
 		/* funcs.pg_needs_ip_request() is false: no PG hook can gate. */
 		bool no_ip_request;
+		/* update_flags has no address update for the plane of the pipe. */
+		bool no_addr_update;
+		/*
+		 * update_flags change only plane addresses: the hardware is not
+		 * remapped and no pipe config changed.
+		 */
+		bool only_addresses_changed;
 	} skip_if;
+	/* Necessary conditions: the step is emitted only if each holds. */
+	struct {
+		bool hardware_not_remapped;
+		bool pipe_configs_not_changed;
+	} only_if;
 };
 
 struct dcn401_commit_step {

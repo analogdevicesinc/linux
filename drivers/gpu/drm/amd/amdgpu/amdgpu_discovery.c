@@ -115,6 +115,7 @@
 #include "mes_v11_0.h"
 #include "mes_v12_0.h"
 #include "mes_v12_1.h"
+#include "mes_v13_0.h"
 #include "smuio_v11_0.h"
 #include "smuio_v11_0_6.h"
 #include "smuio_v13_0.h"
@@ -347,16 +348,12 @@ static int amdgpu_discovery_get_tmr_info(struct amdgpu_device *adev,
 		adev->discovery.offset = (vram_size << 20) - DISCOVERY_TMR_OFFSET;
 
 	if (amdgpu_sriov_vf(adev)) {
-		if (adev->virt.is_dynamic_crit_regn_enabled) {
-			adev->discovery.offset =
-				adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].offset;
-			adev->discovery.size =
-				adev->virt.crit_regn_tbl[AMD_SRIOV_MSG_IPD_TABLE_ID].size_kb << 10;
-			if (!adev->discovery.size)
-				return -EINVAL;
-		} else {
+		if (!adev->virt.xchg.dynamic)
 			goto out;
-		}
+		if (amdgpu_virt_xchg_tbl_info(adev, AMD_SRIOV_MSG_IPD_TABLE_ID,
+					      &adev->discovery.offset,
+					      &adev->discovery.size))
+			return -EINVAL;
 	} else {
 		if (adev->discovery.offset) {
 			u32 signature;
@@ -424,16 +421,17 @@ static int amdgpu_discovery_read_binary_from_mem(struct amdgpu_device *adev,
 {
 	int ret = 0;
 
+	if (amdgpu_sriov_vf(adev)) {
+		amdgpu_virt_xchg_access(adev, adev->discovery.offset,
+					binary, adev->discovery.size, false);
+		return ret;
+	}
+
 	if (!is_tmr_in_sysmem) {
-		if (amdgpu_sriov_vf(adev) &&
-		    amdgpu_sriov_xgmi_connected_to_cpu(adev)) {
-			ret = amdgpu_discovery_read_binary_from_sysmem(adev, binary);
-		} else {
-			amdgpu_device_vram_access(adev, adev->discovery.offset,
-						  (uint32_t *)binary,
-						  adev->discovery.size, false);
-			adev->discovery.reserve_tmr = true;
-		}
+		amdgpu_device_vram_access(adev, adev->discovery.offset,
+					  (uint32_t *)binary,
+					  adev->discovery.size, false);
+		adev->discovery.reserve_tmr = true;
 	} else {
 		ret = amdgpu_discovery_read_binary_from_sysmem(adev, binary);
 	}
@@ -2737,6 +2735,7 @@ static int amdgpu_discovery_set_common_ip_blocks(struct amdgpu_device *adev)
 		amdgpu_device_ip_block_add(adev, &soc_v1_0_common_ip_block);
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &soc_v2_0_common_ip_block);
 		break;
 	default:
@@ -2801,6 +2800,7 @@ static int amdgpu_discovery_set_gmc_ip_blocks(struct amdgpu_device *adev)
 		amdgpu_device_ip_block_add(adev, &gmc_v12_0_ip_block);
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &gmc_v13_0_ip_block);
 		break;
 	default:
@@ -3144,6 +3144,7 @@ static int amdgpu_discovery_set_gc_ip_blocks(struct amdgpu_device *adev)
 		amdgpu_device_ip_block_add(adev, &gfx_v12_1_ip_block);
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		amdgpu_device_ip_block_add(adev, &gfx_v13_0_ip_block);
 		break;
 	default:
@@ -3380,6 +3381,14 @@ static int amdgpu_discovery_set_mes_ip_blocks(struct amdgpu_device *adev)
 		adev->enable_mes = true;
 		adev->enable_mes_kiq = true;
 		adev->enable_uni_mes = true;
+		break;
+	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
+		amdgpu_device_ip_block_add(adev, &mes_v13_0_ip_block);
+		adev->enable_mes = false;
+		adev->enable_mes_kiq = false;
+		if (amdgpu_uni_mes)
+			adev->enable_uni_mes = false;
 		break;
 	default:
 		break;
@@ -3802,6 +3811,7 @@ int amdgpu_discovery_set_ip_blocks(struct amdgpu_device *adev)
 		adev->family = AMDGPU_FAMILY_GC_12_0_0;
 		break;
 	case IP_VERSION(13, 0, 1):
+	case IP_VERSION(13, 0, 4):
 		adev->family = AMDGPU_FAMILY_GC_13_0_0;
 		break;
 	default:

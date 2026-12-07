@@ -25,6 +25,7 @@
 #include "amdgpu.h"
 #include "amdgpu_ip.h"
 #include "amdgpu_gfx.h"
+#include "amdgpu_trap.h"
 #include "soc15.h"
 #include "soc15d.h"
 #include "soc15_common.h"
@@ -1184,25 +1185,66 @@ static void gfx_v9_4_3_xcc_init_compute_vmid(struct amdgpu_device *adev,
 	 * Scratch:     0x60000001'00000000 - 0x60000002'00000000 (4GB)
 	 * GPUVM:       0x60010000'00000000 - 0x60020000'00000000 (1TB)
 	 */
-	sh_mem_bases = DEFAULT_SH_MEM_BASES | (DEFAULT_SH_MEM_BASES << 16);
+	sh_mem_bases = DEFAULT_SH_MEM_BASES |
+		       (DEFAULT_SH_MEM_BASES << 16);
 
 	sh_mem_config = SH_MEM_ADDRESS_MODE_64 |
 			SH_MEM_ALIGNMENT_MODE_UNALIGNED <<
 			SH_MEM_CONFIG__ALIGNMENT_MODE__SHIFT;
 
 	mutex_lock(&adev->srbm_mutex);
-	for_each_uq_gfx_vmid(i, adev) {
-		soc15_grbm_select(adev, 0, 0, 0, i, GET_INST(GC, xcc_id));
-		/* CP and shaders */
-		WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id), regSH_MEM_CONFIG, sh_mem_config);
-		WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id), regSH_MEM_BASES, sh_mem_bases);
 
-		/* Enable trap for each kfd vmid. */
-		data = RREG32_SOC15(GC, GET_INST(GC, xcc_id), regSPI_GDBG_PER_VMID_CNTL);
-		data = REG_SET_FIELD(data, SPI_GDBG_PER_VMID_CNTL, TRAP_EN, 1);
-		WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id), regSPI_GDBG_PER_VMID_CNTL, data);
+	/*
+	 * Enable traps for kernel-managed VMIDs.
+	 */
+	if (amdgpu_trap_is_supported(adev)) {
+		for (i = 1; i < AMDGPU_NUM_VMID; i++) {
+			if (adev->vm_manager.vmid_uq_mask_gfxhub & BIT(i))
+				continue;
+
+			soc15_grbm_select(adev, 0, 0, 0, i,
+					  GET_INST(GC, xcc_id));
+
+			data = RREG32_SOC15(GC, GET_INST(GC, xcc_id),
+					    regSPI_GDBG_PER_VMID_CNTL);
+
+			data = REG_SET_FIELD(data,
+					     SPI_GDBG_PER_VMID_CNTL,
+					     TRAP_EN, 1);
+
+			WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id),
+					 regSPI_GDBG_PER_VMID_CNTL,
+					 data);
+		}
 	}
-	soc15_grbm_select(adev, 0, 0, 0, 0, GET_INST(GC, xcc_id));
+
+	for_each_uq_gfx_vmid(i, adev) {
+		soc15_grbm_select(adev, 0, 0, 0, i,
+				  GET_INST(GC, xcc_id));
+
+		/* CP and shaders */
+		WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id),
+				 regSH_MEM_CONFIG, sh_mem_config);
+
+		WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id),
+				 regSH_MEM_BASES, sh_mem_bases);
+
+		/* Enable trap for each user queue VMID. */
+		data = RREG32_SOC15(GC, GET_INST(GC, xcc_id),
+				    regSPI_GDBG_PER_VMID_CNTL);
+
+		data = REG_SET_FIELD(data,
+				     SPI_GDBG_PER_VMID_CNTL,
+				     TRAP_EN, 1);
+
+		WREG32_SOC15_RLC(GC, GET_INST(GC, xcc_id),
+				 regSPI_GDBG_PER_VMID_CNTL,
+				 data);
+	}
+
+	soc15_grbm_select(adev, 0, 0, 0, 0,
+			  GET_INST(GC, xcc_id));
+
 	mutex_unlock(&adev->srbm_mutex);
 
 	/*
@@ -1210,10 +1252,17 @@ static void gfx_v9_4_3_xcc_init_compute_vmid(struct amdgpu_device *adev,
 	 * access. These should be enabled by FW for target VMIDs.
 	 */
 	for_each_uq_gfx_vmid(i, adev) {
-		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id), regGDS_VMID0_BASE, 2 * i, 0);
-		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id), regGDS_VMID0_SIZE, 2 * i, 0);
-		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id), regGDS_GWS_VMID0, i, 0);
-		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id), regGDS_OA_VMID0, i, 0);
+		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id),
+				    regGDS_VMID0_BASE, 2 * i, 0);
+
+		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id),
+				    regGDS_VMID0_SIZE, 2 * i, 0);
+
+		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id),
+				    regGDS_GWS_VMID0, i, 0);
+
+		WREG32_SOC15_OFFSET(GC, GET_INST(GC, xcc_id),
+				    regGDS_OA_VMID0, i, 0);
 	}
 }
 
@@ -2429,14 +2478,26 @@ static int gfx_v9_4_3_perf_monitor_ptl_init(struct amdgpu_device *adev, bool ena
 		return -EOPNOTSUPP;
 
 	if (ptl->hw_supported_state == AMDGPU_PTL_HW_UNINIT) {
+		enum amdgpu_ptl_fmt f1, f2;
+
 		fmt1 = GFX_FTYPE_VECTOR;
 		fmt2 = GFX_FTYPE_F8;
+		if (amdgpu_ptl_format) {
+			if (!amdgpu_ptl_parse_formats(amdgpu_ptl_format, &f1, &f2)) {
+				fmt1 = f1;
+				fmt2 = f2;
+			} else {
+				dev_warn(adev->dev,
+					 "Invalid amdgpu.ptl_format=%s, using VECTOR,F8\n",
+					 amdgpu_ptl_format);
+			}
+		}
 	} else {
 		fmt1 = ptl->fmt1;
 		fmt2 = ptl->fmt2;
 	}
 
-	/* initialize PTL with default formats: GFX_FTYPE_VECTOR & GFX_FTYPE_F8 */
+	/* Defaults or amdgpu.ptl_format on first init, cached formats after */
 	r = amdgpu_ptl_perf_monitor_ctrl(adev, PSP_PTL_PERF_MON_SET, &ptl_state,
 							&fmt1, &fmt2);
 	if (r) {
@@ -2451,7 +2512,11 @@ static int gfx_v9_4_3_perf_monitor_ptl_init(struct amdgpu_device *adev, bool ena
 
 	ptl->hw_supported_state = AMDGPU_PTL_HW_SUPPORTED;
 
-	atomic_set(&ptl->disable_ref, 0);
+	/*
+	 * disable_ref counts the KFD processes holding a PTL disable request.
+	 * They survive GPU reset and suspend/resume, so it must not be reset
+	 * here.
+	 */
 	if (!enable && !amdgpu_in_reset(adev) && !adev->in_suspend) {
 		dev_dbg(adev->dev,
 			"PTL disabled (amdgpu.ptl=%d)\

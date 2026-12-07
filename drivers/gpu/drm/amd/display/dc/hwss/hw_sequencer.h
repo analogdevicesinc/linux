@@ -34,6 +34,7 @@
 #include "inc/core_status.h"
 #include "inc/hw/hw_shared.h"
 #include "inc/hw/dchubbub.h"
+#include "inc/hw/abm.h"
 #include "dsc/dsc.h"
 #include "link_service_types.h"
 #include "dmub/inc/dmub_cmd.h"
@@ -597,8 +598,8 @@ struct control_cm_hist_params {
 };
 
 struct program_cursor_update_now_params {
-	struct dc *dc;
-	struct pipe_ctx *pipe_ctx;
+	struct dc_dmub_srv *dmub_srv;
+	uint32_t otg_inst;
 };
 
 struct hubp_wait_pipe_read_start_params {
@@ -772,9 +773,13 @@ struct opp_set_disp_pattern_generator_params {
 	bool disable_dyn_exp_for_test_pattern;
 };
 
+/* Params of both ABM_SET_PIPE and ABM_SET_IMMEDIATE_DISABLE. */
 struct set_abm_pipe_params {
-	struct dc *dc;
-	struct pipe_ctx *pipe_ctx;
+	struct abm *abm;
+	unsigned int otg_inst;
+	unsigned int panel_inst;
+	unsigned int pwrseq_inst;
+	enum abm_feature_support abm_feature_support; /* resolved at build time */
 };
 
 struct set_abm_level_params {
@@ -782,9 +787,8 @@ struct set_abm_level_params {
 	unsigned int abm_level;
 };
 
-struct set_abm_immediate_disable_params {
-	struct dc *dc;
-	struct pipe_ctx *pipe_ctx;
+struct panel_cntl_store_backlight_level_params {
+	struct panel_cntl *panel_cntl;
 };
 
 struct mpc_update_blending_params {
@@ -1459,7 +1463,9 @@ union block_sequence_params {
 	struct opp_set_disp_pattern_generator_params opp_set_disp_pattern_generator_params;
 	struct set_abm_pipe_params set_abm_pipe_params;
 	struct set_abm_level_params set_abm_level_params;
-	struct set_abm_immediate_disable_params set_abm_immediate_disable_params;
+	struct set_abm_pipe_params set_abm_immediate_disable_params;
+	struct panel_cntl_store_backlight_level_params
+			panel_cntl_store_backlight_level_params;
 	struct mpc_remove_mpcc_params mpc_remove_mpcc_params;
 	struct dc_set_optimized_required_params dc_set_optimized_required_params;
 	struct hubp_disconnect_params hubp_disconnect_params;
@@ -1896,6 +1902,7 @@ enum block_sequence_func {
 	HUBP_SET_3DLUT_FL,
 	PMFW_SEND_MESSAGE_AND_WAIT,
 	DMUB_SEND_DMCUB_CMD2,
+	PANEL_CNTL_STORE_BACKLIGHT_LEVEL,
 	/* This must be the last value in this enum, add new ones above */
 	HWSS_BLOCK_SEQUENCE_FUNC_COUNT
 };
@@ -2050,7 +2057,7 @@ struct hw_sequencer_funcs {
 			const struct hubp *hubp);
 	void (*notify_cursor_offload_drr_update)(struct dc *dc, struct dc_state *context,
 						 const struct dc_stream_state *stream);
-	void (*program_cursor_offload_now)(struct dc *dc, const struct pipe_ctx *pipe);
+	void (*program_cursor_offload_now)(struct dc_dmub_srv *dc_dmub_srv, uint32_t otg_inst);
 
 	/* Colour Related */
 	void (*program_gamut_remap)(struct program_gamut_remap_params *params);
@@ -2500,11 +2507,13 @@ void hwss_opp_program_bit_depth_reduction(union block_sequence_params *params);
 
 void hwss_opp_set_disp_pattern_generator(union block_sequence_params *params);
 
-void hwss_set_abm_pipe(union block_sequence_params *params);
+void hwss_abm_set_pipe(union block_sequence_params *params);
 
-void hwss_set_abm_level(union block_sequence_params *params);
+void hwss_abm_set_level(union block_sequence_params *params);
 
-void hwss_set_abm_immediate_disable(union block_sequence_params *params);
+void hwss_abm_set_immediate_disable(union block_sequence_params *params);
+
+void hwss_panel_cntl_store_backlight_level(union block_sequence_params *params);
 
 void hwss_mpc_remove_mpcc(union block_sequence_params *params);
 
@@ -2805,8 +2814,13 @@ void hwss_add_opp_program_fmt(struct block_sequence_state *seq_state,
 		struct output_pixel_processor *opp, struct bit_depth_reduction_params *fmt_bit_depth,
 		struct clamping_and_pixel_encoding_params *clamping);
 
-void hwss_add_abm_set_pipe(struct block_sequence_state *seq_state,
-		struct dc *dc, struct pipe_ctx *pipe_ctx);
+bool hwss_add_abm_set_pipe(struct block_sequence_state *seq_state,
+		struct pipe_ctx *pipe_ctx);
+
+bool hwss_prepare_abm_set_pipe(const struct pipe_ctx *pipe_ctx,
+		struct set_abm_pipe_params *params);
+
+bool hwss_should_skip_abm_immediate_disable(const struct pipe_ctx *pipe_ctx);
 
 void hwss_add_abm_set_level(struct block_sequence_state *seq_state,
 		struct abm *abm, uint32_t abm_level);
@@ -2842,8 +2856,17 @@ void hwss_add_dsc_disconnect(struct block_sequence_state *seq_state,
 void hwss_add_dc_set_optimized_required(struct block_sequence_state *seq_state,
 		bool optimized_required);
 
-void hwss_add_abm_set_immediate_disable(struct block_sequence_state *seq_state,
-		struct dc *dc, struct pipe_ctx *pipe_ctx);
+/* Callers must use hwss_add_abm_immediate_disable_and_store_backlight(): this step alone
+ * does not store the backlight level.
+ */
+bool hwss_add_abm_set_immediate_disable(struct block_sequence_state *seq_state,
+		struct pipe_ctx *pipe_ctx);
+
+bool hwss_add_panel_cntl_store_backlight_level(struct block_sequence_state *seq_state,
+		struct panel_cntl *panel_cntl);
+
+bool hwss_add_abm_immediate_disable_and_store_backlight(
+		struct block_sequence_state *seq_state, struct pipe_ctx *pipe_ctx);
 
 void hwss_add_opp_set_disp_pattern_generator(struct block_sequence_state *seq_state,
 		struct output_pixel_processor *opp,
@@ -3225,6 +3248,10 @@ void hwss_add_update_cursor_offload_pipe(struct block_sequence_state *seq_state,
 void hwss_add_commit_cursor_offload_update(struct block_sequence_state *seq_state,
 		struct dc *dc,
 		struct pipe_ctx *pipe_ctx);
+
+void hwss_add_program_cursor_update_now(struct block_sequence_state *seq_state,
+		struct dc_dmub_srv *dmub_srv,
+		uint32_t otg_inst);
 
 void hwss_add_stream_enc_update_hdmi_info_packets(struct block_sequence_state *seq_state,
 		struct pipe_ctx *pipe_ctx);

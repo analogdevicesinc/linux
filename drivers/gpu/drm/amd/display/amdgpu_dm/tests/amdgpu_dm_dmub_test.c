@@ -835,6 +835,123 @@ static void dm_test_dmub_hw_init_dmcu_abm(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, abm->dmcu_is_running);
 }
 
+/*
+ * Fake discovery MEM_RESERVED_INFO table: the real lookup in
+ * amdgpu_discovery_get_mem_reserved_region_by_id() walks this cached table.
+ */
+
+#define DM_TEST_VRAM_START		0x8000000000ULL
+#define DM_TEST_VRAM_BASE_OFFSET	0x40000000ULL
+#define DM_TEST_APERTURE1_START		0x10000000ULL
+#define DM_TEST_APERTURE2_START		0x30000000ULL
+#define DM_TEST_APERTURE1_SIZE		SZ_16M
+#define DM_TEST_APERTURE2_SIZE		SZ_32M
+#define DM_TEST_MC_BASE(s)		((s) + DM_TEST_VRAM_START - DM_TEST_VRAM_BASE_OFFSET)
+
+static void dm_test_set_reserved_regions(struct kunit *test, struct amdgpu_device *adev,
+					 u32 num_regions, u64 aperture2_size)
+{
+	struct mem_reserved_info_table_v1_0 *table;
+
+	table = kunit_kzalloc(test, sizeof(*table), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, table);
+
+	table->list_num = cpu_to_le32(num_regions);
+	table->list[0].reserved_region_id = cpu_to_le32(G7_PSTATE_APERTURE1_ID);
+	table->list[0].reserved_region_size = cpu_to_le64(DM_TEST_APERTURE1_SIZE);
+	table->list[0].reserved_region_start = cpu_to_le64(DM_TEST_APERTURE1_START);
+	table->list[1].reserved_region_id = cpu_to_le32(G7_PSTATE_APERTURE2_ID);
+	table->list[1].reserved_region_size = cpu_to_le64(aperture2_size);
+	table->list[1].reserved_region_start = cpu_to_le64(DM_TEST_APERTURE2_START);
+
+	adev->discovery.mem_reserved_table = table;
+	adev->gmc.vram_start = DM_TEST_VRAM_START;
+	adev->vm_manager.vram_base_offset = DM_TEST_VRAM_BASE_OFFSET;
+	adev->ip_versions[DCE_HWIP][0] = IP_VERSION(6, 0, 0);
+}
+
+/**
+ * dm_test_dmub_hw_init_alt_channel_apertures - Test hw init publishes both p-state apertures
+ * @test: The KUnit test context
+ *
+ * With both G7 p-state apertures present in the discovery table,
+ * dm_dmub_hw_init() should translate each base into MC space and hand bits
+ * [47:16] and the size to DML2.
+ */
+static void dm_test_dmub_hw_init_alt_channel_apertures(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_dmub(test);
+	struct dml2_soc_alt_ch_info *cfg = &adev->dm.dc->dml2_options.alt_ch_cfg;
+
+	dm_test_set_reserved_regions(test, adev, 2, DM_TEST_APERTURE2_SIZE);
+
+	KUNIT_EXPECT_EQ(test, dm_dmub_hw_init(adev), 0);
+	KUNIT_EXPECT_EQ(test, cfg->region_base_addr_47_16[0],
+			(u32)(DM_TEST_MC_BASE(DM_TEST_APERTURE1_START) >> 16));
+	KUNIT_EXPECT_EQ(test, cfg->region_base_addr_47_16[1],
+			(u32)(DM_TEST_MC_BASE(DM_TEST_APERTURE2_START) >> 16));
+	KUNIT_EXPECT_EQ(test, cfg->region_size_bytes[0], (u32)DM_TEST_APERTURE1_SIZE);
+	KUNIT_EXPECT_EQ(test, cfg->region_size_bytes[1], (u32)DM_TEST_APERTURE2_SIZE);
+}
+
+/**
+ * dm_test_dmub_hw_init_alt_channel_rejected - Test unusable apertures disable the feature
+ * @test: The KUnit test context
+ *
+ * A missing aperture 2, a zero-sized one or one of at least 0xfff MiB disables
+ * the feature, and dm_dmub_hw_init() must not publish the valid aperture 1.
+ */
+static void dm_test_dmub_hw_init_alt_channel_rejected(struct kunit *test)
+{
+	static const struct {
+		u32 num_regions;
+		u64 aperture2_size;
+	} cases[] = {
+		{ 1, DM_TEST_APERTURE2_SIZE },
+		{ 2, 0 },
+		{ 2, 0xfffULL << 20 },
+	};
+	struct amdgpu_device *adev;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		adev = dm_test_alloc_adev_with_dmub(test);
+		dm_test_set_reserved_regions(test, adev, cases[i].num_regions,
+					     cases[i].aperture2_size);
+
+		KUNIT_EXPECT_EQ(test, dm_dmub_hw_init(adev), 0);
+		KUNIT_EXPECT_EQ_MSG(test, adev->dm.dc->dml2_options.alt_ch_cfg.region_size_bytes[0],
+				    0, "case %u", i);
+	}
+}
+
+static void dm_test_free_dc_dmub_srv(void *data)
+{
+	struct dc_context *ctx = data;
+
+	kfree(ctx->dmub_srv);
+	ctx->dmub_srv = NULL;
+}
+
+/*
+ * Build an amdgpu_device whose DC DMUB service runs on the fake DMUB, so
+ * commands complete instantly and replies echo the submitted command.
+ */
+static struct amdgpu_device *dm_test_alloc_adev_with_dc_dmub(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_dmub(test);
+	struct dc_context *ctx = adev->dm.dc->ctx;
+
+	spin_lock_init(&adev->dm.dmub_lock);
+	mutex_init(&adev->dm.dpia_aux_lock);
+
+	KUNIT_ASSERT_EQ(test, dm_dmub_hw_init(adev), 0);
+	KUNIT_ASSERT_NOT_NULL(test, ctx->dmub_srv);
+	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, dm_test_free_dc_dmub_srv, ctx), 0);
+
+	return adev;
+}
+
 /* Tests for dm_dmub_hw_resume() */
 
 /**
@@ -1351,6 +1468,94 @@ static void dm_test_process_dmub_set_config_sync_unknown_error(struct kunit *tes
 	KUNIT_EXPECT_EQ(test, result, SET_CONFIG_UNKNOWN_ERROR);
 }
 
+static struct amdgpu_device *dm_test_alloc_adev_with_link(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_dc_dmub(test);
+	struct dc_link *link;
+
+	link = kunit_kzalloc(test, sizeof(*link), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, link);
+
+	link->ddc = kunit_kzalloc(test, sizeof(*link->ddc), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, link->ddc);
+
+	link->ctx = adev->dm.dc->ctx;
+	adev->dm.dc->links[0] = link;
+	adev->dm.dc->link_count = 1;
+
+	adev->dm.dmub_notify = kunit_kzalloc(test, sizeof(struct dmub_notification), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, adev->dm.dmub_notify);
+
+	init_completion(&adev->dm.dmub_aux_transfer_done);
+
+	return adev;
+}
+
+/**
+ * dm_test_process_dmub_set_config_sync_pending_notified - Test a pending SET_CONFIG completes
+ * @test: The KUnit test context
+ *
+ * When DMUB accepts the command without an immediate status, the sync helper
+ * waits for the outbox notification, reports its status and rearms the
+ * completion for the next request.
+ */
+static void dm_test_process_dmub_set_config_sync_pending_notified(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_link(test);
+	struct set_config_cmd_payload payload = { 0 };
+	enum set_config_status result = SET_CONFIG_PENDING;
+	int ret;
+
+	adev->dm.dmub_notify->sc_status = SET_CONFIG_ACK_RECEIVED;
+	complete(&adev->dm.dmub_aux_transfer_done);
+
+	ret = amdgpu_dm_process_dmub_set_config_sync(adev->dm.dc->ctx, 0, &payload, &result);
+
+	KUNIT_EXPECT_EQ(test, ret, 0);
+	KUNIT_EXPECT_EQ(test, result, SET_CONFIG_ACK_RECEIVED);
+	KUNIT_EXPECT_FALSE(test, completion_done(&adev->dm.dmub_aux_transfer_done));
+}
+
+/**
+ * dm_test_process_dmub_set_config_sync_timeout - Test a pending SET_CONFIG times out
+ * @test: The KUnit test context
+ *
+ * When DMUB accepts the command but no notification arrives within the 10
+ * second wait, the sync helper returns -1 with SET_CONFIG_UNKNOWN_ERROR.
+ */
+static void dm_test_process_dmub_set_config_sync_timeout(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_link(test);
+	struct set_config_cmd_payload payload = { 0 };
+	enum set_config_status result = SET_CONFIG_PENDING;
+	int ret;
+
+	ret = amdgpu_dm_process_dmub_set_config_sync(adev->dm.dc->ctx, 0, &payload, &result);
+
+	KUNIT_EXPECT_EQ(test, ret, -1);
+	KUNIT_EXPECT_EQ(test, result, SET_CONFIG_UNKNOWN_ERROR);
+}
+
+/**
+ * dm_test_process_dmub_aux_transfer_sync_timeout - Test AUX transfer reply timeout
+ * @test: The KUnit test context
+ *
+ * When DMUB accepts the AUX request but never signals a reply within the 10
+ * second wait, the sync helper returns -1 with AUX_RET_ERROR_TIMEOUT.
+ */
+static void dm_test_process_dmub_aux_transfer_sync_timeout(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_link(test);
+	struct aux_payload payload = { 0 };
+	enum aux_return_code_type result = AUX_RET_SUCCESS;
+	int ret;
+
+	ret = amdgpu_dm_process_dmub_aux_transfer_sync(adev->dm.dc->ctx, 0, &payload, &result);
+
+	KUNIT_EXPECT_EQ(test, ret, -1);
+	KUNIT_EXPECT_EQ(test, result, AUX_RET_ERROR_TIMEOUT);
+}
+
 /* Tests for abort_fused_io() */
 
 /**
@@ -1382,6 +1587,76 @@ static void dm_test_abort_fused_io_no_dmub_srv(struct kunit *test)
 
 	/* Must not crash. */
 	abort_fused_io(ctx, req);
+}
+
+/* Tests for amdgpu_dm_execute_fused_io() */
+
+#define DM_TEST_FUSED_DDC_LINE	2
+#define DM_TEST_FUSED_ID	0x5a
+
+/*
+ * Fill @cmd with a fused IO request the fake DMUB echoes back as accepted, and
+ * seed the reply slot of its DDC line with a reply carrying @reply_id as if
+ * the DMUB outbox callback had already delivered it.
+ */
+static struct completion *dm_test_prepare_fused_io(struct amdgpu_device *adev,
+						   union dmub_rb_cmd *cmd, u8 reply_id)
+{
+	struct fused_io_sync *sync = &adev->dm.fused_io[DM_TEST_FUSED_DDC_LINE];
+	struct dmub_cmd_fused_request *reply = (struct dmub_cmd_fused_request *)sync->reply_data;
+
+	cmd->fused_io.header.ret_status = 1;
+	cmd->fused_io.request.status = FUSED_REQUEST_STATUS_SUCCESS;
+	cmd->fused_io.request.identifier = DM_TEST_FUSED_ID;
+	cmd->fused_io.request.u.aux.ddc_line = DM_TEST_FUSED_DDC_LINE;
+
+	init_completion(&sync->replied);
+	reply->status = FUSED_REQUEST_STATUS_REPLY;
+	reply->identifier = reply_id;
+	complete(&sync->replied);
+
+	return &sync->replied;
+}
+
+/**
+ * dm_test_execute_fused_io_reply_matches - Test fused IO returns the matching reply
+ * @test: The KUnit test context
+ *
+ * Once DMUB accepts the request, a reply with the same identifier must be
+ * copied into the caller's request and the reply completion rearmed.
+ */
+static void dm_test_execute_fused_io_reply_matches(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_link(test);
+	union dmub_rb_cmd cmd = { 0 };
+	struct completion *replied = dm_test_prepare_fused_io(adev, &cmd, DM_TEST_FUSED_ID);
+
+	KUNIT_EXPECT_TRUE(test, amdgpu_dm_execute_fused_io(adev, adev->dm.dc->links[0], &cmd, 1,
+							   1000));
+	KUNIT_EXPECT_EQ(test, cmd.fused_io.request.status, FUSED_REQUEST_STATUS_REPLY);
+	KUNIT_EXPECT_FALSE(test, completion_done(replied));
+}
+
+/**
+ * dm_test_execute_fused_io_reply_mismatch_aborts - Test a stale reply leads to abort
+ * @test: The KUnit test context
+ *
+ * A reply for a different identifier is discarded; when no matching reply
+ * arrives before the timeout, the request is marked timed out and an abort
+ * command follows the execute command into the DMUB inbox.
+ */
+static void dm_test_execute_fused_io_reply_mismatch_aborts(struct kunit *test)
+{
+	struct amdgpu_device *adev = dm_test_alloc_adev_with_link(test);
+	u32 wrpt = adev->dm.dmub_srv->inbox1.rb.wrpt;
+	union dmub_rb_cmd cmd = { 0 };
+
+	dm_test_prepare_fused_io(adev, &cmd, DM_TEST_FUSED_ID + 1);
+
+	KUNIT_EXPECT_FALSE(test, amdgpu_dm_execute_fused_io(adev, adev->dm.dc->links[0], &cmd, 1,
+							    1000));
+	KUNIT_EXPECT_EQ(test, cmd.fused_io.request.status, FUSED_REQUEST_STATUS_TIMEOUT);
+	KUNIT_EXPECT_EQ(test, adev->dm.dmub_srv->inbox1.rb.wrpt, wrpt + 2 * DMUB_RB_CMD_SIZE);
 }
 
 /*
@@ -1958,6 +2233,8 @@ static struct kunit_case amdgpu_dm_dmub_tests[] = {
 	KUNIT_CASE(dm_test_dmub_hw_init_sanity_checks_dcn31),
 	KUNIT_CASE(dm_test_dmub_hw_init_sanity_checks_dcn314),
 	KUNIT_CASE(dm_test_dmub_hw_init_dmcu_abm),
+	KUNIT_CASE(dm_test_dmub_hw_init_alt_channel_apertures),
+	KUNIT_CASE(dm_test_dmub_hw_init_alt_channel_rejected),
 	/* dm_dmub_hw_resume() */
 	KUNIT_CASE(dm_test_dmub_hw_resume_no_dmub_srv),
 	KUNIT_CASE(dm_test_dmub_hw_resume_initialized_dmub),
@@ -1977,10 +2254,16 @@ static struct kunit_case amdgpu_dm_dmub_tests[] = {
 	KUNIT_CASE(dm_test_process_dmub_aux_transfer_sync_protocol_error),
 	KUNIT_CASE(dm_test_process_dmub_aux_transfer_sync_copies_data),
 	KUNIT_CASE(dm_test_process_dmub_aux_transfer_sync_zero_length),
+	KUNIT_CASE_SLOW(dm_test_process_dmub_aux_transfer_sync_timeout),
 	/* amdgpu_dm_process_dmub_set_config_sync() */
 	KUNIT_CASE(dm_test_process_dmub_set_config_sync_unknown_error),
+	KUNIT_CASE(dm_test_process_dmub_set_config_sync_pending_notified),
+	KUNIT_CASE_SLOW(dm_test_process_dmub_set_config_sync_timeout),
 	/* abort_fused_io() */
 	KUNIT_CASE(dm_test_abort_fused_io_no_dmub_srv),
+	/* amdgpu_dm_execute_fused_io() */
+	KUNIT_CASE(dm_test_execute_fused_io_reply_matches),
+	KUNIT_CASE(dm_test_execute_fused_io_reply_mismatch_aborts),
 	{}
 };
 

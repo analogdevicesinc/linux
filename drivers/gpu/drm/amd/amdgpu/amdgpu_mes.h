@@ -553,6 +553,14 @@ struct amdgpu_mqd_prop {
 	uint32_t cu_mask_count;
 	uint32_t cu_flags;
 	bool is_user_cu_masked;
+	bool aql_queue;
+	u32 queue_percentage;
+	/* used in gfx9 and gfx12.1 */
+	u32 pm4_target_xcc;
+	/* cwsr params */
+	u64 ctx_save_area_addr;
+	u32 ctx_save_area_size;
+	u32 ctl_stack_size;
 };
 
 struct amdgpu_mqd {

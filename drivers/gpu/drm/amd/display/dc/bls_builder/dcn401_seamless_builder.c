@@ -39,7 +39,9 @@
  * post_unlock_program_front_end. Under the lock, a removed pipe leaves its
  * MPCC; after it, the pipe powers down. A kept pipe skips the first-enable
  * steps of enable_plane. The bandwidth lower stays with
- * dc_post_update_surfaces_to_stream.
+ * dc_post_update_surfaces_to_stream. When only the plane address of the
+ * stream changes, the update is a flip: it locks the pipe, programs the
+ * address and unlocks, with no DMUB command and no DMUB lock.
  *
  * This file also holds what both builders share: the dc and stream
  * support checks, and the step walkers that turn a table into BLS entries.
@@ -823,6 +825,24 @@ static bool check_no_immediate_flip(const struct dc *dc,
 }
 
 /*
+ * DC1 waits for the DCC meta data to propagate before an immediate flip of
+ * a DCC surface. The flip does not emit that wait.
+ */
+static bool check_no_immediate_dcc_flip(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	struct dc_state_facts facts;
+
+	(void)current_state;
+	(void)dc;
+	dc_state_facts_derive(new_state, &facts);
+	return !dc_state_facts_any_plane(&facts, (uint8_t)i,
+			DC_TRAIT_MATCH(DC_PLANE_TRAIT_FLIP_IMMEDIATE |
+			DC_PLANE_TRAIT_DCC, 0));
+}
+
+/*
  * DC1 translates a distributed-points curve into a LUT while it programs
  * the plane. The update programs only the predefined and bypass curves.
  */
@@ -931,6 +951,159 @@ static bool check_no_dsc_change(const struct dc *dc,
 	} while (0)
 
 /* The updated stream: the one named, else the state's only stream. */
+
+static bool check_no_subvp(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	(void)dc;
+	(void)current_state;
+	return new_state->stream_status[i].mall_stream_config.type ==
+			SUBVP_NONE;
+}
+
+/*
+ * DC1 sends dirty rects to DMUB with PSR, Replay or an ABM level, and
+ * takes the DMUB HW lock around the flip with Replay or HWFQ.
+ */
+static bool check_no_dmub_work(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	const struct dc_stream_state *stream = new_state->streams[i];
+	const struct dc_link *link = stream->link;
+
+	(void)current_state;
+	(void)dc;
+	return link->psr_settings.psr_version == DC_PSR_VERSION_UNSUPPORTED &&
+			!link->replay_settings.config.replay_supported &&
+			!link->replay_settings.replay_feature_enabled &&
+			!stream->abm_level;
+}
+
+/*
+ * Each stream update flag adds a step: cursor, info frame, dither,
+ * gamut remap, output CSC, output transfer function and others.
+ */
+static bool check_no_stream_update_flags(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	(void)dc;
+	(void)current_state;
+	return !new_state->streams[i]->update_flags.raw;
+}
+
+/*
+ * Any other plane update bit adds a step to the flip. DC1 hands an
+ * offloaded flip to HWFQ. With triple-buffer flips, the pipe lock is not
+ * a TG_LOCK leaf.
+ */
+static bool check_one_address_only_plane(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	struct pipe_ctx *dpp_pipes[MAX_PIPES];
+	const struct dc_plane_state *plane;
+
+	(void)dc;
+	(void)current_state;
+	if (new_state->stream_status[i].plane_count != 1 ||
+			resource_get_opp_heads_for_stream(new_state->streams[i],
+			(struct resource_context *)&new_state->res_ctx,
+			dpp_pipes) != 1 ||
+			resource_get_dpp_pipes_for_stream(new_state->streams[i],
+			(struct resource_context *)&new_state->res_ctx,
+			dpp_pipes) != 1 ||
+			!dpp_pipes[0]->plane_state ||
+			!dpp_pipes[0]->plane_res.hubp)
+		return false;
+	plane = dpp_pipes[0]->plane_state;
+	return dc_check_address_only_update(plane->update_bits) &&
+			!plane->triplebuffer_flips;
+}
+
+static bool dcn401_pipe_on_either(const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int j,
+		const struct dc_stream_state *stream)
+{
+	return dcn401_pipe_on_stream(&current_state->res_ctx.pipe_ctx[j],
+			stream) ||
+			dcn401_pipe_on_stream(&new_state->res_ctx.pipe_ctx[j],
+			stream);
+}
+
+/* A pipe of the stream changes its blocks, its plane or its DET. */
+static bool dcn401_is_hardware_remapped(
+		const struct dc_state_update_flags *flags,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state,
+		const struct dc_stream_state *stream)
+{
+	const struct dc_state_pipe_flags *cur, *new;
+	unsigned int j;
+
+	if (!flags || !stream)
+		return true;
+	for (j = 0; j < MAX_PIPES; j++) {
+		if (!dcn401_pipe_on_either(current_state, new_state, j, stream))
+			continue;
+		cur = &flags->cur_pipes[j];
+		new = &flags->new_pipes[j];
+		if (cur->enabled != new->enabled ||
+				cur->has_plane != new->has_plane ||
+				cur->det_size != new->det_size)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * dc_core flags a stream change, or a plane change other than its
+ * address, on a pipe of the stream.
+ */
+static bool dcn401_are_pipe_configs_changed(
+		const struct dc_state_update_flags *flags,
+		const struct dc_state *new_state,
+		const struct dc_stream_state *stream)
+{
+	struct pipe_update_bits bits;
+	int i = dcn401_stream_index(new_state, stream);
+	unsigned int j;
+
+	if (!flags || i < 0 || i >= MAX_STREAMS || flags->streams[i].raw)
+		return true;
+	for (j = 0; j < MAX_PIPES; j++) {
+		if (!dcn401_pipe_on_stream(&new_state->res_ctx.pipe_ctx[j],
+				stream))
+			continue;
+		bits = flags->new_pipes[j].plane;
+		bits.addr_update = 0;
+		if (dc_pipe_update_bits_is_any_set(&bits))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Each check rejects a state for which DC1 would make a call the flip
+ * does not emit.
+ */
+static enum bls_builder_result dcn401_check_flip(const struct dc *dc,
+		const struct dc_state *current_state,
+		const struct dc_state *new_state, unsigned int i)
+{
+	CHECK_UPDATE(no_subvp, "subvp is set");
+	CHECK_UPDATE(no_dmub_work, "psr, replay, abm or hwfq needs dmub");
+	CHECK_UPDATE(no_stream_update_flags, "stream update flags are set");
+	CHECK_UPDATE(one_address_only_plane,
+			"stream has odm, or not one plane with an address-only update");
+	CHECK_CONDITION(triple_buffer, "triple buffer is disabled");
+	CHECK_UPDATE(no_immediate_dcc_flip, "immediate flip of a dcc surface");
+	CHECK_UPDATE(no_mcm_luts, "an mcm lut is enabled");
+	return BLS_BUILD_SUCCESS;
+}
+
 static const struct dc_stream_state *dcn401_updated_stream(
 		const struct dc_state *new_state,
 		const struct dc_stream_state *stream)
@@ -969,6 +1142,18 @@ static enum bls_builder_result dcn401_check_seamless_update_support(
 
 	CHECK_UPDATE_FLAGS(streams_kept,
 			"a stream is not kept, or another stream changes");
+	if (!dcn401_is_hardware_remapped(update_flags, current_state,
+			new_state, new_state->streams[i]) &&
+			!dcn401_are_pipe_configs_changed(update_flags, new_state,
+			new_state->streams[i]))
+		return dcn401_check_flip(dc, current_state, new_state,
+				(unsigned int)i);
+	/* Without a new state, the update can only flip. */
+	if (current_state == new_state) {
+		dcn401_commit_check_failed(dc,
+				"state is kept and the update is not a flip");
+		return BLS_BUILD_ERROR_UNSUPPORTED_STATE_UPDATE;
+	}
 	return dcn401_check_stream_update(dc, current_state, new_state, i);
 }
 
@@ -1037,13 +1222,17 @@ enum bls_builder_result dcn401_check_stream_update(const struct dc *dc,
 static const struct dcn401_commit_step
 prepare_bandwidth[] = {
 	{ .func = CLK_MGR_UPDATE_CLOCKS_FOR_STATE,
-	  .meta.clk_mgr_update_clocks_for_state.safe_to_lower = false },
+	  .meta.clk_mgr_update_clocks_for_state.safe_to_lower = false,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = HUBBUB_PROGRAM_WATERMARKS,
-	  .meta.hubbub_program_watermarks.safe_to_lower = false },
+	  .meta.hubbub_program_watermarks.safe_to_lower = false,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = HUBBUB_PROGRAM_ARBITER,
-	  .meta.hubbub_program_arbiter.safe_to_lower = false },
+	  .meta.hubbub_program_arbiter.safe_to_lower = false,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = HUBBUB_PROGRAM_COMPBUF_SEGMENTS,
-	  .meta.hubbub_program_compbuf_segments.safe_to_lower = false },
+	  .meta.hubbub_program_compbuf_segments.safe_to_lower = false,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 /*
@@ -1054,11 +1243,14 @@ prepare_bandwidth[] = {
  */
 static const struct dcn401_commit_step preamble[] = {
 	{ .func = TG_WAIT_FOR_ALL_PENDING_UPDATES,
-	  .meta.skip_if.optimized_not_required = true },
+	  .meta.skip_if.optimized_not_required = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = TG_WAIT_ODM_DOUBLEBUFFER_PENDING_CLEAR,
-	  .meta.skip_if.optimized_not_required = true },
+	  .meta.skip_if.optimized_not_required = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = OPP_WAIT_FOR_BLANK_COMPLETE,
-	  .meta.skip_if.optimized_not_required = true },
+	  .meta.skip_if.optimized_not_required = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 /* Net effect: dcn401_program_outstanding_updates on the current state. */
@@ -1066,7 +1258,8 @@ static const struct dcn401_commit_step global_preamble[] = {
 	{ .func = HUBBUB_PROGRAM_COMPBUF_SEGMENTS,
 	  .meta.hubbub_program_compbuf_segments.safe_to_lower = true,
 	  .meta.hubbub_program_compbuf_segments.use_current_state_size = true,
-	  .meta.skip_if.optimized_not_required = true },
+	  .meta.skip_if.optimized_not_required = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 /*
@@ -1075,11 +1268,14 @@ static const struct dcn401_commit_step global_preamble[] = {
  */
 static const struct dcn401_commit_step pending[] = {
 	{ .func = TG_WAIT_FOR_ALL_PENDING_UPDATES,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = TG_WAIT_ODM_DOUBLEBUFFER_PENDING_CLEAR,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = OPP_WAIT_FOR_BLANK_COMPLETE,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 /*
@@ -1098,17 +1294,21 @@ static const struct dcn401_commit_step lock[] = {
 
 static const struct dcn401_commit_step dpp_lock[] = {
 	{ .func = HUBP_PROGRAM_TRIPLEBUFFER,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = HUBP_PROGRAM_TRIPLEBUFFER,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 static const struct dcn401_commit_step first_hubp[] = {
 	{ .func = HUBBUB_FORCE_PSTATE_CHANGE_CONTROL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.hubbub_force_pstate_change_control.enable = true },
 	{ .func = DC_UDELAY,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 /*
@@ -1118,6 +1318,7 @@ static const struct dcn401_commit_step first_hubp[] = {
 static const struct dcn401_commit_step opp_unblank[] = {
 	{ .func = OPP_SET_DISP_PATTERN_GENERATOR,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.opp_set_disp_pattern_generator.unblank = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 };
@@ -1125,18 +1326,23 @@ static const struct dcn401_commit_step opp_unblank[] = {
 static const struct dcn401_commit_step global_sync[] = {
 	{ .func = TG_PROGRAM_GLOBAL_SYNC,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = TG_WAIT_FOR_STATE,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = TG_SET_VTG_PARAMS,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = TG_SETUP_VERTICAL_INTERRUPT2,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = OPTC_SET_ODM_COMBINE,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.pipe_deltas.odm_kept = true,
 	  .meta.skip_if.pipe_deltas_all = true },
@@ -1145,11 +1351,13 @@ static const struct dcn401_commit_step global_sync[] = {
 static const struct dcn401_commit_step opp_odm[] = {
 	{ .func = OPP_PIPE_CLOCK_CONTROL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.pipe_deltas.odm_kept = true,
 	  .meta.skip_if.pipe_deltas_all = true },
 	{ .func = OPP_PROGRAM_LEFT_EDGE_EXTRA_PIXEL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.pipe_deltas.odm_kept = true,
 	  .meta.skip_if.pipe_deltas_all = true },
@@ -1161,89 +1369,135 @@ static const struct dcn401_commit_step opp_odm[] = {
  */
 const struct dcn401_commit_step dcn401_disconnect[DCN401_DISCONNECT_STEPS] = {
 	{ .func = HUBP_PROGRAM_DET_SEGMENTS,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = MPC_REMOVE_MPCC,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 };
 
 /* After the unlock, disable_plane on each removed pipe. */
 const struct dcn401_commit_step dcn401_power_down[DCN401_POWER_DOWN_STEPS] = {
 	{ .func = MPC_ASSERT_IDLE_MPCC,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_SET_BLANK,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_UPDATE_MALL_SEL,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_SET_FLIP_CONTROL_GSL,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_CLK_CNTL,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DPP_DPPCLK_CONTROL,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DC_IP_REQUEST_STATUS,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.no_ip_request = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.no_ip_request = true,
 	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DC_IP_REQUEST_CNTL,
-	  .meta.skip_if.stream_unchanged = true, .meta.dc_ip_request_cntl.enable = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.dc_ip_request_cntl.enable = true,
 	  .meta.skip_if.no_ip_request = true,
 	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_PG_CONTROL,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_RESET,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DPP_RESET,
-	  .meta.skip_if.stream_unchanged = true, .meta.skip_if.pipe_deltas.current_has_no_plane = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DC_IP_REQUEST_CNTL,
-	  .meta.skip_if.stream_unchanged = true, .meta.dc_ip_request_cntl.enable = false,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.dc_ip_request_cntl.enable = false,
 	  .meta.skip_if.no_ip_request = true,
 	  .meta.skip_if.pipe_deltas.current_has_no_plane = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 };
 
 /* enable_plane, then the watermark propagate and the DET segments. */
-static const struct dcn401_commit_step enable_plane[] = {
+/* Ungate and clock the HUBP and DPP of a pipe brought up. */
+static const struct dcn401_commit_step ungate_hw[] = {
 	{ .func = DC_IP_REQUEST_STATUS,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.no_ip_request = true },
 	{ .func = DC_IP_REQUEST_CNTL,
-	  .meta.skip_if.stream_unchanged = true, .meta.dc_ip_request_cntl.enable = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.dc_ip_request_cntl.enable = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.no_ip_request = true },
 	{ .func = HUBP_PG_CONTROL,
-	  .meta.skip_if.stream_unchanged = true, .meta.hubp_pg_control.power_on = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.hubp_pg_control.power_on = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DC_IP_REQUEST_CNTL,
-	  .meta.skip_if.stream_unchanged = true, .meta.dc_ip_request_cntl.enable = false,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.dc_ip_request_cntl.enable = false,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.no_ip_request = true },
 	{ .func = HUBP_CLK_CNTL,
-	  .meta.skip_if.stream_unchanged = true, .meta.hubp_clk_cntl.enable = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.hubp_clk_cntl.enable = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_INIT,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = OPP_PIPE_CLOCK_CONTROL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBBUB_FORCE_WM_PROPAGATE_TO_PIPES,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
+};
+
+/* The DET, then update_dchubp_dpp up to the DPP bias and scale. */
+static const struct dcn401_commit_step setup_pipe_1[] = {
 	{ .func = HUBP_PROGRAM_DET_SEGMENTS,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.hubp_program_det_segments.allocate = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true,
 	  .meta.skip_if.pipe_deltas.det_unchanged = true,
@@ -1255,110 +1509,187 @@ static const struct dcn401_commit_step enable_plane[] = {
 	 * removed when the OPP tree already holds one.
 	 */
 	{ .func = DPP_DPPCLK_CONTROL,
-	  .meta.skip_if.stream_unchanged = true, .meta.dpp_dppclk_control.enable = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.dpp_dppclk_control.enable = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DCCG_UPDATE_DPP_DTO,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_VTG_SEL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_SETUP2,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_SET_UNBOUNDED_REQUESTING,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_SETUP_INTERDEPENDENT2,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DPP_SETUP_DPP,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = DPP_SET_CURSOR_MATRIX,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = DPP_PROGRAM_BIAS_AND_SCALE,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
+};
+
+/* Remove and insert the MPCC of the plane. */
+static const struct dcn401_commit_step reconfigure_mpc[] = {
 	{ .func = MPC_REMOVE_MPCC,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.opp_tree_empty = true },
 	/* insert_plane programs the blending; no update_blending follows. */
 	{ .func = MPC_INSERT_PLANE,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = MPC_UPDATE_VISUAL_CONFIRM,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
+};
+
+/* The scaler, viewport, MCACHE, gamut remap and surface config. */
+static const struct dcn401_commit_step setup_pipe_2[] = {
 	{ .func = DPP_SET_SCALER,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.scaling_unchanged = true },
 	{ .func = HUBP_MEM_PROGRAM_VIEWPORT,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.scaling_unchanged = true },
 	{ .func = HUBP_PROGRAM_MCACHE_ID,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = MPC_SET_GAMUT_REMAP_BYPASS,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.mpc_set_gamut_remap_bypass.block_id =
 			MPCC_MCM_FIRST_GAMUT_REMAP },
 	{ .func = MPC_SET_GAMUT_REMAP_BYPASS,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.mpc_set_gamut_remap_bypass.block_id =
 			MPCC_MCM_SECOND_GAMUT_REMAP },
 	{ .func = MPC_SET_GAMUT_REMAP_BYPASS,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.mpc_set_gamut_remap_bypass.block_id = MPCC_OGAM_GAMUT_REMAP },
 	{ .func = MPC_POWER_ON_MPC_MEM_PWR,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = MPC_SET_OCSC_DEFAULT,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 	{ .func = HUBP_PROGRAM_SURFACE_CONFIG,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
+};
+
+/*
+ * The plane address. On a flip, also the GSL and triple buffer of
+ * commit_planes_for_stream_fast; a new or reconfigured plane skips them.
+ */
+static const struct dcn401_commit_step program_flip[] = {
+	{ .func = HUBP_SET_FLIP_CONTROL_GSL,
+	  .meta.only_if.hardware_not_remapped = true,
+	  .meta.only_if.pipe_configs_not_changed = true,
+	  .meta.skip_if.no_addr_update = true },
+	{ .func = HUBP_PROGRAM_TRIPLEBUFFER,
+	  .meta.only_if.hardware_not_remapped = true,
+	  .meta.only_if.pipe_configs_not_changed = true,
+	  .meta.skip_if.no_addr_update = true },
 	{ .func = HUBP_UPDATE_PLANE_ADDR,
 	  .meta.skip_if.stream_unchanged = true },
+};
+
+/* Unblank, then the transfer functions and the OPP format. */
+static const struct dcn401_commit_step setup_pipe_3[] = {
 	{ .func = HUBP_SET_BLANK,
-	  .meta.skip_if.stream_unchanged = true, .meta.hubp_set_blank.unblank = true,
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
+	  .meta.hubp_set_blank.unblank = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	/* set_hdr_multiplier, the input and MCM transfer functions, the
 	 * output transfer function and the OPP format. First enable only.
 	 */
 	{ .func = DPP_SET_HDR_MULTIPLIER,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DPP_SET_PRE_DEGAM,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = DPP_PROGRAM_GAMCOR_LUT,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = MPC_SET_MOVABLE_CM_LOCATION,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = MPC_PROGRAM_LUT_MODE,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.mpc_program_lut_mode.id = MCM_LUT_1DLUT,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = MPC_PROGRAM_LUT_MODE,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.mpc_program_lut_mode.id = MCM_LUT_SHAPER,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = MPC_PROGRAM_LUT_MODE,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.mpc_program_lut_mode.id = MCM_LUT_3DLUT,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_PROGRAM_3DLUT_FL_CONFIG,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = HUBP_SET_3DLUT_FL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = MPC_SET_OUTPUT_GAMMA,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = OPP_SET_DYN_EXPANSION,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 	{ .func = OPP_PROGRAM_FMT,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.hubp_dpp_already_enabled = true },
 };
+
+static const struct dcn401_stage enable_plane[] = {
+	{ ungate_hw, ARRAY_SIZE(ungate_hw) },
+	{ setup_pipe_1, ARRAY_SIZE(setup_pipe_1) },
+	{ reconfigure_mpc, ARRAY_SIZE(reconfigure_mpc) },
+	{ setup_pipe_2, ARRAY_SIZE(setup_pipe_2) },
+	{ program_flip, ARRAY_SIZE(program_flip) },
+	{ setup_pipe_3, ARRAY_SIZE(setup_pipe_3) },
+};
+
+#define DCN401_ENABLE_PLANE_STEPS (ARRAY_SIZE(ungate_hw) + \
+		ARRAY_SIZE(setup_pipe_1) + ARRAY_SIZE(reconfigure_mpc) + \
+		ARRAY_SIZE(setup_pipe_2) + ARRAY_SIZE(program_flip) + \
+		ARRAY_SIZE(setup_pipe_3))
 
 /*
  * The pipe unlock, then dcn401_post_unlock_program_front_end: the
@@ -1372,17 +1703,20 @@ static const struct dcn401_commit_step unlock[] = {
 
 static const struct dcn401_commit_step dpp_flip[] = {
 	{ .func = HUBP_WAIT_FLIP_PENDING,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 static const struct dcn401_commit_step pstate[] = {
 	{ .func = HUBBUB_FORCE_PSTATE_CHANGE_CONTROL,
-	  .meta.skip_if.stream_unchanged = true },
+	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true },
 };
 
 static const struct dcn401_commit_step dpp_mall[] = {
 	{ .func = HUBP_UPDATE_MALL_SEL,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.hubp_update_mall_sel.from_new_state = true },
 };
 
@@ -1390,6 +1724,7 @@ static const struct dcn401_commit_step dpp_mall[] = {
 static const struct dcn401_commit_step odm_wait[] = {
 	{ .func = TG_WAIT_ODM_DOUBLEBUFFER_PENDING_CLEAR,
 	  .meta.skip_if.stream_unchanged = true,
+	  .meta.skip_if.only_addresses_changed = true,
 	  .meta.skip_if.pipe_deltas.odm_kept = true },
 };
 
@@ -1405,7 +1740,7 @@ static const struct dcn401_commit_step trigger[] = {
  * pipe as programmed. dcn401_add_step catches a longer sequence.
  */
 static_assert(ARRAY_SIZE(dcn401_disconnect) + ARRAY_SIZE(dcn401_power_down) <=
-		ARRAY_SIZE(dpp_lock) + ARRAY_SIZE(enable_plane) +
+		ARRAY_SIZE(dpp_lock) + DCN401_ENABLE_PLANE_STEPS +
 		ARRAY_SIZE(dpp_flip) + ARRAY_SIZE(dpp_mall),
 		"a removed pipe emits more than a programmed pipe");
 static_assert(
@@ -1425,7 +1760,7 @@ static_assert(
 		ARRAY_SIZE(trigger) +
 		DCN401_MAX_DPP_PIPES * (
 		ARRAY_SIZE(dpp_lock) +
-		ARRAY_SIZE(enable_plane) +
+		DCN401_ENABLE_PLANE_STEPS +
 		ARRAY_SIZE(dpp_flip) +
 		ARRAY_SIZE(dpp_mall)) <= DC2_BLS_MAX_STEPS,
 		"dcn401 seamless update head exceeds DC2_BLS_MAX_STEPS");
@@ -2001,6 +2336,8 @@ static void dcn401_add_step(struct block_sequence_state *sequence,
 		break;
 	case HUBP_SET_FLIP_CONTROL_GSL:
 		p->set_flip_control_gsl_params.hubp = pipe->plane_res.hubp;
+		p->set_flip_control_gsl_params.flip_immediate =
+				plane->flip_immediate;
 		break;
 	case HUBP_CLK_CNTL:
 		p->hubp_clk_cntl_params.hubp = pipe->plane_res.hubp;
@@ -2345,6 +2682,14 @@ static bool dcn401_skip_step(const struct dcn401_commit_step_args *args,
 	struct dcn401_pipe_deltas deltas;
 	const struct pipe_ctx *cur, *new;
 
+	if (step->meta.skip_if.only_addresses_changed &&
+			!args->hardware_remapped && !args->pipe_configs_changed)
+		return true;
+	if (step->meta.only_if.hardware_not_remapped && args->hardware_remapped)
+		return true;
+	if (step->meta.only_if.pipe_configs_not_changed &&
+			args->pipe_configs_changed)
+		return true;
 	if (step->meta.skip_if.new_state_has_stream &&
 			args->new_state->stream_count)
 		return true;
@@ -2363,6 +2708,10 @@ static bool dcn401_skip_step(const struct dcn401_commit_step_args *args,
 	cur = &args->current_state->res_ctx.pipe_ctx[args->pipe->pipe_idx];
 	new = &args->new_state->res_ctx.pipe_ctx[args->pipe->pipe_idx];
 	dcn401_eval_pipe_deltas(args, args->pipe->pipe_idx, &deltas);
+	if (step->meta.skip_if.no_addr_update &&
+			!args->update_flags->new_pipes[args->pipe->pipe_idx]
+			.plane.addr_update)
+		return true;
 	if (step->meta.skip_if.no_manual_trigger &&
 			(!args->pipe->plane_state->update_bits.addr_update ||
 			args->pipe->plane_state->skip_manual_trigger))
@@ -2447,12 +2796,11 @@ static void dcn401_add_per_opp_head(struct block_sequence_state *sequence,
 
 static void dcn401_add_per_dpp_pipe(struct block_sequence_state *sequence,
 		const struct dcn401_commit_step_args *state_args,
-		struct dc_state *state,
-		const struct dcn401_commit_step *steps, unsigned int count)
+		struct dc_state *state, const struct dcn401_sub_sequence *sub)
 {
 	struct dcn401_commit_step_args args = *state_args;
 	struct pipe_ctx *dpp_pipes[MAX_PIPES];
-	unsigned int i;
+	unsigned int i, k;
 	int j, n;
 
 	for (i = 0; i < state->stream_count; i++) {
@@ -2462,7 +2810,15 @@ static void dcn401_add_per_dpp_pipe(struct block_sequence_state *sequence,
 				&state->res_ctx, dpp_pipes);
 		for (j = 0; j < n; j++) {
 			args.pipe = dpp_pipes[j];
-			dcn401_add_steps(sequence, &args, steps, count);
+			if (!sub->stages) {
+				dcn401_add_steps(sequence, &args, sub->steps,
+						sub->count);
+				continue;
+			}
+			for (k = 0; k < sub->stage_count; k++)
+				dcn401_add_steps(sequence, &args,
+						sub->stages[k].steps,
+						sub->stages[k].count);
 		}
 	}
 }
@@ -2487,8 +2843,7 @@ void dcn401_add_sub_sequences(struct block_sequence_state *sequence,
 			dcn401_add_per_opp_head(sequence, state_args, state,
 					sub->steps, sub->count);
 		else if (sub->flags & DCN401_PER_STREAM_PER_DPP_PIPE)
-			dcn401_add_per_dpp_pipe(sequence, state_args, state,
-					sub->steps, sub->count);
+			dcn401_add_per_dpp_pipe(sequence, state_args, state, sub);
 		else
 			dcn401_add_steps(sequence, state_args, sub->steps,
 					sub->count);
@@ -2507,6 +2862,8 @@ void dcn401_init_and_unpack_params(
 	state_args->pipe = NULL;
 	state_args->update_flags = params->update_flags;
 	state_args->stream_unchanged = false;
+	state_args->hardware_remapped = true;
+	state_args->pipe_configs_changed = true;
 
 	params->head_num_steps = 0;
 	params->tail_num_steps = 0;
@@ -2517,8 +2874,10 @@ void dcn401_init_and_unpack_params(
 /*
  * The waits and the bandwidth raise, then the updated stream only.
  * skip_if drops the steps a kept pipe or ODM layout does not need, so
- * every transition is the same table. The enable_plane list runs per DPP
- * pipe, top pipe first, so the top MPCC is inserted before the bottom one.
+ * every transition is the same table. Each DPP pipe runs every
+ * enable_plane stage before the next pipe, top pipe first, so the top
+ * MPCC is inserted before the bottom one. A flip runs only the lock,
+ * program_flip, the unlock and the trigger.
  */
 static const struct dcn401_sub_sequence bls_update_head[] = {
 	{ .flags = DCN401_CURRENT_STATE | DCN401_PER_STREAM_PER_OTG_MASTER,
@@ -2559,8 +2918,8 @@ static const struct dcn401_sub_sequence bls_stream_update[] = {
 	  .steps = opp_odm,
 	  .count = ARRAY_SIZE(opp_odm) },
 	{ .flags = DCN401_NEW_STATE | DCN401_PER_STREAM_PER_DPP_PIPE,
-	  .steps = enable_plane,
-	  .count = ARRAY_SIZE(enable_plane) },
+	  .stages = enable_plane,
+	  .stage_count = ARRAY_SIZE(enable_plane) },
 	{ .flags = DCN401_NEW_STATE | DCN401_PER_STREAM_PER_OTG_MASTER,
 	  .steps = unlock,
 	  .count = ARRAY_SIZE(unlock) },
@@ -2608,6 +2967,11 @@ static enum bls_builder_result dcn401_build_seamless_update(
 	dcn401_init_and_unpack_params(params, &state_args, &head);
 	state_args.stream = dcn401_updated_stream(params->new_state,
 			params->stream);
+	state_args.hardware_remapped = dcn401_is_hardware_remapped(
+			params->update_flags, params->current_state,
+			params->new_state, state_args.stream);
+	state_args.pipe_configs_changed = dcn401_are_pipe_configs_changed(
+			params->update_flags, params->new_state, state_args.stream);
 	DCN401_ADD_SUB_SEQUENCES(&head, &state_args, bls_update_head);
 	dcn401_add_stream_update(&head, &state_args);
 

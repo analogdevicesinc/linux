@@ -956,6 +956,12 @@ bool edp_set_replay_allow_active(struct dc_link *link, const bool *allow_active,
 		}
 	}
 
+	/* Replay drives the PHY/ALPM and hangs DMCUB if the link was never trained,
+	 * e.g. on the GPU that does not own the panel after a mux switch.
+	 */
+	if (allow_active && *allow_active && !link->link_status.link_active)
+		return false;
+
 	/* Activate or deactivate Replay */
 	if (allow_active && link->replay_settings.replay_allow_active != *allow_active) {
 		// TODO: Handle mux change case if force_static is set

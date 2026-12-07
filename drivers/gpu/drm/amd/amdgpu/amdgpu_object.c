@@ -1130,11 +1130,13 @@ static const char * const amdgpu_vram_names[] = {
  */
 int amdgpu_bo_init(struct amdgpu_device *adev)
 {
+	int r;
+
 	/* On A+A platform, VRAM can be mapped as WB */
 	if (!adev->gmc.xgmi.connected_to_cpu && !adev->gmc.is_app_apu) {
 		/* reserve PAT memory space to WC for VRAM */
-		int r = arch_io_reserve_memtype_wc(adev->gmc.aper_base,
-				adev->gmc.aper_size);
+		r = arch_io_reserve_memtype_wc(adev->gmc.aper_base,
+					       adev->gmc.aper_size);
 
 		if (r) {
 			DRM_ERROR("Unable to set WC memtype for the aperture base\n");
@@ -1151,7 +1153,19 @@ int amdgpu_bo_init(struct amdgpu_device *adev)
 		 (unsigned long long)adev->gmc.aper_size >> 20);
 	drm_info(adev_to_drm(adev), "RAM width %dbits %s\n",
 		 adev->gmc.vram_width, amdgpu_vram_names[adev->gmc.vram_type]);
-	return amdgpu_ttm_init(adev);
+
+	r = amdgpu_ttm_init(adev);
+	if (r) {
+		/* the caller does not call amdgpu_bo_fini() when we fail */
+		if (!adev->gmc.xgmi.connected_to_cpu && !adev->gmc.is_app_apu) {
+			arch_phys_wc_del(adev->gmc.vram_mtrr);
+			arch_io_free_memtype_wc(adev->gmc.aper_base,
+						adev->gmc.aper_size);
+		}
+		return r;
+	}
+
+	return 0;
 }
 
 /**

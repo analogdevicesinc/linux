@@ -40,6 +40,7 @@
 #include "clk_mgr.h"
 #include "dcn10/dcn10_hubbub.h"
 #include "dce/dmub_hw_lock_mgr.h"
+#include "dce/dmub_abm.h"
 #include "link_service.h"
 #include "custom_float.h"
 
@@ -1715,12 +1716,9 @@ void hwss_build_fast_sequence(struct dc *dc,
 					current_mpc_pipe->stream && current_mpc_pipe->plane_state &&
 					current_mpc_pipe->plane_state->update_bits.addr_update &&
 					!current_mpc_pipe->plane_state->skip_manual_trigger) {
-				if (dc->hwss.program_cursor_offload_now) {
-					block_sequence[*num_steps].params.program_cursor_update_now_params.dc = dc;
-					block_sequence[*num_steps].params.program_cursor_update_now_params.pipe_ctx = current_mpc_pipe;
-					block_sequence[*num_steps].func = PROGRAM_CURSOR_UPDATE_NOW;
-					(*num_steps)++;
-				}
+				if (dc->hwss.program_cursor_offload_now)
+					hwss_add_program_cursor_update_now(&seq_state, dc->ctx->dmub_srv,
+							current_mpc_pipe->stream_res.tg->inst);
 
 				hwss_add_optc_program_manual_trigger(&seq_state, current_mpc_pipe->stream_res.tg);
 			}
@@ -1849,8 +1847,8 @@ void hwss_execute_sequence(struct dc *dc,
 			break;
 		case PROGRAM_CURSOR_UPDATE_NOW:
 			dc->hwss.program_cursor_offload_now(
-				params->program_cursor_update_now_params.dc,
-				params->program_cursor_update_now_params.pipe_ctx);
+				params->program_cursor_update_now_params.dmub_srv,
+				params->program_cursor_update_now_params.otg_inst);
 			break;
 		case HUBP_WAIT_PIPE_READ_START:
 			params->hubp_wait_pipe_read_start_params.hubp->funcs->hubp_wait_pipe_read_start(
@@ -1929,13 +1927,16 @@ void hwss_execute_sequence(struct dc *dc,
 			hwss_opp_set_disp_pattern_generator(params);
 			break;
 		case ABM_SET_PIPE:
-			hwss_set_abm_pipe(params);
+			hwss_abm_set_pipe(params);
 			break;
 		case ABM_SET_LEVEL:
-			hwss_set_abm_level(params);
+			hwss_abm_set_level(params);
 			break;
 		case ABM_SET_IMMEDIATE_DISABLE:
-			hwss_set_abm_immediate_disable(params);
+			hwss_abm_set_immediate_disable(params);
+			break;
+		case PANEL_CNTL_STORE_BACKLIGHT_LEVEL:
+			hwss_panel_cntl_store_backlight_level(params);
 			break;
 		case MPC_REMOVE_MPCC:
 			hwss_mpc_remove_mpcc(params);
@@ -2951,19 +2952,64 @@ void hwss_add_opp_program_left_edge_extra_pixel(struct block_sequence_state *seq
 	}
 }
 
+bool hwss_should_skip_abm_immediate_disable(const struct pipe_ctx *pipe_ctx)
+{
+	const struct dc_stream_state *stream = pipe_ctx->stream;
+	const struct dc_link *link = stream->link;
+
+	// make a short term w/a for an issue that backlight ramping unexpectedly paused in the middle,
+	// will decouple backlight from ABM and redefine DMUB interface, then this w/a could be removed
+	return (stream->abm_level == 0 || stream->abm_level == ABM_LEVEL_IMMEDIATE_DISABLE) &&
+			(link && !link->panel_config.cacp.cacp_supported);
+}
+
+bool hwss_prepare_abm_set_pipe(const struct pipe_ctx *pipe_ctx,
+		struct set_abm_pipe_params *params)
+{
+	struct abm *abm = pipe_ctx->stream_res.abm;
+	struct timing_generator *tg = pipe_ctx->stream_res.tg;
+	struct panel_cntl *panel_cntl = NULL;
+
+	memset(params, 0, sizeof(*params));
+
+	if (!pipe_ctx->stream || !pipe_ctx->stream->link)
+		return false;
+
+	panel_cntl = pipe_ctx->stream->link->panel_cntl;
+
+	if (!abm || !tg || !panel_cntl)
+		return false;
+
+	params->abm = abm;
+	params->otg_inst = tg->inst;
+	params->panel_inst = panel_cntl->inst;
+	params->pwrseq_inst = panel_cntl->pwrseq_inst;
+	params->abm_feature_support = dmub_abm_feature_support(abm, params->panel_inst);
+
+	return true;
+}
+
 /*
  * Helper function to add ABM set pipe to block sequence
  */
-void hwss_add_abm_set_pipe(struct block_sequence_state *seq_state,
-		struct dc *dc,
+bool hwss_add_abm_set_pipe(struct block_sequence_state *seq_state,
 		struct pipe_ctx *pipe_ctx)
 {
-	if (*seq_state->num_steps < MAX_HWSS_BLOCK_SEQUENCE_SIZE) {
-		seq_state->steps[*seq_state->num_steps].params.set_abm_pipe_params.dc = dc;
-		seq_state->steps[*seq_state->num_steps].params.set_abm_pipe_params.pipe_ctx = pipe_ctx;
-		seq_state->steps[*seq_state->num_steps].func = ABM_SET_PIPE;
-		(*seq_state->num_steps)++;
-	}
+	struct set_abm_pipe_params prepared = {};
+
+	if (!seq_state || !seq_state->steps || !seq_state->num_steps ||
+			*seq_state->num_steps >= MAX_HWSS_BLOCK_SEQUENCE_SIZE || !pipe_ctx)
+		return false;
+
+	if (!hwss_prepare_abm_set_pipe(pipe_ctx, &prepared) ||
+			!prepared.abm->funcs || !prepared.abm->funcs->set_pipe_ex)
+		return false;
+
+	seq_state->steps[*seq_state->num_steps].func = ABM_SET_PIPE;
+	seq_state->steps[*seq_state->num_steps].params.set_abm_pipe_params = prepared;
+	(*seq_state->num_steps)++;
+
+	return true;
 }
 
 /*
@@ -3806,15 +3852,15 @@ void hwss_opp_set_disp_pattern_generator(union block_sequence_params *params)
 	}
 }
 
-void hwss_set_abm_pipe(union block_sequence_params *params)
+void hwss_abm_set_pipe(union block_sequence_params *params)
 {
-	struct dc *dc = params->set_abm_pipe_params.dc;
-	struct pipe_ctx *pipe_ctx = params->set_abm_pipe_params.pipe_ctx;
+	struct set_abm_pipe_params *p = &params->set_abm_pipe_params;
 
-	dc->hwss.set_pipe(pipe_ctx);
+	p->abm->funcs->set_pipe_ex(p->abm, p->otg_inst, SET_ABM_PIPE_NORMAL, p->panel_inst,
+			p->pwrseq_inst, p->abm_feature_support);
 }
 
-void hwss_set_abm_level(union block_sequence_params *params)
+void hwss_abm_set_level(union block_sequence_params *params)
 {
 	struct abm *abm = params->set_abm_level_params.abm;
 	unsigned int abm_level = params->set_abm_level_params.abm_level;
@@ -3823,13 +3869,19 @@ void hwss_set_abm_level(union block_sequence_params *params)
 		abm->funcs->set_abm_level(abm, abm_level);
 }
 
-void hwss_set_abm_immediate_disable(union block_sequence_params *params)
+void hwss_abm_set_immediate_disable(union block_sequence_params *params)
 {
-	struct dc *dc = params->set_abm_immediate_disable_params.dc;
-	struct pipe_ctx *pipe_ctx = params->set_abm_immediate_disable_params.pipe_ctx;
+	struct set_abm_pipe_params *p = &params->set_abm_immediate_disable_params;
 
-	if (dc && dc->hwss.set_abm_immediate_disable)
-		dc->hwss.set_abm_immediate_disable(pipe_ctx);
+	p->abm->funcs->set_pipe_ex(p->abm, p->otg_inst, SET_ABM_PIPE_IMMEDIATELY_DISABLE,
+			p->panel_inst, p->pwrseq_inst, p->abm_feature_support);
+}
+
+void hwss_panel_cntl_store_backlight_level(union block_sequence_params *params)
+{
+	struct panel_cntl *panel_cntl = params->panel_cntl_store_backlight_level_params.panel_cntl;
+
+	panel_cntl->funcs->store_backlight_level(panel_cntl);
 }
 
 void hwss_mpc_remove_mpcc(union block_sequence_params *params)
@@ -5115,15 +5167,66 @@ void hwss_add_dc_set_optimized_required(struct block_sequence_state *seq_state,
 	}
 }
 
-void hwss_add_abm_set_immediate_disable(struct block_sequence_state *seq_state,
-		struct dc *dc, struct pipe_ctx *pipe_ctx)
+bool hwss_add_abm_set_immediate_disable(struct block_sequence_state *seq_state,
+		struct pipe_ctx *pipe_ctx)
 {
-	if (*seq_state->num_steps < MAX_HWSS_BLOCK_SEQUENCE_SIZE) {
-		seq_state->steps[*seq_state->num_steps].func = ABM_SET_IMMEDIATE_DISABLE;
-		seq_state->steps[*seq_state->num_steps].params.set_abm_immediate_disable_params.dc = dc;
-		seq_state->steps[*seq_state->num_steps].params.set_abm_immediate_disable_params.pipe_ctx = pipe_ctx;
-		(*seq_state->num_steps)++;
-	}
+	struct set_abm_pipe_params prepared = {};
+
+	if (!seq_state || !seq_state->steps || !seq_state->num_steps ||
+			*seq_state->num_steps >= MAX_HWSS_BLOCK_SEQUENCE_SIZE || !pipe_ctx)
+		return false;
+
+	if (!hwss_prepare_abm_set_pipe(pipe_ctx, &prepared) ||
+			!prepared.abm->funcs || !prepared.abm->funcs->set_pipe_ex)
+		return false;
+
+	if (hwss_should_skip_abm_immediate_disable(pipe_ctx))
+		return false;
+
+	seq_state->steps[*seq_state->num_steps].func = ABM_SET_IMMEDIATE_DISABLE;
+	seq_state->steps[*seq_state->num_steps].params.set_abm_immediate_disable_params = prepared;
+	(*seq_state->num_steps)++;
+
+	return true;
+}
+
+bool hwss_add_panel_cntl_store_backlight_level(struct block_sequence_state *seq_state,
+		struct panel_cntl *panel_cntl)
+{
+	if (!seq_state || !seq_state->steps || !seq_state->num_steps ||
+			*seq_state->num_steps >= MAX_HWSS_BLOCK_SEQUENCE_SIZE || !panel_cntl)
+		return false;
+
+	if (!panel_cntl->funcs || !panel_cntl->funcs->store_backlight_level)
+		return false;
+
+	seq_state->steps[*seq_state->num_steps].func = PANEL_CNTL_STORE_BACKLIGHT_LEVEL;
+	seq_state->steps[*seq_state->num_steps]
+			.params.panel_cntl_store_backlight_level_params.panel_cntl = panel_cntl;
+	(*seq_state->num_steps)++;
+
+	return true;
+}
+
+bool hwss_add_abm_immediate_disable_and_store_backlight(
+		struct block_sequence_state *seq_state, struct pipe_ctx *pipe_ctx)
+{
+	struct panel_cntl *panel_cntl;
+
+	if (!seq_state || !seq_state->num_steps || !pipe_ctx || !pipe_ctx->stream ||
+			!pipe_ctx->stream->link)
+		return false;
+
+	panel_cntl = pipe_ctx->stream->link->panel_cntl;
+
+	if (*seq_state->num_steps + 2 > MAX_HWSS_BLOCK_SEQUENCE_SIZE || !panel_cntl ||
+			!panel_cntl->funcs || !panel_cntl->funcs->store_backlight_level)
+		return false;
+
+	if (!hwss_add_abm_set_immediate_disable(seq_state, pipe_ctx))
+		return false;
+
+	return hwss_add_panel_cntl_store_backlight_level(seq_state, panel_cntl);
 }
 
 void hwss_add_opp_set_disp_pattern_generator(struct block_sequence_state *seq_state,
@@ -6435,6 +6538,21 @@ void hwss_add_abort_cursor_offload_update(struct block_sequence_state *seq_state
 		p->dmub = dc->ctx->dmub_srv->dmub;
 		p->stream_idx = top_pipe->pipe_idx;
 		p->pipe_count = hwss_build_cursor_offload_pipe_list(pipe_ctx, p->dpp, p->hubp);
+		(*seq_state->num_steps)++;
+	}
+}
+
+void hwss_add_program_cursor_update_now(struct block_sequence_state *seq_state,
+		struct dc_dmub_srv *dmub_srv,
+		uint32_t otg_inst)
+{
+	struct program_cursor_update_now_params *p;
+
+	if (*seq_state->num_steps < MAX_HWSS_BLOCK_SEQUENCE_SIZE) {
+		seq_state->steps[*seq_state->num_steps].func = PROGRAM_CURSOR_UPDATE_NOW;
+		p = &seq_state->steps[*seq_state->num_steps].params.program_cursor_update_now_params;
+		p->dmub_srv = dmub_srv;
+		p->otg_inst = otg_inst;
 		(*seq_state->num_steps)++;
 	}
 }

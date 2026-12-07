@@ -69,7 +69,7 @@ struct dcn_dsc_reg_state;
 struct dcn_optc_reg_state;
 struct dcn_dccg_reg_state;
 
-#define DC_VER "3.2.408"
+#define DC_VER "3.2.409"
 
 /**
  * MAX_SURFACES - representative of the upper bound of surfaces that can be piped to a single CRTC
@@ -1269,6 +1269,7 @@ struct dc_debug_options {
 	bool enable_dp_dig_pixel_rate_div_policy;
 	bool using_dml21;
 	enum lttpr_mode lttpr_mode_override;
+	enum dc_link_rate force_dp_link_rate;
 	unsigned int dsc_delay_factor_wa_x1000;
 	unsigned int min_prefetch_in_strobe_ns;
 	bool disable_unbounded_requesting;
@@ -1934,6 +1935,7 @@ struct dc_scratch_space {
 
 	struct ddc_service *ddc;
 	struct link_dpms_ctx *dpms_ctx;
+	struct link_tx *tx_inst;
 
 	enum dp_panel_mode panel_mode;
 	bool panel_mode_initialized;
@@ -2022,6 +2024,7 @@ struct dc_scratch_space {
 	bool skip_implict_edp_power_control;
 	bool forced_psr_active;
 	enum backlight_control_type backlight_control_type;
+	struct dc_link *apple_imac_peer;
 };
 
 struct dc {

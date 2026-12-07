@@ -178,6 +178,8 @@ void dcn401_init_hw(struct dc *dc)
 	if (dc->ctx->dc_bios->fw_info_valid) {
 		res_pool->ref_clocks.xtalin_clock_inKhz =
 				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
+		res_pool->ref_clocks.dmub_timer_refclk_khz =
+				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
 
 		if (res_pool->hubbub) {
 			(res_pool->dccg->funcs->get_dccg_ref_freq)(res_pool->dccg,
@@ -2551,7 +2553,7 @@ void dcn401_program_pipe_sequence(
 	/* Set ABM pipe after other pipe configurations done */
 	if ((pipe_ctx->plane_state && pipe_ctx->plane_state->visible)) {
 		if (pipe_ctx->stream_res.abm) {
-			hwss_add_abm_set_pipe(seq_state, dc, pipe_ctx);
+			hwss_add_abm_set_pipe(seq_state, pipe_ctx);
 
 			hwss_add_abm_set_level(seq_state, pipe_ctx->stream_res.abm, pipe_ctx->stream->abm_level);
 		}
@@ -3380,7 +3382,7 @@ void dcn401_blank_pixel_data_sequence(
 
 	if (blank) {
 		/* Set ABM immediate disable */
-		hwss_add_abm_set_immediate_disable(seq_state, dc, pipe_ctx);
+		hwss_add_abm_immediate_disable_and_store_backlight(seq_state, pipe_ctx);
 
 		if (dc->debug.visual_confirm != VISUAL_CONFIRM_DISABLE) {
 			test_pattern = CONTROLLER_DP_TEST_PATTERN_COLORSQUARES;
@@ -3430,7 +3432,7 @@ void dcn401_blank_pixel_data_sequence(
 	if (!blank) {
 		if (stream_res->abm) {
 			/* Set pipe for ABM */
-			hwss_add_abm_set_pipe(seq_state, dc, pipe_ctx);
+			hwss_add_abm_set_pipe(seq_state, pipe_ctx);
 
 			/* Set ABM level */
 			hwss_add_abm_set_level(seq_state, stream_res->abm, stream->abm_level);

@@ -191,18 +191,14 @@ static int xgpu_ai_send_access_requests(struct amdgpu_device *adev,
 		}
 		/* Retrieve checksum from mailbox2 */
 		if (req == IDH_REQ_GPU_INIT_ACCESS || req == IDH_REQ_GPU_RESET_ACCESS) {
-			adev->virt.fw_reserve.checksum_key =
+			adev->virt.xchg.checksum_key =
 				RREG32_NO_KIQ(SOC15_REG_OFFSET(NBIO, 0,
 					mmBIF_BX_PF0_MAILBOX_MSGBUF_RCV_DW2));
 		}
 	} else if (req == IDH_REQ_GPU_INIT_DATA){
 		/* Dummy REQ_GPU_INIT_DATA handling */
 		r = xgpu_ai_poll_msg(adev, IDH_REQ_GPU_INIT_DATA_READY);
-		/*
-		 * AI uses the GPU_CRIT_REGION_V1 layout in practice, so fix the
-		 * dummy version value to match the actual init-data format.
-		 */
-		adev->virt.req_init_data_ver = GPU_CRIT_REGION_V1;
+		adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V1;
 	}
 
 	return 0;
@@ -292,7 +288,7 @@ static void xgpu_ai_mailbox_flr_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 	struct amdgpu_reset_context reset_context = { 0 };
 
-	amdgpu_virt_fini_data_exchange(adev);
+	amdgpu_virt_xchg_stop_work(adev);
 
 	/* Trigger recovery for world switch failure if no TDR */
 	if (amdgpu_device_should_recover_gpu(adev)
@@ -314,7 +310,7 @@ static void xgpu_ai_mailbox_req_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		amdgpu_virt_request_bad_pages(adev);
 		up_read(&adev->reset_domain->sem);
 	}
@@ -333,8 +329,8 @@ static void xgpu_ai_mailbox_handle_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
-		amdgpu_virt_init_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
+		amdgpu_virt_xchg_start_work(adev);
 		up_read(&adev->reset_domain->sem);
 	}
 }

@@ -1511,7 +1511,8 @@ static int kfd_fill_gpu_cache_info_from_gfx_config(struct kfd_dev *kdev,
 		pcache_info[i].num_cu_shared = adev->gfx.config.max_cu_per_sh;
 		pcache_info[i].cache_line_size = adev->gfx.config.gc_tcc_cache_line_size;
 		if (cache_line_size_missing && !pcache_info[i].cache_line_size)
-			pcache_info[i].cache_line_size = 128;
+			pcache_info[i].cache_line_size = KFD_GC_VERSION(kdev) >= IP_VERSION(13, 0, 1) ?
+					256 : 128;
 		i++;
 	}
 	/* L3 Data Cache per GPU */
@@ -1727,7 +1728,8 @@ int kfd_get_gpu_cache_info(struct kfd_node *kdev, struct kfd_gpu_cache_info **pc
 		case IP_VERSION(11, 5, 6):
 		case IP_VERSION(11, 7, 0):
 		case IP_VERSION(11, 7, 1):
-			/* Cacheline size not available in IP discovery for gc11.
+		case IP_VERSION(13, 0, 1):
+			/* Cacheline size not available in IP discovery for gc11/1301.
 			 * kfd_fill_gpu_cache_info_from_gfx_config to hard code it
 			 */
 			cache_line_size_missing = true;
@@ -1735,6 +1737,7 @@ int kfd_get_gpu_cache_info(struct kfd_node *kdev, struct kfd_gpu_cache_info **pc
 		case IP_VERSION(12, 0, 0):
 		case IP_VERSION(12, 0, 1):
 		case IP_VERSION(12, 1, 0):
+		case IP_VERSION(13, 0, 4):
 			num_of_cache_types =
 				kfd_fill_gpu_cache_info_from_gfx_config(kdev->kfd,
 									cache_line_size_missing,

@@ -247,7 +247,7 @@ static void core2_update_prepare(struct dc *dc, struct dc_state *context,
 }
 
 static void core2_update_done(struct dc *dc, struct dc_state *context,
-		struct dc_stream_state *stream);
+		struct dc_stream_state *stream, enum dc_update_type update_type);
 
 /* Never falls back to legacy_commit_state_hw: DC2 must not call DC1. */
 enum dc_status core2_commit_state_hw(struct dc *dc, struct dc_state *context)
@@ -297,7 +297,8 @@ enum dc_status core2_commit_state_hw(struct dc *dc, struct dc_state *context)
 
 		if (dcn401_stream_kept(dc, current_state, context,
 				context->streams[i]))
-			core2_update_done(dc, context, context->streams[i]);
+			core2_update_done(dc, context, context->streams[i],
+					UPDATE_TYPE_FULL);
 		else if (otg_master)
 			core2_commit_enable_done(otg_master);
 	}
@@ -331,6 +332,33 @@ static bool core2_stream_update_supported(
 			!(update->wb_update && update->wb_update->num_wb_info);
 }
 
+/* Each surface of the update is a plane of the stream in the new context. */
+static bool core2_surfaces_supported(
+		const struct dc_update_scratch_space *scratch)
+{
+	struct pipe_ctx *dpp_pipes[MAX_PIPES];
+	struct dc_stream_status *status;
+	int i, j, n;
+
+	if (!scratch->surface_updates)
+		return false;
+	status = dc_state_get_stream_status(scratch->new_context,
+			scratch->stream);
+	if (!status || status->plane_count != scratch->surface_count)
+		return false;
+	n = resource_get_dpp_pipes_for_stream(scratch->stream,
+			&scratch->new_context->res_ctx, dpp_pipes);
+	for (i = 0; i < scratch->surface_count; i++) {
+		for (j = 0; j < n; j++)
+			if (dpp_pipes[j]->plane_state ==
+					scratch->surface_updates[i].surface)
+				break;
+		if (j == n)
+			return false;
+	}
+	return true;
+}
+
 static bool core2_update_state_supported(
 		const struct dc_update_scratch_space *scratch)
 {
@@ -338,14 +366,21 @@ static bool core2_update_state_supported(
 	if (!scratch->stream || !scratch->update_v3 || scratch->probe_updates)
 		return false;
 	/*
-	 * Only a full update on a new context has a builder. A context-full
-	 * flow keeps dc->current_state, so its update type is below FULL.
+	 * The builder takes both states: a full update on a new context, or
+	 * a fast update on the kept one. A context-full flow keeps
+	 * dc->current_state with an update type below FULL, and has no
+	 * builder.
 	 */
-	if (scratch->update_type != UPDATE_TYPE_FULL ||
-			scratch->flow != UPDATE_V3_FLOW_NEW_CONTEXT_SEAMLESS)
+	if (!(scratch->update_type == UPDATE_TYPE_FULL &&
+			scratch->flow == UPDATE_V3_FLOW_NEW_CONTEXT_SEAMLESS) &&
+			!(scratch->update_type == UPDATE_TYPE_FAST &&
+			scratch->flow == UPDATE_V3_FLOW_NO_NEW_CONTEXT_CONTEXT_FAST &&
+			scratch->new_context == scratch->dc->current_state))
 		return false;
-	/* The full-update builder adds one or two planes, or keeps one. */
+	/* The builder adds one or two planes, keeps them, or flips one. */
 	if (scratch->surface_count != 1 && scratch->surface_count != 2)
+		return false;
+	if (!core2_surfaces_supported(scratch))
 		return false;
 	if (!core2_stream_update_supported(scratch->stream_update))
 		return false;
@@ -355,11 +390,11 @@ static bool core2_update_state_supported(
 
 /*
  * The software state commit_planes_for_stream writes while it programs
- * the plane. The swap to the new context stays in
- * dc_update_state_cleanup.
+ * the plane, and that the HUBP_UPDATE_PLANE_ADDR entry does not write.
+ * The swap to the new context stays in dc_update_state_cleanup.
  */
 static void core2_update_done(struct dc *dc, struct dc_state *context,
-		struct dc_stream_state *stream)
+		struct dc_stream_state *stream, enum dc_update_type update_type)
 {
 	struct pipe_ctx *dpp_pipes[MAX_PIPES];
 	struct pipe_ctx *pipe;
@@ -385,11 +420,15 @@ static void core2_update_done(struct dc *dc, struct dc_state *context,
 		vm_helper_mark_vmid_used(dc->vm_helper, plane->address.vmid,
 				(uint8_t)hubp->inst);
 		plane->status.requested_address = plane->address;
+		if (plane->flip_immediate)
+			plane->status.current_address = plane->address;
 		hubp->opp_id = pipe->stream_res.opp->inst;
 		hubp->mpcc_id = hubp->inst;
 		hubp->power_gated = false;
 	}
-	core2_commit_prepare_done(dc, context);
+	/* DC1 prepares bandwidth only on a full update. */
+	if (update_type == UPDATE_TYPE_FULL)
+		core2_commit_prepare_done(dc, context);
 }
 
 static void core2_update_state_execute(
@@ -400,14 +439,25 @@ static void core2_update_state_execute(
 	struct pipe_ctx *pipe = resource_get_otg_master_for_stream(
 			&context->res_ctx, scratch->stream);
 
+	struct pipe_ctx *dpp_pipes[MAX_PIPES];
+	int i, n;
+
 	if (!pipe || !pipe->plane_state)
 		return;
-	core2_update_prepare(dc, context, scratch->stream);
+	if (scratch->update_type != UPDATE_TYPE_FAST)
+		core2_update_prepare(dc, context, scratch->stream);
+	if (!dc->debug.using_dml2) {
+		n = resource_get_dpp_pipes_for_stream(scratch->stream,
+				&context->res_ctx, dpp_pipes);
+		for (i = 0; i < n; i++)
+			set_p_state_switch_method(dc, context, dpp_pipes[i]);
+	}
 
 	if (core2_build_and_run(dc, DCN_DECL_SEAMLESS_UPDATE, context,
 			scratch->stream) != DC_OK) {
 		ASSERT(false);
 		return;
 	}
-	core2_update_done(dc, context, scratch->stream);
+	stream_update_flags_clear(&scratch->stream->update_flags);
+	core2_update_done(dc, context, scratch->stream, scratch->update_type);
 }

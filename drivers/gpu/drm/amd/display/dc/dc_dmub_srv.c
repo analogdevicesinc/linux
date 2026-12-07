@@ -1328,15 +1328,12 @@ void dc_dmub_srv_control_cursor_offload(struct dc *dc, struct dc_state *context,
 				     enable ? DM_DMUB_WAIT_TYPE_NO_WAIT : DM_DMUB_WAIT_TYPE_WAIT);
 }
 
-void dc_dmub_srv_program_cursor_now(struct dc *dc, const struct pipe_ctx *pipe)
+void dc_dmub_srv_program_cursor_now(struct dc_dmub_srv *dc_dmub_srv, uint32_t otg_inst)
 {
 	struct dmub_rb_cmd_cursor_offload_stream_cntl *cntl;
 	union dmub_rb_cmd cmd;
 
-	if (!dc_dmub_srv_is_cursor_offload_enabled(dc))
-		return;
-
-	if (!pipe || !pipe->stream || !pipe->stream_res.tg)
+	if (!dc_dmub_srv || !dc_dmub_srv->cursor_offload_enabled)
 		return;
 
 	memset(&cmd, 0, sizeof(cmd));
@@ -1345,9 +1342,9 @@ void dc_dmub_srv_program_cursor_now(struct dc *dc, const struct pipe_ctx *pipe)
 	cntl->header.type = DMUB_CMD__CURSOR_OFFLOAD;
 	cntl->header.sub_type = DMUB_CMD__CURSOR_OFFLOAD_STREAM_PROGRAM;
 	cntl->header.payload_bytes = sizeof(cntl->data);
-	cntl->data.otg_inst = pipe->stream_res.tg->inst;
+	cntl->data.otg_inst = otg_inst;
 
-	dc_wake_and_execute_dmub_cmd(dc->ctx, &cmd, DM_DMUB_WAIT_TYPE_NO_WAIT);
+	dc_wake_and_execute_dmub_cmd(dc_dmub_srv->ctx, &cmd, DM_DMUB_WAIT_TYPE_NO_WAIT);
 }
 
 bool dc_dmub_srv_is_hw_pwr_up(struct dc_dmub_srv *dc_dmub_srv, bool wait)

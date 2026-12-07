@@ -1018,6 +1018,7 @@ bool amdgpu_dm_execute_fused_io(
 	mutex_unlock(&dm->dpia_aux_lock);
 	return result;
 }
+EXPORT_IF_KUNIT(amdgpu_dm_execute_fused_io);
 
 int amdgpu_dm_process_dmub_set_config_sync(
 		struct dc_context *ctx,
