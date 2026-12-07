@@ -102,10 +102,8 @@ static phys_addr_t limit_cmdline __initdata;
 
 static int __init early_cma(char *p)
 {
-	if (!p) {
-		pr_err("Config string not provided\n");
+	if (!p || !*p)
 		return -EINVAL;
-	}
 
 	size_cmdline = memparse(p, &p);
 	if (*p != '@')
@@ -144,6 +142,9 @@ static int __init early_numa_cma(char *p)
 	phys_addr_t size;
 	char *s = p;
 
+	if (!p || !*p)
+		return -EINVAL;
+
 	while (*s) {
 		if (sscanf(s, "%lu%n", &node, &count) != 1)
 			break;
@@ -172,6 +173,9 @@ early_param("numa_cma", early_numa_cma);
 
 static int __init early_cma_pernuma(char *p)
 {
+	if (!p || !*p)
+		return -EINVAL;
+
 	pernuma_size_bytes = memparse(p, &p);
 	numa_cma_configured = true;
 	return 0;
