@@ -1710,12 +1710,15 @@ response:
 				qmi_uaudio_stream_resp_msg_v01_ei, &resp);
 }
 
-static struct qmi_msg_handler uaudio_stream_req_handlers = {
-	.type = QMI_REQUEST,
-	.msg_id = QMI_UAUDIO_STREAM_REQ_V01,
-	.ei = qmi_uaudio_stream_req_msg_v01_ei,
-	.decoded_size = QMI_UAUDIO_STREAM_REQ_MSG_V01_MAX_MSG_LEN,
-	.fn = handle_uaudio_stream_req,
+static const struct qmi_msg_handler uaudio_stream_req_handlers[] = {
+	{
+		.type = QMI_REQUEST,
+		.msg_id = QMI_UAUDIO_STREAM_REQ_V01,
+		.ei = qmi_uaudio_stream_req_msg_v01_ei,
+		.decoded_size = QMI_UAUDIO_STREAM_REQ_MSG_V01_MAX_MSG_LEN,
+		.fn = handle_uaudio_stream_req,
+	},
+	{},
 };
 
 /**
@@ -1967,7 +1970,7 @@ static int qc_usb_audio_probe(struct auxiliary_device *auxdev,
 	ret = qmi_handle_init(svc->uaudio_svc_hdl,
 			      QMI_UAUDIO_STREAM_REQ_MSG_V01_MAX_MSG_LEN,
 			      &uaudio_svc_ops_options,
-			      &uaudio_stream_req_handlers);
+			      uaudio_stream_req_handlers);
 	if (ret)
 		goto free_qmi_hdl;
 
