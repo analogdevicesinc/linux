@@ -6,6 +6,7 @@
 #include "xe_ggtt.h"
 
 #include <kunit/visibility.h>
+#include <linux/bitmap.h>
 #include <linux/error-injection.h>
 #include <linux/io-64-nonatomic-lo-hi.h>
 #include <linux/sizes.h>
@@ -72,6 +73,8 @@
 #define XE_GGTT_FLAGS_64K	BIT(0)
 #define XE_GGTT_FLAGS_ONLINE	BIT(1)
 
+#define XE_GGTT_NUM_4M_CHUNKS	(SZ_4G / SZ_4M)
+
 /**
  * struct xe_ggtt_node - A node in GGTT.
  *
@@ -132,6 +135,8 @@ struct xe_ggtt {
 	struct xe_bo *scratch;
 	/** @low_4m_pte: PTE backing GGTT [4K, 4M), 0 if unused */
 	u64 low_4m_pte;
+	/** @vf_chunks: Bitmap of 4MB GGTT chunks assigned to VFs */
+	DECLARE_BITMAP(vf_chunks, XE_GGTT_NUM_4M_CHUNKS);
 	/** @lock: Mutex lock to protect GGTT data */
 	struct mutex lock;
 	/**
@@ -273,6 +278,11 @@ static void ggtt_set_low_4m_pte(struct xe_ggtt *ggtt, u64 addr, u64 pte)
 	xe_tile_assert(ggtt->tile, addr < ggtt->start);
 
 	__xe_ggtt_set_pte(ggtt, addr, pte);
+}
+
+static void ggtt_flush_pte_writes(struct xe_ggtt *ggtt)
+{
+	xe_mmio_read32(xe_root_tile_mmio(tile_to_xe(ggtt->tile)), VF_CAP_REG);
 }
 
 static void xe_ggtt_set_pte_and_flush(struct xe_ggtt *ggtt, u64 addr, u64 pte)
@@ -480,14 +490,30 @@ static void ggtt_init_shared(struct xe_ggtt *ggtt, u64 start, u64 size)
 	ggtt_init_ranges(ggtt, start, size, size, size);
 }
 
+static bool ggtt_needs_low_4m_wa(struct xe_ggtt *ggtt)
+{
+	struct xe_tile *tile = ggtt->tile;
+
+	return tile->primary_gt && XE_GT_WA(tile->primary_gt, 14028597154) &&
+	       xe_gt_has_multi_queue(tile->primary_gt);
+}
+
+/* Wa_14028597154: the top 4MB chunk of the VF GGTT range is not usable */
+static void ggtt_init_vf_low_4m(struct xe_ggtt *ggtt, u64 start, u64 size)
+{
+	ggtt_init_ranges(ggtt, start, size, size - SZ_4M, 0);
+}
+
 static void ggtt_init_generic(struct xe_ggtt *ggtt, u64 start, u64 size)
 {
 	struct xe_device *xe = tile_to_xe(ggtt->tile);
 
-	if (!IS_SRIOV_PF(xe))
-		ggtt_init_native(ggtt, start, size);
-	else
+	if (IS_SRIOV_PF(xe))
 		ggtt_init_shared(ggtt, start, size);
+	else if (IS_SRIOV_VF(xe) && ggtt_needs_low_4m_wa(ggtt))
+		ggtt_init_vf_low_4m(ggtt, start, size);
+	else
+		ggtt_init_native(ggtt, start, size);
 
 	xe_tile_info(ggtt->tile, "GGTT usable %#llx-%#llx = %lluK\n",
 		     ggtt->start, ggtt->start + ggtt->size - 1,
@@ -507,6 +533,39 @@ int xe_ggtt_init_kunit(struct xe_ggtt *ggtt, u32 start, u32 size)
 	return 0;
 }
 EXPORT_SYMBOL_IF_KUNIT(xe_ggtt_init_kunit);
+
+/*
+ * Wa_14028597154: the PF provisions VF GGTT ranges 4MB aligned, above 4MB and
+ * of at least 8MB, and assigns the matching low-4MB PTEs to the VF. The VF can
+ * only modify these PTEs if the PF has assigned them, so write a non-present
+ * test PTE to each of them, read it back and restore the previous value.
+ */
+static bool ggtt_vf_low_4m_usable(struct xe_ggtt *ggtt, u64 start, u64 size)
+{
+	u64 mask = XE_PAGE_ADDR_MASK(XE_PTE_SHIFT);
+	u64 va;
+
+	if (start < SZ_4M || size < SZ_8M || !IS_ALIGNED(start | size, SZ_4M))
+		return false;
+
+	for (va = start; va < start + size; va += SZ_4M) {
+		u64 __iomem *pte = &ggtt->gsm[(va >> 10) >> XE_PTE_SHIFT];
+		u64 old = readq(pte);
+		u64 test = (old & mask) == XE_PAGE_SIZE ? 2 * XE_PAGE_SIZE : XE_PAGE_SIZE;
+		bool written;
+
+		writeq(test, pte);
+		ggtt_flush_pte_writes(ggtt);
+		written = (readq(pte) & mask) == test;
+		writeq(old, pte);
+		ggtt_flush_pte_writes(ggtt);
+
+		if (!written)
+			return false;
+	}
+
+	return true;
+}
 
 static void dev_fini_ggtt(void *arg)
 {
@@ -550,6 +609,18 @@ int xe_ggtt_init_early(struct xe_ggtt *ggtt)
 	else
 		ggtt->pt_ops = &xelp_pt_ops;
 
+	/*
+	 * Wa_14028597154: multi-queue is not used yet, so if the WA can't be
+	 * applied to the VF GGTT range, don't use multi-queue on the VF.
+	 */
+	if (IS_SRIOV_VF(xe) && ggtt_needs_low_4m_wa(ggtt) &&
+	    !ggtt_vf_low_4m_usable(ggtt, ggtt_start, ggtt_size)) {
+		xe_tile_warn(ggtt->tile,
+			     "Wa_14028597154 can't be applied to GGTT %#llx-%#llx, disabling multi-queue\n",
+			     ggtt_start, ggtt_start + ggtt_size - 1);
+		xe_gt_disable_multi_queue(ggtt->tile->primary_gt);
+	}
+
 	ggtt->wq = alloc_workqueue("xe-ggtt-wq", WQ_MEM_RECLAIM | WQ_PERCPU, 0);
 	if (!ggtt->wq)
 		return -ENOMEM;
@@ -568,8 +639,131 @@ ALLOW_ERROR_INJECTION(xe_ggtt_init_early, ERRNO); /* See xe_pci_probe() */
 static void xe_ggtt_invalidate(struct xe_ggtt *ggtt);
 static void xe_ggtt_invalidate_engine(struct xe_ggtt *ggtt);
 
+static u64 ggtt_get_low_4m_pte(struct xe_ggtt *ggtt, u64 addr)
+{
+	xe_tile_assert(ggtt->tile, addr >= XE_PAGE_SIZE && addr < SZ_4M);
+	xe_tile_assert(ggtt->tile, !(addr & XE_PTE_MASK));
+
+	return readq(&ggtt->gsm[addr >> XE_PTE_SHIFT]);
+}
+
+/*
+ * Return the low-4MB PTEs of the VF chunks in [start, start + size) to the PF
+ * dummy page. Chunks not assigned to a VF are left alone, so releasing a PF
+ * node does not touch the low 4MB.
+ */
+static void ggtt_release_low_4m_locked(struct xe_ggtt *ggtt, u64 start, u64 size)
+{
+	u64 va;
+
+	lockdep_assert_held(&ggtt->lock);
+	xe_tile_assert(ggtt->tile, ggtt->low_4m_pte);
+
+	for (va = ALIGN_DOWN(start, SZ_4M); va < start + size; va += SZ_4M)
+		if (__test_and_clear_bit(va / SZ_4M, ggtt->vf_chunks))
+			ggtt_set_low_4m_pte(ggtt, va >> 10, ggtt->low_4m_pte);
+}
+
+#ifdef CONFIG_PCI_IOV
+static u64 xe_encode_vfid_pte(u16 vfid)
+{
+	return FIELD_PREP(GGTT_PTE_VFID, vfid) | XE_PAGE_PRESENT;
+}
+
+/*
+ * Wa_14028597154: hand the low-4MB PTE matching every 4MB chunk of a VF range
+ * (va >> 10) to that VF, as a VFID-only PTE like in xe_ggtt_assign_locked().
+ */
+static void ggtt_assign_low_4m_locked(struct xe_ggtt *ggtt, u64 start, u64 size,
+				      u16 vfid)
+{
+	u64 pte = xe_encode_vfid_pte(vfid);
+	u64 va;
+
+	lockdep_assert_held(&ggtt->lock);
+	xe_tile_assert(ggtt->tile, ggtt->low_4m_pte);
+	xe_tile_assert(ggtt->tile, IS_ALIGNED(start, SZ_4M) && IS_ALIGNED(size, SZ_4M));
+
+	for (va = start; va < start + size; va += SZ_4M) {
+		ggtt_set_low_4m_pte(ggtt, va >> 10, pte);
+		__set_bit(va / SZ_4M, ggtt->vf_chunks);
+	}
+}
+
+/*
+ * Wa_14028597154: the 4MB chunk right below a VF range must not hold PF
+ * allocations. It has to be free, below the GGTT start, or owned by another
+ * VF.
+ */
+static bool ggtt_low_4m_room_below(struct xe_ggtt *ggtt, u64 addr, u64 hole_start)
+{
+	if (!ggtt->low_4m_pte || addr >= hole_start + SZ_4M)
+		return true;
+
+	if (hole_start == ggtt->start)
+		return true;
+
+	if (addr < SZ_4M)
+		return false;
+
+	return test_bit(addr / SZ_4M - 1, ggtt->vf_chunks);
+}
+#endif
+
+/*
+ * Return the lowest drm_mm offset in a hole that can hold a VF range. If the
+ * hole starts right above a node not owned by a VF, skip its first 4MB, see
+ * ggtt_low_4m_room_below().
+ */
+static u64 ggtt_low_4m_hole_start(struct xe_ggtt *ggtt, u64 hole_start)
+{
+	u64 addr = ggtt->start + hole_start;
+
+	if (!ggtt->low_4m_pte || !hole_start)
+		return hole_start;
+
+	if (IS_ALIGNED(addr, SZ_4M) && test_bit(addr / SZ_4M - 1, ggtt->vf_chunks))
+		return hole_start;
+
+	return hole_start + SZ_4M;
+}
+
+/*
+ * Map the VF dummy page into the low-4MB PTEs matching the whole VF GGTT
+ * range from @start. The VF can only modify them if the PF has assigned them
+ * to it, so read them back to verify the mapping.
+ */
+static int ggtt_vf_map_low_4m_locked(struct xe_ggtt *ggtt, u64 start)
+{
+	u64 mask = XE_PAGE_ADDR_MASK(XE_PTE_SHIFT) | XE_PAGE_PRESENT;
+	u64 end = start + ggtt->full_size;
+	u64 va;
+
+	xe_tile_assert(ggtt->tile, IS_SRIOV_VF(tile_to_xe(ggtt->tile)));
+	xe_tile_assert(ggtt->tile, ggtt->low_4m_pte);
+	lockdep_assert_held(&ggtt->lock);
+
+	if (start < SZ_4M || !IS_ALIGNED(start | ggtt->full_size, SZ_4M))
+		return -ERANGE;
+
+	for (va = start; va < end; va += SZ_4M)
+		ggtt_set_low_4m_pte(ggtt, va >> 10, ggtt->low_4m_pte);
+
+	ggtt_flush_pte_writes(ggtt);
+
+	for (va = start; va < end; va += SZ_4M) {
+		u64 pte = ggtt_get_low_4m_pte(ggtt, va >> 10);
+
+		if ((pte & mask) != (ggtt->low_4m_pte & mask))
+			return -EPERM;
+	}
+
+	return 0;
+}
+
 static void ggtt_restore_low_4m_locked(struct xe_ggtt *ggtt)
 {
+	struct xe_device *xe = tile_to_xe(ggtt->tile);
 	u64 low_start = max_t(u64, ALIGN_DOWN(ggtt->start, SZ_4M) >> 10,
 			      XE_PAGE_SIZE);
 	u64 low_end = min_t(u64,
@@ -582,8 +776,19 @@ static void ggtt_restore_low_4m_locked(struct xe_ggtt *ggtt)
 	if (!ggtt->low_4m_pte)
 		return;
 
-	for (addr = low_start; addr < low_end; addr += XE_PAGE_SIZE)
+	/* A VF only owns the low-4MB PTEs matching its own GGTT range */
+	if (IS_SRIOV_VF(xe)) {
+		if (ggtt_vf_map_low_4m_locked(ggtt, ggtt->start))
+			xe_tile_err(ggtt->tile,
+				    "Failed to restore low-4MB GGTT PTEs for Wa_14028597154\n");
+		return;
+	}
+
+	for (addr = low_start; addr < low_end; addr += XE_PAGE_SIZE) {
+		if (test_bit(addr >> XE_PTE_SHIFT, ggtt->vf_chunks))
+			continue;
 		ggtt_set_low_4m_pte(ggtt, addr, ggtt->low_4m_pte);
+	}
 }
 
 /*
@@ -597,18 +802,10 @@ static int ggtt_map_low_4m_wa(struct xe_ggtt *ggtt)
 	struct xe_device *xe = tile_to_xe(tile);
 	u16 pat_index = xe_cache_pat_idx(xe, XE_CACHE_WB);
 	struct xe_bo *bo;
+	int err = 0;
 	u64 pte;
 
-	/*
-	 * TODO: SR-IOV VF support for Wa_14028597154 is deferred to a follow-up
-	 * (requires PF 4MB-aligned VF GGTT provisioning, low-4MB VFID PTE
-	 * assignment, and VF dummy-page mapping).
-	 */
-	if (IS_SRIOV_VF(xe))
-		return 0;
-
-	if (!tile->primary_gt || !XE_GT_WA(tile->primary_gt, 14028597154) ||
-	    !xe_gt_has_multi_queue(tile->primary_gt))
+	if (!ggtt_needs_low_4m_wa(ggtt))
 		return 0;
 
 	bo = xe_managed_bo_create_pin_map(xe, tile, XE_PAGE_SIZE, XE_BO_FLAG_SYSTEM);
@@ -620,7 +817,21 @@ static int ggtt_map_low_4m_wa(struct xe_ggtt *ggtt)
 
 	scoped_guard(mutex, &ggtt->lock) {
 		ggtt->low_4m_pte = pte;
-		ggtt_restore_low_4m_locked(ggtt);
+		if (IS_SRIOV_VF(xe))
+			err = ggtt_vf_map_low_4m_locked(ggtt, ggtt->start);
+		else
+			ggtt_restore_low_4m_locked(ggtt);
+		if (err)
+			ggtt->low_4m_pte = 0;
+	}
+
+	/* Multi-queue is not used yet, so the VF can still go without it */
+	if (err) {
+		xe_tile_warn(tile,
+			     "Low-4MB GGTT range %#llx-%#llx not writable, disabling multi-queue (%pe)\n",
+			     ggtt->start >> 10,
+			     ((ggtt->start + ggtt->full_size) >> 10) - 1, ERR_PTR(err));
+		xe_gt_disable_multi_queue(tile->primary_gt);
 	}
 
 	return 0;
@@ -638,6 +849,17 @@ void xe_ggtt_resume(struct xe_ggtt *ggtt)
 	 */
 	guard(mutex)(&ggtt->lock);
 	ggtt_restore_low_4m_locked(ggtt);
+}
+
+/**
+ * xe_ggtt_has_low_4m_wa() - Check if the low-4MB GGTT mapping is applied
+ * @ggtt: the &xe_ggtt
+ *
+ * Return: true if the low-4MB GGTT mapping for Wa_14028597154 is in place.
+ */
+bool xe_ggtt_has_low_4m_wa(struct xe_ggtt *ggtt)
+{
+	return ggtt->low_4m_pte;
 }
 
 static void xe_ggtt_initial_clear(struct xe_ggtt *ggtt)
@@ -666,8 +888,13 @@ static void ggtt_node_remove(struct xe_ggtt_node *node)
 
 	mutex_lock(&ggtt->lock);
 	bound = ggtt->flags & XE_GGTT_FLAGS_ONLINE;
-	if (bound)
+	if (bound) {
 		xe_ggtt_clear(ggtt, xe_ggtt_node_addr(node), xe_ggtt_node_size(node));
+		/* Return a released VF range's low-4MB PTEs to the PF dummy page */
+		if (IS_SRIOV_PF(tile_to_xe(ggtt->tile)) && ggtt->low_4m_pte)
+			ggtt_release_low_4m_locked(ggtt, xe_ggtt_node_addr(node),
+						   xe_ggtt_node_size(node));
+	}
 	drm_mm_remove_node(&node->base);
 	node->base.size = 0;
 	if (bound && node->invalidate_on_remove) {
@@ -727,6 +954,11 @@ int xe_ggtt_init(struct xe_ggtt *ggtt)
 	struct xe_device *xe = tile_to_xe(ggtt->tile);
 	int err;
 
+	/* Before scratch, as the VF may disable multi-queue here */
+	err = ggtt_map_low_4m_wa(ggtt);
+	if (err)
+		return err;
+
 	/*
 	 * Multi-queue misses engine GGTT TLB invalidations (GuC lite-restore
 	 * skips the full context restore), so skip scratch: a stale translation
@@ -755,10 +987,6 @@ int xe_ggtt_init(struct xe_ggtt *ggtt)
 		xe_map_memset(xe, &ggtt->scratch->vmap, 0, 0,
 			      xe_bo_size(ggtt->scratch));
 	}
-
-	err = ggtt_map_low_4m_wa(ggtt);
-	if (err)
-		goto err;
 
 	/* Also invalidates GGTT TLBs for the low 4MB entries above */
 	xe_ggtt_initial_clear(ggtt);
@@ -833,23 +1061,48 @@ static void xe_ggtt_invalidate_engine(struct xe_ggtt *ggtt)
  * Ensure that all struct &xe_ggtt_node are moved to the @new_start base address
  * by changing the base offset of the GGTT.
  *
- * This function may be called multiple times during recovery, but if
- * @new_start is unchanged from the current base, it's a noop.
+ * This function may be called multiple times during recovery. If @new_start
+ * is unchanged from the current base, the nodes stay where they are.
+ *
+ * When Wa_14028597154 is applied, the low-4MB PTEs matching the VF GGTT range
+ * are mapped to the VF dummy page again on every call, even if the base is
+ * unchanged, as they are not migrated with the VF.
  *
  * @new_start should be a value between the WOPCM size and #GUC_GGTT_TOP. VFs
  * don't have access to the WOPCM size so we can't test against that.
+ *
+ * Return: 0 on success or a negative error code if the low-4MB PTEs for the
+ * new range can't be mapped, in which case the nodes are not moved.
  */
-void xe_ggtt_shift_nodes(struct xe_ggtt *ggtt, u64 new_start)
+int xe_ggtt_shift_nodes(struct xe_ggtt *ggtt, u64 new_start)
 {
+	int err;
+
 	guard(mutex)(&ggtt->lock);
 
-	xe_tile_assert(ggtt->tile, new_start + ggtt->size <= GUC_GGTT_TOP);
+	xe_tile_assert(ggtt->tile, new_start + ggtt->full_size <= GUC_GGTT_TOP);
 #ifdef CONFIG_PCI_IOV
 	xe_tile_assert(ggtt->tile, ggtt->shareable_size == 0);
 #endif
 
+	/*
+	 * Wa_14028597154: the low-4MB PTEs lie outside the VF GGTT range, so no
+	 * node covers them and they are not migrated with the VF. Map them again.
+	 */
+	if (ggtt->low_4m_pte) {
+		err = ggtt_vf_map_low_4m_locked(ggtt, new_start);
+		if (err) {
+			xe_tile_err(ggtt->tile,
+				    "Failed to map low-4MB GGTT PTEs for Wa_14028597154 (%pe)\n",
+				    ERR_PTR(err));
+			return err;
+		}
+	}
+
 	/* pairs with READ_ONCE in xe_ggtt_node_addr() */
 	WRITE_ONCE(ggtt->start, new_start);
+
+	return 0;
 }
 
 static int ggtt_insert_node_in_range_locked(struct xe_ggtt_node *node, u32 size,
@@ -939,13 +1192,72 @@ struct xe_ggtt_node *xe_ggtt_insert_node(struct xe_ggtt *ggtt, u32 size, u32 ali
 }
 
 #ifdef CONFIG_PCI_IOV
+/*
+ * drm_mm aligns offsets from ggtt->start, but the GGTT address of a VF range
+ * is what has to be aligned. If ggtt->start is not aligned to @align, or the
+ * placement has to follow Wa_14028597154, look for the highest offset with an
+ * aligned GGTT address in the holes of the shareable range directly.
+ */
+static int ggtt_insert_node_shareable_locked(struct xe_ggtt_node *node, u64 size,
+					     u64 align)
+{
+	struct xe_ggtt *ggtt = node->ggtt;
+	u64 range_start = ggtt_shareable_offset(ggtt);
+	u64 range_end = ggtt->full_size;
+	u64 hole_start, hole_end, best = U64_MAX;
+	struct drm_mm_node *entry;
+
+	lockdep_assert_held(&ggtt->lock);
+
+	if ((align <= 1 || IS_ALIGNED(ggtt->start, align)) && !ggtt->low_4m_pte)
+		return ggtt_insert_node_in_range_locked(node, size, align, range_start,
+							ggtt->shareable_size,
+							DRM_MM_INSERT_HIGH);
+
+	/* Wa_14028597154: VF ranges are handed out in whole 4MB chunks */
+	align = max_t(u64, align, ggtt->low_4m_pte ? SZ_4M : 1);
+	xe_tile_assert(ggtt->tile, is_power_of_2(align));
+
+	if (!size)
+		return -EINVAL;
+
+	drm_mm_for_each_hole(entry, &ggtt->mm, hole_start, hole_end) {
+		u64 lo = max(hole_start, range_start);
+		u64 hi = min(hole_end, range_end);
+		u64 addr;
+
+		if (hi <= lo || hi - lo < size)
+			continue;
+
+		addr = ALIGN_DOWN(ggtt->start + hi - size, align);
+		if (addr < ggtt->start + lo)
+			continue;
+
+		/* Wa_14028597154: keep PF allocations out of the chunk below */
+		if (!ggtt_low_4m_room_below(ggtt, addr, ggtt->start + hole_start))
+			continue;
+
+		if (best == U64_MAX || addr - ggtt->start > best)
+			best = addr - ggtt->start;
+	}
+
+	if (best == U64_MAX)
+		return -ENOSPC;
+
+	node->base.start = best;
+	node->base.size = size;
+
+	return drm_mm_reserve_node(&ggtt->mm, &node->base);
+}
+
 /**
  * xe_ggtt_insert_node_shareable() - Insert a new node in the shareable GGTT range
  * @ggtt: the &xe_ggtt into which the node should be inserted.
  * @size: size of the node
- * @align: alignment constrain of the node
+ * @align: alignment constraint of the node
  *
- * Allocations always start from the top (DRM_MM_INSERT_HIGH).
+ * Allocations always start from the top (DRM_MM_INSERT_HIGH). @align applies
+ * to the GGTT address of the node, not to its offset from the GGTT start.
  *
  * Return: &xe_ggtt_node on success or an ERR_PTR on failure.
  */
@@ -963,10 +1275,7 @@ struct xe_ggtt_node *xe_ggtt_insert_node_shareable(struct xe_ggtt *ggtt, u32 siz
 
 	guard(mutex)(&ggtt->lock);
 
-	ret = ggtt_insert_node_in_range_locked(node, size, align,
-					       ggtt_shareable_offset(ggtt),
-					       ggtt->shareable_size,
-					       DRM_MM_INSERT_HIGH);
+	ret = ggtt_insert_node_shareable_locked(node, size, align);
 	if (ret) {
 		ggtt_node_fini(node);
 		return ERR_PTR(ret);
@@ -1148,6 +1457,21 @@ static int __xe_ggtt_insert_bo_at(struct xe_ggtt *ggtt, struct xe_bo *bo,
 
 	end = min(end, ggtt->size);
 
+	/*
+	 * Wa_14028597154: keep PF allocations at least 4MB below the lowest
+	 * VF-owned chunk.
+	 */
+	if (ggtt->low_4m_pte && IS_SRIOV_PF(tile_to_xe(ggtt->tile))) {
+		unsigned long first_vf = find_first_bit(ggtt->vf_chunks,
+							XE_GGTT_NUM_4M_CHUNKS);
+
+		if (first_vf < XE_GGTT_NUM_4M_CHUNKS) {
+			u64 limit = (u64)first_vf * SZ_4M - SZ_4M;
+
+			end = limit > ggtt->start ? min(end, limit - ggtt->start) : 0;
+		}
+	}
+
 	if (end < start + xe_bo_size(bo))
 		err = -ENOSPC;
 	else
@@ -1224,6 +1548,30 @@ void xe_ggtt_remove_bo(struct xe_ggtt *ggtt, struct xe_bo *bo)
 			    bo->flags & XE_BO_FLAG_GGTT_INVALIDATE);
 }
 
+/*
+ * Shrink a hole, given as drm_mm offsets, to aligned boundaries. Align the
+ * GGTT addresses rather than the drm_mm offsets.
+ */
+static bool ggtt_align_hole(struct xe_ggtt *ggtt, u64 alignment,
+			    u64 *hole_start, u64 *hole_end)
+{
+	u64 start = ggtt->start + *hole_start;
+	u64 end = ggtt->start + *hole_end;
+
+	if (alignment > 1) {
+		xe_tile_assert(ggtt->tile, is_power_of_2(alignment));
+		start = ALIGN(start, alignment);
+		end = ALIGN_DOWN(end, alignment);
+	}
+
+	if (start >= end)
+		return false;
+
+	*hole_start = start - ggtt->start;
+	*hole_end = end - ggtt->start;
+	return true;
+}
+
 /**
  * xe_ggtt_largest_hole - Largest GGTT hole
  * @ggtt: the &xe_ggtt that will be inspected
@@ -1241,10 +1589,8 @@ u64 xe_ggtt_largest_hole(struct xe_ggtt *ggtt, u64 alignment, u64 *spare)
 
 	mutex_lock(&ggtt->lock);
 	drm_mm_for_each_hole(entry, mm, hole_start, hole_end) {
-		hole_start = max(hole_start, ggtt->start);
-		hole_start = ALIGN(hole_start, alignment);
-		hole_end = ALIGN_DOWN(hole_end, alignment);
-		if (hole_start >= hole_end)
+		hole_start = ggtt_low_4m_hole_start(ggtt, hole_start);
+		if (!ggtt_align_hole(ggtt, alignment, &hole_start, &hole_end))
 			continue;
 		hole_size = hole_end - hole_start;
 		if (spare)
@@ -1258,11 +1604,6 @@ u64 xe_ggtt_largest_hole(struct xe_ggtt *ggtt, u64 alignment, u64 *spare)
 }
 
 #ifdef CONFIG_PCI_IOV
-static u64 xe_encode_vfid_pte(u16 vfid)
-{
-	return FIELD_PREP(GGTT_PTE_VFID, vfid) | XE_PAGE_PRESENT;
-}
-
 static void xe_ggtt_assign_locked(const struct xe_ggtt_node *node, u16 vfid)
 {
 	struct xe_ggtt *ggtt = node->ggtt;
@@ -1272,6 +1613,9 @@ static void xe_ggtt_assign_locked(const struct xe_ggtt_node *node, u16 vfid)
 	u64 pte = xe_encode_vfid_pte(vfid);
 
 	lockdep_assert_held(&ggtt->lock);
+
+	if (ggtt->low_4m_pte)
+		ggtt_assign_low_4m_locked(ggtt, start, size, vfid);
 
 	while (start < end) {
 		ggtt->pt_ops->ggtt_set_pte(ggtt, start, pte);
@@ -1416,10 +1760,8 @@ u64 xe_ggtt_print_holes(struct xe_ggtt *ggtt, u64 alignment, struct drm_printer 
 
 	mutex_lock(&ggtt->lock);
 	drm_mm_for_each_hole(entry, mm, hole_start, hole_end) {
-		hole_start = max(hole_start, ggtt->start);
-		hole_start = ALIGN(hole_start, alignment);
-		hole_end = ALIGN_DOWN(hole_end, alignment);
-		if (hole_start >= hole_end)
+		hole_start = ggtt_low_4m_hole_start(ggtt, hole_start);
+		if (!ggtt_align_hole(ggtt, alignment, &hole_start, &hole_end))
 			continue;
 		hole_size = hole_end - hole_start;
 		total += hole_size;

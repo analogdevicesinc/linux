@@ -31,6 +31,7 @@
 #include "xe_lmtt.h"
 #include "xe_migrate.h"
 #include "xe_sriov.h"
+#include "xe_sriov_pf_helpers.h"
 #include "xe_ttm_vram_mgr.h"
 #include "xe_vram_types.h"
 
@@ -442,6 +443,10 @@ static u64 pf_get_ggtt_alignment(struct xe_gt *gt)
 {
 	struct xe_device *xe = gt_to_xe(gt);
 
+	/* Wa_14028597154: VF GGTT ranges must start on and span whole 4MB chunks */
+	if (xe_ggtt_has_low_4m_wa(gt_to_tile(gt)->mem.ggtt))
+		return SZ_4M;
+
 	return IS_DGFX(xe) && xe->info.vram_flags & XE_VRAM_FLAGS_NEED64K ? SZ_64K : SZ_4K;
 }
 
@@ -495,7 +500,9 @@ static int pf_distribute_config_ggtt(struct xe_tile *tile, unsigned int vfid, u6
 
 static void pf_release_vf_config_ggtt(struct xe_gt *gt, struct xe_gt_sriov_config *config)
 {
-	xe_ggtt_node_remove(config->ggtt_region, false);
+	/* Wa_14028597154: drop TLB entries for the VF's own low-4MB dummy page */
+	xe_ggtt_node_remove(config->ggtt_region,
+			    xe_ggtt_has_low_4m_wa(gt_to_tile(gt)->mem.ggtt));
 	config->ggtt_region = NULL;
 }
 
@@ -513,6 +520,10 @@ static int pf_provision_vf_ggtt(struct xe_gt *gt, unsigned int vfid, u64 size)
 	xe_gt_assert(gt, IS_SRIOV_PF(gt_to_xe(gt)));
 
 	size = round_up(size, alignment);
+
+	/* Wa_14028597154: the VF keeps its top 4MB free, so give it at least 8MB */
+	if (size && xe_ggtt_has_low_4m_wa(ggtt))
+		size = max_t(u64, size, SZ_8M);
 
 	if (config->ggtt_region) {
 		err = pf_distribute_config_ggtt(tile, vfid, 0, 0);
@@ -545,7 +556,7 @@ static int pf_provision_vf_ggtt(struct xe_gt *gt, unsigned int vfid, u64 size)
 	config->ggtt_region = node;
 	return 0;
 err:
-	xe_ggtt_node_remove(node, false);
+	xe_ggtt_node_remove(node, xe_ggtt_has_low_4m_wa(ggtt));
 	return err;
 }
 
@@ -751,6 +762,11 @@ static u64 pf_estimate_fair_ggtt(struct xe_gt *gt, unsigned int num_vfs)
 
 	fair = div_u64(available, num_vfs);
 	fair = ALIGN_DOWN(fair, alignment);
+
+	/* Wa_14028597154: each VF needs at least 8MB, see pf_provision_vf_ggtt() */
+	if (fair < SZ_8M && xe_ggtt_has_low_4m_wa(gt_to_tile(gt)->mem.ggtt))
+		fair = 0;
+
 	xe_gt_sriov_dbg_verbose(gt, "GGTT available(%lluK) fair(%u x %lluK)\n",
 				available / SZ_1K, num_vfs, fair / SZ_1K);
 	return fair;
@@ -2141,11 +2157,6 @@ int xe_gt_sriov_pf_config_set_fair_locked(struct xe_gt *gt, unsigned int vfid,
 	return result;
 }
 
-static const char *exec_quantum_unit(u32 exec_quantum)
-{
-	return exec_quantum ? "ms" : "(infinity)";
-}
-
 static int pf_provision_exec_quantum(struct xe_gt *gt, unsigned int vfid,
 				     u32 exec_quantum)
 {
@@ -2203,7 +2214,7 @@ int xe_gt_sriov_pf_config_set_exec_quantum_locked(struct xe_gt *gt, unsigned int
 
 	return pf_config_set_u32_done(gt, vfid, exec_quantum,
 				      pf_get_exec_quantum(gt, vfid),
-				      "execution quantum", exec_quantum_unit, err);
+				      "execution quantum", xe_sriov_pf_exec_quantum_unit, err);
 }
 
 /**
@@ -2273,7 +2284,7 @@ static int pf_bulk_set_exec_quantum(struct xe_gt *gt, u32 exec_quantum,
 
 	return pf_config_bulk_set_u32_done(gt, first_vf, num_vfs, exec_quantum,
 					   pf_get_exec_quantum, "execution quantum",
-					   exec_quantum_unit, n, err);
+					   xe_sriov_pf_exec_quantum_unit, n, err);
 }
 
 /**
@@ -2290,6 +2301,28 @@ int xe_gt_sriov_pf_config_bulk_set_exec_quantum_locked(struct xe_gt *gt, u32 exe
 	unsigned int totalvfs = xe_gt_sriov_pf_get_totalvfs(gt);
 
 	return pf_bulk_set_exec_quantum(gt, exec_quantum, PFID, 1 + totalvfs);
+}
+
+/**
+ * xe_gt_sriov_pf_config_bulk_set_vfs_exec_quantum_locked() - Configure EQ for many VFs.
+ * @gt: the &xe_gt to configure
+ * @vfid: starting VF identifier (can't be 0)
+ * @num_vfs: number of VFs to provision
+ * @exec_quantum: requested execution quantum in milliseconds (0 is infinity)
+ *
+ * This function can only be called on PF with the master mutex held.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_config_bulk_set_vfs_exec_quantum_locked(struct xe_gt *gt, unsigned int vfid,
+							   unsigned int num_vfs, u32 exec_quantum)
+{
+	xe_gt_assert(gt, vfid);
+
+	if (!num_vfs)
+		return 0;
+
+	return pf_bulk_set_exec_quantum(gt, exec_quantum, vfid, num_vfs);
 }
 
 static int pf_provision_groups_exec_quantums(struct xe_gt *gt, unsigned int vfid,
@@ -2352,7 +2385,7 @@ int xe_gt_sriov_pf_config_set_groups_exec_quantums(struct xe_gt *gt, unsigned in
 	return pf_groups_cfg_set_u32_done(gt, vfid, exec_quantums, count,
 					  pf_get_groups_exec_quantums,
 					  "execution quantum",
-					  exec_quantum_unit, err);
+					  xe_sriov_pf_exec_quantum_unit, err);
 }
 
 /**
@@ -2372,11 +2405,6 @@ void xe_gt_sriov_pf_config_get_groups_exec_quantums(struct xe_gt *gt, unsigned i
 	xe_gt_assert(gt, count <= GUC_MAX_SCHED_GROUPS);
 
 	pf_get_groups_exec_quantums(gt, vfid, exec_quantums, count);
-}
-
-static const char *preempt_timeout_unit(u32 preempt_timeout)
-{
-	return preempt_timeout ? "us" : "(infinity)";
 }
 
 static int pf_provision_preempt_timeout(struct xe_gt *gt, unsigned int vfid,
@@ -2436,7 +2464,7 @@ int xe_gt_sriov_pf_config_set_preempt_timeout_locked(struct xe_gt *gt, unsigned 
 
 	return pf_config_set_u32_done(gt, vfid, preempt_timeout,
 				      pf_get_preempt_timeout(gt, vfid),
-				      "preemption timeout", preempt_timeout_unit, err);
+				      "preemption timeout", xe_sriov_pf_preempt_timeout_unit, err);
 }
 
 /**
@@ -2505,7 +2533,7 @@ static int pf_bulk_set_preempt_timeout(struct xe_gt *gt, u32 preempt_timeout,
 
 	return pf_config_bulk_set_u32_done(gt, first_vf, num_vfs, preempt_timeout,
 					   pf_get_preempt_timeout, "preemption timeout",
-					   preempt_timeout_unit, n, err);
+					   xe_sriov_pf_preempt_timeout_unit, n, err);
 }
 
 /**
@@ -2522,6 +2550,29 @@ int xe_gt_sriov_pf_config_bulk_set_preempt_timeout_locked(struct xe_gt *gt, u32 
 	unsigned int totalvfs = xe_gt_sriov_pf_get_totalvfs(gt);
 
 	return pf_bulk_set_preempt_timeout(gt, preempt_timeout, PFID, 1 + totalvfs);
+}
+
+/**
+ * xe_gt_sriov_pf_config_bulk_set_vfs_preempt_timeout_locked() - Configure PT for many VFs.
+ * @gt: the &xe_gt to configure
+ * @vfid: starting VF identifier (can't be 0)
+ * @num_vfs: number of VFs to provision
+ * @preempt_timeout: requested preemption timeout in microseconds (0 is infinity)
+ *
+ * This function can only be called on PF with the master mutex held.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_config_bulk_set_vfs_preempt_timeout_locked(struct xe_gt *gt, unsigned int vfid,
+							      unsigned int num_vfs,
+							      u32 preempt_timeout)
+{
+	xe_gt_assert(gt, vfid);
+
+	if (!num_vfs)
+		return 0;
+
+	return pf_bulk_set_preempt_timeout(gt, preempt_timeout, vfid, num_vfs);
 }
 
 static int pf_provision_groups_preempt_timeouts(struct xe_gt *gt, unsigned int vfid,
@@ -2585,7 +2636,7 @@ int xe_gt_sriov_pf_config_set_groups_preempt_timeouts(struct xe_gt *gt, unsigned
 	return pf_groups_cfg_set_u32_done(gt, vfid, preempt_timeouts, count,
 					  pf_get_groups_preempt_timeouts,
 					  "preempt_timeout",
-					  preempt_timeout_unit, err);
+					  xe_sriov_pf_preempt_timeout_unit, err);
 }
 
 /**
@@ -2605,14 +2656,6 @@ void xe_gt_sriov_pf_config_get_groups_preempt_timeouts(struct xe_gt *gt, unsigne
 	xe_gt_assert(gt, count <= GUC_MAX_SCHED_GROUPS);
 
 	pf_get_groups_preempt_timeouts(gt, vfid, preempt_timeouts, count);
-}
-
-static const char *sched_priority_unit(u32 priority)
-{
-	return priority == GUC_SCHED_PRIORITY_LOW ? "(low)" :
-		priority == GUC_SCHED_PRIORITY_NORMAL ? "(normal)" :
-		priority == GUC_SCHED_PRIORITY_HIGH ? "(high)" :
-		"(?)";
 }
 
 static int pf_provision_sched_priority(struct xe_gt *gt, unsigned int vfid, u32 priority)
@@ -2656,7 +2699,7 @@ int xe_gt_sriov_pf_config_set_sched_priority_locked(struct xe_gt *gt, unsigned i
 
 	return pf_config_set_u32_done(gt, vfid, priority,
 				      pf_get_sched_priority(gt, vfid),
-				      "scheduling priority", sched_priority_unit, err);
+				      "scheduling priority", xe_sriov_pf_sched_priority_unit, err);
 }
 
 /**
@@ -2722,7 +2765,7 @@ void xe_gt_sriov_pf_config_force_sched_priority_locked(struct xe_gt *gt, u32 pri
 
 	pf_config_bulk_set_u32_done(gt, PFID, 1 + total_vfs, priority,
 				    pf_get_sched_priority, "scheduling priority",
-				    sched_priority_unit, n, 0);
+				    xe_sriov_pf_sched_priority_unit, n, 0);
 }
 
 static void pf_reset_config_sched(struct xe_gt *gt, struct xe_gt_sriov_config *config)
