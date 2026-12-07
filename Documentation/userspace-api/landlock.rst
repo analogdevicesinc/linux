@@ -681,6 +681,30 @@ both before and after the enforcement.  It is also possible to pass such file
 descriptors between processes, keeping their Landlock properties, even when some
 of the involved processes do not have an enforced Landlock ruleset.
 
+Sharing io_uring rings
+----------------------
+
+Sharing submission access to an :manpage:`io_uring(7)` ring can let
+another thread submit new requests that would be denied under its own
+Landlock policy.  This does not change that thread's Landlock domain.
+Share submission access only if you intend to delegate that authority.
+
+``IORING_REGISTER_PERSONALITY`` saves the registering thread's
+credentials as a personality on the ring.  Threads submitting to the
+ring can select a registered personality in the submission queue entry.
+With ``IORING_SETUP_SQPOLL``, the polling thread uses the credentials
+saved at ring creation when submitting requests, even if no personality
+is selected.
+
+If saved credentials should reflect a Landlock policy, enforce it on
+the thread creating the SQPOLL ring or registering the personality
+before it does so.  Later restrictions do not update the saved
+credentials.
+
+For example, a sandboxed thread can register a personality to let
+another thread open a file on its behalf.  For that delegated open,
+any applicable Landlock checks use the domain saved at registration.
+
 Compatibility
 =============
 
