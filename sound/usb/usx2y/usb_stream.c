@@ -708,14 +708,14 @@ dotry:
 			dev_err(&sk->dev->dev,
 				"%s: usb_submit_urb(sk->inurb[%i]) returned %i\n",
 				__func__, u, err);
-			return err;
+			goto stop;
 		}
 		err = usb_submit_urb(outurb, GFP_ATOMIC);
 		if (err < 0) {
 			dev_err(&sk->dev->dev,
 				"%s: usb_submit_urb(sk->outurb[%i]) returned %i\n",
 				__func__, u, err);
-			return err;
+			goto stop;
 		}
 
 		if (inurb->start_frame != outurb->start_frame) {
@@ -750,7 +750,14 @@ check_retry:
 		}
 	}
 
-	return s->state == usb_stream_ready ? 0 : -EFAULT;
+	if (s->state == usb_stream_ready)
+		return 0;
+
+	err = -EFAULT;
+stop:
+	/* kill the URBs that were already submitted */
+	usb_stream_stop(sk);
+	return err;
 }
 
 
