@@ -1907,11 +1907,14 @@ static void dapm_seq_run_coalesced(struct snd_soc_card *card,
 		WARN_ON(reg != w->reg || dapm != w->dapm);
 		w->power = w->new_power;
 
-		mask |= w->mask << w->shift;
-		if (w->power)
-			value |= w->on_val << w->shift;
-		else
-			value |= w->off_val << w->shift;
+		/* Widgets without a register can use shift for other data */
+		if (reg >= 0) {
+			mask |= w->mask << w->shift;
+			if (w->power)
+				value |= w->on_val << w->shift;
+			else
+				value |= w->off_val << w->shift;
+		}
 
 		dapm_pop_dbg(dev,
 			"pop test : Queue %s: reg=0x%x, 0x%x/0x%x\n",
