@@ -2618,6 +2618,7 @@ static void btintel_pcie_msix_gp1_handler(struct btintel_pcie_data *data)
  */
 static void btintel_pcie_msix_gp0_handler(struct btintel_pcie_data *data)
 {
+	struct hci_dev *hdev = READ_ONCE(data->hdev);
 	bool submit_rx, signal_waitq;
 	u32 reg, old_ctxt;
 
@@ -2639,15 +2640,25 @@ static void btintel_pcie_msix_gp0_handler(struct btintel_pcie_data *data)
 		data->img_resp_cache = reg;
 
 	if (btintel_pcie_in_error(data)) {
-		bt_dev_err(data->hdev, "Controller in error state (boot_stage: 0x%8.8x)",
-			   data->boot_stage_cache);
-		btintel_pcie_dump_debug_registers(data->hdev);
+		if (hdev) {
+			bt_dev_err(hdev, "Controller in error state (boot_stage: 0x%8.8x)",
+				   data->boot_stage_cache);
+			btintel_pcie_dump_debug_registers(hdev);
+		} else {
+			dev_err(&data->pdev->dev,
+				"Controller in error state (boot_stage: 0x%8.8x)\n",
+				data->boot_stage_cache);
+		}
 		return;
 	}
 
 	if (btintel_pcie_in_lockdown(data)) {
-		bt_dev_err(data->hdev, "Controller in lockdown state");
-		btintel_pcie_dump_debug_registers(data->hdev);
+		if (hdev) {
+			bt_dev_err(hdev, "Controller in lockdown state");
+			btintel_pcie_dump_debug_registers(hdev);
+		} else {
+			dev_err(&data->pdev->dev, "Controller in lockdown state\n");
+		}
 		return;
 	}
 
