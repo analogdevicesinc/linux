@@ -481,7 +481,7 @@ static int stm32_spdifrx_get_ctrl_data(struct stm32_spdifrx_data *spdifrx)
 	ret = clk_prepare_enable(spdifrx->kclk);
 	if (ret) {
 		dev_err(&spdifrx->pdev->dev, "Enable kclk failed: %d\n", ret);
-		return ret;
+		goto dma_stop;
 	}
 
 	ret = regmap_update_bits(spdifrx->regmap, STM32_SPDIFRX_CR,
@@ -501,10 +501,10 @@ static int stm32_spdifrx_get_ctrl_data(struct stm32_spdifrx_data *spdifrx)
 	}
 
 	stm32_spdifrx_stop(spdifrx);
-	stm32_spdifrx_dma_ctrl_stop(spdifrx);
-
 end:
 	clk_disable_unprepare(spdifrx->kclk);
+dma_stop:
+	stm32_spdifrx_dma_ctrl_stop(spdifrx);
 
 	return ret;
 }
