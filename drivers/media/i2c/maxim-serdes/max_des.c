@@ -1684,6 +1684,25 @@ static int max_des_i2c_atr_init(struct max_des_priv *priv)
 
 	i2c_atr_set_driver_data(priv->atr, priv);
 
+	/*
+	 * Select the links before adding the adapters. Adding an adapter
+	 * instantiates the serializer behind it, and its driver may start
+	 * probing right away. Selecting links resets them, so doing it
+	 * afterwards would make the serializer probe fail with -EIO.
+	 * .attach_addr() restores the selection after it reconfigures a link,
+	 * under the ATR lock.
+	 */
+	if (des->ops->select_links) {
+		mask = max_des_enabled_links_mask(des);
+
+		ret = des->ops->select_links(des, mask);
+		if (ret) {
+			dev_warn(priv->dev, "Failed to select links: %d\n", ret);
+
+			goto err_add_adapters;
+		}
+	}
+
 	for (i = 0; i < des->info->num_links; i++) {
 		struct max_des_link *link = &des->links[i];
 		struct i2c_atr_adap_desc desc = {
@@ -1696,17 +1715,6 @@ static int max_des_i2c_atr_init(struct max_des_priv *priv)
 		ret = i2c_atr_add_adapter(priv->atr, &desc);
 		if (ret)
 			goto err_add_adapters;
-	}
-
-	if (des->ops->select_links) {
-		mask = max_des_enabled_links_mask(des);
-
-		ret = des->ops->select_links(des, mask);
-		if (ret) {
-			dev_warn(priv->dev, "Failed to select links: %d\n", ret);
-
-			goto err_add_adapters;
-		}
 	}
 
 	return 0;
