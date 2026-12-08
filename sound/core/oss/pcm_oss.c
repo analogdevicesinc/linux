@@ -1648,7 +1648,9 @@ static int snd_pcm_oss_sync1(struct snd_pcm_substream *substream, size_t size)
 			set_current_state(TASK_RUNNING);
 			break;
 		}
+		mutex_unlock(&runtime->oss.params_lock);
 		res = schedule_timeout(10 * HZ);
+		mutex_lock(&runtime->oss.params_lock);
 		if (signal_pending(current)) {
 			result = -ERESTARTSYS;
 			break;
