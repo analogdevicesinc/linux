@@ -1,9 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Xilinx High-speed tranceiver dynamic reconfiguration
  *
- * Copyright 2016-2017 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2016-2026 Analog Devices Inc.
  *
  */
 
@@ -11,13 +10,24 @@
 #define XILINX_XCVR_H
 
 #include <linux/adi-axi-common.h>
+#include <linux/types.h>
 
 enum xilinx_xcvr_type {
 	XILINX_XCVR_TYPE_S7_GTX2 = 2,
 	XILINX_XCVR_TYPE_US_GTH3 = 5,
 	XILINX_XCVR_TYPE_US_GTH4 = 8,
 	XILINX_XCVR_TYPE_US_GTY4 = 9,
+	XILINX_XCVR_TYPE_VERSAL_GTYE5 = 11,
+	XILINX_XCVR_TYPE_VERSAL_GTYP = 12,
+	XILINX_XCVR_TYPE_VERSAL_GTME5 = 13,
 };
+
+static inline bool xilinx_xcvr_is_versal(enum xilinx_xcvr_type type)
+{
+	return type == XILINX_XCVR_TYPE_VERSAL_GTYE5 ||
+	       type == XILINX_XCVR_TYPE_VERSAL_GTYP ||
+	       type == XILINX_XCVR_TYPE_VERSAL_GTME5;
+}
 
 enum xilinx_xcvr_legacy_type {
 	XILINX_XCVR_LEGACY_TYPE_S7_GTX2,

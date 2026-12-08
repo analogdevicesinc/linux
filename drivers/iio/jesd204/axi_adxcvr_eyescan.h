@@ -1,9 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * ADI AXI-ADXCVR Module
  *
- * Copyright 2018 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2018, 2026 Analog Devices Inc.
  *
  * https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
  */
@@ -36,6 +35,35 @@
 #define ES_DRP_SDATA_MASK2 0x4b
 #define ES_DRP_SDATA_MASK3 0x4c
 #define ES_DRP_SDATA_MASK4 0x4d
+
+#define ES_VERSAL_CH(ch)		((ch) * 0x100)
+#define ES_VERSAL_COUNT_ADDR		0x085a
+#define ES_VERSAL_SAMPLE_COUNT		GENMASK(31, 16)
+#define ES_VERSAL_ERROR_COUNT		GENMASK(15, 0)
+#define ES_VERSAL_STATUS_ADDR		0x085b
+#define ES_VERSAL_STATUS		GENMASK(3, 0)
+#define ES_VERSAL_STATUS_STATE		GENMASK(3, 1)
+#define ES_VERSAL_STATE_WAIT		0
+#define ES_VERSAL_STATUS_END_DONE	0x5
+#define ES_VERSAL_RX_PCS_CFG0_ADDR	0x0c65
+#define ES_VERSAL_RX_INT_DATA_WIDTH	GENMASK(8, 7)
+#define ES_VERSAL_RX_DATA_WIDTH		GENMASK(6, 3)
+#define ES_VERSAL_CFG0_ADDR		0x0c7b
+#define ES_VERSAL_ERRDET_EN		BIT(24)
+#define ES_VERSAL_EYE_SCAN_EN		BIT(23)
+#define ES_VERSAL_CONTROL		GENMASK(22, 17)
+#define ES_VERSAL_CONTROL_RUN		BIT(17)
+#define ES_VERSAL_PRESCALE		GENMASK(16, 12)
+#define ES_VERSAL_HORZ_OFFSET		GENMASK(11, 0)
+#define ES_VERSAL_QUAL_MASK_ADDR(n)	(0x0c81 + (n))
+#define ES_VERSAL_SDATA_MASK_ADDR(n)	(0x0c86 + (n))
+#define ES_VERSAL_CFG16_ADDR		0x0c8b
+#define ES_VERSAL_VS_UT_SIGN		BIT(12)
+#define ES_VERSAL_VS_RANGE		GENMASK(11, 10)
+#define ES_VERSAL_VS_NEG_DIR		BIT(9)
+#define ES_VERSAL_VS_CODE		GENMASK(8, 2)
+#define ES_VERSAL_PIPE_CTRL_CFG3_ADDR	0x0ca0
+#define ES_VERSAL_RXOUT_DIV		GENMASK(28, 26)
 
 /* XCVR Eye Scan Registers */
 #define ADXCVR_REG_ES_SEL		0x0080
@@ -92,6 +120,8 @@ struct adxcvr_eyescan {
 	int			prescale;
 	int			words_available;
 	int 			words_read;
+	bool			stop;
+	bool			lpm;
 };
 
 int adxcvr_eyescan_register(struct adxcvr_state *st);
