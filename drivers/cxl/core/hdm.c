@@ -679,6 +679,9 @@ int cxl_dpa_set_part(struct cxl_endpoint_decoder *cxled,
 		return -ENXIO;
 	}
 
+	if (cxled->dpa_res && part != cxled->part)
+		return -EBUSY;
+
 	cxled->part = part;
 	return 0;
 }
