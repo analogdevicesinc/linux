@@ -2292,11 +2292,11 @@ static void l2cap_ertm_resend(struct l2cap_chan *chan)
 			continue;
 		}
 
-		bt_cb(skb)->l2cap.retries++;
 		control = bt_cb(skb)->l2cap;
+		control.retries++;
 
 		if (chan->max_tx != 0 &&
-		    bt_cb(skb)->l2cap.retries > chan->max_tx) {
+		    control.retries > chan->max_tx) {
 			BT_DBG("Retry limit exceeded (%d)", chan->max_tx);
 			l2cap_send_disconn_req(chan, ECONNRESET);
 			l2cap_seq_list_clear(&chan->retrans_list);
@@ -2304,10 +2304,7 @@ static void l2cap_ertm_resend(struct l2cap_chan *chan)
 		}
 
 		control.reqseq = chan->buffer_seq;
-		if (test_and_clear_bit(CONN_SEND_FBIT, &chan->conn_state))
-			control.final = 1;
-		else
-			control.final = 0;
+		control.final = test_bit(CONN_SEND_FBIT, &chan->conn_state);
 
 		if (skb_cloned(skb)) {
 			/* Cloned sk_buffs are read-only, so we need a
@@ -2322,6 +2319,10 @@ static void l2cap_ertm_resend(struct l2cap_chan *chan)
 			l2cap_seq_list_clear(&chan->retrans_list);
 			break;
 		}
+
+		bt_cb(skb)->l2cap.retries = control.retries;
+		if (control.final)
+			clear_bit(CONN_SEND_FBIT, &chan->conn_state);
 
 		/* Update skb contents */
 		if (test_bit(FLAG_EXT_CTRL, &chan->flags)) {
