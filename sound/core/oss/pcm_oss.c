@@ -1645,7 +1645,8 @@ static int snd_pcm_oss_sync(struct snd_pcm_oss_file *pcm_oss_file)
 	struct snd_pcm_runtime *runtime;
 	snd_pcm_format_t format;
 	unsigned long width;
-	size_t size;
+	int result = 0;
+	size_t size = 0;
 
 	substream = pcm_oss_file->streams[SNDRV_PCM_STREAM_PLAYBACK];
 	if (substream != NULL) {
@@ -1654,7 +1655,7 @@ static int snd_pcm_oss_sync(struct snd_pcm_oss_file *pcm_oss_file)
 			return -ERESTARTSYS;
 		mutex_lock(&runtime->oss.params_lock);
 		if (atomic_read(&substream->mmap_count))
-			goto unlock;
+			goto drain;
 		err = snd_pcm_oss_make_ready_locked(substream);
 		if (err < 0)
 			goto unlock;
@@ -1688,34 +1689,37 @@ static int snd_pcm_oss_sync(struct snd_pcm_oss_file *pcm_oss_file)
 		 * Fill the remain portion of ALSA period with zeros.
 		 */
 		size = runtime->control->appl_ptr % runtime->period_size;
-		if (size > 0) {
+		if (size > 0)
 			size = runtime->period_size - size;
+		mutex_unlock(&runtime->oss.params_lock);
+
+		if (size > 0) {
 			if (runtime->access == SNDRV_PCM_ACCESS_RW_INTERLEAVED)
 				snd_pcm_lib_get_and_xfer(substream, NULL, true, size, false);
 			else if (runtime->access == SNDRV_PCM_ACCESS_RW_NONINTERLEAVED)
 				snd_pcm_lib_get_and_xfer(substream, NULL, false, size, false);
 		}
-unlock:
-		mutex_unlock(&runtime->oss.params_lock);
-		if (err < 0)
-			goto error;
+
 		/*
 		 * finish sync: drain the buffer
 		 */
+		mutex_lock(&runtime->oss.params_lock);
+drain:
 		saved_f_flags = substream->f_flags;
 		substream->f_flags &= ~O_NONBLOCK;
+		mutex_unlock(&runtime->oss.params_lock);
 		err = snd_pcm_kernel_ioctl(substream, SNDRV_PCM_IOCTL_DRAIN, NULL);
+		mutex_lock(&runtime->oss.params_lock);
 		substream->f_flags = saved_f_flags;
 		if (err < 0)
-			goto error;
-		mutex_lock(&runtime->oss.params_lock);
+			goto unlock;
 		runtime->oss.prepare = 1;
 		runtime->oss.reset_count++;
+
+unlock:
 		mutex_unlock(&runtime->oss.params_lock);
-error:
 		mutex_unlock(&runtime->oss.buffer_lock);
-		if (err < 0)
-			return err;
+		result = err;
 	}
 
 	substream = pcm_oss_file->streams[SNDRV_PCM_STREAM_CAPTURE];
@@ -1732,7 +1736,8 @@ error:
 		runtime->oss.prepare = 1;
 		runtime->oss.reset_count++;
 	}
-	return 0;
+
+	return result;
 }
 
 static int snd_pcm_oss_set_rate(struct snd_pcm_oss_file *pcm_oss_file, int rate)
