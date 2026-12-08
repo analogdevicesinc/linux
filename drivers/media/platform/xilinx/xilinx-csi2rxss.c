@@ -675,6 +675,52 @@ static irqreturn_t xcsi2rxss_irq_handler(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+/*
+ * Start or stop the source connected to the sink pad when it implements
+ * .enable_streams(). Such sources (sensors, GMSL/FPD-Link deserializers)
+ * propagate the request upstream themselves, and the Xilinx video pipeline
+ * does not call .s_stream() on them. Legacy sources that only implement
+ * .s_stream() are still started by the pipeline, and this function leaves
+ * them alone.
+ */
+static int xcsi2rxss_source_s_stream(struct xcsi2rxss_state *xcsi2rxss,
+				     bool enable)
+{
+	struct v4l2_subdev_state *state;
+	struct v4l2_subdev_route *route;
+	struct media_pad *remote_pad;
+	struct v4l2_subdev *source;
+	u64 streams_mask = BIT_ULL(0);
+
+	remote_pad = media_pad_remote_pad_first(&xcsi2rxss->pads[XVIP_PAD_SINK]);
+	if (!remote_pad || !is_media_entity_v4l2_subdev(remote_pad->entity))
+		return -ENODEV;
+
+	source = media_entity_to_v4l2_subdev(remote_pad->entity);
+	if (!v4l2_subdev_has_op(source, pad, enable_streams))
+		return 0;
+
+	if (source->flags & V4L2_SUBDEV_FL_STREAMS) {
+		streams_mask = 0;
+
+		state = v4l2_subdev_lock_and_get_active_state(source);
+		for_each_active_route(&state->routing, route)
+			if (route->source_pad == remote_pad->index)
+				streams_mask |= BIT_ULL(route->source_stream);
+		v4l2_subdev_unlock_state(state);
+
+		if (!streams_mask)
+			return -EPIPE;
+	}
+
+	if (enable)
+		return v4l2_subdev_enable_streams(source, remote_pad->index,
+						  streams_mask);
+
+	return v4l2_subdev_disable_streams(source, remote_pad->index,
+					   streams_mask);
+}
+
 static int xcsi2rxss_s_stream(struct v4l2_subdev *sd, int enable)
 {
 	struct xcsi2rxss_state *xcsi2rxss = to_xcsi2rxssstate(sd);
@@ -688,7 +734,24 @@ static int xcsi2rxss_s_stream(struct v4l2_subdev *sd, int enable)
 	if (enable) {
 		xcsi2rxss_reset_event_counters(xcsi2rxss);
 		ret = xcsi2rxss_start_stream(xcsi2rxss);
+		if (ret)
+			goto stream_done;
+
+		/* Start the transmitter once the receiver is ready. */
+		ret = xcsi2rxss_source_s_stream(xcsi2rxss, true);
+		if (ret) {
+			dev_err(xcsi2rxss->dev,
+				"failed to start source: %d\n", ret);
+			xcsi2rxss_stop_stream(xcsi2rxss);
+			xcsi2rxss_hard_reset(xcsi2rxss);
+		}
 	} else {
+		ret = xcsi2rxss_source_s_stream(xcsi2rxss, false);
+		if (ret)
+			dev_warn(xcsi2rxss->dev,
+				 "failed to stop source: %d\n", ret);
+		ret = 0;
+
 		xcsi2rxss_stop_stream(xcsi2rxss);
 		xcsi2rxss_hard_reset(xcsi2rxss);
 	}
