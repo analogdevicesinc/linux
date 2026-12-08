@@ -2938,12 +2938,17 @@ static int snd_pcm_oss_mmap(struct file *file, struct vm_area_struct *area)
 	else
 		return -EIO;
 
+	if (!mutex_trylock(&runtime->oss.buffer_lock))
+		return -EAGAIN;
+
 	/* use mutex_trylock() for params_lock for avoiding a deadlock
 	 * between mmap_lock and params_lock taken by
 	 * copy_from/to_user() in snd_pcm_oss_write/read()
 	 */
-	if (!mutex_trylock(&runtime->oss.params_lock))
+	if (!mutex_trylock(&runtime->oss.params_lock)) {
+		mutex_unlock(&runtime->oss.buffer_lock);
 		return -EAGAIN;
+	}
 
 	if (atomic_read(&substream->mmap_count)) {
 		err = -EBUSY;
@@ -2982,6 +2987,7 @@ static int snd_pcm_oss_mmap(struct file *file, struct vm_area_struct *area)
 
  unlock:
 	mutex_unlock(&runtime->oss.params_lock);
+	mutex_unlock(&runtime->oss.buffer_lock);
 	return err;
 }
 
