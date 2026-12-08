@@ -318,6 +318,8 @@ struct ad9088_phy {
 
 	u8 loopback_mode[ADI_APOLLO_NUM_SIDES];
 	u8 lb1_blend[ADI_APOLLO_NUM_SIDES];
+	u8 lb3_cduc_dac_enables[ADI_APOLLO_NUM_SIDES];
+	u8 lb3_fduc_enables[ADI_APOLLO_NUM_SIDES];
 
 	u8 *nvm_adc_cal;
 	u8 *adc_cal;

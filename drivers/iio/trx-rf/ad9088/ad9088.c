@@ -13,6 +13,8 @@
 #include <linux/auxiliary_bus.h>
 
 #include "ad9088.h"
+#include "adi_apollo_bf_tx_misc.h"
+#include "public/src/adi_apollo_txmisc_local.h"
 
 #define INDIRECT_REG_TEST_ADDR  (0x60366045)
 #define ARM_REG_TEST_BASE_ADDR  (0x20000000U)
@@ -2086,7 +2088,18 @@ static int ad9088_device_loopback3(struct ad9088_phy *phy,
 {
 	adi_apollo_side_select_e sides = side ? ADI_APOLLO_SIDE_B : ADI_APOLLO_SIDE_A;
 	adi_apollo_device_t *device = &phy->ad9088;
+	u32 tx_misc = calc_tx_misc_base(side);
 	int err;
+
+	err = adi_apollo_hal_bf_get(device, BF_CDUC_DAC_ENABLES0_INFO(tx_misc),
+				    &phy->lb3_cduc_dac_enables[side], 1);
+	if (err != API_CMS_ERROR_OK)
+		return err;
+
+	err = adi_apollo_hal_bf_get(device, BF_FDUC_ENABLES00_INFO(tx_misc),
+				    &phy->lb3_fduc_enables[side], 1);
+	if (err != API_CMS_ERROR_OK)
+		return err;
 
 	err = adi_apollo_loopback_jesd_enable_set(device, sides, 1);
 	if (err != API_CMS_ERROR_OK)
@@ -2159,6 +2172,22 @@ static int ad9088_device_loopback_disable(struct ad9088_phy *phy,
 		err = adi_apollo_loopback_jesd_enable_set(device, sides, 0);
 		if (err != API_CMS_ERROR_OK) {
 			dev_err(dev, "Error in adi_apollo_loopback_jesd_enable_set %d\n", err);
+			return err;
+		}
+
+		err = adi_apollo_hal_bf_set(device,
+					    BF_CDUC_DAC_ENABLES0_INFO(calc_tx_misc_base(side)),
+					    phy->lb3_cduc_dac_enables[side]);
+		if (err != API_CMS_ERROR_OK) {
+			dev_err(dev, "Error restoring CDUC_DAC_ENABLES0 %d\n", err);
+			return err;
+		}
+
+		err = adi_apollo_hal_bf_set(device,
+					    BF_FDUC_ENABLES00_INFO(calc_tx_misc_base(side)),
+					    phy->lb3_fduc_enables[side]);
+		if (err != API_CMS_ERROR_OK) {
+			dev_err(dev, "Error restoring FDUC_ENABLES00 %d\n", err);
 			return err;
 		}
 		break;
