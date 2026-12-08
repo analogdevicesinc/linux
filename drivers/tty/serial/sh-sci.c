@@ -3672,7 +3672,7 @@ static const struct sci_of_data of_sci_sci = {
 	.tdxe_auto_clear = true,
 };
 
-static const struct of_device_id of_sci_match[] __maybe_unused = {
+static const struct of_device_id of_sci_match[] = {
 	/* SoC-specific types */
 	{
 		.compatible = "renesas,scif-r7s72100",

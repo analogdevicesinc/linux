@@ -2096,7 +2096,7 @@ static void max310x_remove(struct device *dev)
 	}
 }
 
-static const struct of_device_id __maybe_unused max310x_dt_ids[] = {
+static const struct of_device_id max310x_dt_ids[] = {
 	{ .compatible = "maxim,max3107",	.data = &max3107_devtype, },
 	{ .compatible = "maxim,max3108",	.data = &max3108_devtype, },
 	{ .compatible = "maxim,max3109",	.data = &max3109_devtype, },
