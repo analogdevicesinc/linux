@@ -83,7 +83,6 @@ arch/arm64/boot/dts/xilinx/zynqmp-sm-k26-revA.dts
 arch/arm64/boot/dts/xilinx/zynqmp-smk-k26-revA.dts
 arch/arm64/boot/dts/xilinx/zynqmp-vp-x-a2785-00-revA.dts
 arch/arm64/boot/dts/xilinx/zynqmp-vpk120-revA.dts
-arch/arm64/boot/dts/xilinx/zynqmp-zcu102-rev1.1.dts
 arch/arm64/boot/dts/xilinx/zynqmp-zcu670-revA.dts
 arch/arm64/boot/dts/xilinx/zynqmp-zcu670-revB.dts
 arch/arm64/boot/dts/xilinx/zynqmp-sc-revC.dts
