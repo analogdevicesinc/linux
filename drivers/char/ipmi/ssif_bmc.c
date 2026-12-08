@@ -645,7 +645,7 @@ static void on_read_requested_event(struct ssif_bmc_ctx *ssif_bmc, u8 *val)
 
 		if (ssif_bmc->aborting)
 			ssif_bmc->state = SSIF_ABORTING;
-		else
+		else if (ssif_bmc->response_in_progress)
 			ssif_bmc->state = SSIF_RES_SENDING;
 	}
 
@@ -1244,6 +1244,87 @@ static void ssif_bmc_test_timeout_interrupt_allows_retry(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, ssif_bmc->request.payload[0], 0x22);
 }
 
+static void
+ssif_bmc_test_early_poll_response_race(struct kunit *test, bool read_processed)
+{
+	struct ssif_bmc_test_ctx *test_ctx = test->priv;
+	struct ssif_bmc_ctx *ssif_bmc = &test_ctx->ssif_bmc;
+	u8 value = 0xff;
+
+	ssif_bmc_test_singlepart_req(test);
+	ssif_bmc->request_available = false;
+	ssif_bmc->is_singlepart_read = true;
+
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event(test_ctx, I2C_SLAVE_WRITE_REQUESTED,
+						GET_8BIT_ADDR(test_ctx->client.addr)), -EBUSY);
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event(test_ctx, I2C_SLAVE_WRITE_RECEIVED,
+						SSIF_IPMI_SINGLEPART_READ), -EBUSY);
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event_val(test_ctx, I2C_SLAVE_READ_REQUESTED,
+						    &value), -EBUSY);
+	KUNIT_ASSERT_EQ(test, value, 0);
+	KUNIT_ASSERT_FALSE(test, ssif_bmc->response_in_progress);
+
+	if (read_processed) {
+		value = 0xff;
+		KUNIT_ASSERT_EQ(test,
+				ssif_bmc_test_run_event_val(test_ctx,
+							    I2C_SLAVE_READ_PROCESSED,
+							    &value), -EBUSY);
+		KUNIT_ASSERT_EQ(test, value, 0);
+	}
+
+	/* The old poll is still active when userspace queues the new response. */
+	timer_delete_sync(&ssif_bmc->response_timer);
+	ssif_bmc->response_timer_inited = false;
+	ssif_bmc->response.len = 1;
+	ssif_bmc->response.payload[0] = 0x66;
+	ssif_bmc->response_in_progress = true;
+	ssif_bmc->busy = false;
+
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event(test_ctx, I2C_SLAVE_STOP, 0), 0);
+	KUNIT_EXPECT_EQ(test, ssif_bmc->state, SSIF_READY);
+	KUNIT_EXPECT_FALSE(test, ssif_bmc->aborting);
+	KUNIT_EXPECT_TRUE(test, ssif_bmc->response_in_progress);
+	KUNIT_EXPECT_EQ(test, ssif_bmc->response.len, 1);
+	KUNIT_EXPECT_EQ(test, ssif_bmc->response.payload[0], 0x66);
+
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event(test_ctx, I2C_SLAVE_WRITE_REQUESTED,
+						GET_8BIT_ADDR(test_ctx->client.addr)), 0);
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event(test_ctx, I2C_SLAVE_WRITE_RECEIVED,
+						SSIF_IPMI_SINGLEPART_READ), 0);
+	value = 0xff;
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event_val(test_ctx, I2C_SLAVE_READ_REQUESTED,
+						    &value), 0);
+	KUNIT_EXPECT_EQ(test, value, 1);
+
+	value = 0xff;
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event_val(test_ctx, I2C_SLAVE_READ_PROCESSED,
+						    &value), 0);
+	KUNIT_EXPECT_EQ(test, value, 0x66);
+	KUNIT_ASSERT_EQ(test,
+			ssif_bmc_test_run_event(test_ctx, I2C_SLAVE_STOP, 0), 0);
+	KUNIT_EXPECT_FALSE(test, ssif_bmc->response_in_progress);
+	KUNIT_EXPECT_EQ(test, ssif_bmc->response.len, 0);
+}
+
+static void ssif_bmc_test_early_poll_late_stop(struct kunit *test)
+{
+	ssif_bmc_test_early_poll_response_race(test, false);
+}
+
+static void ssif_bmc_test_early_read_processed_late_stop(struct kunit *test)
+{
+	ssif_bmc_test_early_poll_response_race(test, true);
+}
+
 static struct kunit_case ssif_bmc_test_cases[] = {
 	KUNIT_CASE(ssif_bmc_test_singlepart_req),
 	KUNIT_CASE(ssif_bmc_test_restart_write_without_stop),
@@ -1254,6 +1335,8 @@ static struct kunit_case ssif_bmc_test_cases[] = {
 	KUNIT_CASE(ssif_bmc_test_write_interrupts_response_send),
 	KUNIT_CASE(ssif_bmc_test_write_interrupts_response_sending),
 	KUNIT_CASE(ssif_bmc_test_timeout_interrupt_allows_retry),
+	KUNIT_CASE(ssif_bmc_test_early_poll_late_stop),
+	KUNIT_CASE(ssif_bmc_test_early_read_processed_late_stop),
 	{}
 };
 
