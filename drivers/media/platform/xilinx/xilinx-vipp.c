@@ -236,6 +236,40 @@ static bool xvip_graph_entity_set_streaming(struct xvip_composite_device *xdev,
 	return status;
 }
 
+/*
+ * Return true if the subdev is started by v4l2_subdev_enable_streams()
+ * instead of by the pipeline. That is the case when the subdev itself, or
+ * a subdev downstream of it, implements .enable_streams(): the receiver
+ * calls v4l2_subdev_enable_streams() on the first such subdev, and the
+ * request then propagates upstream, using the .s_stream() fallback for
+ * legacy subdevs. Calling .s_stream() on these subdevs here as well would
+ * start them twice.
+ */
+static bool xvip_subdev_driven_by_streams(struct v4l2_subdev *subdev)
+{
+	struct media_entity *entity = &subdev->entity;
+	unsigned int i;
+
+	if (v4l2_subdev_has_op(subdev, pad, enable_streams))
+		return true;
+
+	for (i = 0; i < entity->num_pads; i++) {
+		struct media_pad *remote;
+
+		if (!(entity->pads[i].flags & MEDIA_PAD_FL_SOURCE))
+			continue;
+
+		remote = media_pad_remote_pad_first(&entity->pads[i]);
+		if (!remote || !is_media_entity_v4l2_subdev(remote->entity))
+			continue;
+
+		if (xvip_subdev_driven_by_streams(media_entity_to_v4l2_subdev(remote->entity)))
+			return true;
+	}
+
+	return false;
+}
+
 static int
 xvip_graph_entity_start_stop_subdev(struct xvip_composite_device *xdev,
 				    struct xvip_graph_entity *entity, bool on)
@@ -246,6 +280,13 @@ xvip_graph_entity_start_stop_subdev(struct xvip_composite_device *xdev,
 	dev_dbg(xdev->dev, "%s entity %s\n",
 		on ? "Starting" : "Stopping", entity->entity->name);
 	subdev = media_entity_to_v4l2_subdev(entity->entity);
+
+	/*
+	 * Subdevs driven by the streams API are started and stopped by the
+	 * receiver they are connected to, so skip them here.
+	 */
+	if (xvip_subdev_driven_by_streams(subdev))
+		return 0;
 
 	/*
 	 * start or stop the subdev only once in case if they are
