@@ -45,6 +45,11 @@ enum {
 	Lo_deleting,
 };
 
+enum {
+	CLEAR_LIMITS_REPORTED_ZERO_RANGE,
+	CLEAR_LIMITS_REPORTED_PUNCH_HOLE,
+};
+
 struct loop_device {
 	int		lo_number;
 	loff_t		lo_offset;
@@ -67,6 +72,7 @@ struct loop_device {
 	struct list_head        rootcg_cmd_list;
 	struct list_head        idle_worker_list;
 	struct rb_root          worker_tree;
+	unsigned long		clear_limits_reported;
 	struct timer_list       timer;
 	bool			sysfs_inited;
 
@@ -321,8 +327,15 @@ static int lo_fallocate(struct loop_device *lo, struct request *rq, loff_t pos,
 	 * We initially configure the limits in a hope that fallocate is
 	 * supported and clear them here if that turns out not to be true.
 	 */
-	if (unlikely(ret == -EOPNOTSUPP))
+	if (unlikely(ret == -EOPNOTSUPP)) {
+		unsigned int bit = (mode & FALLOC_FL_ZERO_RANGE) ?
+			CLEAR_LIMITS_REPORTED_ZERO_RANGE :
+			CLEAR_LIMITS_REPORTED_PUNCH_HOLE;
+
 		loop_clear_limits(lo, file, mode);
+		if (test_and_set_bit(bit, &lo->clear_limits_reported))
+			rq->rq_flags |= RQF_QUIET;
+	}
 
 	return ret;
 }
@@ -1095,6 +1108,7 @@ static void __loop_clr_fd(struct loop_device *lo)
 	filp = lo->lo_backing_file;
 	lo->lo_backing_file = NULL;
 	spin_unlock_irq(&lo->lo_lock);
+	lo->clear_limits_reported = 0;
 
 	lo->lo_device = NULL;
 	lo->lo_offset = 0;
