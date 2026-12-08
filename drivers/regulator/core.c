@@ -2914,12 +2914,12 @@ static int regulator_ena_gpio_request(struct regulator_dev *rdev,
 		}
 	}
 
+skip_compare:
 	if (new_pin == NULL) {
 		mutex_unlock(&regulator_list_mutex);
 		return -ENOMEM;
 	}
 
-skip_compare:
 	pin = new_pin;
 	new_pin = NULL;
 
