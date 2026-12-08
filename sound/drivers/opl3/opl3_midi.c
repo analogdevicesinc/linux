@@ -340,7 +340,7 @@ void snd_opl3_note_on(void *p, int note, int vel, struct snd_midi_channel *chan)
 	}
 
  __extra_prg:
-	patch = snd_opl3_find_patch(opl3, prg, bank, 0);
+	patch = snd_opl3_find_patch(opl3, prg, bank);
 	if (!patch)
 		return;
 
