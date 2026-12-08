@@ -784,7 +784,7 @@ static long hugetlbfs_fallocate(struct file *file, int mode, loff_t offset,
 		 */
 		if (signal_pending(current)) {
 			error = -EINTR;
-			break;
+			goto out;
 		}
 
 		/* addr is the offset within the file (zero based) */
