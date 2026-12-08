@@ -1099,7 +1099,7 @@ static int batadv_check_claim_group(struct batadv_priv *bat_priv,
  * invalid afterwards and has to be reacquired.
  *
  * Return: true if it was a claim frame, otherwise return false to
- * tell the callee that it can use the frame on its own.
+ * tell the caller that it can use the frame on its own.
  */
 static bool batadv_bla_process_claim(struct batadv_priv *bat_priv,
 				     struct batadv_hard_iface *primary_if,
@@ -2270,7 +2270,7 @@ out:
  * @bucket: bucket index to dump
  * @idx_skip: How many entries to skip
  *
- * Return: always 0.
+ * Return: 0 or error code.
  */
 static int
 batadv_bla_claim_dump_bucket(struct sk_buff *msg, u32 portid,
@@ -2309,7 +2309,7 @@ unlock:
  * @msg: buffer for the message
  * @cb: callback structure containing arguments
  *
- * Return: message length.
+ * Return: message length or error code.
  */
 int batadv_bla_claim_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {
@@ -2433,7 +2433,7 @@ out:
  * @bucket: bucket index to dump
  * @idx_skip: How many entries to skip
  *
- * Return: always 0.
+ * Return: 0 or error code.
  */
 static int
 batadv_bla_backbone_dump_bucket(struct sk_buff *msg, u32 portid,
@@ -2472,7 +2472,7 @@ unlock:
  * @msg: buffer for the message
  * @cb: callback structure containing arguments
  *
- * Return: message length.
+ * Return: message length or error code.
  */
 int batadv_bla_backbone_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {
@@ -2528,8 +2528,8 @@ out:
  *
  * addr is checked if this address is claimed by the local device itself.
  *
- * Return: true if bla is disabled or the mac is claimed by the device,
- * false if the device addr is already claimed by another gateway
+ * Return: true if bla is disabled, the mac is not claimed or is claimed by the
+ * device, false if the device addr is already claimed by another gateway
  */
 bool batadv_bla_check_claim(struct batadv_priv *bat_priv,
 			    const u8 *addr, unsigned short vid)

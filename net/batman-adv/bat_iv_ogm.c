@@ -505,7 +505,7 @@ static void batadv_iv_ogm_emit(struct batadv_forw_packet *forw_packet)
  * @if_outgoing: interface for which the retransmission should be considered
  * @forw_packet: the forwarded packet which should be checked
  *
- * Return: true if new_packet can be aggregated with forw_packet
+ * Return: true if @new_bat_ogm_packet can be aggregated with @forw_packet
  */
 static bool
 batadv_iv_ogm_can_aggregate(const struct batadv_ogm_packet *new_bat_ogm_packet,
@@ -1033,7 +1033,7 @@ static void batadv_iv_ogm_reschedule(struct work_struct *work)
 
 /**
  * batadv_iv_orig_ifinfo_sum() - Get bcast_own sum for originator over interface
- * @orig_node: originator which reproadcasted the OGMs directly
+ * @orig_node: originator which rebroadcasted the OGMs directly
  * @if_outgoing: interface which transmitted the original OGM and received the
  *  direct rebroadcast
  *
@@ -1065,9 +1065,10 @@ static u8 batadv_iv_orig_ifinfo_sum(struct batadv_orig_node *orig_node,
  * @bat_priv: the bat priv with all the mesh interface information
  * @neigh_node: last-hop neighbor of an originator
  *
- * Return: Number of replied (rebroadcasted) OGMs for the originator currently
- * announced by the neighbor. Returns 0 if the neighbor's originator entry is
- * not available anymore.
+ * Return: Number of own OGMs of the neighbor's incoming interface which were
+ * directly rebroadcasted by the neighbor and received again on this
+ * interface. Returns 0 if the neighbor's originator entry is not available
+ * anymore.
  */
 static u8 batadv_iv_ogm_neigh_ifinfo_sum(struct batadv_priv *bat_priv,
 					 const struct batadv_neigh_node *neigh_node)
@@ -1710,7 +1711,7 @@ out:
  * batadv_iv_ogm_process_reply() - Check OGM for direct reply and process it
  * @ogm_packet: rebroadcast OGM packet to process
  * @if_incoming: the interface where this packet was received
- * @orig_node: originator which reproadcasted the OGMs
+ * @orig_node: originator which rebroadcasted the OGMs
  * @if_incoming_seqno: OGM sequence number when rebroadcast was received
  */
 static void batadv_iv_ogm_process_reply(struct batadv_ogm_packet *ogm_packet,
@@ -2442,7 +2443,7 @@ static int batadv_iv_ogm_neigh_cmp(struct batadv_neigh_node *neigh1,
  * @reference: the second neighbor object of the comparison
  * @if_outgoing_ref: outgoing interface for the @reference neighbor
  *
- * Return: true if the metric via @candidate is equally good or better than
+ * Return: true if the metric via @candidate is similarly good or better than
  * the metric via @reference, false otherwise.
  */
 static bool

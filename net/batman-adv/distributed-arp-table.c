@@ -703,7 +703,8 @@ static void batadv_choose_next_candidate(struct batadv_priv *bat_priv,
  * closest values (from the LEFT, with wrap around if needed) then the hash
  * value of the key. ip_dst is the key.
  *
- * Return: the candidate array of size BATADV_DAT_CANDIDATE_NUM.
+ * Return: the candidate array of size BATADV_DAT_CANDIDATES_NUM or NULL on
+ * error. The selected orig_nodes have an increased refcounter.
  */
 static struct batadv_dat_candidate * __must_check
 batadv_dat_select_candidates(struct batadv_priv *bat_priv, __be32 ip_dst,
@@ -1019,7 +1020,7 @@ skip:
  * @msg: buffer for the message
  * @cb: callback structure containing arguments
  *
- * Return: message length.
+ * Return: message length or error code.
  */
 int batadv_dat_cache_dump(struct sk_buff *msg, struct netlink_callback *cb)
 {
@@ -1194,7 +1195,7 @@ static unsigned short batadv_dat_get_vid(struct sk_buff *skb, int *hdr_size)
  * Creates an ARP Reply from the given values, optionally encapsulated in a
  * VLAN header.
  *
- * Return: An skb containing an ARP Reply.
+ * Return: An skb containing an ARP Reply or NULL on error.
  */
 static struct sk_buff * __must_check
 batadv_dat_arp_create_reply(struct batadv_priv *bat_priv, __be32 ip_src,
@@ -1228,9 +1229,9 @@ batadv_dat_arp_create_reply(struct batadv_priv *bat_priv, __be32 ip_src,
  * from skb->data or eth_hdr()) before this call must be considered
  * invalid afterwards and has to be reacquired.
  *
- * Return: true if the message has been sent to the dht candidates, false
- * otherwise. In case of a positive return value the message has to be enqueued
- * to permit the fallback.
+ * Return: true if the request was answered locally, needs no DAT answer or
+ * has been sent to the dht candidates, false otherwise. In case of a positive
+ * return value the message has to be enqueued to permit the fallback.
  */
 bool batadv_dat_snoop_outgoing_arp_request(struct batadv_priv *bat_priv,
 					   struct sk_buff *skb)

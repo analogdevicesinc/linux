@@ -1344,7 +1344,8 @@ struct batadv_priv_mcast {
 
 	/**
 	 * @want_lists_lock: lock for protecting modifications to mcasts
-	 *  want_all_{unsnoopables,ipv4,ipv6}_list (traversals are rcu-locked)
+	 *  want_all_{unsnoopables,ipv4,ipv6,rtr4,rtr6}_list (traversals are
+	 *  rcu-locked)
 	 */
 	spinlock_t want_lists_lock;
 
@@ -1946,6 +1947,13 @@ struct batadv_tt_local_entry {
 	 */
 	bool del_unqueued;
 
+	/**
+	 * @committed_flags: BATADV_TT_SYNC_MASK flags of the last committed
+	 *  ADD. The other nodes know the client with these flags. Protected by
+	 *  common.flags_lock
+	 */
+	u8 committed_flags;
+
 	/** @vlan: mesh-interface vlan of the entry */
 	struct batadv_meshif_vlan *vlan;
 };
@@ -2005,13 +2013,6 @@ struct batadv_tt_change_node {
 
 	/** @change: holds the actual translation table diff data */
 	struct batadv_tvlv_tt_change change;
-
-	/**
-	 * @initial_add: the change is the initial ADD of a client which was
-	 *  never announced to the other nodes. A DEL of this client cancels
-	 *  the change instead of being queued
-	 */
-	bool initial_add:1;
 };
 
 /**

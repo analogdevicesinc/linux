@@ -499,6 +499,8 @@ static int batadv_v_neigh_cmp(struct batadv_neigh_node *neigh1,
 {
 	struct batadv_neigh_ifinfo *ifinfo1;
 	struct batadv_neigh_ifinfo *ifinfo2;
+	u32 throughput1;
+	u32 throughput2;
 	int ret = 0;
 
 	ifinfo1 = batadv_neigh_ifinfo_get(neigh1, if_outgoing1);
@@ -509,7 +511,13 @@ static int batadv_v_neigh_cmp(struct batadv_neigh_node *neigh1,
 	if (!ifinfo2)
 		goto err_ifinfo2;
 
-	ret = ifinfo1->bat_v.throughput - ifinfo2->bat_v.throughput;
+	throughput1 = ifinfo1->bat_v.throughput;
+	throughput2 = ifinfo2->bat_v.throughput;
+
+	if (throughput1 > throughput2)
+		ret = 1;
+	else if (throughput1 < throughput2)
+		ret = -1;
 
 	batadv_neigh_ifinfo_put(ifinfo2);
 err_ifinfo2:

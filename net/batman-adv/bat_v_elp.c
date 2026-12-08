@@ -45,7 +45,7 @@
 
 /**
  * struct batadv_v_metric_queue_entry - list of hardif neighbors which require
- *  and metric update
+ *  a metric update
  */
 struct batadv_v_metric_queue_entry {
 	/** @hardif_neigh: hardif neighbor scheduled for metric update */
@@ -74,7 +74,7 @@ static void batadv_v_elp_start_timer(struct batadv_hard_iface *hard_iface)
  * batadv_v_elp_get_throughput() - get the throughput towards a neighbour
  * @neigh: the neighbour for which the throughput has to be obtained
  * @pthroughput: calculated throughput towards the given neighbour in multiples
- *  of 100kpbs (a value of '1' equals 0.1Mbps, '10' equals 1Mbps, etc).
+ *  of 100kbps (a value of '1' equals 0.1Mbps, '10' equals 1Mbps, etc).
  *
  * Return: true when value behind @pthroughput was set
  */
