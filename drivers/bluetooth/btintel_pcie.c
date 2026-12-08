@@ -2744,16 +2744,17 @@ static void btintel_pcie_msix_tx_handle(struct btintel_pcie_data *data)
 	struct txq *txq;
 	struct urbd0 *urbd0;
 
-	cr_tia = data->ia.cr_tia[BTINTEL_PCIE_TXQ_NUM];
-	cr_hia = data->ia.cr_hia[BTINTEL_PCIE_TXQ_NUM];
+	cr_tia = READ_ONCE(data->ia.cr_tia[BTINTEL_PCIE_TXQ_NUM]);
+	cr_hia = READ_ONCE(data->ia.cr_hia[BTINTEL_PCIE_TXQ_NUM]);
 
 	if (cr_tia == cr_hia)
 		return;
 
 	txq = &data->txq;
 
-	if (cr_hia >= txq->count) {
-		bt_dev_err(data->hdev, "TXQ: invalid cr_hia %u", cr_hia);
+	if (cr_hia >= txq->count || cr_tia >= txq->count) {
+		bt_dev_err(data->hdev, "TXQ: invalid cr_hia %u cr_tia %u",
+			   cr_hia, cr_tia);
 		return;
 	}
 
@@ -3469,8 +3470,8 @@ static void btintel_pcie_msix_rx_handle(struct btintel_pcie_data *data)
 	int ret;
 	struct hci_dev *hdev = data->hdev;
 
-	cr_hia = data->ia.cr_hia[BTINTEL_PCIE_RXQ_NUM];
-	cr_tia = data->ia.cr_tia[BTINTEL_PCIE_RXQ_NUM];
+	cr_hia = READ_ONCE(data->ia.cr_hia[BTINTEL_PCIE_RXQ_NUM]);
+	cr_tia = READ_ONCE(data->ia.cr_tia[BTINTEL_PCIE_RXQ_NUM]);
 
 	bt_dev_dbg(hdev, "RXQ: cr_hia: %u  cr_tia: %u", cr_hia, cr_tia);
 
@@ -3480,8 +3481,9 @@ static void btintel_pcie_msix_rx_handle(struct btintel_pcie_data *data)
 
 	rxq = &data->rxq;
 
-	if (cr_hia >= rxq->count) {
-		bt_dev_err(hdev, "RXQ: invalid cr_hia %u", cr_hia);
+	if (cr_hia >= rxq->count || cr_tia >= rxq->count) {
+		bt_dev_err(hdev, "RXQ: invalid cr_hia %u cr_tia %u",
+			   cr_hia, cr_tia);
 		return;
 	}
 
