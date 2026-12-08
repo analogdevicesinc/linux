@@ -183,6 +183,24 @@ static int xvip_graph_build_one(struct xvip_composite_device *xdev,
 
 		v4l2_fwnode_put_link(&link);
 
+		/*
+		 * Skip links into subdevs that register their own async
+		 * notifier (e.g. GMSL deserializers and serializers): they
+		 * create the links to their sink pads themselves. Also skip
+		 * links that already exist.
+		 */
+		if (is_media_entity_v4l2_subdev(remote) &&
+		    media_entity_to_v4l2_subdev(remote)->subdev_notifier) {
+			dev_dbg(xdev->dev,
+				"skipping %s:%u -> %s:%u link, created by %s\n",
+				local->name, local_pad->index, remote->name,
+				remote_pad->index, remote->name);
+			continue;
+		}
+
+		if (media_entity_find_link(local_pad, remote_pad))
+			continue;
+
 		/* Create the media link. */
 		dev_dbg(xdev->dev, "creating %s:%u -> %s:%u link\n",
 			local->name, local_pad->index,
