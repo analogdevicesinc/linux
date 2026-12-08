@@ -1070,12 +1070,12 @@ static int lp55xx_register_leds(struct lp55xx_led *led, struct lp55xx_chip *chip
 
 		led_current = pdata->led_config[i].led_current;
 		each = led + i;
+		each->chip = chip;
 		ret = lp55xx_init_led(each, chip, i);
 		if (ret)
 			goto err_init_led;
 
 		chip->num_leds++;
-		each->chip = chip;
 
 		/* setting led current at each channel */
 		if (cfg->set_led_current)
