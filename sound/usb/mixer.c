@@ -1299,6 +1299,13 @@ static void volume_control_quirks(struct usb_mixer_elem_info *cval,
 			cval->min = -10880; /* Mute under it */
 		}
 		break;
+	case USB_ID(0x3302, 0x12c5): /* TTGK Technology ECHO-A */
+		if (!strcmp(kctl->id.name, "PCM Playback Volume")) {
+			usb_audio_info(chip,
+					"set volume quirk for ECHO-A\n");
+			cval->min = -14464; /* Mute under it */
+		}
+		break;
 	}
 }
 
