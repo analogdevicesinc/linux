@@ -685,7 +685,7 @@ if ($json) {
     $result{web} = \@web if ($web);
     $result{bug} = \@bug if ($bug);
 
-    my $json_encoder = JSON::PP->new->canonical->utf8;
+    my $json_encoder = JSON::PP->new->canonical;
     print($json_encoder->encode(\%result) . "\n");
 } else {
     output(@maintainers) if (@maintainers);
