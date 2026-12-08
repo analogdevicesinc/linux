@@ -6236,7 +6236,13 @@ static inline void l2cap_le_sig_channel(struct l2cap_conn *conn,
 
 	BT_DBG("code 0x%2.2x len %d id 0x%2.2x", cmd->code, len, cmd->ident);
 
-	if (len != skb->len || !cmd->ident) {
+	/* Identifier 0x00 is invalid, but some devices let their identifier
+	 * counter wrap to it. LE Flow Control Credit has no response, so the
+	 * identifier is not needed to process it, and dropping the packet
+	 * loses the credits, which eventually stalls the channel.
+	 */
+	if (len != skb->len ||
+	    (!cmd->ident && cmd->code != L2CAP_LE_CREDITS)) {
 		BT_DBG("corrupted command");
 		goto drop;
 	}
@@ -6246,6 +6252,10 @@ static inline void l2cap_le_sig_channel(struct l2cap_conn *conn,
 		struct l2cap_cmd_rej_unk rej;
 
 		BT_ERR("Wrong link type (%d)", err);
+
+		/* A reject must echo the identifier, and 0 is not a valid one */
+		if (!cmd->ident)
+			goto drop;
 
 		rej.reason = cpu_to_le16(L2CAP_REJ_NOT_UNDERSTOOD);
 		l2cap_send_cmd(conn, cmd->ident, L2CAP_COMMAND_REJ,
