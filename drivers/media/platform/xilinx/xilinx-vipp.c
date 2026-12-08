@@ -531,6 +531,10 @@ static int xvip_graph_build_dma(struct xvip_composite_device *xdev)
 
 		v4l2_fwnode_put_link(&link);
 
+		/* The link survives subdev rebinds, don't duplicate it. */
+		if (media_entity_find_link(source_pad, sink_pad))
+			continue;
+
 		/* Create the media link. */
 		dev_dbg(xdev->dev, "creating %s:%u -> %s:%u link\n",
 			source->name, source_pad->index,
@@ -578,6 +582,14 @@ static int xvip_graph_notify_complete(struct v4l2_async_notifier *notifier)
 	if (ret < 0)
 		dev_err(xdev->dev, "failed to register subdev nodes\n");
 
+	/*
+	 * .complete() runs again when a subdev that was unbound binds again.
+	 * The links to it have been recreated above, and the media device is
+	 * already registered.
+	 */
+	if (media_devnode_is_registered(xdev->media_dev.devnode))
+		return 0;
+
 	return media_device_register(&xdev->media_dev);
 }
 
@@ -593,8 +605,21 @@ static int xvip_graph_notify_bound(struct v4l2_async_notifier *notifier,
 	return 0;
 }
 
+static void xvip_graph_notify_unbind(struct v4l2_async_notifier *notifier,
+				     struct v4l2_subdev *subdev,
+				     struct v4l2_async_connection *asc)
+{
+	struct xvip_graph_entity *entity = to_xvip_entity(asc);
+
+	/* The entity and its links are removed with the subdev. */
+	entity->entity = NULL;
+	entity->subdev = NULL;
+	entity->streaming = false;
+}
+
 static const struct v4l2_async_notifier_operations xvip_graph_notify_ops = {
 	.bound = xvip_graph_notify_bound,
+	.unbind = xvip_graph_notify_unbind,
 	.complete = xvip_graph_notify_complete,
 };
 
