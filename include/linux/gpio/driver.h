@@ -841,6 +841,17 @@ struct gpio_device *gpio_device_find_by_fwnode(const struct fwnode_handle *fwnod
 
 #include <asm/bug.h>
 
+static inline int gpiochip_lock_as_irq(struct gpio_chip *gc, unsigned int offset)
+{
+	WARN_ON(1);
+	return -EINVAL;
+}
+
+static inline void gpiochip_unlock_as_irq(struct gpio_chip *gc, unsigned int offset)
+{
+	WARN_ON(1);
+}
+
 static inline struct gpio_chip *gpiod_to_chip(const struct gpio_desc *desc)
 {
 	/* GPIO can never have been requested */
@@ -876,19 +887,6 @@ static inline struct gpio_device *gpio_device_find_by_fwnode(const struct fwnode
 {
 	WARN_ON(1);
 	return NULL;
-}
-
-static inline int gpiochip_lock_as_irq(struct gpio_chip *gc,
-				       unsigned int offset)
-{
-	WARN_ON(1);
-	return -EINVAL;
-}
-
-static inline void gpiochip_unlock_as_irq(struct gpio_chip *gc,
-					  unsigned int offset)
-{
-	WARN_ON(1);
 }
 #endif /* CONFIG_GPIOLIB */
 
