@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices AD9084 on the ADSY1100 VU11P, rev B, FSRC
+ * hdl_project: <apollo_som_vu11p> ASYMMETRIC_A_B_MODE=0 FSRC_ENABLE=1
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+/dts-v1/;
+/plugin/;
+
+#define ASYNM_A_B_MODE		0
+#define WITH_FSRC		1
+
+#include "vu11p-ad9084-vpx-revb.dtso"
