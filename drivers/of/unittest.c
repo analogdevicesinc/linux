@@ -2227,9 +2227,7 @@ static int unittest_probe(struct platform_device *pdev)
 
 	dev_dbg(dev, "%s for node @%pOF\n", __func__, np);
 
-	of_platform_populate(np, NULL, NULL, &pdev->dev);
-
-	return 0;
+	return devm_of_platform_populate(dev);
 }
 
 static void unittest_remove(struct platform_device *pdev)
