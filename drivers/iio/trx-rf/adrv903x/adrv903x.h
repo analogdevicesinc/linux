@@ -150,6 +150,13 @@ enum adrv903x_iio_voltage_out {
 	CHAN_TX8,
 };
 
+/* Tx calibration handling on an LO frequency change (tx_cal_mode) */
+enum adrv903x_lo_cal_mode {
+	ADRV903X_LO_CAL_NONE,	/* LO tune only */
+	ADRV903X_LO_CAL_AUTO,	/* tracking cal reset or init cals, by LO step */
+	ADRV903X_LO_CAL_INIT,	/* always rerun the init cals */
+};
+
 struct adrv903x_chip_info {
 	const char *name;
 	const struct iio_chan_spec *channels;
@@ -236,6 +243,8 @@ struct adrv903x_rf_phy {
 	u32 orx_nco_phase[2];
 	u8 orx_nco_sel[2];
 	adi_adrv903x_AgcCfg_t rx_agc[ADI_ADRV903X_MAX_RX_ONLY];
+	u64 lo_freq_hz[2];
+	enum adrv903x_lo_cal_mode tx_cal_mode;
 
 	/* RX/ORx data capture storage */
 	u32 *rx_capture_data;

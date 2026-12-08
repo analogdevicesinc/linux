@@ -45,6 +45,7 @@ enum adrv903x_iio_dev_attr {
 	ADRV903X_JESD204_FSM_STATE,
 	ADRV903X_JESD204_FSM_RESUME,
 	ADRV903X_JESD204_FSM_CTRL,
+	ADRV903X_TX_CAL_MODE,
 };
 
 int __adrv903x_dev_err(struct adrv903x_rf_phy *phy, const char *function,
@@ -287,6 +288,16 @@ static ssize_t adrv903x_phy_store(struct device *dev,
 		}
 
 		break;
+	case ADRV903X_TX_CAL_MODE:
+		ret = kstrtou64(buf, 0, &val);
+		if (ret)
+			break;
+
+		if (val <= ADRV903X_LO_CAL_INIT)
+			phy->tx_cal_mode = val;
+		else
+			ret = -EINVAL;
+		break;
 	default:
 		ret = -EINVAL;
 	}
@@ -409,6 +420,9 @@ static ssize_t adrv903x_phy_show(struct device *dev,
 
 		ret = sysfs_emit(buf, "%d\n", phy->is_initialized);
 		break;
+	case ADRV903X_TX_CAL_MODE:
+		ret = sysfs_emit(buf, "%u\n", phy->tx_cal_mode);
+		break;
 	default:
 		ret = -EINVAL;
 	}
@@ -498,6 +512,13 @@ static IIO_DEVICE_ATTR(jesd204_fsm_ctrl, 0644,
 		       adrv903x_phy_store,
 		       ADRV903X_JESD204_FSM_CTRL);
 
+static IIO_DEVICE_ATTR(tx_cal_mode, 0644,
+		       adrv903x_phy_show,
+		       adrv903x_phy_store,
+		       ADRV903X_TX_CAL_MODE);
+
+static IIO_CONST_ATTR(tx_cal_mode_available, "0 1 2");
+
 static struct attribute *adrv903x_phy_attributes[] = {
 	&iio_dev_attr_calibrate.dev_attr.attr,
 	&iio_dev_attr_calibrate_rx_dc_offset_en.dev_attr.attr,
@@ -519,6 +540,8 @@ static struct attribute *adrv903x_phy_attributes[] = {
 	&iio_dev_attr_jesd204_fsm_paused.dev_attr.attr,
 	&iio_dev_attr_jesd204_fsm_resume.dev_attr.attr,
 	&iio_dev_attr_jesd204_fsm_ctrl.dev_attr.attr,
+	&iio_dev_attr_tx_cal_mode.dev_attr.attr,
+	&iio_const_attr_tx_cal_mode_available.dev_attr.attr,
 	NULL,
 };
 
@@ -548,6 +571,76 @@ enum lo_ext_info {
 	LOEXT_LOOP_BW,
 	LOEXT_PHASE_MARGIN,
 };
+
+/* Init cals rerun after an LO change that invalidates the Tx cals */
+#define ADRV903X_LO_RETUNE_CAL_MASK \
+	(ADI_ADRV903X_IC_HRM | ADI_ADRV903X_IC_TXLB_FILTER | \
+	 ADI_ADRV903X_IC_TXLB_PATH_DLY | ADI_ADRV903X_IC_TXQEC | \
+	 ADI_ADRV903X_IC_TXLOL)
+#define ADRV903X_LO_RETUNE_CAL_TIMEOUT_MS	60000U
+
+/* LO step from which the init cals must be rerun */
+#define ADRV903X_LO_RETUNE_MAX_STEP_HZ		100000000ULL
+
+struct adrv903x_vco_boundary {
+	u64 lo_min_hz;
+	u64 lo_max_hz;
+};
+
+/* LO frequency ranges served by the same VCO/divider setting */
+static const struct adrv903x_vco_boundary adrv903x_vco_boundaries[] = {
+	{  650000000ULL,  887500000ULL },
+	{  887500000ULL, 1256250000ULL },
+	{ 1256250000ULL, 1775000000ULL },
+	{ 1775000000ULL, 2512500000ULL },
+	{ 2512500000ULL, 2800000000ULL },
+	{ 2800000000ULL, 3550000000ULL },
+	{ 3550000000ULL, 5025000000ULL },
+	{ 5025000000ULL, 7100000000ULL },
+};
+
+/* LO frequencies at which the Tx upconverter bias setting changes */
+static const u64 adrv903x_tx_upconv_bias_hz[] = {
+	1200000000ULL,
+	1600000000ULL,
+	3600000000ULL,
+};
+
+/*
+ * An LO change needs the init cals rerun (type 2) when the step is large,
+ * the VCO/divider setting changes or a Tx upconverter bias boundary is
+ * crossed. Otherwise resetting the Tx tracking cals (type 1) is enough.
+ */
+static bool adrv903x_lo_change_is_type2(u64 old_hz, u64 new_hz)
+{
+	int old_band = -1, new_band = -1;
+	u64 lo_min, lo_max;
+	unsigned int i;
+
+	if (abs_diff(new_hz, old_hz) >= ADRV903X_LO_RETUNE_MAX_STEP_HZ)
+		return true;
+
+	for (i = 0; i < ARRAY_SIZE(adrv903x_vco_boundaries); i++) {
+		lo_min = adrv903x_vco_boundaries[i].lo_min_hz;
+		lo_max = adrv903x_vco_boundaries[i].lo_max_hz;
+		if (old_hz >= lo_min && old_hz < lo_max)
+			old_band = i;
+		if (new_hz >= lo_min && new_hz < lo_max)
+			new_band = i;
+	}
+	if (old_band != new_band)
+		return true;
+
+	lo_min = min(old_hz, new_hz);
+	lo_max = max(old_hz, new_hz);
+	for (i = 0; i < ARRAY_SIZE(adrv903x_tx_upconv_bias_hz); i++) {
+		if (adrv903x_tx_upconv_bias_hz[i] > lo_min &&
+		    adrv903x_tx_upconv_bias_hz[i] <= lo_max)
+			return true;
+	}
+
+	return false;
+}
 
 int adrv903x_lo_loop_filter_get(struct adrv903x_rf_phy *phy,
 				adi_adrv903x_LoName_e loName,
@@ -610,13 +703,119 @@ int adrv903x_lo_loop_filter_set(struct adrv903x_rf_phy *phy,
 	return ret;
 }
 
+static int adrv903x_phy_lo_freq_set(struct adrv903x_rf_phy *phy,
+				    int lo_idx, u64 freq_hz)
+{
+	adi_adrv903x_TrackingCalEnableMasks_t saved_tc = { 0 };
+	adi_adrv903x_LoConfig_t lo_config = {
+		.loName = ADI_ADRV903X_LO0 + lo_idx,
+		.loFrequency_Hz = freq_hz,
+	};
+	u32 saved_orx, saved_rx, saved_tx;
+	unsigned int i;
+	bool type2;
+	int ret, err;
+
+	if (phy->tx_cal_mode == ADRV903X_LO_CAL_NONE) {
+		ret = adrv903x_api_call(phy, adi_adrv903x_LoFrequencySet,
+					&lo_config);
+		if (!ret)
+			phy->lo_freq_hz[lo_idx] = freq_hz;
+		return ret;
+	}
+
+	type2 = phy->tx_cal_mode == ADRV903X_LO_CAL_INIT ||
+		adrv903x_lo_change_is_type2(phy->lo_freq_hz[lo_idx], freq_hz);
+
+	ret = adrv903x_api_call(phy, adi_adrv903x_RxTxEnableGet,
+				&saved_orx, &saved_rx, &saved_tx);
+	if (ret)
+		return ret;
+
+	ret = adrv903x_api_call(phy, adi_adrv903x_TrackingCalsEnableGet,
+				&saved_tc);
+	if (ret)
+		return ret;
+
+	ret = adrv903x_api_call(phy, adi_adrv903x_TrackingCalsEnableSet,
+				ADI_ADRV903X_TC_ALL_CALS, 0xFFU,
+				ADI_ADRV903X_TRACKING_CAL_DISABLE);
+	if (ret)
+		return ret;
+
+	ret = adrv903x_api_call(phy, adi_adrv903x_RxTxEnableSet,
+				saved_orx, 0x00U, saved_rx, 0x00U,
+				saved_tx, 0x00U);
+	if (ret)
+		goto restore_tc;
+
+	ret = adrv903x_api_call(phy, adi_adrv903x_LoFrequencySet, &lo_config);
+	if (ret)
+		goto restore_en;
+
+	phy->lo_freq_hz[lo_idx] = freq_hz;
+
+	if (type2) {
+		adi_adrv903x_InitCals_t cals = {
+			.calMask = ADRV903X_LO_RETUNE_CAL_MASK,
+			.txChannelMask = phy->adrv903xPostMcsInitInst.initCals.txChannelMask,
+			.rxChannelMask = phy->adrv903xPostMcsInitInst.initCals.rxChannelMask,
+			.orxChannelMask = phy->adrv903xPostMcsInitInst.initCals.orxChannelMask,
+		};
+
+		ret = adrv903x_api_call(phy, adi_adrv903x_InitCalsRun,
+					&cals);
+		if (ret)
+			goto restore_en;
+
+		ret = adrv903x_api_call(phy, adi_adrv903x_InitCalsWait,
+					ADRV903X_LO_RETUNE_CAL_TIMEOUT_MS);
+	} else {
+		adi_adrv903x_TxLolReset_t lol_reset = {
+			.channelMask = saved_tx,
+			.resetType = ADI_ADRV903X_TX_LOL_SOFT_RESET,
+		};
+		adi_adrv903x_TxQecReset_t qec_reset = {
+			.channelMask = saved_tx,
+			.resetType = ADI_ADRV903X_TX_QEC_TRACKING_CHANNEL_RESET,
+		};
+
+		ret = adrv903x_api_call(phy, adi_adrv903x_TxLolReset,
+					&lol_reset);
+		if (ret)
+			goto restore_en;
+
+		ret = adrv903x_api_call(phy, adi_adrv903x_TxQecReset,
+					&qec_reset);
+	}
+
+restore_en:
+	err = adrv903x_api_call(phy, adi_adrv903x_RxTxEnableSet,
+				saved_orx, saved_orx, saved_rx, saved_rx,
+				saved_tx, saved_tx);
+	if (!ret)
+		ret = err;
+restore_tc:
+	for (i = 0; i < ADI_ADRV903X_NUM_TRACKING_CAL_CHANNELS; i++) {
+		if (!saved_tc.enableMask[i])
+			continue;
+
+		err = adrv903x_api_call(phy, adi_adrv903x_TrackingCalsEnableSet,
+					saved_tc.enableMask[i], BIT(i),
+					ADI_ADRV903X_TRACKING_CAL_ENABLE);
+		if (!ret)
+			ret = err;
+	}
+
+	return ret;
+}
+
 static ssize_t adrv903x_phy_lo_write(struct iio_dev *indio_dev,
 				     uintptr_t private,
 				     const struct iio_chan_spec *chan,
 				     const char *buf, size_t len)
 {
 	struct adrv903x_rf_phy *phy = iio_priv(indio_dev);
-	adi_adrv903x_LoConfig_t loConfig = { 0 };
 	int ret = 0;
 	u64 readin;
 
@@ -626,11 +825,9 @@ static ssize_t adrv903x_phy_lo_write(struct iio_dev *indio_dev,
 		if (ret)
 			return ret;
 
-		loConfig.loFrequency_Hz = readin;
-		loConfig.loName = ADI_ADRV903X_LO0 + chan->channel;
-
 		scoped_guard(mutex, &phy->lock) {
-			ret = adrv903x_api_call(phy, adi_adrv903x_LoFrequencySet, &loConfig);
+			ret = adrv903x_phy_lo_freq_set(phy, chan->channel,
+						       readin);
 		}
 		break;
 	case LOEXT_LOOP_BW:
@@ -2777,6 +2974,18 @@ static int adrv903x_jesd204_post_running_stage(struct jesd204_dev *jdev,
 					ADI_ADRV903X_TRACKING_CAL_ENABLE);
 		if (ret)
 			return ret;
+	}
+
+	/* Reference for classifying the next LO change */
+	for (i = 0; i < ARRAY_SIZE(phy->lo_freq_hz); i++) {
+		adi_adrv903x_LoConfigReadback_t lo_readback = {
+			.loName = ADI_ADRV903X_LO0 + i,
+		};
+
+		ret = adrv903x_api_call(phy, adi_adrv903x_LoFrequencyGet,
+					&lo_readback);
+		if (!ret)
+			phy->lo_freq_hz[i] = lo_readback.loFrequency_Hz;
 	}
 
 	phy->is_initialized = 1;
