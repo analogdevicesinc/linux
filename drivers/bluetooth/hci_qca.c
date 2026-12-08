@@ -735,6 +735,8 @@ static int qca_close(struct hci_uart *hu)
 	 */
 	timer_shutdown_sync(&qca->tx_idle_timer);
 	timer_shutdown_sync(&qca->wake_retrans_timer);
+	cancel_work_sync(&qca->ctrl_memdump_evt);
+	cancel_delayed_work_sync(&qca->ctrl_memdump_timeout);
 	destroy_workqueue(qca->workqueue);
 	qca->hu = NULL;
 
