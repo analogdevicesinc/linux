@@ -2202,7 +2202,7 @@ static void l2cap_streaming_send(struct l2cap_chan *chan,
 static int l2cap_ertm_send(struct l2cap_chan *chan)
 {
 	struct sk_buff *skb, *tx_skb;
-	struct l2cap_ctrl *control;
+	struct l2cap_ctrl control;
 	int sent = 0;
 
 	BT_DBG("chan %p", chan);
@@ -2219,19 +2219,15 @@ static int l2cap_ertm_send(struct l2cap_chan *chan)
 
 		skb = chan->tx_send_head;
 
-		bt_cb(skb)->l2cap.retries = 1;
-		control = &bt_cb(skb)->l2cap;
+		control = bt_cb(skb)->l2cap;
+		control.retries = 1;
+		control.final = test_bit(CONN_SEND_FBIT, &chan->conn_state);
+		control.reqseq = chan->buffer_seq;
+		control.txseq = chan->next_tx_seq;
 
-		if (test_and_clear_bit(CONN_SEND_FBIT, &chan->conn_state))
-			control->final = 1;
+		__pack_control(chan, &control, skb);
 
-		control->reqseq = chan->buffer_seq;
-		chan->last_acked_seq = chan->buffer_seq;
-		control->txseq = chan->next_tx_seq;
-
-		__pack_control(chan, control, skb);
-
-		if (control->fcs) {
+		if (control.fcs) {
 			u16 fcs = crc16(0, (u8 *) skb->data, skb->len);
 			put_unaligned_le16(fcs, skb_put(skb, L2CAP_FCS_SIZE));
 		}
@@ -2241,8 +2237,16 @@ static int l2cap_ertm_send(struct l2cap_chan *chan)
 		 */
 		tx_skb = skb_clone(skb, GFP_KERNEL);
 
-		if (!tx_skb)
+		if (!tx_skb) {
+			if (control.fcs)
+				skb_trim(skb, skb->len - L2CAP_FCS_SIZE);
 			break;
+		}
+
+		bt_cb(skb)->l2cap = control;
+		if (control.final)
+			clear_bit(CONN_SEND_FBIT, &chan->conn_state);
+		chan->last_acked_seq = chan->buffer_seq;
 
 		__set_retrans_timer(chan);
 
@@ -2257,7 +2261,7 @@ static int l2cap_ertm_send(struct l2cap_chan *chan)
 			chan->tx_send_head = skb_queue_next(&chan->tx_q, skb);
 
 		l2cap_do_send(chan, tx_skb);
-		BT_DBG("Sent txseq %u", control->txseq);
+		BT_DBG("Sent txseq %u", control.txseq);
 	}
 
 	BT_DBG("Sent %d, %u unacked, %u in ERTM queue", sent,
