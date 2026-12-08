@@ -520,12 +520,8 @@ void notrace s390_do_machine_check(struct pt_regs *regs)
 		mcck_pending = 1;
 	}
 
-	/*
-	 * If there are only Channel Report Pending and External Damage
-	 * machine checks, they will not be reinjected into the guest
-	 * because they refer to host conditions only.
-	 */
 	if (test_cpu_flag(CIF_MCCK_SIE) &&
+	/* Filter guest relevant machine checks for re-injection */
 	(mcck_dam_code & MCCK_CODE_NO_GUEST) != mcck_dam_code) {
 		/* Set sie return code for host's later handling */
 		((struct stack_frame *)regs->gprs[15])->sie_return = SIE64_RETURN_MCCK;
