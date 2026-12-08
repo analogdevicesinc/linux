@@ -1367,6 +1367,7 @@ static ssize_t snd_pcm_oss_write2(struct snd_pcm_substream *substream, const cha
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	snd_pcm_sframes_t frames, frames1;
+	int old_reset = runtime->oss.reset_count;
 #ifdef CONFIG_SND_PCM_OSS_PLUGINS
 	if (runtime->oss.plugin_first) {
 		struct snd_pcm_plugin_channel *channels;
@@ -1393,6 +1394,10 @@ static ssize_t snd_pcm_oss_write2(struct snd_pcm_substream *substream, const cha
 			return frames1;
 		bytes = frames_to_bytes(runtime, frames1);
 	}
+
+	if (runtime->oss.params || runtime->oss.prepare ||
+	    old_reset != runtime->oss.reset_count)
+		return 0; /* it's been reset */
 	return bytes;
 }
 
@@ -1475,6 +1480,7 @@ static ssize_t snd_pcm_oss_read2(struct snd_pcm_substream *substream, char *buf,
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	snd_pcm_sframes_t frames, frames1;
+	int old_reset = runtime->oss.reset_count;
 #ifdef CONFIG_SND_PCM_OSS_PLUGINS
 	char __user *final_dst = (char __force __user *)buf;
 	if (runtime->oss.plugin_first) {
@@ -1501,6 +1507,10 @@ static ssize_t snd_pcm_oss_read2(struct snd_pcm_substream *substream, char *buf,
 			return frames1;
 		bytes = frames_to_bytes(runtime, frames1);
 	}
+
+	if (runtime->oss.params || runtime->oss.prepare ||
+	    old_reset != runtime->oss.reset_count)
+		return 0; /* it's been reset */
 	return bytes;
 }
 
@@ -1581,6 +1591,7 @@ static int snd_pcm_oss_reset(struct snd_pcm_oss_file *pcm_oss_file)
 		runtime->oss.buffer_used = 0;
 		runtime->oss.prev_hw_ptr_period = 0;
 		runtime->oss.period_ptr = 0;
+		runtime->oss.reset_count++;
 		mutex_unlock(&runtime->oss.params_lock);
 	}
 	return 0;
@@ -1725,6 +1736,7 @@ unlock:
 			return err;
 		mutex_lock(&runtime->oss.params_lock);
 		runtime->oss.prepare = 1;
+		runtime->oss.reset_count++;
 		mutex_unlock(&runtime->oss.params_lock);
 	}
 
@@ -1740,6 +1752,7 @@ unlock:
 		mutex_lock(&runtime->oss.params_lock);
 		runtime->oss.buffer_used = 0;
 		runtime->oss.prepare = 1;
+		runtime->oss.reset_count++;
 		mutex_unlock(&runtime->oss.params_lock);
 	}
 	return 0;
