@@ -632,7 +632,7 @@ static const struct snd_soc_component_driver adsp_sport_component_drv = {
 	.hw_params = adsp_sport_pcm_hw_params,
 	.trigger = adsp_sport_pcm_trigger,
 	.pointer = adsp_sport_pcm_pointer,
-	.pcm_construct = adsp_sport_pcm_new, /* TODO: .pcm_new after v7.1 */
+	.pcm_new = adsp_sport_pcm_new,
 	.sync_stop = adsp_sport_pcm_sync_stop,
 };
 
