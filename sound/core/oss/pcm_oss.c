@@ -2046,6 +2046,12 @@ static int snd_pcm_oss_get_caps1(struct snd_pcm_substream *substream, int res)
 			res &= ~DSP_CAP_REALTIME;
 	}
 #endif
+
+	if (!(substream->runtime->hw.info & SNDRV_PCM_INFO_MMAP) ||
+	    !(substream->runtime->hw.info & SNDRV_PCM_INFO_MMAP_VALID) ||
+	    !(substream->runtime->hw.info & SNDRV_PCM_INFO_INTERLEAVED))
+		res &= ~DSP_CAP_MMAP;
+
 	return res;
 }
 
@@ -2944,7 +2950,8 @@ static int snd_pcm_oss_mmap(struct file *file, struct vm_area_struct *area)
 	if (substream == NULL)
 		return -ENXIO;
 	runtime = substream->runtime;
-	if (!(runtime->info & SNDRV_PCM_INFO_MMAP_VALID))
+	if (!(runtime->info & SNDRV_PCM_INFO_MMAP) ||
+	    !(runtime->info & SNDRV_PCM_INFO_MMAP_VALID))
 		return -EIO;
 	if (runtime->info & SNDRV_PCM_INFO_INTERLEAVED)
 		runtime->access = SNDRV_PCM_ACCESS_MMAP_INTERLEAVED;
