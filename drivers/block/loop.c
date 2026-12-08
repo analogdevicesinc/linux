@@ -94,6 +94,7 @@ struct loop_cmd {
 static DEFINE_IDR(loop_index_idr);
 static DEFINE_MUTEX(loop_ctl_mutex);
 static DEFINE_MUTEX(loop_validate_mutex);
+static struct workqueue_struct *loop_clear_wq;
 
 /**
  * loop_global_lock_killable() - take locks for safe loop_validate_file() test
@@ -222,26 +223,79 @@ static void loop_set_size(struct loop_device *lo, loff_t size)
 		kobject_uevent(&disk_to_dev(lo->lo_disk)->kobj, KOBJ_CHANGE);
 }
 
-static void loop_clear_limits(struct loop_device *lo, int mode)
+/*
+ * Information passed from lo_fallocate() to loop_clear_limits_workfn().
+ * @lo_backing_file holds a reference to prevent that the backing file is
+ * freed and its address is reused by another backing file before
+ * loop_clear_limits_workfn() has finished.
+ */
+struct loop_clear_limits_work {
+	struct work_struct	clear_limits_work;
+	struct loop_device	*lo;
+	struct file		*lo_backing_file;
+	int			mode;
+};
+
+static void loop_clear_limits_workfn(struct work_struct *work)
 {
-	struct queue_limits lim = queue_limits_start_update(lo->lo_queue);
+	struct loop_clear_limits_work *w = container_of(work,
+				struct loop_clear_limits_work, clear_limits_work);
+	struct loop_device *lo = w->lo;
+	struct queue_limits lim;
+	bool changed = false;
 
-	if (mode & FALLOC_FL_ZERO_RANGE)
+	mutex_lock(&lo->lo_mutex);
+
+	/* Skip the update if the device is no longer bound to that file. */
+	if (lo->lo_state != Lo_bound ||
+	    lo->lo_backing_file != w->lo_backing_file)
+		goto out;
+
+	lim = queue_limits_start_update(lo->lo_queue);
+	if ((w->mode & FALLOC_FL_ZERO_RANGE) && lim.max_write_zeroes_sectors) {
 		lim.max_write_zeroes_sectors = 0;
-
-	if (mode & FALLOC_FL_PUNCH_HOLE) {
+		changed = true;
+	}
+	if ((w->mode & FALLOC_FL_PUNCH_HOLE) && lim.max_hw_discard_sectors) {
 		lim.max_hw_discard_sectors = 0;
 		lim.discard_granularity = 0;
+		changed = true;
 	}
+	if (!changed)
+		queue_limits_cancel_update(lo->lo_queue);
+	else
+		queue_limits_commit_update_frozen(lo->lo_queue, &lim);
 
-	/*
-	 * XXX: this updates the queue limits without freezing the queue, which
-	 * is against the locking protocol and dangerous.  But we can't just
-	 * freeze the queue as we're inside the ->queue_rq method here.  So this
-	 * should move out into a workqueue unless we get the file operations to
-	 * advertise if they support specific fallocate operations.
-	 */
-	queue_limits_commit_update(lo->lo_queue, &lim);
+out:
+	mutex_unlock(&lo->lo_mutex);
+	put_disk(w->lo->lo_disk);
+	fput(w->lo_backing_file);
+	kfree(w);
+}
+
+/*
+ * The queue limits can't be modified from inside lo_fallocate() since that
+ * would require freezing the queue while a request is being processed.
+ * Hence defer the queue limits update to a work item on loop_clear_wq.
+ * The work item holds references to the backing file and to the disk so
+ * that both stay alive if the device is unbound or removed while the work
+ * item is pending, and holds lo->lo_mutex while updating so that unbind
+ * and rebind can not race with it.
+ */
+static void loop_clear_limits(struct loop_device *lo, struct file *file,
+			      int mode)
+{
+	struct loop_clear_limits_work *w;
+
+	w = kmalloc_obj(*w, GFP_NOIO);
+	if (!w)
+		return;
+	w->lo = lo;
+	get_device(disk_to_dev(lo->lo_disk));
+	w->lo_backing_file = get_file(file);
+	w->mode = mode;
+	INIT_WORK(&w->clear_limits_work, loop_clear_limits_workfn);
+	queue_work(loop_clear_wq, &w->clear_limits_work);
 }
 
 static int lo_fallocate(struct loop_device *lo, struct request *rq, loff_t pos,
@@ -268,7 +322,7 @@ static int lo_fallocate(struct loop_device *lo, struct request *rq, loff_t pos,
 	 * supported and clear them here if that turns out not to be true.
 	 */
 	if (unlikely(ret == -EOPNOTSUPP))
-		loop_clear_limits(lo, mode);
+		loop_clear_limits(lo, file, mode);
 
 	return ret;
 }
@@ -2220,10 +2274,15 @@ static int __init loop_init(void)
 		goto err_out;
 	}
 
+	loop_clear_wq = alloc_workqueue("loopc", WQ_UNBOUND, 0);
+	if (!loop_clear_wq) {
+		err = -ENOMEM;
+		goto err_out;
+	}
+
 	err = misc_register(&loop_misc);
 	if (err < 0)
-		goto err_out;
-
+		goto wq_out;
 
 	if (__register_blkdev(LOOP_MAJOR, "loop", loop_probe)) {
 		err = -EIO;
@@ -2239,6 +2298,8 @@ static int __init loop_init(void)
 
 misc_out:
 	misc_deregister(&loop_misc);
+wq_out:
+	destroy_workqueue(loop_clear_wq);
 err_out:
 	return err;
 }
@@ -2261,6 +2322,7 @@ static void __exit loop_exit(void)
 		loop_remove(lo);
 
 	idr_destroy(&loop_index_idr);
+	destroy_workqueue(loop_clear_wq);
 }
 
 module_init(loop_init);
