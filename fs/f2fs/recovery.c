@@ -221,8 +221,10 @@ retry:
 	if (de) {
 		einode = f2fs_iget_retry(inode->i_sb, le32_to_cpu(de->ino));
 		if (IS_ERR(einode)) {
-			WARN_ON(1);
 			err = PTR_ERR(einode);
+			f2fs_warn(F2FS_I_SB(inode),
+				  "%s: name of ino %llu is taken by ino %u, which fails to load, err = %d",
+				  __func__, inode->i_ino, le32_to_cpu(de->ino), err);
 			if (err == -ENOENT)
 				err = -EEXIST;
 			goto out_put;
