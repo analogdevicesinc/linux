@@ -14,6 +14,7 @@
 #include <linux/bitops.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/slab.h>
 #include <sound/soc.h>
 #include <sound/pcm_params.h>
 #include <sound/tlv.h>
@@ -306,7 +307,7 @@ static int aw88261_dev_get_vcalk(struct aw_device *aw_dev, int16_t *vcalk)
 
 	reg_vcalk = (reg_vcalk >> AW88261_VCALK_SHIFT) & (reg_vcalkl >> AW88261_VCALKL_SHIFT);
 
-	if (reg_vcalk & AW88261_EF_VSN_GESLP_SIGN_MASK)
+	if (reg_vcalk & (~AW88261_EF_VSN_GESLP_SIGN_MASK))
 		reg_vcalk = reg_vcalk | (~AW88261_EF_VSN_GESLP_NEG);
 	*vcalk = (int16_t)reg_vcalk;
 
@@ -1197,8 +1198,7 @@ static int aw88261_request_firmware_file(struct aw88261 *aw88261)
 	dev_info(aw88261->aw_pa->dev, "loaded %s - size: %zu\n",
 			fw_name, cont ? cont->size : 0);
 
-	aw_cfg = devm_kzalloc_flex(aw88261->aw_pa->dev, *aw_cfg, data,
-				   cont->size);
+	aw_cfg = kzalloc_flex(*aw_cfg, data, cont->size);
 	if (!aw_cfg)
 		return -ENOMEM;
 
@@ -1230,30 +1230,49 @@ static int aw88261_codec_probe(struct snd_soc_component *component)
 	int ret;
 
 	ret = aw88261_request_firmware_file(aw88261);
-	if (ret)
-		return dev_err_probe(aw88261->aw_pa->dev, ret,
-				"aw88261_request_firmware_file failed\n");
+	if (ret) {
+		dev_err_probe(aw88261->aw_pa->dev, ret,
+			      "aw88261_request_firmware_file failed\n");
+		goto err_free_cfg;
+	}
 
 	/* add widgets */
 	ret = snd_soc_dapm_new_controls(dapm, aw88261_dapm_widgets,
 							ARRAY_SIZE(aw88261_dapm_widgets));
 	if (ret)
-		return ret;
+		goto err_free_cfg;
 
 	/* add route */
 	ret = snd_soc_dapm_add_routes(dapm, aw88261_audio_map,
 							ARRAY_SIZE(aw88261_audio_map));
 	if (ret)
-		return ret;
+		goto err_free_cfg;
 
 	ret = snd_soc_add_component_controls(component, aw88261_controls,
 							ARRAY_SIZE(aw88261_controls));
+	if (ret)
+		goto err_free_cfg;
+
+	return 0;
+
+err_free_cfg:
+	kfree(aw88261->aw_cfg);
+	aw88261->aw_cfg = NULL;
 
 	return ret;
 }
 
+static void aw88261_codec_remove(struct snd_soc_component *component)
+{
+	struct aw88261 *aw88261 = snd_soc_component_get_drvdata(component);
+
+	kfree(aw88261->aw_cfg);
+	aw88261->aw_cfg = NULL;
+}
+
 static const struct snd_soc_component_driver soc_codec_dev_aw88261 = {
 	.probe = aw88261_codec_probe,
+	.remove = aw88261_codec_remove,
 };
 
 static void aw88261_parse_channel_dt(struct aw88261 *aw88261)

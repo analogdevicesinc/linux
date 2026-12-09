@@ -670,7 +670,6 @@ static void rockchip_pdm_remove(struct platform_device *pdev)
 	if (!pm_runtime_status_suspended(&pdev->dev))
 		rockchip_pdm_runtime_suspend(&pdev->dev);
 
-	clk_disable_unprepare(pdm->clk);
 	clk_disable_unprepare(pdm->hclk);
 }
 
