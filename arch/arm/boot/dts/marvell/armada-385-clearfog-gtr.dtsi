@@ -228,7 +228,7 @@
 				};
 			};
 
-			sdhci@d8000 {
+			mmc@d8000 {
 				bus-width = <4>;
 				no-1-8-v;
 				non-removable;
