@@ -150,6 +150,7 @@ struct adrv9104_chan {
 	adi_common_ChannelNumber_e number;
 	LoId_e lo;
 	ssiType_e ssi_type;
+	adi_adrv910x_SsiTestModeData_e ssi_test_mode;
 	initCalibrations_e init_cals;
 	bool enabled;
 	u8 idx;
@@ -157,6 +158,7 @@ struct adrv9104_chan {
 
 struct adrv9104_rx {
 	struct adrv9104_chan channel;
+	bool ssi_loopback;
 };
 
 struct adrv9104_tx {
@@ -209,4 +211,10 @@ int adrv9104_ssi_test_stop(struct adrv9104_rf_phy *phy, struct adrv9104_chan *ch
 int adrv9104_ssi_tx_status(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
 			   adi_adrv910x_SsiTestModeData_e pattern,
 			   struct adi_adrv910x_TxSsiTestModeStatus *status);
+#ifdef CONFIG_DEBUG_FS
+void adrv9104_debugfs_create(struct adrv9104_rf_phy *phy, struct iio_dev *indio_dev);
+#else
+static inline void adrv9104_debugfs_create(struct adrv9104_rf_phy *phy,
+					   struct iio_dev *indio_dev) {}
+#endif
 #endif

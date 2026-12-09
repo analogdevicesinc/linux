@@ -1514,7 +1514,10 @@ static void adrv9104_cleanup(struct adrv9104_rf_phy *phy)
 		bitmap_fill(chan->ssi_map, ADRV9104_SSI_N_POINTS);
 		chan->enabled = false;
 		chan->lo = MAX_NUM_LOS;
+		chan->ssi_test_mode = ADI_ADRV910X_SSI_TESTMODE_DATA_NORMAL;
 		chan->init_cals = 0;
+		if (chan->port == ADI_RX)
+			adrv9104_chan_to_rx(chan)->ssi_loopback = false;
 	}
 
 	memset(&phy->phy_dev.devStateInfo, 0, sizeof(phy->phy_dev.devStateInfo));
@@ -1666,6 +1669,8 @@ static int adrv9104_probe(struct spi_device *spi)
 	ret = devm_iio_device_register(phy->dev, indio_dev);
 	if (ret)
 		return ret;
+
+	adrv9104_debugfs_create(phy, indio_dev);
 
 	return 0;
 }
