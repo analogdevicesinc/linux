@@ -93,7 +93,48 @@ static unsigned long adrv9104_ssi_types(struct adrv9104_rf_phy *phy)
 	return types;
 }
 
-static int adrv9104_ssi_delays_apply(struct adrv9104_rf_phy *phy)
+static void adrv9104_ssi_delays_copy(struct adi_adrv910x_SsiCalibrationCfg *dst,
+				     const struct adi_adrv910x_SsiCalibrationCfg *src,
+				     const struct adrv9104_chan *chan)
+{
+	if (chan->port == ADI_TX) {
+		dst->txClkDelay = src->txClkDelay;
+		dst->txRefClkDelay = src->txRefClkDelay;
+		dst->txStrobeDelay = src->txStrobeDelay;
+		dst->txIDataDelay = src->txIDataDelay;
+		dst->txQDataDelay = src->txQDataDelay;
+		return;
+	}
+
+	dst->rxClkDelay[chan->idx] = src->rxClkDelay[chan->idx];
+	dst->rxStrobeDelay[chan->idx] = src->rxStrobeDelay[chan->idx];
+	dst->rxIDataDelay[chan->idx] = src->rxIDataDelay[chan->idx];
+	dst->rxQDataDelay[chan->idx] = src->rxQDataDelay[chan->idx];
+}
+
+/* Only the delays of the enabled ports are read back. */
+int adrv9104_ssi_delays_get(struct adrv9104_rf_phy *phy,
+			    struct adi_adrv910x_SsiCalibrationCfg *delays)
+{
+	struct adi_adrv910x_SsiCalibrationCfg tmp[SSI_TYPE_LVDS + 1];
+	unsigned long types = adrv9104_ssi_types(phy);
+	struct adrv9104_chan *chan;
+	unsigned int type;
+	int ret;
+
+	for_each_set_bit(type, &types, SSI_TYPE_LVDS + 1) {
+		ret = adrv9104_api_call(phy, adi_adrv910x_Ssi_Delay_Inspect, type, &tmp[type]);
+		if (ret)
+			return ret;
+	}
+
+	adrv9104_for_each_enabled_chan(phy, chan)
+		adrv9104_ssi_delays_copy(delays, &tmp[chan->ssi_type], chan);
+
+	return 0;
+}
+
+int adrv9104_ssi_delays_apply(struct adrv9104_rf_phy *phy)
 {
 	unsigned long types = adrv9104_ssi_types(phy);
 	unsigned int type;
@@ -109,8 +150,8 @@ static int adrv9104_ssi_delays_apply(struct adrv9104_rf_phy *phy)
 	return 0;
 }
 
-static int adrv9104_ssi_test_start(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
-				   adi_adrv910x_SsiTestModeData_e pattern)
+int adrv9104_ssi_test_start(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
+			    adi_adrv910x_SsiTestModeData_e pattern)
 {
 	ssiDataFormat_e fmt = adrv9104_ssi_data_format(phy, chan);
 	struct adi_adrv910x_RxSsiTestModeCfg cfg = {
@@ -135,7 +176,7 @@ static int adrv9104_ssi_test_start(struct adrv9104_rf_phy *phy, struct adrv9104_
 				 chan->ssi_type, fmt, &cfg);
 }
 
-static int adrv9104_ssi_test_stop(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan)
+int adrv9104_ssi_test_stop(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan)
 {
 	ssiDataFormat_e fmt = adrv9104_ssi_data_format(phy, chan);
 	int ret, ret2;
@@ -161,9 +202,9 @@ static int adrv9104_ssi_test_stop(struct adrv9104_rf_phy *phy, struct adrv9104_c
 	return ret ?: ret2;
 }
 
-static int adrv9104_ssi_tx_status(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
-				  adi_adrv910x_SsiTestModeData_e pattern,
-				  struct adi_adrv910x_TxSsiTestModeStatus *status)
+int adrv9104_ssi_tx_status(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
+			   adi_adrv910x_SsiTestModeData_e pattern,
+			   struct adi_adrv910x_TxSsiTestModeStatus *status)
 {
 	ssiDataFormat_e fmt = adrv9104_ssi_data_format(phy, chan);
 	struct adi_adrv910x_TxSsiTestModeCfg cfg = {

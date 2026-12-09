@@ -31,6 +31,7 @@ int adrv9104_backend_get_ssi_type(struct adrv9104_rf_phy *phy);
 int adrv9104_backend_ssi_test_set(struct adrv9104_chan *chan,
 				  adi_adrv910x_SsiTestModeData_e pattern);
 int adrv9104_backend_ssi_rx_status(struct adrv9104_chan *chan, bool *error);
+ssize_t adrv9104_backend_ssi_rx_status_print(struct adrv9104_chan *chan, char *buf, size_t len);
 
 static inline void adrv9104_backend_disable(struct iio_backend *back)
 {

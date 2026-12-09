@@ -505,6 +505,32 @@ int adrv9104_backend_ssi_rx_status(struct adrv9104_chan *chan, bool *error)
 	return 0;
 }
 
+ssize_t adrv9104_backend_ssi_rx_status_print(struct adrv9104_chan *chan, char *buf, size_t len)
+{
+	unsigned int status[ADRV9104_BACK_N_CHANS];
+	ssize_t n = 0;
+	int ret;
+
+	ret = adrv9104_backend_ssi_rx_check(chan, status);
+	if (ret)
+		return ret;
+
+	for (unsigned int c = 0; c < ADRV9104_BACK_N_CHANS; c++) {
+		const char *iq = c == 0 ? "i" : "q";
+
+		/* PN_ERR is cleared when out of sync, so check OOS first */
+		if (status[c] & ADRV9104_BACK_CHAN_PN_OOS)
+			n += scnprintf(buf + n, len - n, "rx%u_%s: Out of Sync.\n", chan->idx, iq);
+		else if (status[c] & ADRV9104_BACK_CHAN_PN_ERR)
+			n += scnprintf(buf + n, len - n, "rx%u_%s: Spurious Out of Sync.\n",
+				       chan->idx, iq);
+		else
+			n += scnprintf(buf + n, len - n, "rx%u_%s: OK.\n", chan->idx, iq);
+	}
+
+	return n;
+}
+
 int adrv9104_backend_setup(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan)
 {
 	int ret;

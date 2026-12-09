@@ -200,4 +200,13 @@ int adrv9104_init_with_profile(struct adrv9104_rf_phy *phy, const deviceProfileB
 
 int adrv9104_fw_parse(struct adrv9104_rf_phy *phy);
 int adrv9104_ssi_tune(struct adrv9104_rf_phy *phy);
+int adrv9104_ssi_delays_apply(struct adrv9104_rf_phy *phy);
+int adrv9104_ssi_delays_get(struct adrv9104_rf_phy *phy,
+			    struct adi_adrv910x_SsiCalibrationCfg *delays);
+int adrv9104_ssi_test_start(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
+			    adi_adrv910x_SsiTestModeData_e pattern);
+int adrv9104_ssi_test_stop(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan);
+int adrv9104_ssi_tx_status(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan,
+			   adi_adrv910x_SsiTestModeData_e pattern,
+			   struct adi_adrv910x_TxSsiTestModeStatus *status);
 #endif
