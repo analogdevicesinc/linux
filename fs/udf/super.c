@@ -380,6 +380,7 @@ static void udf_sb_free_partitions(struct super_block *sb)
 		udf_free_partition(&sbi->s_partmaps[i]);
 	kfree(sbi->s_partmaps);
 	sbi->s_partmaps = NULL;
+	sbi->s_partitions = 0;
 }
 
 static int udf_show_options(struct seq_file *seq, struct dentry *root)
@@ -502,7 +503,7 @@ static const struct fs_parameter_spec udf_param_spec[] = {
 	fsparam_flag	("longad",		Opt_longad),
 	fsparam_string	("gid",			Opt_gid),
 	fsparam_string	("uid",			Opt_uid),
-	fsparam_u32	("umask",		Opt_umask),
+	fsparam_u32oct	("umask",		Opt_umask),
 	fsparam_u32	("session",		Opt_session),
 	fsparam_u32	("lastblock",		Opt_lastblock),
 	fsparam_u32	("anchor",		Opt_anchor),
@@ -512,8 +513,8 @@ static const struct fs_parameter_spec udf_param_spec[] = {
 	fsparam_u32	("rootdir",		Opt_rootdir),
 	fsparam_flag	("utf8",		Opt_utf8),
 	fsparam_string	("iocharset",		Opt_iocharset),
-	fsparam_u32	("mode",		Opt_fmode),
-	fsparam_u32	("dmode",		Opt_dmode),
+	fsparam_u32oct	("mode",		Opt_fmode),
+	fsparam_u32oct	("dmode",		Opt_dmode),
 	{}
  };
 
@@ -1580,9 +1581,30 @@ static int udf_load_logicalvol(struct super_block *sb, sector_t block,
 	     i < sbi->s_partitions && offset < table_len;
 	     i++, offset += gpm->partitionMapLength) {
 		struct udf_part_map *map = &sbi->s_partmaps[i];
+		unsigned int min_len;
+
+		if (table_len - offset < sizeof(struct genericPartitionMap)) {
+			udf_err(sb, "Truncated partition map header at offset %d\n",
+				offset);
+			ret = -EFSCORRUPTED;
+			goto out_bh;
+		}
 		gpm = (struct genericPartitionMap *)
 				&(lvd->partitionMaps[offset]);
 		type = gpm->partitionMapType;
+		/* Validate length of partition map entry */
+		min_len = sizeof(struct genericPartitionMap);
+		if (type == 1)
+			min_len = sizeof(struct genericPartitionMap1);
+		else if (type == 2)
+			min_len = sizeof(struct genericPartitionMap2);
+		if (gpm->partitionMapLength < min_len ||
+		    gpm->partitionMapLength > table_len - offset) {
+			udf_err(sb, "Invalid partition map length %u at offset %d\n",
+				gpm->partitionMapLength, offset);
+			ret = -EFSCORRUPTED;
+			goto out_bh;
+		}
 		if (type == 1) {
 			struct genericPartitionMap1 *gpm1 =
 				(struct genericPartitionMap1 *)gpm;

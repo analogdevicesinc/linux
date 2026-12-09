@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
+# misc-next marker
 
 config BTRFS_FS
 	tristate "Btrfs filesystem support"
@@ -110,8 +111,6 @@ config BTRFS_EXPERIMENTAL
 					     non-HIGHMEM system
 
 	  - huge folios for data - folios can be as large as 2MiB now
-
-	  - asynchronous checksum generation for data writes
 
 	  - remap-tree - logical address remapping tree
 

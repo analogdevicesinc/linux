@@ -557,6 +557,7 @@ int ksmbd_session_register(struct ksmbd_conn *conn,
 	int ret;
 
 	sess->dialect = conn->dialect;
+	sess->signing_algorithm = conn->signing_algorithm;
 	memcpy(sess->ClientGUID, conn->ClientGUID, SMB2_CLIENT_GUID_SIZE);
 	ret = xa_err(xa_store(&conn->sessions, sess->id, sess,
 			      KSMBD_DEFAULT_GFP));
@@ -932,6 +933,15 @@ void destroy_previous_session(struct ksmbd_conn *conn,
 	bool pinned = false;
 	int err;
 
+	/*
+	 * Every guest session gets the guest account and every anonymous
+	 * session an empty user, so the comparison below would treat any two
+	 * of them as the same user.  Only let an authenticated user remove
+	 * its own previous session.
+	 */
+	if (!ksmbd_user_authenticated(user))
+		return;
+
 	down_write(&sessions_table_lock);
 	down_write(&conn->session_lock);
 	prev_sess = __session_lookup(id);
@@ -939,7 +949,7 @@ void destroy_previous_session(struct ksmbd_conn *conn,
 		goto out;
 
 	prev_user = prev_sess->user;
-	if (!prev_user ||
+	if (!ksmbd_user_authenticated(prev_user) ||
 	    strcmp(user->name, prev_user->name) ||
 	    user->passkey_sz != prev_user->passkey_sz ||
 	    memcmp(user->passkey, prev_user->passkey, user->passkey_sz))
@@ -1042,6 +1052,7 @@ static struct ksmbd_session *__session_create(struct ksmbd_conn *conn, int proto
 	xa_init(&sess->rpc_handle_list);
 	INIT_LIST_HEAD(&sess->dispose_entry);
 	sess->sequence_number = 1;
+	get_random_bytes(&sess->enc_nonce_high, sizeof(sess->enc_nonce_high));
 	atomic_set(&sess->refcnt, 2);
 	init_rwsem(&sess->tree_conns_lock);
 	init_rwsem(&sess->rpc_lock);
