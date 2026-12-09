@@ -98,6 +98,16 @@ static int xgpu_ai_poll_ack(struct amdgpu_device *adev)
 	return -ETIME;
 }
 
+static void xgpu_ai_set_unrecov_err(struct amdgpu_device *adev)
+{
+	if (adev->virt.unrecov_err)
+		return;
+
+	adev->virt.unrecov_err = true;
+
+	dev_err(adev->dev, "VF is in an unrecoverable state. Runtime Services are halted.\n");
+}
+
 static int xgpu_ai_poll_msg(struct amdgpu_device *adev, enum idh_event event)
 {
 	int r, timeout = AI_MAILBOX_POLL_MSG_TIMEDOUT;
@@ -116,8 +126,9 @@ static int xgpu_ai_poll_msg(struct amdgpu_device *adev, enum idh_event event)
 	return -ETIME;
 }
 
-static void xgpu_ai_mailbox_trans_msg (struct amdgpu_device *adev,
-	      enum idh_request req, u32 data1, u32 data2, u32 data3) {
+static int xgpu_ai_mailbox_trans_msg (struct amdgpu_device *adev,
+	      enum idh_request req, u32 data1, u32 data2, u32 data3)
+{
 	u32 reg;
 	int r;
 	uint8_t trn;
@@ -158,6 +169,8 @@ static void xgpu_ai_mailbox_trans_msg (struct amdgpu_device *adev,
 		dev_err(adev->dev, "Doesn't get ack from pf, continue\n");
 
 	xgpu_ai_mailbox_set_valid(adev, false);
+
+	return r;
 }
 
 static int xgpu_ai_send_access_requests(struct amdgpu_device *adev,
@@ -178,18 +191,14 @@ static int xgpu_ai_send_access_requests(struct amdgpu_device *adev,
 		}
 		/* Retrieve checksum from mailbox2 */
 		if (req == IDH_REQ_GPU_INIT_ACCESS || req == IDH_REQ_GPU_RESET_ACCESS) {
-			adev->virt.fw_reserve.checksum_key =
+			adev->virt.xchg.checksum_key =
 				RREG32_NO_KIQ(SOC15_REG_OFFSET(NBIO, 0,
 					mmBIF_BX_PF0_MAILBOX_MSGBUF_RCV_DW2));
 		}
 	} else if (req == IDH_REQ_GPU_INIT_DATA){
 		/* Dummy REQ_GPU_INIT_DATA handling */
 		r = xgpu_ai_poll_msg(adev, IDH_REQ_GPU_INIT_DATA_READY);
-		/*
-		 * AI uses the GPU_CRIT_REGION_V1 layout in practice, so fix the
-		 * dummy version value to match the actual init-data format.
-		 */
-		adev->virt.req_init_data_ver = GPU_CRIT_REGION_V1;
+		adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V1;
 	}
 
 	return 0;
@@ -279,7 +288,7 @@ static void xgpu_ai_mailbox_flr_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 	struct amdgpu_reset_context reset_context = { 0 };
 
-	amdgpu_virt_fini_data_exchange(adev);
+	amdgpu_virt_xchg_stop_work(adev);
 
 	/* Trigger recovery for world switch failure if no TDR */
 	if (amdgpu_device_should_recover_gpu(adev)
@@ -301,7 +310,7 @@ static void xgpu_ai_mailbox_req_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		amdgpu_virt_request_bad_pages(adev);
 		up_read(&adev->reset_domain->sem);
 	}
@@ -320,8 +329,8 @@ static void xgpu_ai_mailbox_handle_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
-		amdgpu_virt_init_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
+		amdgpu_virt_xchg_start_work(adev);
 		up_read(&adev->reset_domain->sem);
 	}
 }
@@ -345,7 +354,6 @@ static int xgpu_ai_mailbox_rcv_irq(struct amdgpu_device *adev,
 				   struct amdgpu_iv_entry *entry)
 {
 	enum idh_event event = xgpu_ai_mailbox_peek_msg(adev);
-	struct amdgpu_ras *ras = amdgpu_ras_get_context(adev);
 
 	switch (event) {
 	case IDH_RAS_BAD_PAGES_READY:
@@ -360,8 +368,8 @@ static int xgpu_ai_mailbox_rcv_irq(struct amdgpu_device *adev,
 		break;
 	case IDH_UNRECOV_ERR_NOTIFICATION:
 		xgpu_ai_mailbox_send_ack(adev);
-		ras->is_rma = true;
-		dev_err(adev->dev, "VF is in an unrecoverable state. Runtime Services are halted.\n");
+		xgpu_ai_set_unrecov_err(adev);
+
 		if (amdgpu_sriov_runtime(adev))
 			WARN_ONCE(!amdgpu_reset_domain_schedule(adev->reset_domain,
 					&adev->virt.flr_work),

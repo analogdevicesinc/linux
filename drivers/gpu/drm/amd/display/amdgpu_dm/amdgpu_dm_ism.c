@@ -293,8 +293,10 @@ static void dm_ism_commit_idle_optimization_state(struct amdgpu_dm_ism *ism,
 	 * If there is an active vblank requestor, or if SSO is being engaged,
 	 * then disallow idle optimizations.
 	 */
-	if (vblank_enabled || allow_panel_sso)
+	if (vblank_enabled || allow_panel_sso) {
 		dc_allow_idle_optimizations(dm->dc, false);
+		amdgpu_dm_sw_counter_resume(dm);
+	}
 
 	/*
 	 * Control PSR based on vblank requirements from OS
@@ -326,9 +328,19 @@ static void dm_ism_commit_idle_optimization_state(struct amdgpu_dm_ism *ism,
 	 * optimizations at the start of this func -- we should disallow
 	 * whenever there's *an* active CRTC.
 	 */
-	if (!vblank_enabled && dm->active_vblank_irq_count == 0) {
-		dc_post_update_surfaces_to_stream(dm->dc);
-		dc_allow_idle_optimizations(dm->dc, true);
+	if (!vblank_enabled) {
+		bool allow;
+
+		scoped_guard(spinlock_irqsave, &dm->ddev->vbl_lock) {
+			allow = !dm->active_vblank_irq_count;
+			if (allow)
+				amdgpu_dm_sw_counter_freeze(dm);
+		}
+
+		if (allow) {
+			dc_post_update_surfaces_to_stream(dm->dc);
+			dc_allow_idle_optimizations(dm->dc, true);
+		}
 	}
 }
 
@@ -400,6 +412,23 @@ static enum amdgpu_dm_ism_event dm_ism_dispatch_power_state(
 		if (delay_ns > 0)
 			mod_delayed_work(system_dfl_wq, &ism->delayed_work,
 					 nsecs_to_jiffies(delay_ns));
+		break;
+	case DM_ISM_STATE_HYSTERESIS_BUSY:
+		/*
+		 * Idle optimizations are HW-wide, so another CRTC's ISM may have
+		 * allowed them while this CRTC was still in hysteresis. Every
+		 * cursor update would then exit and re-enter idle through DMUB.
+		 * Disallow idle when a cursor update starts here; this CRTC's
+		 * hysteresis timer, re-armed on END_CURSOR_UPDATE, allows it
+		 * again once the cursor stops. Only idle is touched, not static
+		 * screen optimizations.
+		 */
+		if (ism->previous_state == DM_ISM_STATE_HYSTERESIS_WAITING) {
+			struct amdgpu_crtc *acrtc = ism_to_amdgpu_crtc(ism);
+			struct dc *dc = drm_to_adev(acrtc->base.dev)->dm.dc;
+
+			dc_allow_idle_optimizations(dc, false);
+		}
 		break;
 	case DM_ISM_STATE_OPTIMIZED_IDLE:
 		sso_delay_ns = dm_ism_get_sso_delay(ism, acrtc_state->stream);

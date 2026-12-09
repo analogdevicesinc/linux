@@ -82,12 +82,22 @@ static uint8_t xgpu_nv_peek_ack(struct amdgpu_device *adev)
 	return RREG8(NV_MAIBOX_CONTROL_TRN_OFFSET_BYTE) & 2;
 }
 
+static bool xgpu_nv_rcvd_ras_intr(struct amdgpu_device *adev)
+{
+	enum idh_event msg = xgpu_nv_mailbox_peek_msg(adev);
+
+	return (msg == IDH_RAS_ERROR_DETECTED || msg == 0xFFFFFFFF);
+}
+
 static int xgpu_nv_poll_ack(struct amdgpu_device *adev)
 {
 	int timeout  = NV_MAILBOX_POLL_ACK_TIMEDOUT;
 	u8 reg;
 
 	do {
+		if (xgpu_nv_rcvd_ras_intr(adev))
+			return -EBUSY;
+
 		reg = RREG8(NV_MAIBOX_CONTROL_TRN_OFFSET_BYTE);
 		if (reg & 2)
 			return 0;
@@ -103,11 +113,20 @@ static int xgpu_nv_poll_ack(struct amdgpu_device *adev)
 	return -ETIME;
 }
 
+static void xgpu_nv_set_unrecov_err(struct amdgpu_device *adev)
+{
+	if (adev->virt.unrecov_err)
+		return;
+
+	adev->virt.unrecov_err = true;
+
+	dev_err(adev->dev, "VF is in an unrecoverable state. Runtime Services are halted.\n");
+}
+
 static int xgpu_nv_poll_msg(struct amdgpu_device *adev, enum idh_event event)
 {
 	int r;
 	uint64_t timeout, now;
-	struct amdgpu_ras *ras = amdgpu_ras_get_context(adev);
 
 	now = (uint64_t)ktime_to_ms(ktime_get());
 	timeout = now + NV_MAILBOX_POLL_MSG_TIMEDOUT;
@@ -119,11 +138,7 @@ static int xgpu_nv_poll_msg(struct amdgpu_device *adev, enum idh_event event)
 					event, NV_MAILBOX_POLL_MSG_TIMEDOUT - timeout + now);
 			return 0;
 		} else if (r == -ENODEV) {
-			if (!amdgpu_ras_is_rma(adev)) {
-				ras->is_rma = true;
-				dev_err(adev->dev, "VF is in an unrecoverable state. "
-						"Runtime Services are halted.\n");
-			}
+			xgpu_nv_set_unrecov_err(adev);
 			return r;
 		}
 
@@ -136,7 +151,7 @@ static int xgpu_nv_poll_msg(struct amdgpu_device *adev, enum idh_event event)
 	return -ETIME;
 }
 
-static void xgpu_nv_mailbox_trans_msg (struct amdgpu_device *adev,
+static int xgpu_nv_mailbox_trans_msg(struct amdgpu_device *adev,
 	      enum idh_request req, u32 data1, u32 data2, u32 data3)
 {
 	int r;
@@ -149,6 +164,9 @@ static void xgpu_nv_mailbox_trans_msg (struct amdgpu_device *adev,
 	 * will return immediatly
 	 */
 	do {
+		if (xgpu_nv_rcvd_ras_intr(adev))
+			return -EBUSY;
+
 		xgpu_nv_mailbox_set_valid(adev, false);
 		trn = xgpu_nv_peek_ack(adev);
 		if (trn) {
@@ -170,6 +188,8 @@ static void xgpu_nv_mailbox_trans_msg (struct amdgpu_device *adev,
 		dev_err(adev->dev, "Doesn't get ack from pf, continue\n");
 
 	xgpu_nv_mailbox_set_valid(adev, false);
+
+	return r;
 }
 
 static int xgpu_nv_send_access_requests_with_param(struct amdgpu_device *adev,
@@ -187,7 +207,11 @@ send_request:
 		goto out;
 	}
 
-	xgpu_nv_mailbox_trans_msg(adev, req, data1, data2, data3);
+	r = xgpu_nv_mailbox_trans_msg(adev, req, data1, data2, data3);
+	if (r == -EBUSY) {
+		dev_warn(adev->dev, "Ras interrupt detected, dropping request 0x%x\n", req);
+		goto out;
+	}
 
 	switch (req) {
 	case IDH_REQ_GPU_INIT_ACCESS:
@@ -197,6 +221,9 @@ send_request:
 		break;
 	case IDH_REQ_GPU_INIT_DATA:
 		event = IDH_REQ_GPU_INIT_DATA_READY;
+		break;
+	case IDH_REQ_GPU_INIT_XCHG_REGION:
+		event = IDH_REQ_GPU_INIT_XCHG_REGION_READY;
 		break;
 	case IDH_RAS_POISON:
 		if (data1 != 0)
@@ -231,21 +258,35 @@ send_request:
 				dev_err(adev->dev, "Doesn't get msg:%d from pf, error=%d\n", event, r);
 				goto out;
 			} else /* host doesn't support REQ_GPU_INIT_DATA handshake */
-				adev->virt.req_init_data_ver = 0;
+				adev->virt.xchg.req_init_data_ver = 0;
 		} else {
 			if (req == IDH_REQ_GPU_INIT_DATA) {
 				switch (RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW1)) {
 				case GPU_CRIT_REGION_V2:
-					adev->virt.req_init_data_ver = GPU_CRIT_REGION_V2;
-					adev->virt.init_data_header.offset =
+					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V2;
+					adev->virt.xchg.header.offset = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
+					adev->virt.xchg.header.size_kb = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW3);
+					break;
+				case GPU_CRIT_REGION_V3:
+					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V3;
+					adev->virt.xchg.size = RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
+					break;
+				default:
+					adev->virt.xchg.req_init_data_ver = GPU_CRIT_REGION_V1;
+					adev->virt.xchg.header.offset = -1;
+					adev->virt.xchg.header.size_kb = 0;
+					break;
+				}
+			}
+			if (req == IDH_REQ_GPU_INIT_XCHG_REGION) {
+				switch (RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW1)) {
+				case GPU_CRIT_REGION_V3:
+					adev->virt.xchg.header.offset =
 						RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
-					adev->virt.init_data_header.size_kb =
+					adev->virt.xchg.header.size_kb =
 						RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW3);
 					break;
 				default:
-					adev->virt.req_init_data_ver = GPU_CRIT_REGION_V1;
-					adev->virt.init_data_header.offset = -1;
-					adev->virt.init_data_header.size_kb = 0;
 					break;
 				}
 			}
@@ -253,7 +294,7 @@ send_request:
 
 		/* Retrieve checksum from mailbox2 */
 		if (req == IDH_REQ_GPU_INIT_ACCESS || req == IDH_REQ_GPU_RESET_ACCESS) {
-			adev->virt.fw_reserve.checksum_key =
+			adev->virt.xchg.checksum_key =
 				RREG32_NO_KIQ(mmMAILBOX_MSGBUF_RCV_DW2);
 		}
 
@@ -326,7 +367,16 @@ static int xgpu_nv_release_full_gpu_access(struct amdgpu_device *adev,
 static int xgpu_nv_request_init_data(struct amdgpu_device *adev)
 {
 	return xgpu_nv_send_access_requests_with_param(adev, IDH_REQ_GPU_INIT_DATA,
-			0, GPU_CRIT_REGION_V2, 0);
+			0, GPU_CRIT_REGION_V3, 0);
+}
+
+static int xgpu_nv_request_init_xchg_region(struct amdgpu_device *adev)
+{
+	return xgpu_nv_send_access_requests_with_param(adev,
+						       IDH_REQ_GPU_INIT_XCHG_REGION,
+						       upper_32_bits(adev->virt.xchg.pa),
+						       lower_32_bits(adev->virt.xchg.pa),
+						       adev->virt.xchg.size);
 }
 
 static int xgpu_nv_mailbox_ack_irq(struct amdgpu_device *adev,
@@ -381,7 +431,7 @@ static void xgpu_nv_mailbox_flr_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 	struct amdgpu_reset_context reset_context = { 0 };
 
-	amdgpu_virt_fini_data_exchange(adev);
+	amdgpu_virt_xchg_stop_work(adev);
 
 	/* Trigger recovery for world switch failure if no TDR */
 	if (amdgpu_device_should_recover_gpu(adev)
@@ -406,7 +456,7 @@ static void xgpu_nv_mailbox_req_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		amdgpu_virt_request_bad_pages(adev);
 		up_read(&adev->reset_domain->sem);
 	}
@@ -425,8 +475,8 @@ static void xgpu_nv_mailbox_handle_bad_pages_work(struct work_struct *work)
 	struct amdgpu_device *adev = container_of(virt, struct amdgpu_device, virt);
 
 	if (down_read_trylock(&adev->reset_domain->sem)) {
-		amdgpu_virt_fini_data_exchange(adev);
-		amdgpu_virt_init_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
+		amdgpu_virt_xchg_start_work(adev);
 		up_read(&adev->reset_domain->sem);
 	}
 }
@@ -453,7 +503,6 @@ static int xgpu_nv_mailbox_rcv_irq(struct amdgpu_device *adev,
 				   struct amdgpu_iv_entry *entry)
 {
 	enum idh_event event = xgpu_nv_mailbox_peek_msg(adev);
-	struct amdgpu_ras *ras = amdgpu_ras_get_context(adev);
 
 	switch (event) {
 	case IDH_RAS_BAD_PAGES_READY:
@@ -468,10 +517,7 @@ static int xgpu_nv_mailbox_rcv_irq(struct amdgpu_device *adev,
 		break;
 	case IDH_UNRECOV_ERR_NOTIFICATION:
 		xgpu_nv_mailbox_send_ack(adev);
-		if (!amdgpu_ras_is_rma(adev)) {
-			ras->is_rma = true;
-			dev_err(adev->dev, "VF is in an unrecoverable state. Runtime Services are halted.\n");
-		}
+		xgpu_nv_set_unrecov_err(adev);
 
 		if (amdgpu_sriov_runtime(adev))
 			WARN_ONCE(!amdgpu_reset_domain_schedule(adev->reset_domain,
@@ -567,17 +613,10 @@ static void xgpu_nv_ras_poison_handler(struct amdgpu_device *adev,
 	if (amdgpu_ip_version(adev, UMC_HWIP, 0) < IP_VERSION(12, 0, 0)) {
 		xgpu_nv_send_access_requests(adev, IDH_RAS_POISON);
 	} else {
-		amdgpu_virt_fini_data_exchange(adev);
+		amdgpu_virt_xchg_stop_work(adev);
 		xgpu_nv_send_access_requests_with_param(adev,
 					IDH_RAS_POISON,	block, 0, 0);
 	}
-}
-
-static bool xgpu_nv_rcvd_ras_intr(struct amdgpu_device *adev)
-{
-	enum idh_event msg = xgpu_nv_mailbox_peek_msg(adev);
-
-	return (msg == IDH_RAS_ERROR_DETECTED || msg == 0xFFFFFFFF);
 }
 
 static int xgpu_nv_req_ras_err_count(struct amdgpu_device *adev)
@@ -628,6 +667,7 @@ const struct amdgpu_virt_ops xgpu_nv_virt_ops = {
 	.req_full_gpu	= xgpu_nv_request_full_gpu_access,
 	.rel_full_gpu	= xgpu_nv_release_full_gpu_access,
 	.req_init_data  = xgpu_nv_request_init_data,
+	.req_init_xchg_region = xgpu_nv_request_init_xchg_region,
 	.reset_gpu = xgpu_nv_request_reset,
 	.ready_to_reset = xgpu_nv_ready_to_reset,
 	.wait_reset = xgpu_nv_wait_reset,
