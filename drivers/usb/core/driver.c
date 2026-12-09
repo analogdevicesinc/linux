@@ -806,7 +806,7 @@ EXPORT_SYMBOL_GPL(usb_match_one_id);
  * vendor-specific, and hence matching against a standard product
  * class wouldn't work anyway.  If you really want to use an
  * interface-based match for such a device, create a match record
- * that also specifies the vendor ID.  (Unforunately there isn't a
+ * that also specifies the vendor ID.  (Unfortunately there isn't a
  * standard macro for creating records like this.)
  *
  * Within those groups, remember that not all combinations are
@@ -1551,7 +1551,15 @@ static int usb_resume_both(struct usb_device *udev, pm_message_t msg)
 		goto done;
 	}
 	udev->can_submit = 1;
-	if (msg.event == PM_EVENT_RESUME)
+	/*
+	 * Offload is only relevant if the device was kept active during the
+	 * corresponding suspend.  A device that is already suspended (for
+	 * example auto-suspended during an idle gap) must go through a
+	 * normal resume, otherwise the port would be left in its deep
+	 * low-power state after system resume.
+	 */
+	if (msg.event == PM_EVENT_RESUME &&
+	    udev->state != USB_STATE_SUSPENDED)
 		offload_active = usb_offload_check(udev);
 
 	/* Resume the device */

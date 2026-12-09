@@ -114,6 +114,7 @@ static int xhci_plat_start(struct usb_hcd *hcd)
 #ifdef CONFIG_OF
 static const struct xhci_plat_priv xhci_plat_marvell_armada = {
 	.init_quirk = xhci_mvebu_mbus_init_quirk,
+	.resume_quirk = xhci_mvebu_mbus_init_quirk,
 };
 
 static const struct xhci_plat_priv xhci_plat_marvell_armada3700 = {

@@ -1190,7 +1190,7 @@ static int do_proc_control(struct usb_dev_state *ps,
 		return ret;
 
 	ret = -ENOMEM;
-	tbuf = (unsigned char *)__get_free_page(GFP_KERNEL);
+	tbuf = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!tbuf)
 		goto done;
 	urb = usb_alloc_urb(0, GFP_NOIO);
@@ -1265,7 +1265,7 @@ static int do_proc_control(struct usb_dev_state *ps,
  done:
 	kfree(dr);
 	usb_free_urb(urb);
-	free_page((unsigned long) tbuf);
+	kfree(tbuf);
 	usbfs_decrease_memory_usage(PAGE_SIZE + sizeof(struct urb) +
 			sizeof(struct usb_ctrlrequest));
 	return ret;
@@ -1531,6 +1531,13 @@ static int proc_setintf(struct usb_dev_state *ps, void __user *arg)
 	struct usbdevfs_setinterface setintf;
 	int ret;
 
+	/*
+	 * Avoid racing with a reset during device resume, which restores
+	 * the altsettings without holding the device lock. The device can
+	 * only be suspended while suspend is allowed.
+	 */
+	if (ps->suspend_allowed)
+		return -EHOSTUNREACH;
 	if (copy_from_user(&setintf, arg, sizeof(setintf)))
 		return -EFAULT;
 	ret = checkintf(ps, setintf.interface);

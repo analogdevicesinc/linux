@@ -145,7 +145,6 @@ allOf:
       properties:
         ports: false
 
-allOf:
   - if:
       properties:
         compatible:
