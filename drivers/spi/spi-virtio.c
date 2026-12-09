@@ -366,37 +366,38 @@ static void virtio_spi_remove(struct virtio_device *vdev)
 	virtio_spi_del_vq(vdev);
 }
 
-static int virtio_spi_freeze(struct device *dev)
+static int virtio_spi_freeze(struct virtio_device *vdev)
 {
-	struct spi_controller *ctrl = dev_get_drvdata(dev);
-	struct virtio_device *vdev = dev_to_virtio(dev);
+	struct spi_controller *ctrl = dev_get_drvdata(&vdev->dev);
 	int ret;
 
 	ret = spi_controller_suspend(ctrl);
 	if (ret) {
-		dev_warn(dev, "cannot suspend controller (%d)\n", ret);
+		dev_warn(&vdev->dev, "cannot suspend controller (%d)\n", ret);
 		return ret;
 	}
 
 	virtio_spi_del_vq(vdev);
+
 	return 0;
 }
 
-static int virtio_spi_restore(struct device *dev)
+static int virtio_spi_restore(struct virtio_device *vdev)
 {
-	struct spi_controller *ctrl = dev_get_drvdata(dev);
-	struct virtio_device *vdev = dev_to_virtio(dev);
+	struct spi_controller *ctrl = dev_get_drvdata(&vdev->dev);
 	int ret;
 
 	ret = virtio_spi_find_vqs(vdev->priv);
 	if (ret) {
-		dev_err(dev, "problem starting vqueue (%d)\n", ret);
+		dev_err(&vdev->dev, "problem starting vqueue (%d)\n", ret);
 		return ret;
 	}
 
+	virtio_device_ready(vdev);
+
 	ret = spi_controller_resume(ctrl);
 	if (ret)
-		dev_err(dev, "problem resuming controller (%d)\n", ret);
+		dev_err(&vdev->dev, "problem resuming controller (%d)\n", ret);
 
 	return ret;
 }
@@ -407,19 +408,15 @@ static struct virtio_device_id virtio_spi_id_table[] = {
 };
 MODULE_DEVICE_TABLE(virtio, virtio_spi_id_table);
 
-static const struct dev_pm_ops virtio_spi_pm_ops = {
-	.freeze = pm_sleep_ptr(virtio_spi_freeze),
-	.restore = pm_sleep_ptr(virtio_spi_restore),
-};
-
 static struct virtio_driver virtio_spi_driver = {
 	.driver = {
 		.name = KBUILD_MODNAME,
-		.pm = &virtio_spi_pm_ops,
 	},
 	.id_table = virtio_spi_id_table,
 	.probe = virtio_spi_probe,
 	.remove = virtio_spi_remove,
+	.freeze = pm_sleep_ptr(virtio_spi_freeze),
+	.restore = pm_sleep_ptr(virtio_spi_restore),
 };
 module_virtio_driver(virtio_spi_driver);
 
