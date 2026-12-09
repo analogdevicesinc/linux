@@ -1485,6 +1485,23 @@ static inline bool ublk_need_unmap_req(const struct request *req)
 	       (req_op(req) == REQ_OP_READ || req_op(req) == REQ_OP_DRV_IN);
 }
 
+static inline bool ublk_req_is_rw(const struct request *req)
+{
+	return req_op(req) == REQ_OP_READ || req_op(req) == REQ_OP_WRITE;
+}
+
+/*
+ * A short READ or WRITE is completed by @bytes and its rest is requeued.
+ * @bytes has to be whole logical blocks, so that the rest starts at the
+ * right sector, and not zero, or the request is requeued forever.
+ */
+static inline bool ublk_short_rw_valid(const struct request *req,
+				       unsigned int bytes)
+{
+	return bytes && bytes < blk_rq_bytes(req) &&
+		IS_ALIGNED(bytes, queue_logical_block_size(req->q));
+}
+
 static unsigned int ublk_map_io(const struct request *req,
 				const struct ublk_io *io)
 {
@@ -1566,43 +1583,71 @@ static void ublk_end_request(struct request *req, blk_status_t error)
 	local_bh_enable();
 }
 
-/* todo: handle partial completion */
 static inline void __ublk_complete_rq(struct request *req, struct ublk_io *io,
 				      bool need_map, struct io_comp_batch *iob)
 {
-	unsigned int unmapped_bytes;
 	blk_status_t res = BLK_STS_OK;
 	bool requeue;
-
-	/* failed read IO if nothing is read */
-	if (!io->res && req_op(req) == REQ_OP_READ)
-		io->res = -EIO;
 
 	if (io->res < 0) {
 		res = errno_to_blk_status(io->res);
 		goto exit;
 	}
 
-	/* shmem zero copy: no data to unmap, pages already shared */
-	if (!need_map || !ublk_need_unmap_req(req) ||
-	    ublk_iod_is_shmem_zc(req->mq_hctx->driver_data, req->tag))
+	/*
+	 * Only READ and WRITE are completed by the byte count in io->res. End
+	 * any other request directly:
+	 *
+	 * - FLUSH, DISCARD, WRITE_ZEROES and zone management usually don't
+	 *   return a byte count
+	 * - the reply of report zones (DRV_IN) can be shorter than the buffer,
+	 *   and a requeued rest would rerun the report
+	 * - a requeued rest of zone append would be appended again at a moved
+	 *   write pointer, so fail it here unless the whole request is done:
+	 *   blk_update_request() fails a partial zone append only if it is
+	 *   given the short byte count, but the request is ended in full from
+	 *   here
+	 */
+	if (!ublk_req_is_rw(req)) {
+		if (req_op(req) == REQ_OP_ZONE_APPEND &&
+		    io->res != blk_rq_bytes(req))
+			res = BLK_STS_IOERR;
 		goto exit;
-
-	/* for READ request, writing data in iod->addr to rq buffers */
-	unmapped_bytes = ublk_unmap_io(req, io);
+	}
 
 	/*
-	 * Extremely impossible since we got data filled in just before
-	 *
-	 * Re-read simply for this unlikely case.
+	 * The result of READ and WRITE is the number of bytes done. Fail an
+	 * invalid one: more than the request, not aligned, or nothing done.
 	 */
-	if (unlikely(unmapped_bytes < io->res)) {
-		if (unlikely(!unmapped_bytes)) {
-			res = BLK_STS_IOERR;
-			goto exit;
-		}
+	if (unlikely(io->res != blk_rq_bytes(req)) &&
+	    !ublk_short_rw_valid(req, io->res)) {
+		res = BLK_STS_IOERR;
+		goto exit;
+	}
 
-		io->res = unmapped_bytes;
+	/*
+	 * Data is copied back only for a READ, and not on a user copy, zero
+	 * copy or auto buffer registration device, nor for a shmem zero copy
+	 * request. Either way io->res tells how many bytes are done.
+	 */
+	if (need_map && ublk_need_unmap_req(req) &&
+	    !ublk_iod_is_shmem_zc(req->mq_hctx->driver_data, req->tag)) {
+		/* for READ request, writing data in iod->addr to rq buffers */
+		unsigned int unmapped_bytes = ublk_unmap_io(req, io);
+
+		/*
+		 * Extremely impossible since we got data filled in just before
+		 *
+		 * Re-read simply for this unlikely case.
+		 */
+		if (unlikely(unmapped_bytes < io->res)) {
+			if (!ublk_short_rw_valid(req, unmapped_bytes)) {
+				res = BLK_STS_IOERR;
+				goto exit;
+			}
+
+			io->res = unmapped_bytes;
+		}
 	}
 
 	/*
