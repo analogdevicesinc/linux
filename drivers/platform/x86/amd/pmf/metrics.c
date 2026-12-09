@@ -19,6 +19,7 @@
 #include <linux/limits.h>
 #include <linux/math64.h>
 #include <linux/minmax.h>
+#include <linux/mutex.h>
 #include <linux/string.h>
 #include <linux/units.h>
 #include <linux/wordpart.h>
@@ -27,6 +28,7 @@
 #include "pmf.h"
 
 static struct device *pmf_device;
+static DEFINE_MUTEX(pmf_device_lock);
 
 static u16 amd_pmf_q10_acc_to_mW(u64 avg_acc)
 {
@@ -198,6 +200,7 @@ int amd_pmf_init_metrics_table(struct amd_pmf_dev *dev)
 
 void amd_pmf_set_device(struct device *p_device)
 {
+	guard(mutex)(&pmf_device_lock);
 	pmf_device = p_device;
 }
 
@@ -261,7 +264,7 @@ static int amd_pmf_get_smu_metrics(struct amd_pmf_dev *dev, struct amd_pmf_npu_m
 	switch (dev->cpu_id) {
 	case PCI_DEVICE_ID_AMD_1AH_M20H_ROOT:
 	case PCI_DEVICE_ID_AMD_1AH_M60H_ROOT:
-		ret = amd_pmf_set_dram_addr(dev, true);
+		ret = amd_pmf_set_dram_addr(dev, !dev->buf);
 		if (ret)
 			return ret;
 
@@ -317,6 +320,9 @@ int amd_pmf_get_npu_data(struct amd_pmf_npu_metrics *info)
 
 	if (!info)
 		return -EINVAL;
+
+	/* Serialize against amd_pmf_remove() clearing pmf_device */
+	guard(mutex)(&pmf_device_lock);
 
 	if (!pmf_device)
 		return -ENODEV;

@@ -67,6 +67,7 @@
 #include <linux/sched/signal.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/string_choices.h>
 #include <linux/string_helpers.h>
@@ -376,7 +377,6 @@ static struct {
 	u32 mixer_no_level_control:1;
 	u32 battery_force_primary:1;
 	u32 platform_drv_registered:1;
-	u32 hotkey_poll_active:1;
 	u32 has_adaptive_kbd:1;
 	u32 kbd_lang:1;
 	u32 trackpoint_doubletap_enable:1;
@@ -1814,43 +1814,26 @@ struct tp_nvram_state {
 static struct task_struct *tpacpi_hotkey_task;
 
 /*
- * Acquire mutex to write poller control variables as an
+ * Acquire spinlock to write poller control variables as an
  * atomic block.
  *
  * Increment hotkey_config_change when changing them if you
  * want the kthread to forget old state.
- *
- * See HOTKEY_CONFIG_CRITICAL_START/HOTKEY_CONFIG_CRITICAL_END
  */
-static struct mutex hotkey_thread_data_mutex;
+static DEFINE_SPINLOCK(hotkey_thread_data_lock);
 static unsigned int hotkey_config_change;
 
 /*
  * hotkey poller control variables
  *
- * Must be atomic or readers will also need to acquire mutex
- *
- * HOTKEY_CONFIG_CRITICAL_START/HOTKEY_CONFIG_CRITICAL_END
- * should be used only when the changes need to be taken as
- * a block, OR when one needs to force the kthread to forget
- * old state.
+ * Must be atomic or readers will also need to acquire spinlock.
  */
 static u32 hotkey_source_mask;		/* bit mask 0=ACPI,1=NVRAM */
 static unsigned int hotkey_poll_freq = 10; /* Hz */
 
-#define HOTKEY_CONFIG_CRITICAL_START \
-	do { \
-		mutex_lock(&hotkey_thread_data_mutex); \
-		hotkey_config_change++; \
-	} while (0);
-#define HOTKEY_CONFIG_CRITICAL_END \
-	mutex_unlock(&hotkey_thread_data_mutex);
-
 #else /* CONFIG_THINKPAD_ACPI_HOTKEY_POLL */
 
 #define hotkey_source_mask 0U
-#define HOTKEY_CONFIG_CRITICAL_START
-#define HOTKEY_CONFIG_CRITICAL_END
 
 #endif /* CONFIG_THINKPAD_ACPI_HOTKEY_POLL */
 
@@ -2137,6 +2120,8 @@ static int hotkey_user_mask_set(const u32 mask)
 	/* Enable the available bits in hotkey_user_mask */
 	hotkey_user_mask = mask & (hotkey_acpi_mask | hotkey_source_mask);
 
+	hotkey_poll_setup(true);
+
 	return rc;
 }
 
@@ -2157,12 +2142,15 @@ static int tpacpi_hotkey_driver_mask_set(const u32 mask)
 
 	guard(mutex)(&hotkey_mutex);
 
-	HOTKEY_CONFIG_CRITICAL_START
-	hotkey_driver_mask = mask;
 #ifdef CONFIG_THINKPAD_ACPI_HOTKEY_POLL
-	hotkey_source_mask |= (mask & ~hotkey_all_mask);
+	scoped_guard(spinlock, &hotkey_thread_data_lock) {
+		hotkey_driver_mask = mask;
+		hotkey_source_mask |= (mask & ~hotkey_all_mask);
+		hotkey_config_change++;
+	}
+#else
+	hotkey_driver_mask = mask;
 #endif
-	HOTKEY_CONFIG_CRITICAL_END
 
 	rc = hotkey_mask_set((hotkey_acpi_mask | hotkey_driver_mask) &
 							~hotkey_source_mask);
@@ -2451,9 +2439,6 @@ static int hotkey_kthread(void *data)
 	unsigned int poll_freq;
 	bool was_frozen;
 
-	if (tpacpi_lifecycle == TPACPI_LIFE_EXITING)
-		return 0;
-
 	set_freezable();
 
 	so = 0;
@@ -2461,13 +2446,13 @@ static int hotkey_kthread(void *data)
 	t = 0;
 
 	/* Initial state for compares */
-	mutex_lock(&hotkey_thread_data_mutex);
-	change_detector = hotkey_config_change;
-	poll_mask = hotkey_source_mask;
-	event_mask = hotkey_source_mask &
-			(hotkey_driver_mask | hotkey_user_mask);
-	poll_freq = hotkey_poll_freq;
-	mutex_unlock(&hotkey_thread_data_mutex);
+	scoped_guard(spinlock, &hotkey_thread_data_lock) {
+		change_detector = hotkey_config_change;
+		poll_mask = hotkey_source_mask;
+		event_mask = hotkey_source_mask &
+				(hotkey_driver_mask | hotkey_user_mask);
+		poll_freq = hotkey_poll_freq;
+	}
 	hotkey_read_nvram(&s[so], poll_mask);
 
 	while (!kthread_should_stop()) {
@@ -2484,18 +2469,19 @@ static int hotkey_kthread(void *data)
 		if (t > 0 && !was_frozen)
 			continue;
 
-		mutex_lock(&hotkey_thread_data_mutex);
-		if (was_frozen || hotkey_config_change != change_detector) {
-			/* forget old state on thaw or config change */
-			si = so;
-			t = 0;
-			change_detector = hotkey_config_change;
+		scoped_guard(spinlock, &hotkey_thread_data_lock) {
+			if (was_frozen ||
+			    hotkey_config_change != change_detector) {
+				/* forget old state on thaw or config change */
+				si = so;
+				t = 0;
+				change_detector = hotkey_config_change;
+			}
+			poll_mask = hotkey_source_mask;
+			event_mask = hotkey_source_mask &
+					(hotkey_driver_mask | hotkey_user_mask);
+			poll_freq = hotkey_poll_freq;
 		}
-		poll_mask = hotkey_source_mask;
-		event_mask = hotkey_source_mask &
-				(hotkey_driver_mask | hotkey_user_mask);
-		poll_freq = hotkey_poll_freq;
-		mutex_unlock(&hotkey_thread_data_mutex);
 
 		if (likely(poll_mask)) {
 			hotkey_read_nvram(&s[si], poll_mask);
@@ -2549,12 +2535,6 @@ static void hotkey_poll_setup(const bool may_warn)
 	}
 }
 
-static void hotkey_poll_setup_safe(const bool may_warn)
-{
-	guard(mutex)(&hotkey_mutex);
-	hotkey_poll_setup(may_warn);
-}
-
 static void hotkey_poll_set_freq(unsigned int freq)
 {
 	lockdep_assert_held(&hotkey_mutex);
@@ -2571,10 +2551,6 @@ static void hotkey_poll_setup(const bool __unused)
 {
 }
 
-static void hotkey_poll_setup_safe(const bool __unused)
-{
-}
-
 static void hotkey_poll_stop_sync(void)
 {
 }
@@ -2582,21 +2558,12 @@ static void hotkey_poll_stop_sync(void)
 
 static int hotkey_inputdev_open(struct input_dev *dev)
 {
-	switch (tpacpi_lifecycle) {
-	case TPACPI_LIFE_INIT:
-	case TPACPI_LIFE_RUNNING:
-		scoped_guard(mutex, &hotkey_mutex) {
-			hotkey_input_enabled = true;
-			hotkey_poll_setup(false);
-		}
-		return 0;
-	case TPACPI_LIFE_EXITING:
-		return -EBUSY;
-	}
+	guard(mutex)(&hotkey_mutex);
 
-	/* Should only happen if tpacpi_lifecycle is corrupt */
-	BUG();
-	return -EBUSY;
+	hotkey_input_enabled = true;
+	hotkey_poll_setup(false);
+
+	return 0;
 }
 
 static void hotkey_inputdev_close(struct input_dev *dev)
@@ -2604,11 +2571,7 @@ static void hotkey_inputdev_close(struct input_dev *dev)
 	guard(mutex)(&hotkey_mutex);
 
 	hotkey_input_enabled = false;
-
-	/* disable hotkey polling when possible */
-	if (tpacpi_lifecycle != TPACPI_LIFE_EXITING &&
-	    !(hotkey_source_mask & hotkey_driver_mask))
-		hotkey_poll_setup(false);
+	hotkey_poll_setup(false);
 }
 
 /* sysfs hotkey enable ------------------------------------------------- */
@@ -2672,10 +2635,6 @@ static ssize_t hotkey_mask_store(struct device *dev,
 		return res;
 
 	res = hotkey_user_mask_set(t);
-
-#ifdef CONFIG_THINKPAD_ACPI_HOTKEY_POLL
-	hotkey_poll_setup(true);
-#endif
 
 	tpacpi_disclose_usertask("hotkey_mask", "set to 0x%08lx\n", t);
 
@@ -2767,9 +2726,10 @@ static ssize_t hotkey_source_mask_store(struct device *dev,
 	if (rc)
 		return rc;
 
-	HOTKEY_CONFIG_CRITICAL_START
-	hotkey_source_mask = t;
-	HOTKEY_CONFIG_CRITICAL_END
+	scoped_guard(spinlock, &hotkey_thread_data_lock) {
+		hotkey_source_mask = t;
+		hotkey_config_change++;
+	}
 
 	rc = hotkey_mask_set((hotkey_user_mask | hotkey_driver_mask) &
 			~hotkey_source_mask);
@@ -3369,10 +3329,6 @@ static int __init hotkey_init(struct ibm_init_struct *iibm)
 	TPACPI_ACPIHANDLE_INIT(hkey);
 	mutex_init(&hotkey_mutex);
 
-#ifdef CONFIG_THINKPAD_ACPI_HOTKEY_POLL
-	mutex_init(&hotkey_thread_data_mutex);
-#endif
-
 	/* hotkey not supported on 570 */
 	tp_features.hotkey = hkey_handle != NULL;
 
@@ -3574,21 +3530,22 @@ static int __init hotkey_init(struct ibm_init_struct *iibm)
 		res = hotkey_mask_set(((hotkey_all_mask & ~hotkey_reserved_mask)
 				       | hotkey_driver_mask)
 				      & ~hotkey_source_mask);
+		if (!res) {
+			hotkey_user_mask = (hotkey_acpi_mask | hotkey_source_mask)
+						& ~hotkey_reserved_mask;
+			vdbg_printk(TPACPI_DBG_INIT | TPACPI_DBG_HKEY,
+				    "initial masks: user=0x%08x, fw=0x%08x, poll=0x%08x\n",
+				    hotkey_user_mask, hotkey_acpi_mask, hotkey_source_mask);
+			hotkey_poll_setup(true);
+		}
 	}
-	if (res < 0 && res != -ENXIO) {
+	if (res) {
 		hotkey_exit();
 		return res;
 	}
-	hotkey_user_mask = (hotkey_acpi_mask | hotkey_source_mask)
-				& ~hotkey_reserved_mask;
-	vdbg_printk(TPACPI_DBG_INIT | TPACPI_DBG_HKEY,
-		"initial masks: user=0x%08x, fw=0x%08x, poll=0x%08x\n",
-		hotkey_user_mask, hotkey_acpi_mask, hotkey_source_mask);
 
 	tpacpi_inputdev->open = &hotkey_inputdev_open;
 	tpacpi_inputdev->close = &hotkey_inputdev_close;
-
-	hotkey_poll_setup_safe(true);
 
 	/* Enable TrackPoint doubletap event reporting by default. */
 	tp_features.trackpoint_doubletap_enable = 1;
@@ -4027,6 +3984,7 @@ static void hotkey_resume(void)
 		if (hotkey_status_set(true) < 0 ||
 		    hotkey_mask_set(hotkey_acpi_mask) < 0)
 			pr_err("error while attempting to reset the event firmware interface\n");
+		hotkey_poll_setup(false);
 	}
 
 	tpacpi_send_radiosw_update();
@@ -4036,7 +3994,6 @@ static void hotkey_resume(void)
 	keyboard_attached_on_screen_notify_change();
 	hotkey_wakeup_reason_notify_change();
 	hotkey_wakeup_hotunplug_complete_notify_change();
-	hotkey_poll_setup_safe(false);
 
 	/* restore previous mode of adaptive keyboard of X1 Carbon */
 	if (tp_features.has_adaptive_kbd) {
@@ -5594,15 +5551,20 @@ static const char * const tpacpi_led_names[TPACPI_LED_NUMLEDS] = {
 	"tpacpi::unknown_led3",
 	"tpacpi::thinkvantage",
 };
-#define TPACPI_SAFE_LEDS	0x1481U
+
+#define TPACPI_SAFE_LEDS		0x1481U
+
+#ifdef CONFIG_THINKPAD_ACPI_UNSAFE_LEDS
+#define TPACPI_UNRESTRICTED_LEDS	0xFFFFU
+#else
+#define TPACPI_UNRESTRICTED_LEDS	TPACPI_SAFE_LEDS
+#endif
+
+static unsigned int unrestricted_leds = TPACPI_UNRESTRICTED_LEDS;
 
 static inline bool tpacpi_is_led_restricted(const unsigned int led)
 {
-#ifdef CONFIG_THINKPAD_ACPI_UNSAFE_LEDS
-	return false;
-#else
-	return (1U & (TPACPI_SAFE_LEDS >> led)) == 0;
-#endif
+	return !(unrestricted_leds & BIT(led));
 }
 
 static int led_get_status(const unsigned int led)
@@ -5878,9 +5840,9 @@ static int __init led_init(struct ibm_init_struct *iibm)
 		}
 	}
 
-#ifdef CONFIG_THINKPAD_ACPI_UNSAFE_LEDS
-	pr_notice("warning: userspace override of important firmware LEDs is enabled\n");
-#endif
+	if (unrestricted_leds & ~TPACPI_SAFE_LEDS)
+		pr_notice("warning: userspace override of important firmware LEDs is enabled\n");
+
 	return 0;
 }
 
@@ -7950,6 +7912,8 @@ enum {					/* Fan control constants */
 	fan_select_offset = 0x31,	/* EC register 0x31 (Firmware 7M)
 					   bit 0 selects which fan is active */
 
+	fan2_rpm_offset = 0x82,		/* EC register 0x82: LSB, 0x83 MSB (fan2 RPM) */
+
 	fan_status_offset_ns = 0x93,	/* Special status/control offset for non-standard EC Fan1 */
 	fan2_status_offset_ns = 0x96,	/* Special status/control offset for non-standard EC Fan2 */
 	fan_rpm_status_ns = 0x95,	/* Special offset for Fan1 RPM status for non-standard EC */
@@ -7998,6 +7962,8 @@ static int fan_watchdog_maxinterval;
 static bool fan_with_ns_addr;
 static bool ecfw_with_fan_dec_rpm;
 static bool fan_speed_in_tpr;
+static bool fan2_with_own_rpm_reg;
+static bool fan_rpm_unlatched;
 
 static struct mutex fan_mutex;
 
@@ -8059,6 +8025,9 @@ static void fan_quirk1_handle(u8 *fan_status)
 /* Select main fan on X60/X61, NOOP on others */
 static bool fan_select_fan1(void)
 {
+	if (fan2_with_own_rpm_reg)
+		return true;
+
 	if (tp_features.second_fan) {
 		u8 val;
 
@@ -8078,6 +8047,9 @@ static bool fan_select_fan2(void)
 
 	if (!tp_features.second_fan)
 		return false;
+
+	if (fan2_with_own_rpm_reg)
+		return true;
 
 	if (ec_read(fan_select_offset, &val) < 0)
 		return false;
@@ -8188,21 +8160,51 @@ static int fan_get_status_safe(u8 *status)
 	return 0;
 }
 
+/* Read a 16-bit RPM register pair (LSB at offset, MSB at offset + 1) */
+static bool fan_read_rpm(u8 offset, unsigned int *rpm)
+{
+	u8 hi, lo, hi2;
+	int retries = 3;
+
+	if (fan_rpm_unlatched) {
+		/*
+		 * Not latched, so the LSB-first order is not needed:
+		 * read MSB, LSB, MSB and retry until the MSB is stable
+		 */
+		do {
+			if (!acpi_ec_read(offset + 1, &hi) ||
+			    !acpi_ec_read(offset, &lo) ||
+			    !acpi_ec_read(offset + 1, &hi2))
+				return false;
+		} while (hi != hi2 && --retries);
+
+		if (hi != hi2)
+			return false;
+	} else {
+		if (!acpi_ec_read(offset, &lo) || !acpi_ec_read(offset + 1, &hi))
+			return false;
+	}
+
+	*rpm = (hi << 8) | lo;
+	return true;
+}
+
 static int fan_get_speed(unsigned int *speed)
 {
-	u8 hi, lo;
+	unsigned int rpm;
+	u8 lo;
 
 	switch (fan_status_access_mode) {
 	case TPACPI_FAN_RD_TPEC:
 		/* all except 570, 600e/x, 770e, 770x */
 		if (unlikely(!fan_select_fan1()))
 			return -EIO;
-		if (unlikely(!acpi_ec_read(fan_rpm_offset, &lo) ||
-			     !acpi_ec_read(fan_rpm_offset + 1, &hi)))
+
+		if (unlikely(!fan_read_rpm(fan_rpm_offset, &rpm)))
 			return -EIO;
 
 		if (likely(speed)) {
-			*speed = (hi << 8) | lo;
+			*speed = rpm;
 			if (fan_speed_in_tpr && *speed != 0)
 				*speed = FAN_CLOCK_TPM / *speed;
 		}
@@ -8224,7 +8226,8 @@ static int fan_get_speed(unsigned int *speed)
 
 static int fan2_get_speed(unsigned int *speed)
 {
-	u8 hi, lo, status;
+	unsigned int rpm;
+	u8 lo, status;
 	bool rc;
 
 	switch (fan_status_access_mode) {
@@ -8232,14 +8235,16 @@ static int fan2_get_speed(unsigned int *speed)
 		/* all except 570, 600e/x, 770e, 770x */
 		if (unlikely(!fan_select_fan2()))
 			return -EIO;
-		rc = !acpi_ec_read(fan_rpm_offset, &lo) ||
-			     !acpi_ec_read(fan_rpm_offset + 1, &hi);
+
+		rc = !fan_read_rpm(fan2_with_own_rpm_reg ? fan2_rpm_offset : fan_rpm_offset,
+				   &rpm);
+
 		fan_select_fan1(); /* play it safe */
 		if (rc)
 			return -EIO;
 
 		if (likely(speed)) {
-			*speed = (hi << 8) | lo;
+			*speed = rpm;
 			if (fan_speed_in_tpr && *speed != 0)
 				*speed = FAN_CLOCK_TPM / *speed;
 		}
@@ -8859,6 +8864,8 @@ static const struct attribute_group fan_driver_attr_group = {
 #define TPACPI_FAN_DECRPM	0x0020		/* For ECFW's with RPM in register as decimal */
 #define TPACPI_FAN_TPR		0x0040		/* Fan speed is in Ticks Per Revolution */
 #define TPACPI_FAN_NOACPI	0x0080		/* Don't use ACPI methods even if detected */
+#define TPACPI_FAN_2REG		0x0100		/* Fan2 RPM in EC regs 0x82/0x83, no fan select */
+#define TPACPI_FAN_UNLATCH	0x0200		/* RPM registers are not latched */
 
 static const struct tpacpi_quirk fan_quirk_table[] __initconst = {
 	TPACPI_QEC_IBM('1', 'Y', TPACPI_FAN_Q1),
@@ -8894,6 +8901,8 @@ static const struct tpacpi_quirk fan_quirk_table[] __initconst = {
 	TPACPI_Q_LNV3('R', '0', '0', TPACPI_FAN_NOACPI),/* E560 */
 	TPACPI_Q_LNV3('R', '1', '2', TPACPI_FAN_NOACPI),/* T495 */
 	TPACPI_Q_LNV3('R', '1', '3', TPACPI_FAN_NOACPI),/* T495s */
+	TPACPI_Q_LNV3('N', '4', 'D', TPACPI_FAN_2REG | TPACPI_FAN_UNLATCH),	/* X9-14 Gen 1 */
+	TPACPI_Q_LNV3('N', '4', 'C', TPACPI_FAN_2REG | TPACPI_FAN_UNLATCH),	/* X9-15 Gen 1 */
 };
 
 static int __init fan_init(struct ibm_init_struct *iibm)
@@ -8945,6 +8954,12 @@ static int __init fan_init(struct ibm_init_struct *iibm)
 		tp_features.fan_ctrl_status_undef = 1;
 	}
 
+	if (quirks & TPACPI_FAN_2REG)
+		fan2_with_own_rpm_reg = true;
+
+	if (quirks & TPACPI_FAN_UNLATCH)
+		fan_rpm_unlatched = true;
+
 	if (quirks & TPACPI_FAN_NOACPI) {
 		/* E560, T495, T495s */
 		pr_info("Ignoring buggy ACPI fan access method\n");
@@ -8979,9 +8994,16 @@ static int __init fan_init(struct ibm_init_struct *iibm)
 			if (res >= 0 && speed != FAN_NOT_PRESENT) {
 				/* It responded - so let's assume it's there */
 				tp_features.second_fan = 1;
-				/* fan control not currently available for ns ECFW */
-				tp_features.second_fan_ctl = !fan_with_ns_addr;
-				pr_info("secondary fan control detected & enabled\n");
+				/*
+				 * fan control not currently available for ns ECFW,
+				 * and not needed with 2REG: one write drives both fans
+				 */
+				tp_features.second_fan_ctl = !fan_with_ns_addr &&
+							     !fan2_with_own_rpm_reg;
+				if (tp_features.second_fan_ctl)
+					pr_info("secondary fan control detected & enabled\n");
+				else
+					pr_info("secondary fan detected\n");
 			} else {
 				/* Fan not auto-detected */
 				tp_features.second_fan = 0;
@@ -12224,6 +12246,10 @@ MODULE_PARM_DESC(uwb_state,
 module_param(profile_force, int, 0444);
 MODULE_PARM_DESC(profile_force, "Force profile mode. -1=off, 1=MMC, 2=PSC");
 
+module_param(unrestricted_leds, uint, 0444);
+MODULE_PARM_DESC(unrestricted_leds,
+		 "Bitmask. Set/clear a bit to enable/disable unrestricted access to an LED");
+
 static void thinkpad_acpi_module_exit(void)
 {
 	tpacpi_lifecycle = TPACPI_LIFE_EXITING;
@@ -12279,7 +12305,6 @@ static int __init tpacpi_pdriver_probe(struct platform_device *pdev)
 	tpacpi_inputdev->id.vendor = thinkpad_id.vendor;
 	tpacpi_inputdev->id.product = TPACPI_HKEY_INPUT_PRODUCT;
 	tpacpi_inputdev->id.version = TPACPI_HKEY_INPUT_VERSION;
-	tpacpi_inputdev->dev.parent = &tpacpi_pdev->dev;
 
 	/* Init subdriver dependencies */
 	tpacpi_detect_brightness_capabilities();
