@@ -46,6 +46,7 @@ enum efa_admin_aq_feature_id {
 	EFA_ADMIN_HOST_INFO                         = 6,
 	EFA_ADMIN_EVENT_QUEUE_ATTR                  = 7,
 	EFA_ADMIN_QUEUE_ATTR_2                      = 9,
+	EFA_ADMIN_NODE_DESC                         = 10,
 };
 
 /* QP transport type */
@@ -863,6 +864,12 @@ struct efa_admin_hw_hints {
 
 	/* poll interval in ms */
 	u16 poll_interval;
+};
+
+/* Returned in the get feature control buffer */
+struct efa_admin_feature_node_desc {
+	/* UTF-8, NULL padded, not necessarily NULL terminated */
+	u8 node_desc[64];
 };
 
 struct efa_admin_get_feature_cmd {

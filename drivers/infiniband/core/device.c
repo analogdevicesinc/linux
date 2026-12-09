@@ -312,6 +312,14 @@ static void ib_device_check_mandatory(struct ib_device *device)
 			break;
 		}
 	}
+
+	/*
+	 * Kernel ULPs must not bind to an adversarial_mode device. Its kverbs
+	 * ops are still present, as uverbs uses them, so clear kverbs_provider
+	 * explicitly. uverbs sets no_kverbs_req, so it still binds.
+	 */
+	if (device->adversarial_mode)
+		device->kverbs_provider = false;
 }
 
 /*
@@ -1030,12 +1038,13 @@ static void remove_one_compat_dev(struct ib_device *device, u32 id)
 
 	mutex_lock(&device->compat_devs_mutex);
 	cdev = xa_erase(&device->compat_devs, id);
-	mutex_unlock(&device->compat_devs_mutex);
 	if (cdev) {
 		ib_free_port_attrs(cdev);
 		device_del(&cdev->dev);
-		put_device(&cdev->dev);
 	}
+	mutex_unlock(&device->compat_devs_mutex);
+	if (cdev)
+		put_device(&cdev->dev);
 }
 
 static void remove_compat_devs(struct ib_device *device)
