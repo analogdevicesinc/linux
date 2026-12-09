@@ -223,7 +223,9 @@ static void op_run(struct kunit *test, bool remote_pop)
 	int i, n = 0, cpu, pcpu, in_pool = 0, lost;
 	struct op_obj *obj;
 
-	if (remote_pop && num_online_cpus() < 2)
+	cpu = cpumask_first(cpu_online_mask);
+	pcpu = cpumask_next(cpu, cpu_online_mask);
+	if (remote_pop && pcpu >= nr_cpu_ids)
 		kunit_skip(test, "needs at least 2 CPUs");
 
 	ctx = kunit_kzalloc(test, sizeof(*ctx), GFP_KERNEL);
@@ -256,8 +258,6 @@ static void op_run(struct kunit *test, bool remote_pop)
 		ctx->stock[obj->owner][ctx->nstock[obj->owner]++] = obj;
 	}
 
-	cpu = cpumask_first(cpu_online_mask);
-	pcpu = cpumask_next(cpu, cpu_online_mask);
 	ctx->cpu = cpu;
 	slot = ctx->pool.cpu_slots[cpu];
 
