@@ -119,6 +119,7 @@ void intel_atomic_global_obj_init(struct intel_display *display,
 
 	kref_init(&state->ref);
 
+	obj->display = display;
 	obj->state = state;
 	obj->funcs = funcs;
 	list_add_tail(&obj->head, &display->global.obj_list);
@@ -213,7 +214,6 @@ intel_atomic_get_global_obj_state(struct intel_atomic_state *state,
 		intel_atomic_global_state_get(obj->state);
 	state->global_objs[index].new_state = obj_state;
 	state->global_objs[index].ptr = obj;
-	obj_state->state = state;
 
 	state->num_global_objs = num_objs;
 
@@ -269,9 +269,6 @@ void intel_atomic_swap_global_state(struct intel_atomic_state *state)
 
 		assert_global_state_write_locked(display);
 
-		old_obj_state->state = state;
-		new_obj_state->state = NULL;
-
 		state->global_objs[i].state = old_obj_state;
 
 		intel_atomic_global_state_put(obj->state);
@@ -295,9 +292,9 @@ void intel_atomic_clear_global_state(struct intel_atomic_state *state)
 	state->num_global_objs = 0;
 }
 
-int intel_atomic_lock_global_state(struct intel_global_state *obj_state)
+int intel_atomic_lock_global_state(struct intel_atomic_state *state,
+				   struct intel_global_state *obj_state)
 {
-	struct intel_atomic_state *state = obj_state->state;
 	struct intel_display *display = to_intel_display(state);
 	struct intel_crtc *crtc;
 
@@ -315,11 +312,12 @@ int intel_atomic_lock_global_state(struct intel_global_state *obj_state)
 	return 0;
 }
 
-int intel_atomic_serialize_global_state(struct intel_global_state *obj_state)
+int intel_atomic_serialize_global_state(struct intel_atomic_state *state,
+					struct intel_global_state *obj_state)
 {
 	int ret;
 
-	ret = intel_atomic_lock_global_state(obj_state);
+	ret = intel_atomic_lock_global_state(state, obj_state);
 	if (ret)
 		return ret;
 
