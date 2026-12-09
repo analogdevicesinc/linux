@@ -561,9 +561,20 @@ compile_many_devicetrees() {
 	return $err
 }
 
+_get_microblaze_rootfs() {
+	# br2-external build of microblaze_adi_rootfs_defconfig, bump to update
+	local version=5957f5595ed61ed1ce2a4b8214600eb745209b89
+	local tmpdir=$(mktemp -d)
+
+	curl -sfL -o "$tmpdir/rootfs.zip" \
+		"https://dl.cloudsmith.io/public/adi/br2-external/raw/versions/$version/microblaze_adi_rootfs_defconfig"
+	unzip -p "$tmpdir/rootfs.zip" rootfs.cpio.gz > rootfs.cpio.gz
+	rm -rf "$tmpdir"
+}
+
 prepare_compile_kernel() {
 	if [[ "$ARCH" == "microblaze" ]]; then
-		wget https://swdownloads.analog.com/cse/microblaze/rootfs/rootfs.cpio.gz -O rootfs.cpio.gz
+		_get_microblaze_rootfs
 		# Create 'empty' devicetree.
 		printf "/dts-v1/;\n\n/ { };\n" > arch/$ARCH/boot/dts/generic.dts
 	elif [[ "$ARCH" == "nios2" ]]; then
