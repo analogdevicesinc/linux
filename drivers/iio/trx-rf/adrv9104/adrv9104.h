@@ -126,7 +126,22 @@ enum {
 #define	adrv9104_log_enable(...)
 #endif
 
+/* Number of taps for each SSI delay (clock and data) */
+#define ADRV9104_SSI_N_DELAYS		8
+/*
+ * The SSI tuning map has one row of data delays per clock delay. Each row has one extra bit at its
+ * end (a guard), set in adrv9104_cleanup() and never cleared, so that a run of clear bits (good
+ * points) never goes from one row into the next. Hence, for_each_clear_bitrange() over the whole
+ * map directly gives the data delay windows of every clock delay. It costs one long of memory, at
+ * most.
+ */
+#define ADRV9104_SSI_ROW_LEN		(ADRV9104_SSI_N_DELAYS + 1)
+#define ADRV9104_SSI_N_POINTS		(ADRV9104_SSI_N_DELAYS * ADRV9104_SSI_ROW_LEN)
+#define ADRV9104_SSI_POINT(clk, data)	((clk) * ADRV9104_SSI_ROW_LEN + (data))
+
 struct adrv9104_chan {
+	/* SSI tuning result. A set bit means a failing point (or a guard bit) */
+	DECLARE_BITMAP(ssi_map, ADRV9104_SSI_N_POINTS);
 	struct iio_backend *back;
 	struct gpio_desc *ensm;
 	u64 carrier_hz;
@@ -167,9 +182,7 @@ struct adrv9104_rf_phy {
 	struct adrv9104_rx rx_channels[ADRV9104_RX_MAX];
 	struct adrv9104_tx tx_channel;
 	struct adrv9104_hal_cfg	hal;
-#ifdef CONFIG_DEBUG_FS
 	struct adi_adrv910x_SsiCalibrationCfg ssi_delays;
-#endif
 	/* Protect against concurrent accesses to the device */
 	struct mutex lock;
 	bool rerun_calls;
@@ -186,5 +199,5 @@ int adrv9104_init_with_profile(struct adrv9104_rf_phy *phy, const deviceProfileB
 #define adrv9104_init(phy)	adrv9104_init_with_profile(phy, NULL)
 
 int adrv9104_fw_parse(struct adrv9104_rf_phy *phy);
-
+int adrv9104_ssi_tune(struct adrv9104_rf_phy *phy);
 #endif

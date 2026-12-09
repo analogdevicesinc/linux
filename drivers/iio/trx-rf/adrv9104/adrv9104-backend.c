@@ -6,6 +6,10 @@
 #include "linux/stddef.h"
 #include <linux/bitfield.h>
 #include <linux/bitmap.h>
+#include <linux/delay.h>
+#include <linux/math64.h>
+#include <linux/minmax.h>
+#include <linux/time64.h>
 
 #include <linux/iio/iio.h>
 #include <linux/iio/backend.h>
@@ -26,6 +30,13 @@
 #define ADRV9104_BACK_TX_REG_RATE		0x4c
 #define   ADRV9104_BACK_SSI_RATE_MSK		GENMASK(7, 0)
 #define ADRV9104_BACK_REG_STATUS1		0x58
+#define ADRV9104_BACK_REG_CHAN_STATUS(c)	(0x404 + (c) * 0x40)
+#define   ADRV9104_BACK_CHAN_PN_OOS		BIT(1)
+#define   ADRV9104_BACK_CHAN_PN_ERR		BIT(2)
+#define   ADRV9104_BACK_CHAN_PN_MSK		GENMASK(2, 1)
+
+/* Every backend has two channels: I and Q */
+#define ADRV9104_BACK_N_CHANS			2
 
 enum {
 	ADRV9104_TX_REF_CLK_OWN,
@@ -353,6 +364,145 @@ struct iio_backend *adrv9104_backend_get_from_chan(struct iio_dev *indio_dev,
 
 	/* Only get's called for the TX DDS channel extension */
 	return phy->tx_channel.channel.back;
+}
+
+static const struct {
+	enum iio_backend_test_pattern rx;
+	enum iio_backend_data_source tx;
+} adrv9104_ssi_patterns[] = {
+	[ADI_ADRV910X_SSI_TESTMODE_DATA_NORMAL] = {
+		IIO_BACKEND_NO_TEST_PATTERN, IIO_BACKEND_INTERNAL_CONTINUOUS_WAVE
+	},
+	[ADI_ADRV910X_SSI_TESTMODE_DATA_RAMP_NIBBLE] = {
+		IIO_BACKEND_ADI_RAMP_NIBBLE, IIO_BACKEND_INTERNAL_RAMP_NIBBLE
+	},
+	[ADI_ADRV910X_SSI_TESTMODE_DATA_RAMP_16_BIT] = {
+		IIO_BACKEND_RAMP_16BIT, IIO_BACKEND_INTERNAL_RAMP_16BIT
+	},
+	[ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS15] = {
+		IIO_BACKEND_PRBS15, IIO_BACKEND_INTERNAL_PRBS15
+	},
+	[ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7] = {
+		IIO_BACKEND_PRBS7, IIO_BACKEND_INTERNAL_PRBS7
+	},
+};
+
+int adrv9104_backend_ssi_test_set(struct adrv9104_chan *chan,
+				  adi_adrv910x_SsiTestModeData_e pattern)
+{
+	int ret;
+
+	if (pattern >= ARRAY_SIZE(adrv9104_ssi_patterns) ||
+	    pattern == ADI_ADRV910X_SSI_TESTMODE_DATA_FIXED_PATTERN)
+		return -EINVAL;
+
+	for (unsigned int c = 0; c < ADRV9104_BACK_N_CHANS; c++) {
+		if (chan->port == ADI_RX)
+			ret = iio_backend_test_pattern_set(chan->back, c,
+							   adrv9104_ssi_patterns[pattern].rx);
+		else
+			ret = iio_backend_data_source_set(chan->back, c,
+							  adrv9104_ssi_patterns[pattern].tx);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+/*
+ * The channel status in the core is not live. The PN monitor flags are collected for this many
+ * core clock cycles and only then published. Any published error sets the sticky status bits and
+ * clearing them only works while the last published value is clean.
+ */
+#define ADRV9104_BACK_STATUS_UPDATE_CYCLES	64
+/* Core clock cycles to check the PN monitor for (at least two updates) */
+#define ADRV9104_BACK_PN_CHECK_CYCLES		128
+
+/* The core clock follows from the interface settings: 32 bits (I/Q) per sample. */
+static int adrv9104_backend_rx_core_clk(struct adrv9104_chan *chan, u64 *core_hz)
+{
+	struct adrv9104_rf_phy *phy = adrv9104_chan_to_phy(chan);
+	const ssiConfig_t *ssi = &phy->profile.rxConfig[chan->idx].rxSsiConfig;
+	/* in LVDS, data type is always DDR */
+	bool ddr = chan->ssi_type == SSI_TYPE_LVDS || ssi->ddrEn;
+	unsigned int ratio;
+	int ret;
+
+	/* Interface clock to core clock ratio */
+	ret = iio_backend_reg_read(chan->back, ADRV9104_BACK_REG_STATUS1, &ratio);
+	if (ret)
+		return ret;
+	if (!ratio)
+		return -EIO;
+
+	*core_hz = div_u64((u64)chan->rate * 32, (1 << ssi->numLaneSel) * (1 + ddr) * ratio);
+	if (!*core_hz)
+		return -EINVAL;
+
+	return 0;
+}
+
+/*
+ * Check I and Q together. The caller just changed something (eg: interface delays), so first wait
+ * for the stale status to go away and for the PN monitor to get back in sync (a few samples, well
+ * within one update). Then clear both channels, look at the data and read both.
+ *
+ * Note: in theory, we would use the standard backend API iio_backend_chan_status() for this.
+ * The issue is that it checks one channel per call, which would double the sleep time on the RX
+ * sweep. That, and the lack of upstream users to justify something like
+ * iio_backend_chan_group_status(), make it cleaner to just implement the check here.
+ */
+static int adrv9104_backend_ssi_rx_check(struct adrv9104_chan *chan,
+					 unsigned int status[ADRV9104_BACK_N_CHANS])
+{
+	unsigned long update_us, check_us;
+	u64 core_hz;
+	int ret;
+
+	ret = adrv9104_backend_rx_core_clk(chan, &core_hz);
+	if (ret)
+		return ret;
+
+	update_us = DIV64_U64_ROUND_UP(ADRV9104_BACK_STATUS_UPDATE_CYCLES * USEC_PER_SEC, core_hz);
+	check_us = DIV64_U64_ROUND_UP(ADRV9104_BACK_PN_CHECK_CYCLES * USEC_PER_SEC, core_hz);
+
+	fsleep(4 * update_us);
+
+	for (unsigned int c = 0; c < ADRV9104_BACK_N_CHANS; c++) {
+		ret = iio_backend_reg_write(chan->back, ADRV9104_BACK_REG_CHAN_STATUS(c),
+					    ADRV9104_BACK_CHAN_PN_MSK);
+		if (ret)
+			return ret;
+	}
+
+	fsleep(max(USEC_PER_MSEC, check_us));
+
+	for (unsigned int c = 0; c < ADRV9104_BACK_N_CHANS; c++) {
+		ret = iio_backend_reg_read(chan->back, ADRV9104_BACK_REG_CHAN_STATUS(c),
+					   &status[c]);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+int adrv9104_backend_ssi_rx_status(struct adrv9104_chan *chan, bool *error)
+{
+	unsigned int status[ADRV9104_BACK_N_CHANS];
+	int ret;
+
+	ret = adrv9104_backend_ssi_rx_check(chan, status);
+	if (ret)
+		return ret;
+
+	/* I and Q are one check: any error means the point is bad */
+	*error = false;
+	for (unsigned int c = 0; c < ADRV9104_BACK_N_CHANS; c++)
+		*error |= !!(status[c] & ADRV9104_BACK_CHAN_PN_MSK);
+
+	return 0;
 }
 
 int adrv9104_backend_setup(struct adrv9104_rf_phy *phy, struct adrv9104_chan *chan)

@@ -1510,6 +1510,8 @@ static void adrv9104_cleanup(struct adrv9104_rf_phy *phy)
 	struct adrv9104_chan *chan;
 
 	adrv9104_for_each_chan(phy, chan) {
+		/* All failing */
+		bitmap_fill(chan->ssi_map, ADRV9104_SSI_N_POINTS);
 		chan->enabled = false;
 		chan->lo = MAX_NUM_LOS;
 		chan->init_cals = 0;
@@ -1542,6 +1544,10 @@ static int __adrv9104_init(struct adrv9104_rf_phy *phy)
 		if (ret)
 			goto err;
 	}
+
+	ret = adrv9104_ssi_tune(phy);
+	if (ret)
+		goto err;
 
 	return 0;
 
