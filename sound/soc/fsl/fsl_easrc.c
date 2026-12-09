@@ -564,6 +564,8 @@ static int fsl_easrc_prefilter_config(struct fsl_asrc *easrc,
 
 	ctx_priv->st1_num_taps = 0;
 	ctx_priv->st2_num_taps = 0;
+	ctx_priv->st1_addexp = 0;
+	ctx_priv->st2_addexp = 0;
 
 	regmap_write(easrc->regmap, REG_EASRC_CCE1(ctx_id), 0);
 	regmap_write(easrc->regmap, REG_EASRC_CCE2(ctx_id), 0);
@@ -2386,7 +2388,6 @@ static int fsl_easrc_runtime_resume(struct device *dev)
 	scoped_guard(spinlock_irqsave, &easrc->lock) {
 		if (easrc_priv->firmware_loaded)
 			return 0;
-		easrc_priv->firmware_loaded = 1;
 	}
 
 	ret = fsl_easrc_get_firmware(easrc);
@@ -2420,10 +2421,24 @@ static int fsl_easrc_runtime_resume(struct device *dev)
 		    % ctx_priv->in_params.sample_rate != 0)
 			ctx_priv->out_missed_sample += 1;
 
+		ret = regmap_update_bits(easrc->regmap, REG_EASRC_CCE1(i),
+					 EASRC_CCE1_COEF_WS_MASK,
+					 EASRC_PF_ST1_COEFF_WR <<
+					 EASRC_CCE1_COEF_WS_SHIFT);
+		if (ret)
+			goto disable_mem_clk;
+
 		ret = fsl_easrc_write_pf_coeff_mem(easrc, i,
 						   ctx_priv->st1_coeff,
 						   ctx_priv->st1_num_taps,
 						   ctx_priv->st1_addexp);
+		if (ret)
+			goto disable_mem_clk;
+
+		ret = regmap_update_bits(easrc->regmap, REG_EASRC_CCE1(i),
+					 EASRC_CCE1_COEF_WS_MASK,
+					 EASRC_PF_ST2_COEFF_WR <<
+					 EASRC_CCE1_COEF_WS_SHIFT);
 		if (ret)
 			goto disable_mem_clk;
 
@@ -2434,6 +2449,9 @@ static int fsl_easrc_runtime_resume(struct device *dev)
 		if (ret)
 			goto disable_mem_clk;
 	}
+
+	scoped_guard(spinlock_irqsave, &easrc->lock)
+		easrc_priv->firmware_loaded = 1;
 
 	return 0;
 disable_mem_clk:

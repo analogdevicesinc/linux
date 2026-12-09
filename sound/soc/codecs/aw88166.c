@@ -14,6 +14,7 @@
 #include <linux/i2c.h>
 #include <linux/minmax.h>
 #include <linux/regmap.h>
+#include <linux/slab.h>
 #include <sound/soc.h>
 #include "aw88166.h"
 #include "aw88395/aw88395_device.h"
@@ -961,7 +962,7 @@ static int aw_dev_update_reg_container(struct aw88166 *aw88166,
 			else
 				aw_dev->dsp_cfg = AW88166_DEV_DSP_WORK;
 
-			reg_val &= (AW88166_HMUTE_MASK | AW88166_PWDN_MASK |
+			reg_val &= (AW88166_HMUTE_MASK & AW88166_PWDN_MASK &
 						AW88166_DSPBY_MASK);
 			reg_val |= (AW88166_HMUTE_ENABLE_VALUE | AW88166_PWDN_POWER_DOWN_VALUE |
 						AW88166_DSPBY_BYPASS_VALUE);
@@ -1588,8 +1589,7 @@ static int aw88166_request_firmware_file(struct aw88166 *aw88166)
 	dev_dbg(aw88166->aw_pa->dev, "loaded %s - size: %zu\n",
 			fw_name, cont ? cont->size : 0);
 
-	aw88166->aw_cfg = devm_kzalloc_flex(aw88166->aw_pa->dev,
-					    *aw88166->aw_cfg, data, cont->size);
+	aw88166->aw_cfg = kzalloc_flex(*aw88166->aw_cfg, data, cont->size);
 	if (!aw88166->aw_cfg)
 		return -ENOMEM;
 
@@ -1674,8 +1674,11 @@ static int aw88166_codec_probe(struct snd_soc_component *component)
 	INIT_DELAYED_WORK(&aw88166->start_work, aw88166_startup_work);
 
 	ret = aw88166_request_firmware_file(aw88166);
-	if (ret)
+	if (ret) {
 		dev_err(aw88166->aw_pa->dev, "%s failed\n", __func__);
+		kfree(aw88166->aw_cfg);
+		aw88166->aw_cfg = NULL;
+	}
 
 	return ret;
 }
@@ -1685,6 +1688,8 @@ static void aw88166_codec_remove(struct snd_soc_component *aw_codec)
 	struct aw88166 *aw88166 = snd_soc_component_get_drvdata(aw_codec);
 
 	cancel_delayed_work_sync(&aw88166->start_work);
+	kfree(aw88166->aw_cfg);
+	aw88166->aw_cfg = NULL;
 }
 
 static const struct snd_soc_component_driver soc_codec_dev_aw88166 = {
