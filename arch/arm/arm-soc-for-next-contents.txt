@@ -1,0 +1,79 @@
+soc/arm
+	arm/boards
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/soc/soc tags/board-remove-for-7.5
+	frank.li/arm-mach
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-soc-7.5
+
+soc/dt
+	stefandoesinger/zx29-dts
+		https://gitlab.com/stefandoesinger/zx297520-kernel tags/zx29-dts-7.5
+	mmind/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-dts64-1
+	geert/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-dts-for-v7.5-tag1
+	linusw/ux500/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/ux500-pd-v7.5
+	patch
+		arm64: dts: sprd: Add SC2731 FGU calibration resistance
+	qcom/dt32
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm32-for-7.5
+	patch
+		ARM: dts: aspeed: Correct white-space style
+		ARM: dts: mediatek: Correct white-space style
+		arm64: dts: mediatek: Correct white-space style
+
+soc/drivers
+	linusw/sram-soc
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/sram-soc-v7.5
+	frank.li/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-drivers-7.5
+	qcom/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5
+
+soc/defconfig
+	linusw/teo-arm64-cpuidle
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-integrator tags/soc-v7.5-teo-arm64-cpuidle
+	linusw/teo-arm-cpuidle
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-integrator tags/soc-v7.5-teo-arm-cpuidle
+	patch
+		ARM: multi_v7_defconfig: Enable ARM_SMC_WATCHDOG
+	linusw/u8500-defconfig
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/u8500-defconfig-v7.5-soc
+	patch
+		arm64: defconfig: drop four symbols that no longer exist
+	geert/defconfig
+		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-arm-defconfig-for-v7.5-tag1
+	qcom/defconfig
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-defconfig-for-7.5
+
+soc/late
+
+arm/fixes
+	<no branch> (5f1bad1c10cbd008a6b2042cc4cb486f6b2e29e2)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/qtee-fix-for-v7.4
+	<no branch> (c44eef6401b625f292f51e854e5a829e2e6748e1)
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-fixes-for-7.4
+	<no branch> (67b58fac77db8d2653e53266f62964cba96397fb)
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-fixes-for-7.4
+	<no branch> (76313284b6a34ae7fde7ce18f815d25bdb1f5e62)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix-for-v7.4
+	<no branch> (e4284bb8eb05d78cd1d79f618bd4c931d9ad33d5)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix2-for-v7.4
+	<no branch> (12f2ff98369b3b1072e8ceb98f3bdc13154304bd)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix3-for-v7.4
+	<no branch> (6a03553ffeb58e618b8938b11f59b8c8729f278c)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix4-for-v7.4
+	<no branch> (a06ba9d002b09160f99b19996ea244726765811a)
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/optee-fix-for-v7.4
+	patch
+		pinctrl: spear: replace GPLv2 license headers with SPDX-License-Identifier
+	<no branch> (c810a7d641c5daea788fd1e6e88cd9ca6d393006)
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.4-soc-fixes
+	<no branch> (8ba5d858f3477d70ac5da09b7b887e79f5fa6cea)
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.4-arm64-dt-fixes
+
+soc/newsoc
+	newsoc/ambarella
+		Merge branch 'newsoc/ambarella' into soc/newsoc
+		contains ambarella/common
+
