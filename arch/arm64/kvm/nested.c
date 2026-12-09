@@ -19,25 +19,6 @@
 #include "sys_regs.h"
 #include "vgic/vgic.h"
 
-struct vncr_tlb {
-	/* The guest's VNCR_EL2 */
-	u64			gva;
-	struct s1_walk_info	wi;
-	struct s1_walk_result	wr;
-
-	u64			hpa;
-	bool			hpa_writable;
-
-	/* -1 when not mapped on a CPU */
-	atomic_t		cpu;
-
-	/*
-	 * true if the TLB is valid. Can only be changed with the
-	 * mmu_lock held.
-	 */
-	bool			valid;
-};
-
 /*
  * Ratio of live shadow S2 MMU per vcpu. This is a trade-off between
  * memory usage and potential number of different sets of S2 PTs in
@@ -713,6 +694,13 @@ unsigned long compute_tlb_inval_range(struct kvm_s2_mmu *mmu, u64 val)
 	 * max mapping size we allow at S2.
 	 */
 	max_size = __ttl_to_size(ttl);
+
+	/*
+	 * IMPDEF behaviour: treat subpage TTL-annotated TLBI as the largest
+	 * possible invalidation. Don't try this at home, kids!
+	 */
+	if (max_size < PAGE_SIZE)
+		max_size = 0;
 
 	if (!max_size) {
 		/* Compute the maximum extent of the invalidation */
@@ -1480,7 +1468,7 @@ void kvm_arch_flush_shadow_all(struct kvm *kvm)
 		if (!WARN_ON(atomic_read(&mmu->refcnt)))
 			kvm_free_stage2_pgd(mmu);
 	}
-	kvm_uninit_stage2_mmu(kvm);
+	kvm_free_stage2_pgd(&kvm->arch.mmu);
 }
 
 /*
@@ -1651,7 +1639,7 @@ static int kvm_translate_vncr(struct kvm_vcpu *vcpu, bool *is_gmem)
 		}
 
 		vt->gva = va;
-		vt->hpa = pfn << PAGE_SHIFT;
+		vt->hpa = (pfn << PAGE_SHIFT) | offset_in_page(vt->wr.pa);
 		vt->hpa_writable = writable;
 		vt->valid = true;
 		atomic_set(&vt->cpu, -1);
@@ -1745,6 +1733,7 @@ int kvm_handle_vncr_abort(struct kvm_vcpu *vcpu)
 	case -EINVAL:
 	case -ENOENT:
 	case -EACCES:
+	case -EPERM:
 		/*
 		 * Translation failed, inject the corresponding
 		 * exception back to EL2.
@@ -1813,7 +1802,8 @@ static void kvm_map_l1_vncr(struct kvm_vcpu *vcpu)
 	 */
 	if (pgprot_val(prot) != pgprot_val(PAGE_NONE)) {
 		atomic_set(&vt->cpu, smp_processor_id());
-		__set_fixmap(vncr_fixmap(atomic_read(&vt->cpu)), vt->hpa, prot);
+		__set_fixmap(vncr_fixmap(atomic_read(&vt->cpu)),
+			     vt->hpa & PAGE_MASK, prot);
 		host_data_set_flag(L1_VNCR_MAPPED);
 	}
 }
