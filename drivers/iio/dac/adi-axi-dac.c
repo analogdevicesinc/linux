@@ -94,6 +94,9 @@
 enum {
 	AXI_DAC_DATA_INTERNAL_TONE,
 	AXI_DAC_DATA_DMA = 2,
+	AXI_DAC_DATA_INTERNAL_PRBS7 = 6,
+	AXI_DAC_DATA_INTERNAL_PRBS15 = 7,
+	AXI_DAC_DATA_INTERNAL_RAMP_NIBBLE = 10,
 	AXI_DAC_DATA_INTERNAL_RAMP_16BIT = 11,
 };
 
@@ -548,6 +551,21 @@ static int axi_dac_data_source_set(struct iio_backend *back, unsigned int chan,
 					  AXI_DAC_CHAN_CNTRL_7_REG(chan),
 					  AXI_DAC_CHAN_CNTRL_7_DATA_SEL,
 					  AXI_DAC_DATA_INTERNAL_RAMP_16BIT);
+	case IIO_BACKEND_INTERNAL_PRBS15:
+		return regmap_update_bits(st->regmap,
+					  AXI_DAC_CHAN_CNTRL_7_REG(chan),
+					  AXI_DAC_CHAN_CNTRL_7_DATA_SEL,
+					  AXI_DAC_DATA_INTERNAL_PRBS15);
+	case IIO_BACKEND_INTERNAL_RAMP_NIBBLE:
+		return regmap_update_bits(st->regmap,
+					  AXI_DAC_CHAN_CNTRL_7_REG(chan),
+					  AXI_DAC_CHAN_CNTRL_7_DATA_SEL,
+					  AXI_DAC_DATA_INTERNAL_RAMP_NIBBLE);
+	case IIO_BACKEND_INTERNAL_PRBS7:
+		return regmap_update_bits(st->regmap,
+					  AXI_DAC_CHAN_CNTRL_7_REG(chan),
+					  AXI_DAC_CHAN_CNTRL_7_DATA_SEL,
+					  AXI_DAC_DATA_INTERNAL_PRBS7);
 	default:
 		return -EINVAL;
 	}
@@ -576,6 +594,15 @@ static int axi_dac_data_source_get(struct iio_backend *back, unsigned int chan,
 		return 0;
 	case AXI_DAC_DATA_INTERNAL_RAMP_16BIT:
 		*data = IIO_BACKEND_INTERNAL_RAMP_16BIT;
+		return 0;
+	case AXI_DAC_DATA_INTERNAL_PRBS15:
+		*data = IIO_BACKEND_INTERNAL_PRBS15;
+		return 0;
+	case AXI_DAC_DATA_INTERNAL_RAMP_NIBBLE:
+		*data = IIO_BACKEND_INTERNAL_RAMP_NIBBLE;
+		return 0;
+	case AXI_DAC_DATA_INTERNAL_PRBS7:
+		*data = IIO_BACKEND_INTERNAL_PRBS7;
 		return 0;
 	default:
 		return -EIO;
