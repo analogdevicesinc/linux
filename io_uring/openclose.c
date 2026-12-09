@@ -73,7 +73,7 @@ static int __io_openat_prep(struct io_kiocb *req, const struct io_uring_sqe *sqe
 	ret = delayed_getname_uflags(&open->filename, fname, uflags);
 	if (unlikely(ret))
 		return ret;
-	req->flags |= REQ_F_NEED_CLEANUP;
+	io_req_set_flags(req, REQ_F_NEED_CLEANUP);
 
 	open->file_slot = READ_ONCE(sqe->file_index);
 	if (open->file_slot && (open->how.flags & O_CLOEXEC))
@@ -81,7 +81,7 @@ static int __io_openat_prep(struct io_kiocb *req, const struct io_uring_sqe *sqe
 
 	open->nofile = rlimit(RLIMIT_NOFILE);
 	if (io_openat_force_async(open))
-		req->flags |= REQ_F_FORCE_ASYNC;
+		io_req_set_flags(req, REQ_F_FORCE_ASYNC);
 	return 0;
 }
 
@@ -181,9 +181,7 @@ int io_openat2(struct io_kiocb *req, unsigned int issue_flags)
 		ret = io_fixed_fd_install(req, issue_flags, file,
 						open->file_slot);
 err:
-	req->flags &= ~REQ_F_NEED_CLEANUP;
-	if (ret < 0)
-		req_set_fail(req);
+	io_req_clear_flags(req, REQ_F_NEED_CLEANUP);
 	io_req_set_res(req, ret, 0);
 	return IOU_COMPLETE;
 }
@@ -269,8 +267,6 @@ int io_close(struct io_kiocb *req, unsigned int issue_flags)
 	/* No ->flush() or already async, safely close from here */
 	ret = filp_close(file, current->files);
 err:
-	if (ret < 0)
-		req_set_fail(req);
 	io_req_set_res(req, ret, 0);
 	return IOU_COMPLETE;
 }
@@ -312,8 +308,6 @@ int io_install_fixed_fd(struct io_kiocb *req, unsigned int issue_flags)
 
 	ifi = io_kiocb_to_cmd(req, struct io_fixed_install);
 	ret = receive_fd(req->file, NULL, ifi->o_flags);
-	if (ret < 0)
-		req_set_fail(req);
 	io_req_set_res(req, ret, 0);
 	return IOU_COMPLETE;
 }

@@ -441,6 +441,10 @@ static inline void blkcg_set_delay(struct blkcg_gq *blkg, u64 delay)
 	if (!old && atomic_try_cmpxchg(&blkg->use_delay, &old, -1))
 		blkcg_inc_congestion_count(blkg->blkcg);
 
+	/*
+	 * Readers can see use_delay and delay_nsec out of sync, which is
+	 * harmless as throttling is approximate.
+	 */
 	atomic64_set(&blkg->delay_nsec, delay);
 }
 
