@@ -38,6 +38,6 @@ jobs:
     with:
       ref: ${{ inputs.ref }}
       prompt: ${{ inputs.prompt }}
-      prompt-extra: ${{ inputs.prompt }}
+      prompt-extra: ${{ inputs.prompt-extra }}
       model: ${{ inputs.model }}
 
