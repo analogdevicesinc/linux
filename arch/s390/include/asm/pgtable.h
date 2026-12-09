@@ -21,6 +21,7 @@
 #include <linux/atomic.h>
 #include <linux/mmap_lock.h>
 #include <asm/ctlreg.h>
+#include <asm/machine.h>
 #include <asm/bug.h>
 #include <asm/page.h>
 #include <asm/uv.h>
@@ -1156,6 +1157,16 @@ static __always_inline void __ptep_ipte(unsigned long address, pte_t *ptep,
 		: [r1] "a" (pto), [m4] "i" (local) : "memory");
 }
 
+static __always_inline void ptep_ipte(unsigned long address, pte_t *ptep,
+				      unsigned long opt, unsigned long asce,
+				      int local)
+{
+	if (machine_has_tlb_guest())
+		__ptep_ipte(address, ptep, opt, asce, local);
+	else
+		__ptep_ipte(address, ptep, 0, 0, local);
+}
+
 static __always_inline void __ptep_ipte_range(unsigned long address, int nr,
 					      pte_t *ptep, int local)
 {
@@ -1650,6 +1661,16 @@ static __always_inline void __pmdp_idte(unsigned long addr, pmd_t *pmdp,
 	}
 }
 
+static __always_inline void pmdp_idte(unsigned long addr, pmd_t *pmdp,
+				      unsigned long opt, unsigned long asce,
+				      int local)
+{
+	if (machine_has_tlb_guest())
+		__pmdp_idte(addr, pmdp, opt, asce, local);
+	else
+		__pmdp_idte(addr, pmdp, 0, 0, local);
+}
+
 static __always_inline void __pudp_idte(unsigned long addr, pud_t *pudp,
 					unsigned long opt, unsigned long asce,
 					int local)
@@ -1675,6 +1696,16 @@ static __always_inline void __pudp_idte(unsigned long addr, pud_t *pudp,
 			  [r3] "a" (asce), [m4] "i" (local)
 			: "cc" );
 	}
+}
+
+static __always_inline void pudp_idte(unsigned long addr, pud_t *pudp,
+				      unsigned long opt, unsigned long asce,
+				      int local)
+{
+	if (machine_has_tlb_guest())
+		__pudp_idte(addr, pudp, opt, asce, local);
+	else
+		__pudp_idte(addr, pudp, 0, 0, local);
 }
 
 pmd_t pmdp_xchg_direct(struct mm_struct *, unsigned long, pmd_t *, pmd_t);
