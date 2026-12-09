@@ -536,13 +536,13 @@ compile_many_devicetrees() {
 	for ARCH in $ARCHS; do
 		dts_files_=$(echo $dts_files | tr ' ' '\n' | grep ^arch/$ARCH/boot/dts)
 		# Use -@ to export the symbols
-		# Divide in two groups, overlays/ -> dtbo, !overlays/ -> dtb
+		# Divide in two groups, {overlays/ || .dtso} -> dtbo, {!overlays/ && dts} -> dtb
 		# Make and dtc should result in identical binaries, with the
 		# only distinction being the file extension, still, the dtc
 		# method shows how to compile using only the kernel headers +
 		# dtc (can be from the package manager)
-		dtb_files=$(echo  "$dts_files_" | grep -v /overlays/ | sed 's/dts\//=/g' | cut -d'=' -f2 | sed 's/\.dts\>/.dtb/' || true)
-		dtbo_files=$(echo "$dts_files_" | grep    /overlays/ || true)
+		dtb_files=$(echo  "$dts_files_" | grep -Ev '/overlays/|\.dtso$' | sed 's/dts\//=/g' | cut -d'=' -f2 | sed 's/\.dts\>/.dtb/' || true)
+		dtbo_files=$(echo "$dts_files_" | grep -E '/overlays/|\.dtso$' || true)
 		# scripts for ./scripts/dtc/dtc
 		ARCH=$ARCH make -j$(nproc) allnoconfig scripts
 		# DTB: use make
