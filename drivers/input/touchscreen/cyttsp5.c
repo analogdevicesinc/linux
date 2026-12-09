@@ -206,7 +206,6 @@ struct cyttsp5 {
 	int num_prv_rec;
 	struct regmap *regmap;
 	struct touchscreen_properties prop;
-	struct regulator_bulk_data supplies[2];
 };
 
 /*
@@ -813,16 +812,10 @@ static int cyttsp5_startup(struct cyttsp5 *ts)
 	return error;
 }
 
-static void cyttsp5_cleanup(void *data)
-{
-	struct cyttsp5 *ts = data;
-
-	regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
-}
-
 static int cyttsp5_probe(struct device *dev, struct regmap *regmap, int irq,
 			 const char *name)
 {
+	static const char * const supplies[] = { "vdd", "vddio" };
 	struct cyttsp5 *ts;
 	struct cyttsp5_sysinfo *si;
 	int error, i;
@@ -840,20 +833,11 @@ static int cyttsp5_probe(struct device *dev, struct regmap *regmap, int irq,
 	init_completion(&ts->cmd_done);
 
 	/* Power up the device */
-	ts->supplies[0].supply = "vdd";
-	ts->supplies[1].supply = "vddio";
-	error = devm_regulator_bulk_get(dev, ARRAY_SIZE(ts->supplies),
-					ts->supplies);
+	error = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(supplies),
+					       supplies);
 	if (error)
-		return dev_err_probe(ts->dev, error, "Failed to get regulators\n");
-
-	error = devm_add_action_or_reset(dev, cyttsp5_cleanup, ts);
-	if (error)
-		return error;
-
-	error = regulator_bulk_enable(ARRAY_SIZE(ts->supplies), ts->supplies);
-	if (error)
-		return dev_err_probe(ts->dev, error, "Failed to enable regulators\n");
+		return dev_err_probe(dev, error,
+				     "Failed to enable regulators\n");
 
 	ts->input = devm_input_allocate_device(dev);
 	if (!ts->input) {
