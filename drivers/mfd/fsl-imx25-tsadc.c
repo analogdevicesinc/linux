@@ -18,6 +18,7 @@
 
 static const struct regmap_config mx25_tsadc_regmap_config = {
 	.max_register = 8,
+	.use_raw_spinlock = true,
 	.reg_bits = 32,
 	.val_bits = 32,
 	.reg_stride = 4,
