@@ -14,7 +14,6 @@
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/hid.h>
-#include <linux/hidraw.h>
 #include <linux/i2c.h>
 #include <linux/gpio/driver.h>
 #include <linux/iio/iio.h>
@@ -136,6 +135,7 @@ struct mcp2221 {
 	u8 gpio_dir;
 	u8 mode[4];
 #if IS_REACHABLE(CONFIG_IIO)
+	unsigned int iio_init_retries;
 	struct iio_chan_spec iio_channels[3];
 	u16 adc_values[3];
 	u8 adc_scale;
@@ -1190,7 +1190,6 @@ static void mcp_init_work(struct work_struct *work)
 	struct iio_dev *indio_dev;
 	struct mcp2221 *mcp = container_of(work, struct mcp2221, init_work.work);
 	struct mcp2221_iio *data;
-	static int retries = 5;
 	int ret, num_channels;
 
 	hid_hw_power(mcp->hdev, PM_HINT_FULLON);
@@ -1238,8 +1237,9 @@ reschedule_task:
 	mutex_unlock(&mcp->lock);
 	hid_hw_power(mcp->hdev, PM_HINT_NORMAL);
 
-	if (!retries--)
+	if (!mcp->iio_init_retries)
 		return;
+	mcp->iio_init_retries--;
 
 	/* Device is not ready to read SRAM or FLASH data, try again */
 	schedule_delayed_work(&mcp->init_work, msecs_to_jiffies(100));
@@ -1346,6 +1346,7 @@ static int mcp2221_probe(struct hid_device *hdev,
 #endif
 
 #if IS_REACHABLE(CONFIG_IIO)
+	mcp->iio_init_retries = 5;
 	INIT_DELAYED_WORK(&mcp->init_work, mcp_init_work);
 	if (!gpio_mode_enforce)
 		schedule_delayed_work(&mcp->init_work, msecs_to_jiffies(100));
