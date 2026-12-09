@@ -1449,7 +1449,7 @@ static int charger_manager_probe(struct platform_device *pdev)
 	psy_cfg.drv_data = cm;
 
 	/* Initialize alarm timer */
-	if (alarmtimer_get_rtcdev()) {
+	if (alarmtimer_has_rtcdev()) {
 		cm_timer = devm_kzalloc_obj(cm->dev, *cm_timer);
 		if (!cm_timer)
 			return -ENOMEM;
