@@ -313,6 +313,14 @@ target_luns_data_has_changed(struct se_node_acl *nacl, struct se_dev_entry *new,
 	rcu_read_unlock();
 }
 
+static void target_free_dev_entry(struct rcu_head *head)
+{
+	struct se_dev_entry *deve = container_of(head, struct se_dev_entry,
+						 rcu_head);
+	free_percpu(deve->stats);
+	kfree(deve);
+}
+
 int core_enable_device_list_for_node(
 	struct se_lun *lun,
 	struct se_lun_acl *lun_acl,
@@ -399,7 +407,7 @@ int core_enable_device_list_for_node(
 		wait_for_completion(&orig->pr_comp);
 
 		target_luns_data_has_changed(nacl, new, true);
-		kfree_rcu(orig, rcu_head);
+		call_rcu(&orig->rcu_head, target_free_dev_entry);
 		return 0;
 	}
 
@@ -419,14 +427,6 @@ free_stats:
 free_deve:
 	kfree(new);
 	return ret;
-}
-
-static void target_free_dev_entry(struct rcu_head *head)
-{
-	struct se_dev_entry *deve = container_of(head, struct se_dev_entry,
-						 rcu_head);
-	free_percpu(deve->stats);
-	kfree(deve);
 }
 
 void core_disable_device_list_for_node(
