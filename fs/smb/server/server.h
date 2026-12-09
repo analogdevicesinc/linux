@@ -51,6 +51,7 @@ struct ksmbd_server_config {
 	char			*conf[SERVER_CONF_WORK_GROUP + 1];
 	struct task_struct	*dh_task;
 	bool			bind_interfaces_only;
+	u8			request_wq_mode;
 	/* AAPL model string for Finder icon, e.g. "Xserve" */
 	char			aapl_model[32];
 };
@@ -72,7 +73,8 @@ static inline int ksmbd_server_running(void)
 
 static inline int ksmbd_server_configurable(void)
 {
-	return READ_ONCE(server_conf.state) < SERVER_STATE_RESETTING;
+	/* Pairs with the release in server_conf_init(). */
+	return smp_load_acquire(&server_conf.state) < SERVER_STATE_RESETTING;
 }
 
 int server_queue_ctrl_init_work(void);
