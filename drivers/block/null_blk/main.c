@@ -1893,6 +1893,21 @@ static int null_setup_tagset(struct nullb *nullb)
 
 static int null_validate_conf(struct nullb_device *dev)
 {
+	sector_t nr_sectors;
+
+	if (check_mul_overflow((sector_t)dev->size,
+			       (sector_t)(SZ_1M >> SECTOR_SHIFT), &nr_sectors) ||
+	    nr_sectors > BLK_DEV_MAX_SECTORS) {
+		pr_err("Device size is too large\n");
+		return -EINVAL;
+	}
+
+	if (dev->home_node != NUMA_NO_NODE &&
+	    (dev->home_node >= nr_node_ids || !node_online(dev->home_node))) {
+		pr_err("invalid home_node value\n");
+		return -EINVAL;
+	}
+
 	if (dev->queue_mode == NULL_Q_RQ) {
 		pr_err("legacy IO path is no longer available\n");
 		return -EINVAL;
