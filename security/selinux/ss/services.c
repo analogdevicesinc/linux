@@ -40,6 +40,7 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/string_helpers.h>
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
 #include <linux/errno.h>
@@ -464,7 +465,7 @@ static void security_dump_masked_av(struct policydb *policydb,
 	const char *tclass_name;
 	char *scontext_name = NULL;
 	char *tcontext_name = NULL;
-	char *permission_names[SEL_VEC_MAX];
+	char *permission_names[SEL_VEC_MAX] = {};
 	int index;
 	u32 length;
 	bool need_comma = false;
@@ -640,12 +641,11 @@ static void context_struct_compute_av(struct policydb *policydb,
 		memset(xperms, 0, sizeof(*xperms));
 	}
 
-	if (unlikely(!tclass || tclass > policydb->p_classes.nprim)) {
+	tclass_datum = policydb_class_datum(policydb, tclass);
+	if (unlikely(!tclass_datum)) {
 		pr_warn_ratelimited("SELinux:  Invalid class %u\n", tclass);
 		return;
 	}
-
-	tclass_datum = policydb->class_val_to_struct[tclass - 1];
 
 	/*
 	 * If a specific type enforcement rule was defined for
@@ -783,11 +783,11 @@ static int security_compute_validatetrans(u32 oldsid, u32 newsid, u32 tasksid,
 	else
 		tclass = orig_tclass;
 
-	if (!tclass || tclass > policydb->p_classes.nprim) {
+	tclass_datum = policydb_class_datum(policydb, tclass);
+	if (!tclass_datum) {
 		rc = -EINVAL;
 		goto out;
 	}
-	tclass_datum = policydb->class_val_to_struct[tclass - 1];
 
 	oentry = sidtab_search_entry(sidtab, oldsid);
 	if (!oentry) {
@@ -1614,6 +1614,8 @@ retry:
 			context.str = NULL;
 		}
 		context_destroy(&context);
+		/* string_to_context_struct() mutated scontext2, restore it */
+		memcpy(scontext2, scontext, scontext_len);
 		goto retry;
 	}
 	context_destroy(&context);
@@ -1784,7 +1786,6 @@ static int security_compute_sid(u32 ssid,
 	}
 
 retry:
-	cladatum = NULL;
 	context_init(&newcontext);
 
 	rcu_read_lock();
@@ -1821,8 +1822,7 @@ retry:
 	scontext = &sentry->context;
 	tcontext = &tentry->context;
 
-	if (tclass && tclass <= policydb->p_classes.nprim)
-		cladatum = policydb->class_val_to_struct[tclass - 1];
+	cladatum = policydb_class_datum(policydb, tclass);
 
 	/* Set the user identity. */
 	switch (specified) {
@@ -2286,7 +2286,10 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
 		selinux_complete_init();
 	}
 
-	/* Free the old policy */
+	/*
+	 * Free the old policy.  The grace period must also precede the AVC
+	 * flush (see avc_compute_av()); do not convert to call_rcu().
+	 */
 	synchronize_rcu();
 	selinux_policy_free(oldpolicy);
 	kfree(load_state->convert_data);
@@ -2481,13 +2484,10 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else {
 		*out_sid = SECINITSID_PORT;
 	}
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2534,12 +2534,9 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else
 		*out_sid = SECINITSID_UNLABELED;
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2587,12 +2584,9 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else
 		*out_sid = SECINITSID_UNLABELED;
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2643,12 +2637,9 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else
 		*if_sid = SECINITSID_NETIF;
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2898,8 +2889,6 @@ retry:
 			rcu_read_unlock();
 			goto retry;
 		}
-		if (rc)
-			goto out;
 	} else {
 		rc = __security_genfs_sid(policy, fstype, "/",
 					SECCLASS_DIR, &sbsec->sid);
@@ -2915,7 +2904,6 @@ retry:
 		}
 	}
 
-out:
 	rcu_read_unlock();
 	return rc;
 }
@@ -2960,11 +2948,7 @@ int security_get_bools(struct selinux_policy *policy,
 out:
 	return rc;
 err:
-	if (*names) {
-		for (i = 0; i < *len; i++)
-			kfree((*names)[i]);
-		kfree(*names);
-	}
+	kfree_strarray(*names, *len);
 	kfree(*values);
 	*len = 0;
 	*names = NULL;
@@ -3035,7 +3019,9 @@ int security_set_bools(u32 len, const int *values)
 	/*
 	 * Free the conditional portions of the old policydb
 	 * that were copied for the new policy, and the oldpolicy
-	 * structure itself but not what it references.
+	 * structure itself but not what it references.  The grace
+	 * period must also precede the AVC flush (see avc_compute_av());
+	 * do not convert to call_rcu().
 	 */
 	synchronize_rcu();
 	selinux_policy_cond_free(oldpolicy);
@@ -3070,6 +3056,22 @@ out:
 	return rc;
 }
 
+/*
+ * security_get_bool_index() - look up the index of a boolean by name in the
+ * given policy, e.g. one not yet committed.  Returns -ENOENT if the policy
+ * does not define the boolean.
+ */
+int security_get_bool_index(struct selinux_policy *policy, const char *name)
+{
+	struct cond_bool_datum *booldatum;
+
+	booldatum = symtab_search(&policy->policydb.p_bools, name);
+	if (!booldatum)
+		return -ENOENT;
+
+	return booldatum->value - 1;
+}
+
 static int security_preserve_bools(struct selinux_policy *oldpolicy,
 				struct selinux_policy *newpolicy)
 {
@@ -3090,11 +3092,7 @@ static int security_preserve_bools(struct selinux_policy *oldpolicy,
 	evaluate_cond_nodes(&newpolicy->policydb);
 
 out:
-	if (bnames) {
-		for (i = 0; i < nbools; i++)
-			kfree(bnames[i]);
-	}
-	kfree(bnames);
+	kfree_strarray(bnames, nbools);
 	kfree(bvalues);
 	return rc;
 }
@@ -3336,9 +3334,7 @@ out:
 	return rc;
 
 err:
-	for (i = 0; i < *nclasses; i++)
-		kfree((*classes)[i]);
-	kfree(*classes);
+	kfree_strarray(*classes, *nclasses);
 	return rc;
 }
 
@@ -3359,7 +3355,6 @@ int security_get_permissions(struct selinux_policy *policy,
 			     const char *class, char ***perms, u32 *nperms)
 {
 	struct policydb *policydb;
-	u32 i;
 	int rc;
 	struct class_datum *match;
 
@@ -3395,9 +3390,7 @@ out:
 	return rc;
 
 err:
-	for (i = 0; i < *nperms; i++)
-		kfree((*perms)[i]);
-	kfree(*perms);
+	kfree_strarray(*perms, *nperms);
 	return rc;
 }
 
