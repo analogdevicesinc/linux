@@ -37,6 +37,7 @@
 #include <asm/regdef.h>
 #include <asm/uasm.h>
 #include <asm/setup.h>
+#include <asm/bugs.h>
 #include <asm/tlbex.h>
 
 static int mips_xpa_disabled;
@@ -83,8 +84,6 @@ static inline int r4k_250MHZhwbug(void)
 	/* XXX: We should probe for the presence of this bug, but we don't. */
 	return 0;
 }
-
-extern int sb1250_m3_workaround_needed(void);
 
 static inline int __maybe_unused bcm1250_m3_war(void)
 {
