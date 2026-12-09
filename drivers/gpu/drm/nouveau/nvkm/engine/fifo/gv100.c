@@ -42,9 +42,10 @@ gv100_chan_ramfc_write(struct nvkm_chan *chan, u64 offset, u64 length, u32 devm,
 {
 	const u64 userd = nvkm_memory_addr(chan->userd.mem) + chan->userd.base;
 	const u32 limit2 = ilog2(length / 8);
+	const u32 target = nvkm_memory_aperture(chan->userd.mem);
 
 	nvkm_kmap(chan->inst);
-	nvkm_wo32(chan->inst, 0x008, lower_32_bits(userd));
+	nvkm_wo32(chan->inst, 0x008, lower_32_bits(userd) | target);
 	nvkm_wo32(chan->inst, 0x00c, upper_32_bits(userd));
 	nvkm_wo32(chan->inst, 0x010, 0x0000face);
 	nvkm_wo32(chan->inst, 0x030, 0x7ffff902);
@@ -183,8 +184,11 @@ gv100_runl_insert_chan(struct nvkm_chan *chan, struct nvkm_memory *memory, u64 o
 {
 	const u64 user = nvkm_memory_addr(chan->userd.mem) + chan->userd.base;
 	const u64 inst = chan->inst->addr;
+	const u32 userd_aperture = nvkm_memory_aperture(chan->userd.mem);
+	const u32 inst_aperture = nvkm_memory_aperture(chan->inst->memory);
 
-	nvkm_wo32(memory, offset + 0x0, lower_32_bits(user) | chan->runq << 1);
+	nvkm_wo32(memory, offset + 0x0, lower_32_bits(user) | (userd_aperture << 6) |
+		  (inst_aperture << 4) | (chan->runq << 1));
 	nvkm_wo32(memory, offset + 0x4, upper_32_bits(user));
 	nvkm_wo32(memory, offset + 0x8, lower_32_bits(inst) | chan->id);
 	nvkm_wo32(memory, offset + 0xc, upper_32_bits(inst));

@@ -57,7 +57,7 @@ gv100_fault_buffer_process(struct work_struct *work)
 		nvkm_wr32(device, buffer->get, get);
 
 		info.addr   = ((u64)addrhi << 32) | addrlo;
-		info.inst   = ((u64)insthi << 32) | instlo;
+		info.inst   = ((u64)insthi << 32) | (instlo & 0xfffff000);
 		info.time   = ((u64)timehi << 32) | timelo;
 		info.engine = (info0 & 0x000000ff);
 		info.valid  = (info1 & 0x80000000) >> 31;

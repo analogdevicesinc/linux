@@ -54,7 +54,9 @@ gf100_bar_bar1_init(struct nvkm_bar *base)
 	struct nvkm_device *device = base->subdev.device;
 	struct gf100_bar *bar = gf100_bar(base);
 	const u32 addr = nvkm_memory_addr(bar->bar[1].inst) >> 12;
-	nvkm_wr32(device, 0x001704, 0x80000000 | addr);
+	const u32 aperture = nvkm_memory_aperture(bar->bar[1].inst);
+
+	nvkm_wr32(device, 0x001704, 0x80000000 | (aperture << 28) | addr);
 }
 
 struct nvkm_vmm *
@@ -75,9 +77,11 @@ gf100_bar_bar2_init(struct nvkm_bar *base)
 	struct nvkm_device *device = base->subdev.device;
 	struct gf100_bar *bar = gf100_bar(base);
 	u32 addr = nvkm_memory_addr(bar->bar[0].inst) >> 12;
+	const u32 aperture = nvkm_memory_aperture(bar->bar[0].inst);
+
 	if (bar->bar2_halve)
 		addr |= 0x40000000;
-	nvkm_wr32(device, 0x001714, 0x80000000 | addr);
+	nvkm_wr32(device, 0x001714, 0x80000000 | (aperture << 28) | addr);
 }
 
 static int
