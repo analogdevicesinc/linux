@@ -1966,9 +1966,15 @@ static bool pktgen_name_in_use(const struct pktgen_net *pn, const char *ifname)
 {
 	struct pktgen_thread *t;
 
-	list_for_each_entry(t, &pn->pktgen_threads, th_list)
-		if (pktgen_find_dev(t, ifname))
+	list_for_each_entry(t, &pn->pktgen_threads, th_list) {
+		bool found;
+
+		if_lock(t);
+		found = pktgen_find_dev(t, ifname);
+		if_unlock(t);
+		if (found)
 			return true;
+	}
 	return false;
 }
 
@@ -1981,15 +1987,15 @@ static bool pktgen_mark_dev(const struct pktgen_net *pn,
 	bool marked = false;
 
 	list_for_each_entry(t, &pn->pktgen_threads, th_list) {
-		rcu_read_lock();
-		list_for_each_entry_rcu(pkt_dev, &t->if_list, list) {
+		if_lock(t);
+		list_for_each_entry(pkt_dev, &t->if_list, list) {
 			if (pkt_dev->odev != dev)
 				continue;
 			pkt_dev->removal_mark = 1;
 			t->control |= T_REMDEV;
 			marked = true;
 		}
-		rcu_read_unlock();
+		if_unlock(t);
 	}
 	return marked;
 }
@@ -3761,14 +3767,14 @@ static struct pktgen_dev *pktgen_find_dev(struct pktgen_thread *t,
 {
 	struct pktgen_dev *p, *pkt_dev = NULL;
 
-	rcu_read_lock();
-	list_for_each_entry_rcu(p, &t->if_list, list)
+	lockdep_assert_held(&t->if_lock);
+
+	list_for_each_entry(p, &t->if_list, list)
 		if (!strcmp(p->odevname, ifname)) {
 			pkt_dev = p;
 			break;
 		}
 
-	rcu_read_unlock();
 	pr_debug("find_dev(%s) returning %p\n", ifname, pkt_dev);
 	return pkt_dev;
 }

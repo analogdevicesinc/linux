@@ -23,6 +23,7 @@
 	FN(TCP_STATE)			\
 	FN(TCP_KEEPALIVE_TIMEOUT)	\
 	FN(TCP_DISCONNECT_WITH_DATA)	\
+	FN(TCP_LISTEN_OVERFLOW)		\
 	FN(MPTCP_RST_EUNSPEC)		\
 	FN(MPTCP_RST_EMPTCP)		\
 	FN(MPTCP_RST_ERESOURCE)		\
@@ -123,6 +124,12 @@ enum sk_rst_reason {
 	 * disconnecting, so we have to send an RST.
 	 */
 	SK_RST_REASON_TCP_DISCONNECT_WITH_DATA,
+	/**
+	 * @SK_RST_REASON_TCP_LISTEN_OVERFLOW: child socket could not be
+	 * created, e.g. accept queue is full. Only sent when
+	 * net.ipv4.tcp_abort_on_overflow is set.
+	 */
+	SK_RST_REASON_TCP_LISTEN_OVERFLOW,
 
 	/* Copy from include/uapi/linux/mptcp.h.
 	 * These reset fields will not be changed since they adhere to
