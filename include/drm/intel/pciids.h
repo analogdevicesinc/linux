@@ -914,6 +914,7 @@
 
 /* NVL-P */
 #define INTEL_NVLP_IDS(MACRO__, ...) \
+	MACRO__(0xD74F, ## __VA_ARGS__), \
 	MACRO__(0xD750, ## __VA_ARGS__), \
 	MACRO__(0xD751, ## __VA_ARGS__), \
 	MACRO__(0xD752, ## __VA_ARGS__), \
