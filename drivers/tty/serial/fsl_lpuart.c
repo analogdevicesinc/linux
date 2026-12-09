@@ -203,7 +203,7 @@
 #define UARTDATA_MASK		0x3ff
 
 #define UARTMODIR_IREN		0x00020000
-#define UARTMODIR_RTSWATER	GENMASK(10, 8)
+#define UARTMODIR_RTSWATER	GENMASK(13, 8)
 #define UARTMODIR_TXCTSSRC	0x00000020
 #define UARTMODIR_TXCTSC	0x00000010
 #define UARTMODIR_RXRTSE	0x00000008
@@ -1695,6 +1695,7 @@ static void lpuart32_setup_watermark(struct lpuart_port *sport)
 	/* set RTS watermark */
 	if (!uart_console(&sport->port)) {
 		val = lpuart32_read(&sport->port, UARTMODIR);
+		val &= ~UARTMODIR_RTSWATER;
 		val |= FIELD_PREP(UARTMODIR_RTSWATER, sport->rxfifo_size >> 1);
 		lpuart32_write(&sport->port, val, UARTMODIR);
 	}
@@ -1889,7 +1890,19 @@ static void lpuart32_hw_setup(struct lpuart_port *sport)
 static int lpuart32_startup(struct uart_port *port)
 {
 	struct lpuart_port *sport = container_of(port, struct lpuart_port, port);
-	u32 fifo;
+	u32 fifo, modem;
+
+	/*
+	 * The hardware flow control is configured by set_termios(), which the
+	 * serial core calls after startup() to apply the termios settings. Keep
+	 * it disabled until then, otherwise the RXRTSE left over from the
+	 * previous session asserts RTS as soon as the receiver is enabled
+	 * below, and the remote side may start sending while set_termios()
+	 * still reconfigures the receiver.
+	 */
+	modem = lpuart32_read(port, UARTMODIR);
+	modem &= ~(UARTMODIR_RXRTSE | UARTMODIR_TXCTSE);
+	lpuart32_write(port, modem, UARTMODIR);
 
 	/* determine FIFO size */
 	fifo = lpuart32_read(port, UARTFIFO);
@@ -1934,10 +1947,15 @@ static void lpuart_dma_shutdown(struct lpuart_port *sport)
 		sport->lpuart_dma_tx_use = false;
 	}
 
-	if (sport->dma_tx_chan)
+	if (sport->dma_tx_chan) {
 		dma_release_channel(sport->dma_tx_chan);
-	if (sport->dma_rx_chan)
+		sport->dma_tx_chan = NULL;
+	}
+
+	if (sport->dma_rx_chan) {
 		dma_release_channel(sport->dma_rx_chan);
+		sport->dma_rx_chan = NULL;
+	}
 }
 
 static void lpuart_shutdown(struct uart_port *port)
@@ -2241,6 +2259,20 @@ lpuart32_set_termios(struct uart_port *port, struct ktermios *termios,
 	unsigned int  baud;
 	unsigned int old_csize = old ? old->c_cflag & CSIZE : CS8;
 
+	/* ask the core to calculate the divisor */
+	baud = uart_get_baud_rate(port, termios, old, 50, port->uartclk / 4);
+
+	/*
+	 * Need to update the Ring buffer length according to the selected
+	 * baud rate and restart Rx DMA path.
+	 *
+	 * Since timer function acquires port->lock, need to stop before
+	 * acquiring same lock because otherwise timer_delete_sync() can deadlock.
+	 */
+	if (old && sport->lpuart_dma_rx_use)
+		lpuart_dma_rx_free(port);
+
+	uart_port_lock_irqsave(port, &flags);
 	ctrl = old_ctrl = lpuart32_read(port, UARTCTRL);
 	bd = lpuart32_read(port, UARTBAUD);
 	modem = lpuart32_read(port, UARTMODIR);
@@ -2320,21 +2352,6 @@ lpuart32_set_termios(struct uart_port *port, struct ktermios *termios,
 		ctrl &= ~UARTCTRL_PE;
 	}
 
-	/* ask the core to calculate the divisor */
-	baud = uart_get_baud_rate(port, termios, old, 50, port->uartclk / 4);
-
-	/*
-	 * Need to update the Ring buffer length according to the selected
-	 * baud rate and restart Rx DMA path.
-	 *
-	 * Since timer function acqures port->lock, need to stop before
-	 * acquring same lock because otherwise timer_delete_sync() can deadlock.
-	 */
-	if (old && sport->lpuart_dma_rx_use)
-		lpuart_dma_rx_free(port);
-
-	uart_port_lock_irqsave(port, &flags);
-
 	port->read_status_mask = 0;
 	if (termios->c_iflag & INPCK)
 		port->read_status_mask |= UARTSTAT_FE | UARTSTAT_PE;
@@ -2360,9 +2377,12 @@ lpuart32_set_termios(struct uart_port *port, struct ktermios *termios,
 
 	/*
 	 * disable CTS to ensure the transmit engine is not blocked by the flow
-	 * control when there is dirty data in TX FIFO
+	 * control when there is dirty data in TX FIFO, and deassert RTS to ask
+	 * the remote to stop sending before the receiver is disabled and the
+	 * baud rate is changed below
 	 */
-	lpuart32_write(port, modem & ~UARTMODIR_TXCTSE, UARTMODIR);
+	lpuart32_write(port, modem & ~(UARTMODIR_TXCTSE | UARTMODIR_RXRTSE),
+		       UARTMODIR);
 
 	/*
 	 * LPUART Transmission Complete Flag may never be set while queuing a break
@@ -2380,7 +2400,7 @@ lpuart32_set_termios(struct uart_port *port, struct ktermios *termios,
 	lpuart32_serial_setbrg(sport, baud);
 	/* restore control register */
 	lpuart32_write(port, ctrl, UARTCTRL);
-	/* re-enable the CTS if needed */
+	/* re-enable the CTS/RTS if needed */
 	lpuart32_write(port, modem, UARTMODIR);
 
 	if ((ctrl & (UARTCTRL_PE | UARTCTRL_M)) == UARTCTRL_PE)
@@ -2431,8 +2451,6 @@ static int lpuart_verify_port(struct uart_port *port, struct serial_struct *ser)
 	if (port->uartclk / 16 != ser->baud_base)
 		ret = -EINVAL;
 	if (port->iobase != ser->port)
-		ret = -EINVAL;
-	if (ser->hub6 != 0)
 		ret = -EINVAL;
 	return ret;
 }
@@ -2987,7 +3005,6 @@ failed_get_rs485:
 failed_reset:
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
 	lpuart_disable_clks(sport);
 	return ret;
 }
@@ -3008,7 +3025,6 @@ static void lpuart_remove(struct platform_device *pdev)
 
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
 }
 
 static int lpuart_runtime_suspend(struct device *dev)

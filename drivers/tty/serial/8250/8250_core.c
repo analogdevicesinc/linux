@@ -307,9 +307,6 @@ static void univ8250_release_irq(struct uart_8250_port *up)
 		serial_unlink_irq_chain(up);
 }
 
-const struct uart_ops *univ8250_port_base_ops;
-struct uart_ops univ8250_port_ops;
-
 static const struct uart_8250_ops univ8250_driver_ops = {
 	.setup_irq	= univ8250_setup_irq,
 	.release_irq	= univ8250_release_irq,
@@ -352,9 +349,6 @@ struct uart_8250_port *serial8250_setup_port(int index)
 	up->port.port_id = index;
 
 	serial8250_init_port(up);
-	if (!univ8250_port_base_ops)
-		univ8250_port_base_ops = up->port.ops;
-	up->port.ops = &univ8250_port_ops;
 
 	timer_setup(&up->timer, serial8250_timeout, 0);
 
@@ -686,8 +680,6 @@ static bool serial8250_match_port(const struct uart_port *port1,
 		return false;
 	else if (port1->iotype == UPIO_PORT)
 		return port1->iobase == port2->iobase;
-	else if (port1->iotype == UPIO_HUB6)
-		return hub6_match_port(port1, port2);
 	else if (uart_iotype_mmio(port1->iotype))
 		return port1->mapbase == port2->mapbase;
 	else
@@ -800,6 +792,7 @@ static int __serial8250_register_8250_port(struct uart_8250_port *uart,
 	 * Only call mctrl_gpio_init(), if the device has no ACPI
 	 * companion device
 	 */
+	uart->gpios = NULL;
 	if (uart->port.dev && !has_acpi_companion(uart->port.dev)) {
 		struct mctrl_gpios *gpios = mctrl_gpio_init(&uart->port, 0);
 		if (IS_ERR(gpios))
@@ -929,6 +922,7 @@ struct uart_8250_port *serial8250_register_8250_port(const struct uart_8250_port
 	ret = __serial8250_register_8250_port(uart, up);
 	if (ret < 0) {
 		uart->port.dev = NULL;
+		uart->gpios = NULL;
 		return ERR_PTR(ret);
 	}
 
@@ -953,6 +947,7 @@ void serial8250_unregister_port(struct uart_8250_port *uart)
 	}
 
 	uart_remove_one_port(&serial8250_reg, &uart->port);
+	uart->gpios = NULL;
 	if (serial8250_isa_devs) {
 		uart->port.flags &= ~UPF_BOOT_AUTOCONF;
 		uart->port.type = PORT_UNKNOWN;

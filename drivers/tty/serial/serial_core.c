@@ -818,7 +818,7 @@ static int uart_get_info(struct tty_port *port, struct serial_struct *retinfo)
 				ASYNC_CLOSING_WAIT_NONE :
 				jiffies_to_msecs(port->closing_wait) / 10;
 	retinfo->custom_divisor  = uport->custom_divisor;
-	retinfo->hub6	    = uport->hub6;
+	retinfo->hub6		 = 0; /* No longer supported */
 	retinfo->io_type         = uport->iotype;
 	retinfo->iomem_reg_shift = uport->regshift;
 	retinfo->iomem_base      = (void *)(unsigned long)uport->mapbase;
@@ -839,14 +839,13 @@ static int uart_change_port(struct uart_port *uport,
 			    const struct serial_struct *new_info,
 			    unsigned long new_port)
 {
+	unsigned int old_type, old_iotype, old_shift;
 	unsigned long old_iobase, old_mapbase;
-	unsigned int old_type, old_iotype, old_hub6, old_shift;
 	int retval;
 
 	old_iobase = uport->iobase;
 	old_mapbase = uport->mapbase;
 	old_type = uport->type;
-	old_hub6 = uport->hub6;
 	old_iotype = uport->iotype;
 	old_shift = uport->regshift;
 
@@ -855,7 +854,6 @@ static int uart_change_port(struct uart_port *uport,
 
 	uport->iobase = new_port;
 	uport->type = new_info->type;
-	uport->hub6 = new_info->hub6;
 	uport->iotype = new_info->io_type;
 	uport->regshift = new_info->iomem_reg_shift;
 	uport->mapbase = (unsigned long)new_info->iomem_base;
@@ -873,7 +871,6 @@ static int uart_change_port(struct uart_port *uport,
 	 */
 	uport->iobase = old_iobase;
 	uport->type = old_type;
-	uport->hub6 = old_hub6;
 	uport->iotype = old_iotype;
 	uport->regshift = old_shift;
 	uport->mapbase = old_mapbase;
@@ -930,7 +927,6 @@ static int uart_set_info(struct tty_struct *tty, struct tty_port *port,
 	change_port = !(uport->flags & UPF_FIXED_PORT)
 		&& (new_port != uport->iobase ||
 		    (unsigned long)new_info->iomem_base != uport->mapbase ||
-		    new_info->hub6 != uport->hub6 ||
 		    new_info->io_type != uport->iotype ||
 		    new_info->iomem_reg_shift != uport->regshift ||
 		    new_info->type != uport->type);
@@ -945,6 +941,11 @@ static int uart_set_info(struct tty_struct *tty, struct tty_port *port,
 		if (uartclk == 0)
 			return -EINVAL;
 	}
+
+	/* hub6 is no longer supported */
+	if (new_info->hub6 != 0)
+		return -EINVAL;
+
 	if (!capable(CAP_SYS_ADMIN)) {
 		if (change_irq || change_port ||
 		    (new_info->baud_base != uport->uartclk / 16) ||
@@ -1093,7 +1094,13 @@ static int uart_tiocmget(struct tty_struct *tty)
 	guard(mutex)(&port->mutex);
 
 	uport = uart_port_check(state);
-	if (!uport || tty_io_error(tty))
+	/*
+	 * TTY_IO_ERROR alone does not tell whether the hardware can be
+	 * accessed: on last close it is set only after the port has been
+	 * powered down and port->mutex dropped. Check the power state too.
+	 */
+	if (!uport || tty_io_error(tty) ||
+	    state->pm_state != UART_PM_STATE_ON)
 		return -EIO;
 
 	guard(uart_port_lock_irq)(uport);
@@ -2016,7 +2023,6 @@ bool uart_iotype_io(enum uart_iotype iotype)
 {
 	switch (iotype) {
 	case UPIO_PORT:
-	case UPIO_HUB6:
 		return true;
 	default:
 		return false;
@@ -2541,14 +2547,10 @@ void uart_get_ioinfos(struct uart_port *port, char *buf, size_t size)
 {
 	buf[0] = '\0';
 
-	if (uart_iotype_mmio(port->iotype)) {
+	if (uart_iotype_mmio(port->iotype))
 		scnprintf(buf, size, " MMIO%s:%pa", uart_get_mmio_width(port), &port->mapbase);
-	} else if (uart_iotype_io(port->iotype)) {
-		if (port->iotype == UPIO_PORT)
-			scnprintf(buf, size, " I/O:0x%lx", port->iobase);
-		else if (port->iotype == UPIO_HUB6)
-			scnprintf(buf, size, " I/O:0x%lx, offset 0x%x", port->iobase, port->hub6);
-	}
+	else if (uart_iotype_io(port->iotype))
+		scnprintf(buf, size, " I/O:0x%lx", port->iobase);
 }
 EXPORT_SYMBOL(uart_get_ioinfos);
 
@@ -3252,9 +3254,7 @@ static void serial_core_remove_one_port(struct uart_driver *drv,
 
 	scoped_guard(mutex, &port->mutex) {
 		port->console = false;
-
-		if (tty_port_initialized(port))
-			uart_shutdown(NULL, state);
+		uart_shutdown(NULL, state);
 	}
 
 	/*
