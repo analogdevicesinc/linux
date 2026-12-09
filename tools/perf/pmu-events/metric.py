@@ -273,16 +273,36 @@ class Operator(Expression):
     lhs = self.lhs.Simplify()
     rhs = self.rhs.Simplify()
     if isinstance(lhs, Constant) and isinstance(rhs, Constant):
-      return Constant(ast.literal_eval(lhs.value + self.operator + rhs.value))
+      l = decimal.Decimal(lhs.value)
+      r = decimal.Decimal(rhs.value)
+      if self.operator == '|':
+        return Constant(0 if l == 0 and r == 0 else 1)
+      if self.operator == '&':
+        return Constant(1 if l != 0 and r != 0 else 0)
+      if self.operator == '^':
+        return Constant(1 if (l == 0) != (r == 0) else 0)
+      if self.operator == '<':
+        return Constant(1 if l < r else 0)
+      if self.operator == '>':
+        return Constant(1 if l > r else 0)
+      if self.operator == '+':
+        return Constant(l + r)
+      if self.operator == '-':
+        return Constant(l - r)
+      if self.operator == '*':
+        return Constant(l * r)
+      if self.operator == '/' and r != 0:
+        return Constant(l / r)
+      if self.operator == '%' and int(r) != 0:
+        li, ri = int(l), int(r)
+        # Match C integer remainder (truncating toward zero) used by perf's expr.y.
+        return Constant(li - int(li / ri) * ri)
 
-    if isinstance(self.lhs, Constant):
+    if isinstance(lhs, Constant):
       if self.operator in ('+', '|') and lhs.value == '0':
         return rhs
 
-      # Simplify multiplication by 0 except for the slot event which
-      # is deliberately introduced using this pattern.
-      if self.operator == '*' and lhs.value == '0' and (
-          not isinstance(rhs, Event) or 'slots' not in rhs.name.lower()):
+      if self.operator == '*' and lhs.value == '0':
         return Constant(0)
 
       if self.operator == '*' and lhs.value == '1':
@@ -395,11 +415,16 @@ class Function(Expression):
     lhs = self.lhs.Simplify()
     rhs = self.rhs.Simplify() if self.rhs else None
     if isinstance(lhs, Constant) and isinstance(rhs, Constant):
+      l = decimal.Decimal(lhs.value)
+      r = decimal.Decimal(rhs.value)
       if self.fn == 'd_ratio':
-        if rhs.value == '0':
+        if r == 0:
           return Constant(0)
-        Constant(ast.literal_eval(f'{lhs} / {rhs}'))
-      return Constant(ast.literal_eval(f'{self.fn}({lhs}, {rhs})'))
+        return Constant(l / r)
+      if self.fn == 'min':
+        return lhs if l <= r else rhs
+      if self.fn == 'max':
+        return lhs if l >= r else rhs
 
     return Function(self.fn, lhs, rhs)
 
@@ -410,9 +435,9 @@ class Function(Expression):
   def Equals(self, other: Expression) -> bool:
     if isinstance(other, Function):
       result = self.fn == other.fn and self.lhs.Equals(other.lhs)
-      if self.rhs:
-        result = result and self.rhs.Equals(other.rhs)
-      return result
+      if self.rhs is None or other.rhs is None:
+        return result and self.rhs is other.rhs
+      return result and self.rhs.Equals(other.rhs)
     return False
 
   def Substitute(self, name: str, expression: Expression) -> Expression:
@@ -494,10 +519,12 @@ class MetricRef(Expression):
 class Constant(Expression):
   """A constant within the expression tree."""
 
-  def __init__(self, value: Union[float, str]):
+  def __init__(self, value: Union[float, str, decimal.Decimal]):
     ctx = decimal.Context()
     ctx.prec = 20
     dec = ctx.create_decimal(repr(value) if isinstance(value, float) else value)
+    if dec == 0:
+      dec = decimal.Decimal(0)
     self.value = dec.normalize().to_eng_string()
     self.value = self.value.replace('+', '')
     self.value = self.value.replace('E', 'e')

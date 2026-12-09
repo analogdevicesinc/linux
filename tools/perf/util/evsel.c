@@ -3474,9 +3474,12 @@ int __evsel__parse_sample(struct evsel *evsel, union perf_event *event,
 	if (event->header.type == PERF_RECORD_CALLCHAIN_DEFERRED) {
 		const u64 max_callchain_nr = UINT64_MAX / sizeof(u64);
 
+		OVERFLOW_CHECK_u64(&event->callchain_deferred.nr);
 		data->callchain = (struct ip_callchain *)&event->callchain_deferred.nr;
 		if (data->callchain->nr > max_callchain_nr)
 			goto out_efault;
+		OVERFLOW_CHECK(event->callchain_deferred.ips,
+			       data->callchain->nr * sizeof(u64), max_size);
 
 		data->deferred_cookie = event->callchain_deferred.cookie;
 
@@ -3872,24 +3875,28 @@ int __evsel__parse_sample(struct evsel *evsel, union perf_event *event,
 
 	data->phys_addr = 0;
 	if (type & PERF_SAMPLE_PHYS_ADDR) {
+		OVERFLOW_CHECK_u64(array);
 		data->phys_addr = *array;
 		array++;
 	}
 
 	data->cgroup = 0;
 	if (type & PERF_SAMPLE_CGROUP) {
+		OVERFLOW_CHECK_u64(array);
 		data->cgroup = *array;
 		array++;
 	}
 
 	data->data_page_size = 0;
 	if (type & PERF_SAMPLE_DATA_PAGE_SIZE) {
+		OVERFLOW_CHECK_u64(array);
 		data->data_page_size = *array;
 		array++;
 	}
 
 	data->code_page_size = 0;
 	if (type & PERF_SAMPLE_CODE_PAGE_SIZE) {
+		OVERFLOW_CHECK_u64(array);
 		data->code_page_size = *array;
 		array++;
 	}
@@ -4590,7 +4597,7 @@ int evsel__open_strerror(struct evsel *evsel, struct target *target,
 		}
 
 		if (err == EPERM)
-			printed += scnprintf(msg, size,
+			printed += scnprintf(msg + printed, size - printed,
 				"No permission to enable %s event.\n\n", evsel__name(evsel));
 
 		return printed + scnprintf(msg + printed, size - printed,
