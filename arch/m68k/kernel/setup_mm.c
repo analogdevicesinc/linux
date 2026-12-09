@@ -87,7 +87,7 @@ static char m68k_command_line[CL_SIZE] __initdata;
 void (*mach_sched_init) (void) __initdata = NULL;
 /* machine dependent irq functions */
 void (*mach_init_IRQ) (void) __initdata = NULL;
-void (*mach_get_model) (char *model);
+void (*mach_get_model)(char *model, size_t model_size);
 void (*mach_get_hardware_list) (struct seq_file *m);
 void (*mach_reset)( void );
 void (*mach_halt)( void );
@@ -482,7 +482,7 @@ static int hardware_proc_show(struct seq_file *m, void *v)
 	int i;
 
 	if (mach_get_model)
-		mach_get_model(model);
+		mach_get_model(model, sizeof(model));
 	else
 		strscpy(model, "Unknown m68k");
 
