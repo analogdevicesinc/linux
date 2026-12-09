@@ -38,6 +38,25 @@ static const struct jh71x0_reset_info jhb100_sys0_info = {
 	.map = jhb100_sys0_map,
 };
 
+static const unsigned int jhb100_sys1_map[] = {
+	[JHB100_SYS1RST_SYS1_IOMUX_PRESETN]		= 1,
+	[JHB100_SYS1RST_MAIN_RSTN_CHIPTOP_SENSOR]	= 5,
+	[JHB100_SYS1RST_VOUT_RSTN_HOST0]		= 8,
+	[JHB100_SYS1RST_VOUT_RSTN_HOST1]		= 9,
+	[JHB100_SYS1RST_HOSTSS1_RSTN_BUS_ESPI]		= 10,
+	[JHB100_SYS1RST_HOSTSS1_RSTN_BUS_PCIE]		= 11,
+	[JHB100_SYS1RST_HOSTSS1_RSTN_CRG]		= 12,
+	[JHB100_SYS1RST_BMCPERIPH3_RSTN_CRG]		= 13,
+	[JHB100_SYS1RST_BMCPERIPH3_RSTN_BUS]		= 14,
+};
+
+static const struct jh71x0_reset_info jhb100_sys1_info = {
+	.nr_resets = ARRAY_SIZE(jhb100_sys1_map),
+	.assert_offset = 0x54,
+	.status_offset = 0x58,
+	.map = jhb100_sys1_map,
+};
+
 static int jhb100_reset_probe(struct auxiliary_device *adev,
 			      const struct auxiliary_device_id *id)
 {
@@ -58,6 +77,10 @@ static const struct auxiliary_device_id jhb100_reset_ids[] = {
 	{
 		.name = "clk_starfive_jh71x0.jhb100-r-sys0",
 		.driver_data = (kernel_ulong_t)&jhb100_sys0_info,
+	},
+	{
+		.name = "clk_starfive_jh71x0.jhb100-r-sys1",
+		.driver_data = (kernel_ulong_t)&jhb100_sys1_info,
 	},
 	{ /* sentinel */ }
 };
