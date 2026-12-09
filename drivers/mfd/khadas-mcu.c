@@ -194,7 +194,7 @@ static int khadas_mcu_probe(struct i2c_client *client)
 static const struct of_device_id khadas_mcu_of_match[] = {
 	{ .compatible = "khadas,mcu", .data = (void *)KHADAS_MCU_GENERIC },
 	{ .compatible = "khadas,vim4-mcu", .data = (void *)KHADAS_MCU_VIM4 },
-	{},
+	{ }
 };
 MODULE_DEVICE_TABLE(of, khadas_mcu_of_match);
 #endif

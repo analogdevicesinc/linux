@@ -60,14 +60,14 @@ static int lp873x_probe(struct i2c_client *client)
 }
 
 static const struct of_device_id of_lp873x_match_table[] = {
-	{ .compatible = "ti,lp8733", },
-	{ .compatible = "ti,lp8732", },
-	{}
+	{ .compatible = "ti,lp8733" },
+	{ .compatible = "ti,lp8732" },
+	{ }
 };
 MODULE_DEVICE_TABLE(of, of_lp873x_match_table);
 
 static const struct i2c_device_id lp873x_id_table[] = {
-	{ "lp873x" },
+	{ .name = "lp873x" },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, lp873x_id_table);

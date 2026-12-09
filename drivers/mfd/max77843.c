@@ -164,13 +164,13 @@ err_pmic_id:
 }
 
 static const struct of_device_id max77843_dt_match[] = {
-	{ .compatible = "maxim,max77843", },
-	{ },
+	{ .compatible = "maxim,max77843" },
+	{ }
 };
 
 static const struct i2c_device_id max77843_id[] = {
-	{ "max77843", TYPE_MAX77843, },
-	{ },
+	{ .name = "max77843", .driver_data = TYPE_MAX77843 },
+	{ }
 };
 
 static int max77843_suspend(struct device *dev)
