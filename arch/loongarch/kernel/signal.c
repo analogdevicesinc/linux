@@ -597,7 +597,7 @@ static int protected_save_lbt_context(struct extctx_layout *extctx)
 	struct lbt_context __user *lbt_ctx =
 		(struct lbt_context *)get_ctx_through_ctxinfo(info);
 	uint64_t __user *regs	= (uint64_t *)&lbt_ctx->regs;
-	uint32_t __user *eflags	= (uint32_t *)&lbt_ctx->eflags;
+	uint32_t __user *ftop	= (uint32_t *)&lbt_ctx->ftop;
 
 	while (1) {
 		lock_lbt_owner();
@@ -617,7 +617,7 @@ static int protected_save_lbt_context(struct extctx_layout *extctx)
 		if (likely(!err))
 			break;
 		/* Touch the LBT context and try again */
-		err = __put_user(0, &regs[0]) | __put_user(0, eflags);
+		err = __put_user(0, &regs[0]) | __put_user(0, ftop);
 
 		if (err)
 			return err;
@@ -633,7 +633,7 @@ static int protected_restore_lbt_context(struct extctx_layout *extctx)
 	struct lbt_context __user *lbt_ctx =
 		(struct lbt_context *)get_ctx_through_ctxinfo(info);
 	uint64_t __user *regs	= (uint64_t *)&lbt_ctx->regs;
-	uint32_t __user *eflags	= (uint32_t *)&lbt_ctx->eflags;
+	uint32_t __user *ftop	= (uint32_t *)&lbt_ctx->ftop;
 
 	while (1) {
 		lock_lbt_owner();
@@ -650,7 +650,7 @@ static int protected_restore_lbt_context(struct extctx_layout *extctx)
 		if (likely(!err))
 			break;
 		/* Touch the LBT context and try again */
-		err = __get_user(tmp, &regs[0]) | __get_user(tmp, eflags);
+		err = __get_user(tmp, &regs[0]) | __get_user(tmp, ftop);
 
 		if (err)
 			return err;
@@ -700,6 +700,9 @@ static int parse_extcontext(struct sigcontext __user *sc, struct extctx_layout *
 	struct sctx_info __user *info = (struct sctx_info __user *)&sc->sc_extcontext;
 
 	while(1) {
+		if (!IS_ALIGNED((unsigned long)info, 16))
+			goto invalid;
+
 		err |= __get_user(magic, &info->magic);
 		err |= __get_user(size, &info->size);
 		if (err)
@@ -907,6 +910,11 @@ SYSCALL_DEFINE0(rt_sigreturn)
 	struct rt_sigframe __user *frame;
 
 	regs = current_pt_regs();
+
+	/* Signal frames are 16-byte aligned by get_sigframe(). */
+	if (!IS_ALIGNED(regs->regs[3], 16))
+		goto badframe;
+
 	frame = (struct rt_sigframe __user *)regs->regs[3];
 	if (!access_ok(frame, sizeof(*frame)))
 		goto badframe;
