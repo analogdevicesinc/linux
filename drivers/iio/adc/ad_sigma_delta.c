@@ -18,6 +18,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/overflow.h>
 #include <linux/property.h>
 #include <linux/slab.h>
 #include <linux/spi/offload/consumer.h>
@@ -312,7 +313,7 @@ static int ad_sigma_delta_clear_pending_event(struct ad_sigma_delta *sigma_delta
 	 * shorter than the reset procedure.
 	 */
 
-	u8 *data __free(kfree) = kzalloc(data_read_len + 1, GFP_KERNEL);
+	u8 *data __free(kfree) = kzalloc(size_add(data_read_len, 1), GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
 
