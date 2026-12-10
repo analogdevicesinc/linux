@@ -335,6 +335,7 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 {
 	struct adxcvr_state *st = dev_get_drvdata(dev);
 	unsigned int val, eval, rval, rst = 0;
+	bool reset = false;
 	int ret, i;
 
 	ret = kstrtouint(buf, 10, &rval);
@@ -349,7 +350,14 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 
 	guard(mutex)(&st->mutex);
 
-	if (st->xcvr.encoding == ENC_66B64B) {
+	/*
+	 * On Versal the TX generator runs with the async gearbox left on.
+	 * AM002's gearbox bypass steps (USE_GB 0, TXOUTCLK from TXPHYCLK)
+	 * make the lanes send a 2 UI square wave, whatever TXPRBSSEL is.
+	 */
+	if (st->xcvr.encoding == ENC_66B64B &&
+	    !xilinx_xcvr_is_versal(st->xcvr.type)) {
+		reset = true;
 		rst = adxcvr_read(st, ADXCVR_REG_RESETN);
 		adxcvr_write(st, ADXCVR_REG_RESETN, 0);
 
@@ -377,7 +385,7 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 	adxcvr_bit_toggle_high(st, ADXCVR_REG_REG_PRBS_CNTRL,
 		ADXCVR_PRBS_CNT_RESET);
 
-	if (st->xcvr.encoding == ENC_66B64B)
+	if (reset)
 		adxcvr_write(st, ADXCVR_REG_RESETN, rst);
 
 	return count;
@@ -427,6 +435,32 @@ static ssize_t adxcvr_prbs_counter_reset_store(struct device *dev,
 
 static DEVICE_ATTR(prbs_counter_reset, 0200, NULL, adxcvr_prbs_counter_reset_store);
 
+static int adxcvr_versal_prbs_err_cnt_get(struct adxcvr_state *st,
+					  unsigned int lane, unsigned int *cnt)
+{
+	u32 quad, ch, lsb = 0, msb = 0;
+	int ret;
+
+	adxcvr_versal_lane_slot(st, lane, &quad, &ch);
+
+	/* AM002: read the LSB first, then the MSB */
+	ret = adxcvr_versal_qreg_xfer_locked(st, quad, ADXCVR_VERSAL_CH(ch) +
+					     ADXCVR_VERSAL_PRBSERR_LSB,
+					     false, 0, &lsb);
+	if (ret)
+		return ret;
+
+	ret = adxcvr_versal_qreg_xfer_locked(st, quad, ADXCVR_VERSAL_CH(ch) +
+					     ADXCVR_VERSAL_PRBSERR_MSB,
+					     false, 0, &msb);
+	if (ret)
+		return ret;
+
+	*cnt = msb ? U32_MAX : lsb;
+
+	return 0;
+}
+
 static ssize_t adxcvr_prbs_error_counter_show(struct device *dev,
 				     struct device_attribute *attr,
 				     char *buf)
@@ -443,9 +477,13 @@ static ssize_t adxcvr_prbs_error_counter_show(struct device *dev,
 	if ((val & 0xF) == 0)
 		return -ENODATA;
 	for (i = 0; i < st->num_lanes; i++) {
-		ret = xilinx_xcvr_prbs_err_cnt_get(&st->xcvr,
-			ADXCVR_DRP_PORT_CHANNEL(i), &count);
-		if (ret < 0)
+		if (xilinx_xcvr_is_versal(st->xcvr.type))
+			ret = adxcvr_versal_prbs_err_cnt_get(st, i, &count);
+		else
+			ret = xilinx_xcvr_prbs_err_cnt_get(&st->xcvr,
+							   ADXCVR_DRP_PORT_CHANNEL(i),
+							   &count);
+		if (ret)
 			return ret;
 		len += sprintf(buf + len, "%u ", count);
 	}
@@ -457,6 +495,61 @@ static ssize_t adxcvr_prbs_error_counter_show(struct device *dev,
 
 static DEVICE_ATTR(prbs_error_counters, 0644, adxcvr_prbs_error_counter_show,
 	adxcvr_prbs_counter_reset_store);
+
+/*
+ * The CH*_TXPRBSFORCEERR port is reserved on Versal (AM002); errors are
+ * injected with the A_TXPRBSFORCEERR attribute, which GTY and GTYP keep in
+ * different registers. In edge mode each 0 -> 1 write injects one error.
+ */
+static int adxcvr_versal_prbs_error_inject(struct adxcvr_state *st)
+{
+	u32 quad, ch, base, addr, bit, mode, val;
+	int ret;
+
+	if (st->xcvr.type == XILINX_XCVR_TYPE_VERSAL_GTYP) {
+		addr = ADXCVR_VERSAL_CHL_RSV_CFG1;
+		bit = ADXCVR_VERSAL_GTYP_TXPRBSFORCEERR;
+	} else {
+		addr = ADXCVR_VERSAL_TX_CRC_CFG0;
+		bit = ADXCVR_VERSAL_GTY_TXPRBSFORCEERR;
+	}
+
+	for (unsigned int lane = 0; lane < st->num_lanes; lane++) {
+		adxcvr_versal_lane_slot(st, lane, &quad, &ch);
+		base = ADXCVR_VERSAL_CH(ch);
+		mode = base + ADXCVR_VERSAL_TX_PCS_CFG1;
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, mode, false, 0,
+						     &val);
+		if (ret)
+			return ret;
+
+		if (!(val & ADXCVR_VERSAL_TX_PRBS_FORCE_EDGE)) {
+			val |= ADXCVR_VERSAL_TX_PRBS_FORCE_EDGE;
+			ret = adxcvr_versal_qreg_xfer_locked(st, quad, mode, true,
+							     val, NULL);
+			if (ret)
+				return ret;
+		}
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, base + addr,
+						     false, 0, &val);
+		if (ret)
+			return ret;
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, base + addr,
+						     true, val | bit, NULL);
+		if (ret)
+			return ret;
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, base + addr,
+						     true, val & ~bit, NULL);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
 
 static ssize_t adxcvr_prbs_error_inject_store(struct device *dev,
 					struct device_attribute *attr,
@@ -470,8 +563,16 @@ static ssize_t adxcvr_prbs_error_inject_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	if (inject) {
-		guard(mutex)(&st->mutex);
+	if (!inject)
+		return count;
+
+	guard(mutex)(&st->mutex);
+
+	if (xilinx_xcvr_is_versal(st->xcvr.type)) {
+		ret = adxcvr_versal_prbs_error_inject(st);
+		if (ret)
+			return ret;
+	} else {
 		adxcvr_bit_toggle_high(st, ADXCVR_REG_REG_PRBS_CNTRL,
 			ADXCVR_PRBS_FORCE_ERR);
 	}
@@ -1234,7 +1335,7 @@ static const char *adxcvr_gt_names[] = {
 static bool adxcvr_has_prbs(struct adxcvr_state *st)
 {
 	if (xilinx_xcvr_is_versal(st->xcvr.type))
-		return false;
+		return st->versal_caps & ADXCVR_VERSAL_CAPS_PRBS;
 
 	return st->xcvr.version >= ADI_AXI_PCORE_VER(17, 2, 'a');
 }

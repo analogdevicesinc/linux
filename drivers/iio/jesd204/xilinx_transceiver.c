@@ -1575,6 +1575,8 @@ int xilinx_xcvr_prbsel_enc_get(struct xilinx_xcvr *xcvr, unsigned int prbs, bool
 	case XILINX_XCVR_TYPE_US_GTH3:
 	case XILINX_XCVR_TYPE_US_GTH4:
 	case XILINX_XCVR_TYPE_US_GTY4:
+	case XILINX_XCVR_TYPE_VERSAL_GTYE5:
+	case XILINX_XCVR_TYPE_VERSAL_GTYP:
 		if (reverse_lu && prbs < ARRAY_SIZE(gthy_prbs_lut))
 			return gthy_prbs_lut[prbs];
 
