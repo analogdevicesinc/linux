@@ -26,7 +26,8 @@ bool iwl_mld_nan_supported(struct iwl_mld *mld)
 
 static int iwl_mld_nan_send_config_cmd(struct iwl_mld *mld,
 				       struct iwl_nan_config_cmd *cmd,
-				       u8 *beacon_data, size_t beacon_data_len)
+				       const u8 *beacon_data,
+				       size_t beacon_data_len)
 {
 	struct iwl_host_cmd hcmd = {
 		.id = WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
@@ -122,7 +123,6 @@ static int iwl_mld_nan_config(struct iwl_mld *mld,
 	struct iwl_nan_config_cmd cmd = {
 		.action = cpu_to_le32(action),
 	};
-	u8 *data __free(kfree) = NULL;
 
 	lockdep_assert_wiphy(mld->wiphy);
 
@@ -170,28 +170,10 @@ static int iwl_mld_nan_config(struct iwl_mld *mld,
 			conf->band_cfgs[NL80211_BAND_5GHZ].awake_dw_interval;
 	}
 
-	if (conf->extra_nan_attrs_len || conf->vendor_elems_len) {
-		data = kmalloc(conf->extra_nan_attrs_len +
-			       conf->vendor_elems_len, GFP_KERNEL);
-		if (!data)
-			return -ENOMEM;
+	cmd.nan_attr_len = cpu_to_le32(conf->extra_nan_attrs_len);
 
-		cmd.nan_attr_len = cpu_to_le32(conf->extra_nan_attrs_len);
-		cmd.nan_vendor_elems_len = cpu_to_le32(conf->vendor_elems_len);
-
-		if (conf->extra_nan_attrs_len)
-			memcpy(data, conf->extra_nan_attrs,
-			       conf->extra_nan_attrs_len);
-
-		if (conf->vendor_elems_len)
-			memcpy(data + conf->extra_nan_attrs_len,
-			       conf->vendor_elems,
-			       conf->vendor_elems_len);
-	}
-
-	return iwl_mld_nan_send_config_cmd(mld, &cmd, data,
-					   conf->extra_nan_attrs_len +
-					   conf->vendor_elems_len);
+	return iwl_mld_nan_send_config_cmd(mld, &cmd, conf->extra_nan_attrs,
+					   conf->extra_nan_attrs_len);
 }
 
 int iwl_mld_start_nan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
