@@ -79,6 +79,7 @@
 	L2: cache-controller@10000000 {
 		compatible = "arm,pl310-cache";
 		reg = <0x10000000 0x1000>;
+		cache-unified;
 		cache-level = <2>;
 	};
 
