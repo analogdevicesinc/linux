@@ -79,7 +79,8 @@
 		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_LOW>, /* Physical Secure */
 			     <GIC_PPI 14 IRQ_TYPE_LEVEL_LOW>, /* Physical Non-Secure */
 			     <GIC_PPI 11 IRQ_TYPE_LEVEL_LOW>, /* Virtual */
-			     <GIC_PPI 10 IRQ_TYPE_LEVEL_LOW>; /* Hypervisor */
+			     <GIC_PPI 10 IRQ_TYPE_LEVEL_LOW>, /* Hypervisor Physical */
+			     <GIC_PPI 12 IRQ_TYPE_LEVEL_LOW>; /* Hypervisor Virtual */
 	};
 
 	sys_clkin0: clock-sys-clkin0 {
