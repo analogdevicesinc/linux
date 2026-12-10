@@ -203,7 +203,7 @@ static struct f2fs_cached_block *f2fs_create_cache(
 {
 	struct f2fs_sb_info *sbi = cache->sbi;
 	struct f2fs_cached_block *entry;
-	unsigned int flags = GFP_NOFS;
+	gfp_t flags = GFP_NOFS | __GFP_RECLAIMABLE;
 
 	if (index == ULONG_MAX)
 		return ERR_PTR(-ERANGE);
