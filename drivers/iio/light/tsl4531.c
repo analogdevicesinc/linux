@@ -178,7 +178,7 @@ static int tsl4531_probe(struct i2c_client *client)
 	struct iio_dev *indio_dev;
 	int ret;
 
-	indio_dev = devm_iio_device_alloc(&client->dev, sizeof(*data));
+	indio_dev = devm_iio_device_alloc(dev, sizeof(*data));
 	if (!indio_dev)
 		return -ENOMEM;
 
@@ -187,10 +187,8 @@ static int tsl4531_probe(struct i2c_client *client)
 	mutex_init(&data->lock);
 
 	ret = tsl4531_check_id(client);
-	if (ret) {
-		dev_err(&client->dev, "no TSL4531 sensor\n");
-		return ret;
-	}
+	if (ret)
+		return dev_err_probe(dev, ret, "no TSL4531 sensor\n");
 
 	ret = i2c_smbus_write_byte_data(data->client, TSL4531_CONTROL,
 		TSL4531_MODE_NORMAL);
