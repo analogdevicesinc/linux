@@ -2309,6 +2309,7 @@ F:	Documentation/devicetree/bindings/pinctrl/adi,adsp-pinctrl.yaml
 F:	Documentation/devicetree/bindings/remoteproc/adi,adsp-sc598-rproc.yaml
 F:	Documentation/devicetree/bindings/sound/adi,adsp-dai.yaml
 F:	Documentation/devicetree/bindings/sound/adi,adsp-sport.yaml
+F:	Documentation/devicetree/bindings/thermal/adi,sc59x-thermal.yaml
 F:	Documentation/devicetree/bindings/usb/adi,musb.yaml
 F:	arch/arm/boot/dts/adi/*
 F:	arch/arm/configs/sc5*_defconfig
@@ -2329,6 +2330,7 @@ F:	drivers/reset/reset-adsp-sc846-miscreg.c
 F:	drivers/rpmsg/adi_rpmsg.c
 F:	drivers/soc/adi/
 F:	drivers/spi/spi-adi.c
+F:	drivers/thermal/adi_sc59x_thermal.c
 F:	drivers/tty/serial/adi_uart4.c
 F:	drivers/usb/musb/adi.c
 F:	drivers/usb/musb/adi.h
