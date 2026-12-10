@@ -7,10 +7,12 @@
 
 #include <linux/array_size.h>
 #include <linux/bits.h>
+#include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/kstrtox.h>
+#include <linux/lockdep.h>
 #include <linux/log2.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -207,7 +209,7 @@ static int eeprom_93xx46_ew(struct eeprom_93xx46_dev *edev, int is_on)
 
 	spi_message_init_with_transfers(&m, &t, 1);
 
-	mutex_lock(&edev->lock);
+	lockdep_assert_held(&edev->lock);
 
 	gpiod_set_value_cansleep(edev->pdata->select, 1);
 
@@ -220,7 +222,6 @@ static int eeprom_93xx46_ew(struct eeprom_93xx46_dev *edev, int is_on)
 
 	gpiod_set_value_cansleep(edev->pdata->select, 0);
 
-	mutex_unlock(&edev->lock);
 	return ret;
 }
 
@@ -289,12 +290,12 @@ static int eeprom_93xx46_write(void *priv, unsigned int off,
 		step = 2;
 	}
 
+	guard(mutex)(&edev->lock);
+
 	/* erase/write enable */
 	ret = eeprom_93xx46_ew(edev, 1);
 	if (ret)
 		return ret;
-
-	mutex_lock(&edev->lock);
 
 	gpiod_set_value_cansleep(edev->pdata->select, 1);
 
@@ -307,8 +308,6 @@ static int eeprom_93xx46_write(void *priv, unsigned int off,
 	}
 
 	gpiod_set_value_cansleep(edev->pdata->select, 0);
-
-	mutex_unlock(&edev->lock);
 
 	/* erase/write disable */
 	eeprom_93xx46_ew(edev, 0);
@@ -341,7 +340,7 @@ static int eeprom_93xx46_eral(struct eeprom_93xx46_dev *edev)
 
 	spi_message_init_with_transfers(&m, &t, 1);
 
-	mutex_lock(&edev->lock);
+	lockdep_assert_held(&edev->lock);
 
 	gpiod_set_value_cansleep(edev->pdata->select, 1);
 
@@ -353,7 +352,6 @@ static int eeprom_93xx46_eral(struct eeprom_93xx46_dev *edev)
 
 	gpiod_set_value_cansleep(edev->pdata->select, 0);
 
-	mutex_unlock(&edev->lock);
 	return ret;
 }
 
@@ -369,15 +367,19 @@ static ssize_t erase_store(struct device *dev, struct device_attribute *attr,
 		return ret;
 
 	if (erase) {
+		int ewds_ret;
+
+		guard(mutex)(&edev->lock);
+
 		ret = eeprom_93xx46_ew(edev, 1);
 		if (ret)
 			return ret;
 		ret = eeprom_93xx46_eral(edev);
+		ewds_ret = eeprom_93xx46_ew(edev, 0);
 		if (ret)
 			return ret;
-		ret = eeprom_93xx46_ew(edev, 0);
-		if (ret)
-			return ret;
+		if (ewds_ret)
+			return ewds_ret;
 	}
 	return count;
 }
