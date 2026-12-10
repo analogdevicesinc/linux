@@ -373,7 +373,7 @@ int adxcvr_eyescan_register(struct adxcvr_state *st)
 	struct adxcvr_eyescan *eye;
 	int ret;
 
-	if (st->tx_enable)
+	if (st->tx_enable || xilinx_xcvr_is_versal(st->xcvr.type))
 		return 0;
 
 	eye = devm_kzalloc(st->dev, sizeof(*eye), GFP_KERNEL);
@@ -438,7 +438,7 @@ err_dma_free:
 
 int adxcvr_eyescan_unregister(struct adxcvr_state *st)
 {
-	if (st->tx_enable)
+	if (!st->eye)
 		return 0;
 
 	cancel_work_sync(&st->eye->work);

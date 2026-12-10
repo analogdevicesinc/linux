@@ -1,7 +1,7 @@
 /*
  * Xilinx High-speed tranceiver dynamic reconfiguration
  *
- * Copyright 2016-2017 Analog Devices Inc.
+ * Copyright 2016-2026 Analog Devices Inc.
  *
  * Licensed under the GPL-2.
  *
@@ -286,6 +286,8 @@ int xilinx_xcvr_configure_lpm_dfe_mode(struct xilinx_xcvr *xcvr,
 			xilinx_xcvr_drp_write(xcvr, drp_port, 0x029, 0x0104);
 		else
 			xilinx_xcvr_drp_write(xcvr, drp_port, 0x029, 0x0954);
+		break;
+	default:
 		break;
 	}
 
