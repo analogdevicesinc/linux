@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices AD9084-FMCA-EBZ multi-board MCS
+ *
+ * Each board aligns its ADF4030 to an external ADF4030 master on BSYNC1
+ * (P18), and the AION takes the trigger shared by all boards on trig_in
+ * (J3).
+ *
+ * hdl_project: <ad9084_ebz/vpk180> AION_ENABLE=1 MCS_ENABLE=1
+ * board_revision: <Rev.C>
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+
+#include <dt-bindings/jesd204/device-states.h>
+
+#include "versal-vpk180-reva-ad9084.dts"
+
+&fpga_axi {
+	axi_aion_trig: axi-aion-trig@bc600000 {
+		compatible = "adi,axi-aion-trig-1.0.a";
+		reg = <0xbc600000 0x1000>;
+		clocks = <&hmc7044 8>;
+		clock-names = "device_clk";
+
+		jesd204-device;
+		#jesd204-cells = <2>;
+
+		io-channels = <&adf4030 8>;
+		io-channel-names = "bsync";
+	};
+};
+
+&adf4030 {
+	jesd204-inputs =
+		<&axi_aion_trig 0 FRAMER_LINK_A0_RX>,
+		<&axi_aion_trig 0 DEFRAMER_LINK_A0_TX>;
+
+	adi,bsync-autoalign-reference-channel = <1>;
+
+	/* HMC7044 SCLKOUT3 is no longer the alignment reference */
+	channel@0 {
+		/delete-property/ auto-align-on-sync-en;
+	};
+
+	/*
+	 * Master BSYNC input on P18: pin 1 is BSYNC1_N and pin 2 is BSYNC1_P.
+	 * Set up like the ADSY1100 MCS reference input: DC-coupled, no receiver
+	 * termination and no AC-coupled bias.
+	 */
+	channel@1 {
+		adi,extended-name = "BSYNC1_MASTER";
+		auto-align-on-sync-en;
+		/delete-property/ adi,output-en;
+		/delete-property/ adi,link-rx-en;
+		/delete-property/ adi,float-rx-en;
+	};
+};
+
+&trx0_ad9084 {
+	adi,trigger-sync-en;
+
+	/*
+	 * Post-setup stage 4 waits only about 1 s for TRIGGER_SYNC_DONE, so the
+	 * shared trigger must be fired while every board is paused after stage 3,
+	 * then all of them resumed.
+	 */
+	jesd204-stop-states = <
+		JESD204_FSM_STATE_OPT_POST_SETUP_STAGE1
+		JESD204_FSM_STATE_OPT_POST_SETUP_STAGE2
+		JESD204_FSM_STATE_OPT_POST_SETUP_STAGE3>;
+};
