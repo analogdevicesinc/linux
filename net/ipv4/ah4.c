@@ -537,6 +537,9 @@ static int ah_init_state(struct xfrm_state *x, struct netlink_ext_ack *extack)
 						  ahp->icv_trunc_len);
 	switch (x->props.mode) {
 	case XFRM_MODE_BEET:
+		if (x->sel.family != AF_INET6)
+			x->props.header_len += IPV4_BEET_PHMAXLEN;
+		break;
 	case XFRM_MODE_TRANSPORT:
 		break;
 	case XFRM_MODE_TUNNEL:
