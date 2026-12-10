@@ -32,9 +32,26 @@ static int iwl_mld_nan_send_config_cmd(struct iwl_mld *mld,
 	struct iwl_host_cmd hcmd = {
 		.id = WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
 	};
+	u8 cmd_ver = iwl_fw_lookup_cmd_ver(mld->fw, hcmd.id, 0);
+	struct iwl_nan_config_cmd_v2 cmd_v2 = {};
 
-	hcmd.len[0] = sizeof(*cmd);
-	hcmd.data[0] = cmd;
+	if (cmd_ver == 3) {
+		hcmd.len[0] = sizeof(*cmd);
+		hcmd.data[0] = cmd;
+	} else if (cmd_ver == 2) {
+		/* version 2 only appends the vendor elements length */
+		BUILD_BUG_ON(offsetof(struct iwl_nan_config_cmd_v2,
+				      nan_vendor_elems_len) != sizeof(*cmd));
+
+		memcpy(&cmd_v2, cmd, sizeof(*cmd));
+
+		hcmd.len[0] = sizeof(cmd_v2);
+		hcmd.data[0] = &cmd_v2;
+	} else {
+		IWL_ERR(mld, "NAN: unsupported config command version %u\n",
+			cmd_ver);
+		return -EOPNOTSUPP;
+	}
 
 	if (beacon_data_len) {
 		hcmd.len[1] = beacon_data_len;
@@ -236,9 +253,7 @@ int iwl_mld_stop_nan(struct ieee80211_hw *hw,
 
 	lockdep_assert_wiphy(mld->wiphy);
 
-	ret = iwl_mld_send_cmd_pdu(mld,
-				   WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
-				   &cmd);
+	ret = iwl_mld_nan_send_config_cmd(mld, &cmd, NULL, 0);
 	if (ret)
 		IWL_ERR(mld, "NAN: Failed to stop NAN. ret=%d\n", ret);
 
