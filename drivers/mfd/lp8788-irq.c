@@ -187,8 +187,9 @@ int lp8788_irq_init(struct lp8788 *lp, int irq)
 
 void lp8788_irq_exit(struct lp8788 *lp)
 {
-	if (lp->irq)
-		free_irq(lp->irq, lp->irqdm);
+	/* The domain's host_data holds the dev_id used to request the IRQ. */
+	if (lp->irq && lp->irqdm)
+		free_irq(lp->irq, lp->irqdm->host_data);
 	if (lp->irqdm)
 		irq_domain_remove(lp->irqdm);
 }
