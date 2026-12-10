@@ -367,6 +367,15 @@ static int xfrm6_beet_encap_add(struct xfrm_state *x, struct sk_buff *skb)
 	struct ip_beet_phdr *ph;
 	int optlen, hdr_len;
 
+	/* With an IPv6 selector no room was reserved for replacing a
+	 * 20 byte IPv4 header with the 40 byte outer header.  An IPv4
+	 * packet still gets here when an earlier transform of the
+	 * bundle changed the family.
+	 */
+	if (x->sel.family == AF_INET6 &&
+	    XFRM_MODE_SKB_CB(skb)->ihl != sizeof(struct ipv6hdr))
+		return -EAFNOSUPPORT;
+
 	hdr_len = 0;
 	optlen = XFRM_MODE_SKB_CB(skb)->optlen;
 	if (unlikely(optlen))
