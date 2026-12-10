@@ -136,6 +136,7 @@ struct arizona {
 	struct irq_domain *virq;
 	struct regmap_irq_chip_data *aod_irq_chip;
 	struct regmap_irq_chip_data *irq_chip;
+	unsigned int info_irq_mask;
 
 	bool hpdet_clamp;
 	unsigned int hp_ena;
