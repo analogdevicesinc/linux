@@ -280,6 +280,9 @@ static void iwl_mld_hw_set_nan(struct iwl_mld *mld)
 
 	hw->wiphy->nan_capa.flags = WIPHY_NAN_FLAGS_CONFIGURABLE_SYNC |
 				    WIPHY_NAN_FLAGS_USERSPACE_DE;
+	if (iwl_fw_lookup_cmd_ver(mld->fw, WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
+				  0) >= 3)
+		hw->wiphy->nan_capa.flags |= WIPHY_NAN_FLAGS_INSTANT_COMM;
 
 	hw->wiphy->nan_capa.op_mode = NAN_OP_MODE_PHY_MODE_VHT |
 				      NAN_OP_MODE_PHY_MODE_HE |

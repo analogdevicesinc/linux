@@ -163,7 +163,10 @@ static int iwl_mld_nan_config(struct iwl_mld *mld,
 			cpu_to_le32(IWL_NAN_DISOVERY_BEACON_INTERNVAL_TU);
 
 	if (conf->enable_dw_notification)
-		cmd.flags = IWL_NAN_FLAG_DW_END_NOTIF_ENABLED;
+		cmd.flags |= IWL_NAN_FLAG_DW_END_NOTIF_ENABLED;
+
+	if (conf->instant_comm)
+		cmd.flags |= IWL_NAN_FLAG_INSTANT_COMM_ENABLED;
 
 	/* 2 GHz band must be supported */
 	cmd.band_config[IWL_NAN_BAND_2GHZ].rssi_close =
