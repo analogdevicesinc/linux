@@ -231,6 +231,14 @@ static int ads1018_spi_read_exclusive(struct ads1018 *ads1018, __be16 *cnv,
 	return 0;
 }
 
+static u16 ads1018_cfg_input(struct iio_chan_spec const *chan)
+{
+	if (chan->type == IIO_TEMP)
+		return ADS1018_CFG_TS_MODE_EN;
+
+	return FIELD_PREP(ADS1018_CFG_MUX_MASK, chan->scan_index);
+}
+
 /**
  * ads1018_single_shot - Performs a one-shot reading sequence
  * @ads1018: Device data
@@ -269,13 +277,10 @@ static int ads1018_single_shot(struct ads1018 *ads1018,
 	int ret;
 
 	cfg = ADS1018_CFG_VALID | ADS1018_CFG_OS_TRIG;
-	cfg |= FIELD_PREP(ADS1018_CFG_MUX_MASK, chan->scan_index);
+	cfg |= ads1018_cfg_input(chan);
 	cfg |= FIELD_PREP(ADS1018_CFG_PGA_MASK, pga_mode);
 	cfg |= FIELD_PREP(ADS1018_CFG_MODE_MASK, ADS1018_MODE_ONESHOT);
 	cfg |= FIELD_PREP(ADS1018_CFG_DRATE_MASK, max_drate_mode);
-
-	if (chan->type == IIO_TEMP)
-		cfg |= ADS1018_CFG_TS_MODE_EN;
 
 	ads1018->tx_buf[0] = cpu_to_be16(cfg);
 	ret = spi_sync_transfer(ads1018->spi, xfer, ARRAY_SIZE(xfer));
@@ -495,13 +500,10 @@ static int ads1018_buffer_preenable(struct iio_dev *indio_dev)
 	drate = ads1018->chan_data[addr].data_rate_mode;
 
 	cfg = ADS1018_CFG_VALID;
-	cfg |= FIELD_PREP(ADS1018_CFG_MUX_MASK, addr);
+	cfg |= ads1018_cfg_input(&chip_info->channels[addr]);
 	cfg |= FIELD_PREP(ADS1018_CFG_PGA_MASK, pga);
 	cfg |= FIELD_PREP(ADS1018_CFG_MODE_MASK, ADS1018_MODE_CONTINUOUS);
 	cfg |= FIELD_PREP(ADS1018_CFG_DRATE_MASK, drate);
-
-	if (chip_info->channels[addr].type == IIO_TEMP)
-		cfg |= ADS1018_CFG_TS_MODE_EN;
 
 	ads1018->tx_buf[0] = cpu_to_be16(cfg);
 	ads1018->tx_buf[1] = 0;
