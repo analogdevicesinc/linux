@@ -14,18 +14,6 @@
 		ethernet1 = &aw859a;
 	};
 
-	leds {
-		led-0 {
-			pinctrl-names = "default";
-			pinctrl-0 = <&led_red_pin>;
-		};
-
-		led-1 {
-			pinctrl-names = "default";
-			pinctrl-0 = <&led_green_pin>;
-		};
-	};
-
 	reg_gmac_3v3: gmac-3v3 {
 		compatible = "regulator-fixed";
 		regulator-name = "gmac-3v3";
@@ -58,18 +46,13 @@
 };
 
 &axp805 {
-	/* ALDO3 is shorted to CLDO1; both inherit regulator-always-on. */
 	regulators {
-		cldo2 {
-			/* unused */
-			/delete-property/ regulator-min-microvolt;
-			/delete-property/ regulator-max-microvolt;
-		};
-
-		cldo3 {
-			/* unused */
-			/delete-property/ regulator-min-microvolt;
-			/delete-property/ regulator-max-microvolt;
+		/* ALDO3 is shorted to CLDO1. */
+		reg_aldo3: aldo3 {
+			regulator-always-on;
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-name = "vcc-3v3-2";
 		};
 
 		/* DCDCB is polyphased with DCDCA. */
@@ -92,10 +75,6 @@
 	allwinner,rx-delay-ps = <0>;
 	allwinner,tx-delay-ps = <0>;
 	status = "okay";
-};
-
-&hdmi {
-	hvcc-supply = <&reg_bldo2>;
 };
 
 &mdio {
@@ -135,28 +114,6 @@
 	non-removable;
 	bus-width = <8>;
 	status = "okay";
-};
-
-&pio {
-	vcc-pg-supply = <&reg_bldo3>;
-};
-
-&r_pio {
-	led_green_pin: led-green-pin {
-		pins = "PL7";
-		function = "gpio_out";
-		drive-strength = <10>;
-	};
-
-	led_red_pin: led-red-pin {
-		pins = "PL4";
-		function = "gpio_out";
-		drive-strength = <10>;
-	};
-};
-
-&usb2phy {
-	/delete-property/ usb0_id_det-gpios;
 };
 
 &usb3phy {
