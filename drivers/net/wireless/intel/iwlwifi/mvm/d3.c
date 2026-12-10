@@ -1918,9 +1918,14 @@ iwl_mvm_d3_igtk_bigtk_rekey_add(struct iwl_wowlan_status_data *status,
 	struct ieee80211_key_conf *key_config;
 	struct ieee80211_key_seq seq;
 	s8 keyidx = key_data->id;
+	bool old_igtk_freed;
 
 	if (!key_data->len)
 		return true;
+
+	/* a same-index key is freed by the rekey, the driver is not notified */
+	old_igtk_freed = mvmvif->deflink.igtk &&
+			 mvmvif->deflink.igtk->keyidx == keyidx;
 
 	key_config = ieee80211_gtk_rekey_add(vif, keyidx, key_data->key,
 					     sizeof(key_data->key), -1,
@@ -1934,7 +1939,7 @@ iwl_mvm_d3_igtk_bigtk_rekey_add(struct iwl_wowlan_status_data *status,
 	ieee80211_set_key_rx_seq(key_config, 0, &seq);
 
 	if (keyidx == 4 || keyidx == 5) {
-		if (mvmvif->deflink.igtk)
+		if (mvmvif->deflink.igtk && !old_igtk_freed)
 			mvmvif->deflink.igtk->hw_key_idx = STA_KEY_IDX_INVALID;
 		mvmvif->deflink.igtk = key_config;
 	}
