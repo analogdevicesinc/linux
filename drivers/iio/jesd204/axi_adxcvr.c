@@ -1242,7 +1242,7 @@ static bool adxcvr_has_prbs(struct adxcvr_state *st)
 static int adxcvr_versal_setup(struct adxcvr_state *st)
 {
 	unsigned long conv_rate;
-	u32 ref_clk_khz, synth;
+	u32 ref_clk_khz, synth, val;
 	int ret;
 
 	synth = adxcvr_read(st, ADXCVR_REG_SYNTH_VERSAL);
@@ -1275,6 +1275,16 @@ static int adxcvr_versal_setup(struct adxcvr_state *st)
 
 	st->cpll_enable = false;
 	st->out_clk_sel = XCVR_PROGDIV_CLK;
+
+	if (st->versal_caps & ADXCVR_VERSAL_CAPS_LPM) {
+		val = adxcvr_read(st, ADXCVR_REG_CONTROL) & ~ADXCVR_LPM_DFE_N;
+		if (st->lpm_enable)
+			val |= ADXCVR_LPM_DFE_N;
+		adxcvr_write(st, ADXCVR_REG_CONTROL, val);
+	} else if (st->lpm_enable && !st->tx_enable) {
+		dev_dbg(st->dev,
+			"adi,use-lpm-enable ignored, the HDL core fixes the RX equalizer mode\n");
+	}
 
 	return 0;
 }
