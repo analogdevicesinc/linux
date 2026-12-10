@@ -1915,10 +1915,12 @@ iwl_mvm_d3_igtk_bigtk_rekey_add(struct iwl_wowlan_status_data *status,
 				struct iwl_multicast_key_data *key_data)
 {
 	struct iwl_mvm_vif *mvmvif = iwl_mvm_vif_from_mac80211(vif);
+	struct ieee80211_key_conf *old_bigtk = NULL;
 	struct ieee80211_key_conf *key_config;
 	struct ieee80211_key_seq seq;
 	s8 keyidx = key_data->id;
 	bool old_igtk_freed;
+	bool bigtk;
 
 	if (!key_data->len)
 		return true;
@@ -1927,10 +1929,22 @@ iwl_mvm_d3_igtk_bigtk_rekey_add(struct iwl_wowlan_status_data *status,
 	old_igtk_freed = mvmvif->deflink.igtk &&
 			 mvmvif->deflink.igtk->keyidx == keyidx;
 
+	/* unpublish the BIGTK so RX can't use it once the rekey frees it */
+	bigtk = vif->type == NL80211_IFTYPE_STATION &&
+		(keyidx == 6 || keyidx == 7);
+	if (bigtk) {
+		old_bigtk =
+			rcu_access_pointer(mvmvif->bcn_prot.keys[keyidx - 6]);
+		RCU_INIT_POINTER(mvmvif->bcn_prot.keys[keyidx - 6], NULL);
+	}
+
 	key_config = ieee80211_gtk_rekey_add(vif, keyidx, key_data->key,
 					     sizeof(key_data->key), -1,
 					     false);
 	if (IS_ERR(key_config)) {
+		if (bigtk)
+			rcu_assign_pointer(mvmvif->bcn_prot.keys[keyidx - 6],
+					   old_bigtk);
 		/* FW may send also the old keys */
 		return PTR_ERR(key_config) == -EALREADY;
 	}
@@ -1944,7 +1958,7 @@ iwl_mvm_d3_igtk_bigtk_rekey_add(struct iwl_wowlan_status_data *status,
 		mvmvif->deflink.igtk = key_config;
 	}
 
-	if (vif->type == NL80211_IFTYPE_STATION && (keyidx == 6 || keyidx == 7))
+	if (bigtk)
 		rcu_assign_pointer(mvmvif->bcn_prot.keys[keyidx - 6],
 				   key_config);
 
