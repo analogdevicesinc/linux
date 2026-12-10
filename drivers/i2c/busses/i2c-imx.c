@@ -483,8 +483,9 @@ static int i2c_imx_dma_wait(struct imx_i2c_struct *i2c_imx)
 
 	if (result)
 		dmaengine_terminate_sync(dma->chan_using);
-	dma_unmap_single(dma->chan_using->device->dev, dma->dma_buf,
-			 dma->dma_len, dma->dma_data_dir);
+
+	dma_unmap_single(dmaengine_get_dma_device(dma->chan_using),
+			 dma->dma_buf, dma->dma_len, dma->dma_data_dir);
 
 	return result;
 }
@@ -495,7 +496,7 @@ static int i2c_imx_dma_xfer(struct imx_i2c_struct *i2c_imx,
 	struct imx_i2c_dma *dma = i2c_imx->dma;
 	struct dma_async_tx_descriptor *txdesc;
 	struct device *dev = &i2c_imx->adapter.dev;
-	struct device *chan_dev = dma->chan_using->device->dev;
+	struct device *chan_dev = dmaengine_get_dma_device(dma->chan_using);
 
 	dma->dma_buf = dma_map_single(chan_dev, msgs->buf,
 					dma->dma_len, dma->dma_data_dir);
