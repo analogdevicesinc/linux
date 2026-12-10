@@ -98,7 +98,9 @@
 			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(2) |
 					  IRQ_TYPE_LEVEL_LOW)>, /* Virtual */
 			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(2) |
-					  IRQ_TYPE_LEVEL_LOW)>; /* Hypervisor */
+					  IRQ_TYPE_LEVEL_LOW)>, /* Hypervisor Physical */
+			     <GIC_PPI 12 (GIC_CPU_MASK_SIMPLE(2) |
+					  IRQ_TYPE_LEVEL_LOW)>; /* Hypervisor Virtual */
 	};
 
 	sys_clkin0: clock-sys-clkin0 {
