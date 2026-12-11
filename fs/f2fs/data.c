@@ -5904,8 +5904,7 @@ void f2fs_invalidate_folio(struct folio *folio, size_t offset, size_t length)
 	struct inode *inode = folio->mapping->host;
 	struct f2fs_sb_info *sbi = F2FS_I_SB(inode);
 
-	if (inode->i_ino >= F2FS_ROOT_INO(sbi) &&
-				(offset || length != folio_size(folio))) {
+	if (offset || length != folio_size(folio)) {
 		size_t clear_start = round_up(offset, F2FS_BLKSIZE(sbi));
 		size_t clear_end = round_down(offset + length, F2FS_BLKSIZE(sbi));
 		size_t clear_length;
@@ -5947,9 +5946,6 @@ void f2fs_invalidate_folio(struct folio *folio, size_t offset, size_t length)
 		f2fs_folio_clear_dirty_blocks(folio, true);
 		f2fs_remove_dirty_inode(inode);
 	}
-
-	if (offset || length != folio_size(folio))
-		return;
 
 	folio_cancel_dirty(folio);
 	ffs_detach_free(folio);
