@@ -1619,15 +1619,15 @@ static void port100_disconnect(struct usb_interface *interface)
 	dev = usb_get_intfdata(interface);
 	usb_set_intfdata(interface, NULL);
 
+	usb_poison_urb(dev->out_urb);
+	usb_poison_urb(dev->in_urb);
+	flush_work(&dev->cmd_complete_work);
+
 	nfc_digital_unregister_device(dev->nfc_digital_dev);
 	nfc_digital_free_device(dev->nfc_digital_dev);
 
-	usb_kill_urb(dev->in_urb);
-	usb_kill_urb(dev->out_urb);
-
 	usb_free_urb(dev->in_urb);
 	usb_free_urb(dev->out_urb);
-
 	kfree(dev->cmd);
 
 	nfc_info(&interface->dev, "Sony Port-100 NFC device disconnected\n");
