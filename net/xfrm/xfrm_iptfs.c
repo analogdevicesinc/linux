@@ -98,7 +98,7 @@
 
 #define NSECS_IN_USEC 1000
 
-#define IPTFS_HRTIMER_MODE HRTIMER_MODE_REL_SOFT
+#define IPTFS_HRTIMER_MODE HRTIMER_MODE_REL_PINNED_SOFT
 
 /**
  * struct xfrm_iptfs_config - configuration for the IPTFS tunnel.
