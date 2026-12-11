@@ -17,8 +17,8 @@ description:
 properties:
   compatible:
     items:
-      - const: syscon
       - const: adi,reset-controller
+      - const: syscon
 
   reg:
     maxItems: 1
@@ -68,7 +68,7 @@ additionalProperties: false
 examples:
   - |
     rcu: rcu@3108c000 {
-      compatible = "syscon", "adi,reset-controller";
+      compatible = "adi,reset-controller", "syscon";
       reg = <0x3108c000 0x1000>;
       #reset-cells = <2>;
       adi,sharc-min = <1>;
