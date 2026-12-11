@@ -157,7 +157,7 @@ static int mcp3911_write(struct mcp3911 *adc, u8 reg, u32 val, u8 len)
 	cpu_to_be32s(&val);
 	val |= MCP3911_REG_WRITE(reg, adc->dev_addr);
 
-	return spi_write(adc->spi, &val, len + 1);
+	return spi_write_then_read(adc->spi, &val, len + 1, NULL, 0);
 }
 
 static int mcp3911_update(struct mcp3911 *adc, u8 reg, u32 mask, u32 val, u8 len)
