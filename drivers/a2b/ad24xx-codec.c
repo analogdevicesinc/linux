@@ -475,7 +475,7 @@ static int ad24xx_codec_put_slots(struct snd_kcontrol *kcontrol,
 				  struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_context *dapm =
-		snd_soc_dapm_kcontrol_dapm(kcontrol);
+		snd_soc_dapm_kcontrol_to_dapm(kcontrol);
 	struct snd_soc_component *component = snd_soc_dapm_to_component(dapm);
 	struct ad24xx_codec *adc = snd_soc_component_get_drvdata(component);
 	struct soc_mixer_control *mc =
@@ -483,7 +483,7 @@ static int ad24xx_codec_put_slots(struct snd_kcontrol *kcontrol,
 	unsigned int mask = (1 << fls(mc->max)) - 1;
 	unsigned int val = ucontrol->value.integer.value[0] & mask;
 
-	if (val == dapm_kcontrol_get_value(kcontrol))
+	if (val == snd_soc_dapm_kcontrol_get_value(kcontrol))
 		return 0;
 
 	/*
