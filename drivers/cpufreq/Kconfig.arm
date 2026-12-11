@@ -23,6 +23,16 @@ config ARM_AIROHA_SOC_CPUFREQ
 	default ARCH_AIROHA
 	help
 	  This adds the CPUFreq driver for Airoha EN7581 SoCs.
+config ARM_ENSEMBLE_CPUFREQ
+	tristate "Alif Ensemble Cortex-A32 CPUFreq support"
+	depends on (ARCH_ENSEMBLE || COMPILE_TEST) && COMMON_CLK
+	help
+	  This adds the CPUFreq driver for Alif Semiconductor Ensemble
+	  SoCs with dual Cortex-A32 cores. Frequency scaling is done
+	  via the CGU clock divider without requiring power management
+	  firmware.
+
+	  If in doubt, say N.
 
 config ARM_APPLE_SOC_CPUFREQ
 	tristate "Apple Silicon SoC CPUFreq support"

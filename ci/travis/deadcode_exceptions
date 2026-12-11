@@ -1,0 +1,6 @@
+arch/arm/mach-ensemble/a32_m55_shutdown.c
+arch/arm/mach-ensemble/a32_secondary.c
+arch/arm/mach-ensemble/adc_dac6.c
+arch/arm/mach-ensemble/ensemble.c
+arch/arm/mach-ensemble/sdhci-alif-reset.c
+drivers/rpmsg/rpmsg_arm_mhu_client.c

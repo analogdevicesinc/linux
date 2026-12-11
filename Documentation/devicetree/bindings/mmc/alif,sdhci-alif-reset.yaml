@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mmc/alif,sdhci-alif-reset.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Alif Ensemble SD controller reset and card detect
+
+maintainers:
+  - Pankaj Pandey <pankaj.pandey@alifsemi.com>
+
+description: |
+  A custom node used to control the reset and card detect lines for an
+  SD/MMC controller on the Ensemble devkit platform.
+
+properties:
+  compatible:
+    const: alif,sd-reset
+
+  reset-gpios:
+    maxItems: 1
+    description: |
+      GPIO specifier for the reset pin connected to the SD/MMC controller.
+
+required:
+  - compatible
+  - reset-gpios
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    sd-reset {
+        compatible = "alif,sd-reset";
+        reset-gpios = <&port15 7 GPIO_ACTIVE_HIGH>;
+    };
