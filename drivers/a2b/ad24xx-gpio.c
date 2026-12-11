@@ -219,7 +219,7 @@ static int ad24xx_gpio_probe(struct device *dev)
 {
 	struct a2b_func *func = to_a2b_func(dev);
 	struct a2b_node *node = func->node;
-	struct fwnode_handle *fwnode = of_node_to_fwnode(dev->of_node);
+	struct fwnode_handle *fwnode = of_fwnode_handle(dev->of_node);
 	struct gpio_chip *gpio_chip;
 	struct gpio_irq_chip *irq_chip;
 	struct irq_domain *parent_domain;
