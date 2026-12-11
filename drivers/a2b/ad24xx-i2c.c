@@ -397,8 +397,9 @@ static int ad24xx_i2c_irq_setup(struct ad24xx_i2c *ad)
 	    intsize != 1)
 		return -EINVAL;
 
-	ad->irqdomain = irq_domain_add_linear(ad->dev->of_node, A2B_MAX_NODES,
-					      &ad24xx_i2c_irqdomain_ops, ad);
+	ad->irqdomain = irq_domain_create_linear(of_fwnode_handle(ad->dev->of_node),
+						 A2B_MAX_NODES,
+						 &ad24xx_i2c_irqdomain_ops, ad);
 	if (!ad->irqdomain)
 		return -ENOMEM;
 
