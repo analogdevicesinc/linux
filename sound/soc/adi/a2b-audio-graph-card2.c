@@ -293,7 +293,7 @@ static int a2b_graph_link_widgets(struct snd_soc_card *card,
 	if (!route.source || !route.sink)
 		ret = -ENOMEM;
 	else
-		ret = snd_soc_dapm_add_routes(&card->dapm, &route, 1);
+		ret = snd_soc_dapm_add_routes(snd_soc_card_to_dapm(card), &route, 1);
 
 	kfree(route.source);
 	kfree(route.sink);
