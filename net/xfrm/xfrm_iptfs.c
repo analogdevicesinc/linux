@@ -1063,12 +1063,14 @@ static bool __input_process_payload(struct xfrm_state *x, u32 data,
 
 		if (unlikely(skbseq->stepped_offset)) {
 			/* We need to reset our seq read, it can't backup at
-			 * this point.
+			 * this point. Restart it at 0: the reads below pass
+			 * absolute offsets, and skb_seq_read() would add the
+			 * start offset to them.
 			 */
 			struct sk_buff *save = skbseq->root_skb;
 
 			skb_abort_seq_read(skbseq);
-			skb_prepare_seq_read(save, data, tail, skbseq);
+			skb_prepare_seq_read(save, 0, tail, skbseq);
 		}
 
 		if (first_skb) {
