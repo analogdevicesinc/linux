@@ -17,6 +17,22 @@ properties:
     const: "/"
   compatible:
     oneOf:
+      - description: SC573 boards
+        items:
+          - enum:
+              - adi,sc573-ezlite
+          - const: adi,sc57x
+      - description: SC589 boards
+        items:
+          - enum:
+              - adi,sc589-mini
+          - const: adi,sc58x
+      - description: SC594 boards
+        items:
+          - enum:
+              - adi,sc594-som-ezkit
+              - adi,sc594-som-ezlite
+          - const: adi,sc59x
       - description: SC598 boards
         items:
           - enum:
