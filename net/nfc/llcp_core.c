@@ -912,6 +912,7 @@ static void nfc_llcp_recv_ui(struct nfc_llcp_local *local,
 {
 	struct nfc_llcp_sock *llcp_sock;
 	struct nfc_llcp_ui_cb *ui_cb;
+	struct sk_buff *cskb;
 	u8 dsap, ssap;
 
 	dsap = nfc_llcp_dsap(skb);
@@ -930,14 +931,12 @@ static void nfc_llcp_recv_ui(struct nfc_llcp_local *local,
 
 	/* There is no sequence with UI frames */
 	skb_pull(skb, LLCP_HEADER_SIZE);
-	if (!sock_queue_rcv_skb(&llcp_sock->sk, skb)) {
-		/*
-		 * UI frames will be freed from the socket layer, so we
-		 * need to keep them alive until someone receives them.
-		 */
-		skb_get(skb);
-	} else {
-		pr_err("Receive queue is full\n");
+	cskb = skb_clone(skb, GFP_KERNEL);
+	if (cskb) {
+		if (sock_queue_rcv_skb(&llcp_sock->sk, cskb)) {
+			pr_err("Receive queue is full\n");
+			kfree_skb(cskb);
+		}
 	}
 
 	nfc_llcp_sock_put(llcp_sock);
@@ -1136,6 +1135,8 @@ static void nfc_llcp_recv_hdlc(struct nfc_llcp_local *local,
 
 	/* Pass the payload upstream */
 	if (ptype == LLCP_PDU_I) {
+		struct sk_buff *cskb;
+
 		pr_debug("I frame, queueing on %p\n", &llcp_sock->sk);
 
 		if (ns == llcp_sock->recv_n)
@@ -1144,14 +1145,12 @@ static void nfc_llcp_recv_hdlc(struct nfc_llcp_local *local,
 			pr_err("Received out of sequence I PDU\n");
 
 		skb_pull(skb, LLCP_HEADER_SIZE + LLCP_SEQUENCE_SIZE);
-		if (!sock_queue_rcv_skb(&llcp_sock->sk, skb)) {
-			/*
-			 * I frames will be freed from the socket layer, so we
-			 * need to keep them alive until someone receives them.
-			 */
-			skb_get(skb);
-		} else {
-			pr_err("Receive queue is full\n");
+		cskb = skb_clone(skb, GFP_KERNEL);
+		if (cskb) {
+			if (sock_queue_rcv_skb(&llcp_sock->sk, cskb)) {
+				pr_err("Receive queue is full\n");
+				kfree_skb(cskb);
+			}
 		}
 	}
 
