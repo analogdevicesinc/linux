@@ -507,7 +507,7 @@ static int ad24xx_codec_put_slots(struct snd_kcontrol *kcontrol,
 	  .info = snd_soc_info_volsw,                \
 	  .get = snd_soc_dapm_get_volsw,             \
 	  .put = ad24xx_codec_put_slots,             \
-	  .private_value = SOC_SINGLE_VALUE(reg, shift, max, 0, 1) }
+	  .private_value = SOC_SINGLE_VALUE(reg, shift, 0, max, 0, 1) }
 
 static const char *const ad24xx_dnmasken_text[] = { "Disabled", "Enabled" };
 static SOC_ENUM_SINGLE_DECL(ad24xx_dnmasken_enum, A2B_LDNSLOTS,
