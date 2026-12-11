@@ -17,6 +17,7 @@
 #include <linux/delay.h>
 #include <linux/a2b/a2b.h>
 #include <linux/version.h>
+#include <linux/slab.h>
 
 static bool is_registered;
 static DEFINE_IDA(a2b_ida);
