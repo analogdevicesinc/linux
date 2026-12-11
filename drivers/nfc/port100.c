@@ -41,7 +41,7 @@
 
 #define PORT100_FRAME_ACK_SIZE 6 /* Preamble (1), SoPC (2), ACK Code (2),
 				    Postamble (1) */
-static u8 ack_frame[PORT100_FRAME_ACK_SIZE] = {
+static const u8 ack_frame[PORT100_FRAME_ACK_SIZE] = {
 	0x00, 0x00, 0xff, 0x00, 0xff, 0x00
 };
 
@@ -447,6 +447,7 @@ struct port100 {
 
 	struct urb *out_urb;
 	struct urb *in_urb;
+	u8 *ack_frame;
 
 	/* This mutex protects the out_urb and avoids to submit a new command
 	 * through port100_send_frame_async() while the previous one is being
@@ -742,7 +743,7 @@ static int port100_send_ack(struct port100 *dev)
 
 		usb_kill_urb(dev->out_urb);
 
-		dev->out_urb->transfer_buffer = ack_frame;
+		dev->out_urb->transfer_buffer = dev->ack_frame;
 		dev->out_urb->transfer_buffer_length = sizeof(ack_frame);
 		rc = usb_submit_urb(dev->out_urb, GFP_KERNEL);
 
@@ -1509,6 +1510,11 @@ static int port100_probe(struct usb_interface *interface,
 
 	dev = devm_kzalloc_obj(&interface->dev, struct port100);
 	if (!dev)
+		return -ENOMEM;
+
+	dev->ack_frame = devm_kmemdup(&interface->dev, ack_frame,
+				      sizeof(ack_frame), GFP_KERNEL);
+	if (!dev->ack_frame)
 		return -ENOMEM;
 
 	mutex_init(&dev->out_urb_lock);
