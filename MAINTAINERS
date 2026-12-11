@@ -2550,7 +2550,7 @@ F:	include/dt-bindings/pinctrl/adi-adsp-sru.h
 F:	include/dt-bindings/reset/adi,sc846-miscreg-reset.h
 F:	include/linux/soc/adi/
 F:	include/sound/sc5xx-dai.h
-F:	sound/soc/adi/sc5xx*
+F:	sound/soc/adi/legacy/
 
 ARM/AIROHA SOC SUPPORT
 M:	Matthias Brugger <matthias.bgg@gmail.com>
