@@ -37,7 +37,6 @@ static int a2b_graph_dpcm_set_dailink_name(struct a2b_graph_priv *priv,
 {
 	struct simple_util_priv *simple_priv = &priv->simple_priv;
 	struct snd_soc_card *card = simple_priv_to_card(simple_priv);
-	struct device *dev = priv->dev;
 	int i;
 
 	if (!dai_link->name)
@@ -51,7 +50,7 @@ static int a2b_graph_dpcm_set_dailink_name(struct a2b_graph_priv *priv,
 
 	WARN_ON(i == card->num_links);
 
-	return simple_util_set_dailink_name(dev, dai_link, "%s.%d",
+	return simple_util_set_dailink_name(simple_priv, dai_link, "%s.%d",
 					    dai_link->name, i);
 }
 
