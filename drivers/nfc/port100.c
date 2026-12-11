@@ -823,6 +823,11 @@ static void port100_send_async_complete(struct port100 *dev)
 	struct sk_buff *req = cmd->req;
 	struct sk_buff *resp = cmd->resp;
 
+	mutex_lock(&dev->out_urb_lock);
+	if (!dev->cmd_cancel)
+		usb_kill_urb(dev->out_urb);
+	mutex_unlock(&dev->out_urb_lock);
+
 	dev_kfree_skb(req);
 
 	dev->cmd = NULL;
