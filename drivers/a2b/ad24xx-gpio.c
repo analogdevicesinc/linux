@@ -58,13 +58,13 @@ static int ad24xx_gpio_get(struct gpio_chip *gc, unsigned int offset)
 	return 0; /* low */
 }
 
-static void ad24xx_gpio_set(struct gpio_chip *gc, unsigned int offset,
-			    int value)
+static int ad24xx_gpio_set(struct gpio_chip *gc, unsigned int offset,
+			   int value)
 {
 	struct ad24xx_gpio *adg = gpiochip_get_data(gc);
 
-	regmap_update_bits(adg->regmap, A2B_GPIODAT, BIT(offset),
-			   value ? BIT(offset) : 0);
+	return regmap_update_bits(adg->regmap, A2B_GPIODAT, BIT(offset),
+				  value ? BIT(offset) : 0);
 }
 
 static int ad24xx_gpio_set_direction(struct ad24xx_gpio *adg,
@@ -98,9 +98,12 @@ static int ad24xx_gpio_direction_output(struct gpio_chip *gc,
 					unsigned int offset, int value)
 {
 	struct ad24xx_gpio *adg = gpiochip_get_data(gc);
+	int ret;
 
 	/* For atomicity, write the output value before setting the direction */
-	ad24xx_gpio_set(gc, offset, value);
+	ret = ad24xx_gpio_set(gc, offset, value);
+	if (ret)
+		return ret;
 
 	return ad24xx_gpio_set_direction(adg, offset, 0);
 }
