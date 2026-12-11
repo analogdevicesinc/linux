@@ -2511,7 +2511,7 @@ F:	Documentation/devicetree/bindings/arm/adi.yaml
 F:	Documentation/devicetree/bindings/interrupt-controller/adi,adsp-pint.yaml
 F:	Documentation/devicetree/bindings/clock/adi,adsp-cdu.yaml
 F:	Documentation/devicetree/bindings/soc/adi/adi,reset-controller.yaml
-F:	Documentation/devicetree/bindings/soc/adi/adi,rpmsg-SC598.yaml
+F:	Documentation/devicetree/bindings/soc/adi/adi,rpmsg-sc598.yaml
 F:	Documentation/devicetree/bindings/soc/adi/adi,sc846-miscreg.yaml
 F:	Documentation/devicetree/bindings/soc/adi/adi,system-event-controller.yaml
 F:	Documentation/devicetree/bindings/soc/adi/adi,trigger-routing-unit.yaml
