@@ -9,6 +9,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/clock/adi,adsp-pcg.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/net/ti-dp83867.h>
 #include <dt-bindings/pinctrl/adi,adsp-sc589-pinctrl.h>
@@ -123,6 +124,7 @@
 
 	sound {
 		compatible = "simple-audio-card";
+		status = "disabled";
 		#address-cells = <1>;
 		#size-cells = <0>;
 		simple-audio-card,name = "sound";
@@ -162,6 +164,69 @@
 				frame-master;
 				bitclock-master;
 				capture-only;
+			};
+		};
+	};
+
+	a2bsound {
+		compatible = "adi,a2b-audio-graph-card2";
+		adi,a2b-bus = <&a2b>;
+		widgets = "Headphones", "A2B1 HP OUT",
+			  "Line", "A2B1 LINE IN";
+		links = <&sound_sport1a
+			 &sound_sport1b
+			 &sound_a2b0
+			 &sound_a2b1
+			 &sound_a2b1_codec>;
+
+		dpcm {
+			ports@0 { /* FE */
+				sound_sport1a: port@0 {
+					sound_sport1a_ep: endpoint {
+						remote-endpoint = <&sport1a_ep>;
+					};
+				};
+
+				sound_sport1b: port@1 {
+					sound_sport1b_ep: endpoint {
+						remote-endpoint = <&sport1b_ep>;
+					};
+				};
+			};
+
+			ports@1 { /* BE */
+				sound_a2b0: port@0 {
+					routing = "A2B0 RX0", "SPORT1 A-Playback",
+						  "A2B0 RX1", "SPORT1 A-Playback",
+						  "SPORT1 B-Capture", "A2B0 TX0",
+						  "SPORT1 B-Capture", "A2B0 TX1";
+
+					sound_a2b0_ep: endpoint {
+						remote-endpoint = <&codec_a2b0_ep>;
+					};
+				};
+
+				sound_a2b1: port@1 {
+					routing = "A2B1 RX0", "A2B1 CODEC Capture",
+						  "A2B1 RX1", "A2B1 CODEC Capture",
+						  "A2B1 CODEC Playback", "A2B1 TX0",
+						  "A2B1 CODEC Playback", "A2B1 TX1";
+
+					sound_a2b1_ep: endpoint {
+						remote-endpoint = <&codec_a2b1_ep>;
+					};
+				};
+
+				sound_a2b1_codec: port@2 {
+					routing = "A2B1 HP OUT", "A2B1 CODEC LHP",
+						  "A2B1 HP OUT", "A2B1 CODEC RHP",
+						  "A2B1 CODEC LAUX", "A2B1 LINE IN",
+						  "A2B1 CODEC RAUX", "A2B1 LINE IN";
+
+					sound_a2b1_codec_ep: endpoint {
+						remote-endpoint = <&codec_a2b1_codec_ep>;
+					};
+				};
 			};
 		};
 	};
@@ -242,9 +307,136 @@
 		reg = <0x38>;
 		clock-names = "mclk";
 		clocks = <&audio_clk>;
+		/* PCG test: route PCGB CLK/FS to DAI0_PIN13/14 */
+		pinctrl-names = "default";
+		pinctrl-0 = <&sru_pcg_test>;
 		#sound-dai-cells = <0>;
 		sound-name-prefix = "CODEC";
 	};
+
+	a2b: a2b@68 {
+		compatible = "adi,ad2428";
+		reg-names = "base", "bus";
+		reg = <0x68>, <0x69>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		interrupts-extended = <&gpf 7 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		clock-names = "sync";
+		clocks = <&dai0 ADSP_PCG_FSB>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sru_a2b>;
+		assigned-clocks = <&dai0 ADSP_PCG_SRCB>, <&dai0 ADSP_PCG_CLKB>, <&dai0 ADSP_PCG_FSB>;
+		assigned-clock-parents = <&audio_clk>;
+		assigned-clock-rates = <0>, <24576000>, <48000>;
+
+		node@0 {
+			compatible = "adi,ad2428";
+			reg = <0>;
+			interrupts = <0>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+			adi,tdm-mode = <16>;
+			adi,tdm-slot-size = <32>;
+			adi,alternating-sync;
+			adi,early-sync;
+
+			gpio {
+				compatible = "adi,ad2428-gpio";
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <8>;
+				gpio-reserved-ranges = <0 1>, <3 4>;
+			};
+
+			codec {
+				compatible = "adi,ad2428-codec";
+				sound-name-prefix = "A2B0";
+
+				port {
+					codec_a2b0_ep: endpoint {
+						format = "dsp_a";
+						dai-tdm-slot-num = <16>;
+						dai-tdm-slot-width = <32>;
+						remote-endpoint = <&sound_a2b0_ep>;
+					};
+				};
+			};
+		};
+
+		node@1 {
+			compatible = "adi,ad2428";
+			reg = <1>;
+			interrupts = <1>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+			adi,tdm-mode = <2>;
+			adi,tdm-slot-size = <32>;
+			adi,alternating-sync;
+			adi,early-sync;
+			adi,invert-sync;
+
+			gpio {
+				compatible = "adi,ad2428-gpio";
+				interrupt-controller;
+				#interrupt-cells = <2>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <8>;
+				gpio-reserved-ranges =	<2 1>, /* MCLK */
+							<3 4>; /* D{T,R}X{0,1} */
+			};
+
+			codec {
+				compatible = "adi,ad2428-codec";
+				sound-name-prefix = "A2B1";
+
+				port {
+					codec_a2b1_ep: endpoint {
+						format = "i2s";
+						bitclock-master;
+						frame-master;
+						remote-endpoint = <&sound_a2b1_ep>;
+					};
+				};
+			};
+
+			a2b1_clk: clock {
+				compatible = "adi,ad2428-clk";
+				#clock-cells = <1>;
+				clock-indices = <1>;
+				clock-output-names = "a2b1_mclk";
+			};
+
+			i2c {
+				compatible = "adi,ad2428-i2c-master";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clock-frequency = <400000>;
+
+				audio-codec@39 {
+					/* ADAU1761 with DSP bypass by probing as ADAU1361 */
+					compatible = "adi,adau1361";
+					reg = <0x39>;
+					clocks = <&a2b1_clk 1>;
+					clock-names = "mclk";
+					assigned-clocks = <&a2b1_clk 1>;
+					assigned-clock-rates = <12288000>;
+					#sound-dai-cells = <0>;
+					sound-name-prefix = "A2B1 CODEC";
+
+					port {
+						codec_a2b1_codec_ep: endpoint {
+							format = "i2s";
+							remote-endpoint = <&sound_a2b1_codec_ep>;
+						};
+					};
+				};
+			};
+		};
+	};
+
 };
 
 &i2c1 {
@@ -260,7 +452,42 @@
 	pinctrl-0 = <&sru_dai0>;
 	sound-name-prefix = "SPORT0";
 
+	status = "disabled";
+};
+
+&i2s1 {
+	sound-name-prefix = "SPORT1";
+
 	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			sport1a_ep: endpoint {
+				format = "dsp_a";
+				dai-tdm-slot-num = <16>;
+				dai-tdm-slot-width = <32>;
+				playback-only;
+				remote-endpoint = <&sound_sport1a_ep>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			sport1b_ep: endpoint {
+				format = "dsp_a";
+				dai-tdm-slot-num = <16>;
+				dai-tdm-slot-width = <32>;
+				capture-only;
+				remote-endpoint = <&sound_sport1b_ep>;
+			};
+		};
+	};
 };
 
 &emac0 {
@@ -320,6 +547,52 @@
 
 &dai0 {
 	status = "okay";
+
+	/* audio_clk on DAI0_PIN06 is the EXT input of PCGB (ext1) */
+	clocks = <&clk ADSP_SC58X_CLK_CGU0_SCLK0>, <&sys_clkin0>, <0>, <&audio_clk>;
+	clock-names = "sclk", "sys_clkin", "ext0", "ext1";
+
+	sru_a2b: sru_a2b_mux {
+		route {
+			sru-routing =
+				<DAI0_LOW_F          DAI0_PBEN06_I>,  /* set DAI0_PIN06 to input */
+				<DAI0_PB06_O_ABCDE   PCG0_EXTCLKB_I>, /* route DAI0_PIN06 to PCGB EXTCLK */
+
+				/* A2B BCLK and SYNC from PCGB */
+				<DAI0_HIGH_F         DAI0_PBEN07_I>,  /* set DAI0_PIN07 (BCLK) to output */
+				<PCG0_CLKB_O_D       DAI0_PB07_I>,    /* route PCGB CLK to DAI0_PIN07 */
+				<DAI0_HIGH_F         DAI0_PBEN08_I>,  /* set DAI0_PIN08 (SYNC) to output */
+				<PCG0_FSB_O_D        DAI0_PB08_I>,    /* route PCGB FS to DAI0_PIN08 */
+
+				/* SPORT1 clocks from PCGB */
+				<PCG0_CLKB_O_A       SPT1_ACLK_I>,    /* route PCGB CLK to SPT1_ACLK */
+				<PCG0_CLKB_O_A       SPT1_BCLK_I>,    /* route PCGB CLK to SPT1_BCLK */
+				<PCG0_FSB_O_C        SPT1_AFS_I>,     /* route PCGB FS to SPT1_AFS */
+				<PCG0_FSB_O_C        SPT1_BFS_I>,     /* route PCGB FS to SPT1_BFS */
+
+				/* A2B DTX0/1 to SPORT1B (RX) */
+				<DAI0_LOW_F          DAI0_PBEN09_I>,  /* set DAI0_PIN09 (DTX0) to input */
+				<DAI0_PB09_O_ABCDE   SPT1_BD0_I>,     /* route DAI0_PIN09 to SPT1_BD0 */
+				<DAI0_LOW_F          DAI0_PBEN10_I>,  /* set DAI0_PIN10 (DTX1) to input */
+				<DAI0_PB10_O_ABCDE   SPT1_BD1_I>,     /* route DAI0_PIN10 to SPT1_BD1 */
+
+				/* SPORT1A (TX) to A2B DRX0/1 */
+				<DAI0_HIGH_F         DAI0_PBEN11_I>,  /* set DAI0_PIN11 (DRX0) to output */
+				<SPT1_AD0_O_BD       DAI0_PB11_I>,    /* route SPT1_AD0 to DAI0_PIN11 */
+				<DAI0_HIGH_F         DAI0_PBEN12_I>,  /* set DAI0_PIN12 (DRX1) to output */
+				<SPT1_AD1_O_BD       DAI0_PB12_I>;    /* route SPT1_AD1 to DAI0_PIN12 */
+		};
+	};
+
+	sru_pcg_test: sru_pcg_test_mux {
+		route {
+			sru-routing =
+				<DAI0_HIGH_F         DAI0_PBEN13_I>,  /* set DAI0_PIN13 to output */
+				<PCG0_CLKB_O_D       DAI0_PB13_I>,    /* route PCGB CLK to DAI0_PIN13 */
+				<DAI0_HIGH_F         DAI0_PBEN14_I>,  /* set DAI0_PIN14 to output */
+				<PCG0_FSB_O_D        DAI0_PB14_I>;    /* route PCGB FS to DAI0_PIN14 */
+		};
+	};
 
 	sru_dai0: sru_dai0_mux {
 		route {
