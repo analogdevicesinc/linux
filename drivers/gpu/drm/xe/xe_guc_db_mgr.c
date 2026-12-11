@@ -258,36 +258,6 @@ static int dbm_reserve_chunk_shareable_locked(struct xe_guc_db_mgr *dbm, unsigne
 	return id;
 }
 
-static int dbm_reserve_chunk_locked(struct xe_guc_db_mgr *dbm,
-				    unsigned int count, unsigned int spare)
-{
-	unsigned int total = dbm_total(dbm);
-	int index;
-
-	dbm_assert(dbm, count);
-	dbm_assert(dbm, count <= GUC_NUM_DOORBELLS);
-	lockdep_assert_held(dbm_mutex(dbm));
-
-	if (!total)
-		return -ENODATA;
-
-	if (spare) {
-		int err;
-
-		err = dbm_check_quota(bitmap_weight(dbm->bitmap, total), count, spare, total);
-		if (err)
-			return err;
-	}
-
-	index = bitmap_find_next_zero_area(dbm->bitmap, total, 0, count, 0);
-	if (index >= total)
-		return -ENOSPC;
-
-	bitmap_set(dbm->bitmap, index, count);
-
-	return index;
-}
-
 static void dbm_release_chunk_locked(struct xe_guc_db_mgr *dbm,
 				     unsigned int start, unsigned int count)
 {
@@ -362,66 +332,6 @@ int xe_guc_db_mgr_release_shareable(struct xe_guc_db_mgr *dbm, unsigned int id,
 
 	return dbm_release_chunk_in_range_locked(dbm, id, count,
 						 dbm_shareable_start(dbm), dbm_total(dbm));
-}
-
-/**
- * xe_guc_db_mgr_reserve_id_locked() - Reserve a single GuC Doorbell ID.
- * @dbm: the &xe_guc_db_mgr
- *
- * This function expects that submission lock is already taken.
- *
- * Return: ID of the allocated GuC doorbell or a negative error code on failure.
- */
-int xe_guc_db_mgr_reserve_id_locked(struct xe_guc_db_mgr *dbm)
-{
-	return dbm_reserve_chunk_locked(dbm, 1, 0);
-}
-
-/**
- * xe_guc_db_mgr_release_id_locked() - Release a single GuC Doorbell ID.
- * @dbm: the &xe_guc_db_mgr
- * @id: the GuC Doorbell ID to release
- *
- * This function expects that submission lock is already taken.
- */
-void xe_guc_db_mgr_release_id_locked(struct xe_guc_db_mgr *dbm, unsigned int id)
-{
-	return dbm_release_chunk_locked(dbm, id, 1);
-}
-
-/**
- * xe_guc_db_mgr_reserve_range() - Reserve a range of GuC Doorbell IDs.
- * @dbm: the &xe_guc_db_mgr
- * @count: number of GuC doorbell IDs to reserve
- * @spare: number of GuC doorbell IDs to keep available
- *
- * This function is dedicated for the for use by the PF which expects that
- * allocated range for the VF will be contiguous and that there will be at
- * least &spare IDs still available for the PF use after this reservation.
- *
- * Return: starting ID of the allocated GuC doorbell ID range or
- *         a negative error code on failure.
- */
-int xe_guc_db_mgr_reserve_range(struct xe_guc_db_mgr *dbm,
-				unsigned int count, unsigned int spare)
-{
-	guard(mutex)(dbm_mutex(dbm));
-
-	return dbm_reserve_chunk_locked(dbm, count, spare);
-}
-
-/**
- * xe_guc_db_mgr_release_range() - Release a range of Doorbell IDs.
- * @dbm: the &xe_guc_db_mgr
- * @start: the starting ID of GuC doorbell ID range to release
- * @count: number of GuC doorbell IDs to release
- */
-void xe_guc_db_mgr_release_range(struct xe_guc_db_mgr *dbm,
-				 unsigned int start, unsigned int count)
-{
-	guard(mutex)(dbm_mutex(dbm));
-
-	dbm_release_chunk_locked(dbm, start, count);
 }
 
 static void dbm_print_range_locked(struct xe_guc_db_mgr *dbm,

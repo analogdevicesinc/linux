@@ -1278,7 +1278,7 @@ static int pf_set_spare_dbs(struct xe_gt *gt, u32 spare)
 	xe_gt_assert(gt, IS_SRIOV_PF(gt_to_xe(gt)));
 	lockdep_assert_held(xe_gt_sriov_pf_master_mutex(gt));
 
-	if (spare > GUC_NUM_DOORBELLS)
+	if (spare > xe_guc_db_mgr_max_shareable(&gt->uc.guc.dbm))
 		return -EINVAL;
 
 	if (spare && spare < pf_get_min_spare_dbs(gt))
@@ -1294,7 +1294,7 @@ static int pf_reserve_dbs(struct xe_gt *gt, u32 num)
 	struct xe_guc_db_mgr *dbm = &gt->uc.guc.dbm;
 	unsigned int spare = pf_get_spare_dbs(gt);
 
-	return xe_guc_db_mgr_reserve_range(dbm, num, spare);
+	return xe_guc_db_mgr_reserve_shareable(dbm, num, spare);
 }
 
 static void pf_release_dbs(struct xe_gt *gt, u32 start, u32 num)
@@ -1302,7 +1302,7 @@ static void pf_release_dbs(struct xe_gt *gt, u32 start, u32 num)
 	struct xe_guc_db_mgr *dbm = &gt->uc.guc.dbm;
 
 	if (num)
-		xe_guc_db_mgr_release_range(dbm, start, num);
+		xe_gt_WARN_ON(gt, xe_guc_db_mgr_release_shareable(dbm, start, num));
 }
 
 static void pf_release_config_dbs(struct xe_gt *gt, struct xe_gt_sriov_config *config)
@@ -1321,7 +1321,7 @@ static int pf_provision_vf_dbs(struct xe_gt *gt, unsigned int vfid, u32 num_dbs)
 
 	xe_gt_assert(gt, vfid);
 
-	if (num_dbs > GUC_NUM_DOORBELLS)
+	if (num_dbs > xe_guc_db_mgr_max_shareable(&gt->uc.guc.dbm))
 		return -EINVAL;
 
 	if (config->num_dbs) {
@@ -1475,27 +1475,34 @@ int xe_gt_sriov_pf_config_bulk_set_dbs(struct xe_gt *gt, unsigned int vfid,
 
 static u32 pf_profile_fair_dbs(struct xe_gt *gt, unsigned int num_vfs)
 {
+	u32 max_shareable = xe_guc_db_mgr_max_shareable(&gt->uc.guc.dbm);
 	bool admin_only_pf = xe_sriov_pf_admin_only(gt_to_xe(gt));
 
 	/* XXX: preliminary */
 	if (admin_only_pf && num_vfs == 1)
-		return GUC_NUM_DOORBELLS - SZ_16;
+		return max_shareable > SZ_16 ? max_shareable - SZ_16 : 0;
 
-	return rounddown_pow_of_two(GUC_NUM_DOORBELLS / (num_vfs + 1));
+	return rounddown_pow_of_two(max_shareable / (num_vfs + 1));
 }
 
 static u32 pf_estimate_fair_dbs(struct xe_gt *gt, unsigned int num_vfs)
 {
 	struct xe_guc_db_mgr *dbm = &gt->uc.guc.dbm;
+	u32 max_shareable = xe_guc_db_mgr_max_shareable(dbm);
 	u32 spare = pf_get_spare_dbs(gt);
-	u32 fair = (GUC_NUM_DOORBELLS - spare) / num_vfs;
+	u32 fair;
 	int ret;
 
+	if (max_shareable <= spare)
+		return 0;
+
+	fair = (max_shareable - spare) / num_vfs;
+
 	for (; fair; --fair) {
-		ret = xe_guc_db_mgr_reserve_range(dbm, fair * num_vfs, spare);
+		ret = xe_guc_db_mgr_reserve_shareable(dbm, fair * num_vfs, spare);
 		if (ret < 0)
 			continue;
-		xe_guc_db_mgr_release_range(dbm, ret, fair * num_vfs);
+		xe_gt_WARN_ON(gt, xe_guc_db_mgr_release_shareable(dbm, ret, fair * num_vfs));
 		break;
 	}
 

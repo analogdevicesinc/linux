@@ -68,6 +68,7 @@ static int pf_gt_config_test_init(struct kunit *test)
 		.graphics_verx100 = 2001,
 	};
 	struct xe_vram_region *vram;
+	struct xe_guc_db_mgr *dbm;
 	struct xe_guc_id_mgr *idm;
 	struct xe_device *xe;
 	struct xe_gt *gt;
@@ -106,6 +107,9 @@ static int pf_gt_config_test_init(struct kunit *test)
 	idm = &gt->uc.guc.submission_state.idm;
 	mutex_init(&gt->uc.guc.submission_state.lock);
 	KUNIT_ASSERT_EQ(test, xe_guc_id_mgr_init_shared(idm), 0);
+
+	dbm = &gt->uc.guc.dbm;
+	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init_shared(dbm), 0);
 
 	/* more sanity checks */
 	KUNIT_EXPECT_EQ(test, GUC_ID_MAX + 1, SZ_64K);
