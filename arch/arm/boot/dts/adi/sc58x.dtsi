@@ -364,7 +364,7 @@
 		};
 
 		rcu: rcu@3108B000 {
-			compatible = "syscon", "adi,reset-controller";
+			compatible = "adi,reset-controller", "syscon";
 			reg = <0x3108B000 0x1000>;
 			#reset-cells = <2>;
 			adi,sharc-min = <1>;
