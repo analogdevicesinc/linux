@@ -12,6 +12,7 @@
 #include <linux/bitfield.h>
 #include <linux/bitops.h>
 #include <linux/cleanup.h>
+#include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/errno.h>
 #include <linux/firmware.h>
@@ -135,6 +136,7 @@ struct hx9023s_ch_data {
 struct hx9023s_data {
 	struct iio_trigger *trig;
 	struct regmap *regmap;
+	struct completion fw_done;
 	unsigned long chan_prox_stat;
 	unsigned long chan_read;
 	unsigned long chan_event;
@@ -1106,19 +1108,29 @@ static void hx9023s_cfg_update(const struct firmware *fw, void *context)
 	if (ret)
 		dev_err(dev, "regcache sync failed\n");
 
-	return;
+	goto out;
 
 no_fw:
 	ret = regmap_multi_reg_write(data->regmap, hx9023s_reg_init_list,
 				     ARRAY_SIZE(hx9023s_reg_init_list));
 	if (ret) {
 		dev_err(dev, "Error loading default configuration\n");
-		return;
+		goto out;
 	}
 
 	ret = regcache_sync(data->regmap);
 	if (ret)
 		dev_err(dev, "regcache sync failed\n");
+
+out:
+	complete_all(&data->fw_done);
+}
+
+static void hx9023s_wait_fw(void *context)
+{
+	struct hx9023s_data *data = context;
+
+	wait_for_completion(&data->fw_done);
 }
 
 static int hx9023s_probe(struct i2c_client *client)
@@ -1164,12 +1176,17 @@ static int hx9023s_probe(struct i2c_client *client)
 	if (ret)
 		return dev_err_probe(dev, ret, "channel config failed\n");
 
+	init_completion(&data->fw_done);
 	fw_name = "hx9023s.bin";
 	device_property_read_string(dev, "firmware-name", &fw_name);
 	ret = request_firmware_nowait(THIS_MODULE, true, fw_name, dev,
 				      GFP_KERNEL, data, hx9023s_cfg_update);
 	if (ret)
 		return dev_err_probe(dev, ret, "reg config failed\n");
+
+	ret = devm_add_action_or_reset(dev, hx9023s_wait_fw, data);
+	if (ret)
+		return ret;
 
 	if (client->irq) {
 		data->trig = devm_iio_trigger_alloc(dev, "%s-dev%d",
