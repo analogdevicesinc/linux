@@ -130,13 +130,6 @@ static unsigned long ad24xx_clk_recalc_rate(struct clk_hw *hw,
 				   0, AD24XX_CLK_DIV_WIDTH);
 }
 
-static long ad24xx_clk_round_rate(struct clk_hw *hw, unsigned long rate,
-				  unsigned long *parent_rate)
-{
-	return divider_round_rate(hw, rate, parent_rate, ad24xx_clk_div_table,
-				  AD24XX_CLK_DIV_WIDTH, 0);
-}
-
 static int ad24xx_clk_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
 {
 	return divider_determine_rate(hw, req, ad24xx_clk_div_table,
@@ -198,7 +191,6 @@ static const struct clk_ops ad24xx_clk_ops = {
 	.prepare = ad24xx_clk_prepare,
 	.unprepare = ad24xx_clk_unprepare,
 	.recalc_rate = ad24xx_clk_recalc_rate,
-	.round_rate = ad24xx_clk_round_rate,
 	.determine_rate = ad24xx_clk_determine_rate,
 	.set_rate = ad24xx_clk_set_rate,
 	.get_phase = ad24xx_clk_get_phase,
