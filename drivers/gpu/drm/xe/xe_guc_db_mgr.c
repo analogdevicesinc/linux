@@ -134,22 +134,44 @@ done:
 }
 
 /**
- * xe_guc_db_mgr_init() - Initialize GuC Doorbells Manager.
+ * xe_guc_db_mgr_init() - Initialize GuC Doorbells Manager for native.
  * @dbm: the &xe_guc_db_mgr to initialize
- * @count: number of doorbells to manage
  *
- * The bare-metal or PF driver can pass ~0 as &count to indicate that all
- * doorbells supported by the hardware are available for use.
+ * This function initializes the GuC Doorbells Manager to manage the full range
+ * of GuC doorbells (0..GUC_NUM_DOORBELLS - 1) for use by the driver.
+ * No GuC doorbells will be reserved for sharing with VFs.
+ *
+ * Can only be called when the device is not in SR-IOV mode.
  *
  * Return: 0 on success or a negative error code on failure.
  */
-int xe_guc_db_mgr_init(struct xe_guc_db_mgr *dbm, unsigned int count)
+int xe_guc_db_mgr_init(struct xe_guc_db_mgr *dbm)
 {
-	if (count == ~0)
-		count = GUC_NUM_DOORBELLS;
+	dbm_assert(dbm, !IS_SRIOV(dbm_to_xe(dbm)));
 
-	return dbm_init(dbm, count, 0);
+	return dbm_init(dbm, GUC_NUM_DOORBELLS, 0);
 }
+
+#ifdef CONFIG_PCI_IOV
+/**
+ * xe_guc_db_mgr_init_shared() - Initialize GuC Doorbells Manager for PF.
+ * @dbm: the &xe_guc_db_mgr to initialize
+ *
+ * This function initializes the GuC Doorbells Manager to manage the full range
+ * of GuC doorbells (0..GUC_NUM_DOORBELLS - 1) for use by the PF driver.
+ * All GuC doorbells will be shareable with VFs.
+ *
+ * Can only be called when the device is in SR-IOV PF mode.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_guc_db_mgr_init_shared(struct xe_guc_db_mgr *dbm)
+{
+	dbm_assert(dbm, IS_SRIOV_PF(dbm_to_xe(dbm)));
+
+	return dbm_init(dbm, GUC_NUM_DOORBELLS, GUC_NUM_DOORBELLS);
+}
+#endif /* CONFIG_PCI_IOV */
 
 /**
  * xe_guc_db_mgr_max_shareable() - Get maximum number of shareable GuC doorbells.

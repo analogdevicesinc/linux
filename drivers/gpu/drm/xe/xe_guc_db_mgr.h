@@ -6,10 +6,20 @@
 #ifndef _XE_GUC_DB_MGR_H_
 #define _XE_GUC_DB_MGR_H_
 
+#include <linux/errno.h>
+
 struct drm_printer;
 struct xe_guc_db_mgr;
 
-int xe_guc_db_mgr_init(struct xe_guc_db_mgr *dbm, unsigned int count);
+int xe_guc_db_mgr_init(struct xe_guc_db_mgr *dbm);
+#ifdef CONFIG_PCI_IOV
+int xe_guc_db_mgr_init_shared(struct xe_guc_db_mgr *dbm);
+#else
+static inline int xe_guc_db_mgr_init_shared(struct xe_guc_db_mgr *dbm)
+{
+	return -ENODEV;
+}
+#endif
 
 unsigned int xe_guc_db_mgr_max_shareable(struct xe_guc_db_mgr *dbm);
 

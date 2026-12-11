@@ -132,9 +132,20 @@ static void test_default(struct kunit *test)
 {
 	struct xe_guc_db_mgr *dbm = test->priv;
 
-	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, ~0), 0);
+	KUNIT_ASSERT_EQ(test, dbm_init(dbm, GUC_NUM_DOORBELLS, 0), 0);
 	KUNIT_EXPECT_EQ(test, dbm->usable, GUC_NUM_DOORBELLS);
 	KUNIT_EXPECT_EQ(test, xe_guc_db_mgr_max_shareable(dbm), 0);
+	KUNIT_EXPECT_EQ(test, dbm_total(dbm), GUC_NUM_DOORBELLS);
+}
+
+static void test_init_shared(struct kunit *test)
+{
+	struct xe_guc_db_mgr *dbm = test->priv;
+
+	KUNIT_ASSERT_TRUE(test, IS_SRIOV_PF(dbm_to_xe(dbm)));
+	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init_shared(dbm), 0);
+	KUNIT_EXPECT_EQ(test, dbm->usable, GUC_NUM_DOORBELLS);
+	KUNIT_EXPECT_EQ(test, xe_guc_db_mgr_max_shareable(dbm), GUC_NUM_DOORBELLS);
 	KUNIT_EXPECT_EQ(test, dbm_total(dbm), GUC_NUM_DOORBELLS);
 }
 
@@ -836,6 +847,7 @@ static struct kunit_suite guc_dbm_suite = {
 };
 
 static struct kunit_case guc_dbm_pf_test_cases[] = {
+	KUNIT_CASE(test_init_shared),
 	KUNIT_CASE_PARAM(test_range_spare, guc_dbm_gen_params),
 	KUNIT_CASE(test_limits),
 	KUNIT_CASE(test_overlap),
