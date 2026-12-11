@@ -797,7 +797,10 @@ static irqreturn_t st95hf_irq_thread_handler(int irq, void  *st95hfcontext)
 	}
 
 	cb_arg = &stcontext->complete_cb_arg;
-	skb_resp = cb_arg->skb_resp;
+	/* Pairs with smp_store_release() in st95hf_in_send_cmd(). */
+	skb_resp = smp_load_acquire(&cb_arg->skb_resp);
+	if (!skb_resp)
+		return IRQ_NONE;
 
 	mutex_lock(&stcontext->rm_lock);
 	res_len = st95hf_spi_recv_response(&stcontext->spicontext,
@@ -848,6 +851,8 @@ static irqreturn_t st95hf_irq_thread_handler(int irq, void  *st95hfcontext)
 	/* call digital layer callback */
 	cb_arg->complete_cb(stcontext->ddev, cb_arg->cb_usrarg, skb_resp);
 
+	WRITE_ONCE(cb_arg->skb_resp, NULL);
+
 	/* up the semaphore before returning */
 	up(&stcontext->exchange_lock);
 	mutex_unlock(&stcontext->rm_lock);
@@ -861,6 +866,7 @@ end:
 	skb_resp = ERR_PTR(result);
 	/* call of callback with error */
 	cb_arg->complete_cb(stcontext->ddev, cb_arg->cb_usrarg, skb_resp);
+	WRITE_ONCE(cb_arg->skb_resp, NULL);
 	/* up the semaphore before returning */
 	up(&stcontext->exchange_lock);
 	mutex_unlock(&stcontext->rm_lock);
@@ -948,14 +954,6 @@ static int st95hf_in_send_cmd(struct nfc_digital_dev *ddev,
 	skb->data[1] = SEND_RECEIVE_CMD;
 	skb->data[2] = len_data_to_tag;
 
-	stcontext->complete_cb_arg.skb_resp = skb_resp;
-	stcontext->complete_cb_arg.cb_usrarg = arg;
-	stcontext->complete_cb_arg.complete_cb = cb;
-
-	if ((skb->data[3] == ISO14443A_RATS_REQ) &&
-	    ddev->curr_protocol == NFC_PROTO_ISO14443)
-		stcontext->complete_cb_arg.rats = true;
-
 	/*
 	 * down the semaphore to indicate to remove func that an
 	 * ISR is pending, note that it will not block here in any case.
@@ -963,9 +961,19 @@ static int st95hf_in_send_cmd(struct nfc_digital_dev *ddev,
 	 */
 	rc = down_killable(&stcontext->exchange_lock);
 	if (rc) {
-		WARN(1, "Semaphore is not found up in st95hf_in_send_cmd\n");
+		WARN(1, "Semaphore is not found up in %s\n", __func__);
 		goto free_skb_resp;
 	}
+
+	stcontext->complete_cb_arg.cb_usrarg = arg;
+	stcontext->complete_cb_arg.complete_cb = cb;
+
+	if ((skb->data[3] == ISO14443A_RATS_REQ) &&
+	    ddev->curr_protocol == NFC_PROTO_ISO14443)
+		stcontext->complete_cb_arg.rats = true;
+
+	/* Pairs with smp_load_acquire() in st95hf_irq_thread_handler(). */
+	smp_store_release(&stcontext->complete_cb_arg.skb_resp, skb_resp);
 
 	rc = st95hf_spi_send(&stcontext->spicontext, skb->data,
 			     skb->len,
@@ -973,6 +981,8 @@ static int st95hf_in_send_cmd(struct nfc_digital_dev *ddev,
 	if (rc) {
 		dev_err(&stcontext->nfcdev->dev,
 			"Error %d trying to perform data_exchange", rc);
+		WRITE_ONCE(stcontext->complete_cb_arg.skb_resp, NULL);
+		stcontext->complete_cb_arg.rats = false;
 		/* up the semaphore since ISR will never come in this case */
 		up(&stcontext->exchange_lock);
 		goto free_skb_resp;
