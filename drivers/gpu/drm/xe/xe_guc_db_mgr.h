@@ -11,6 +11,13 @@ struct xe_guc_db_mgr;
 
 int xe_guc_db_mgr_init(struct xe_guc_db_mgr *dbm, unsigned int count);
 
+unsigned int xe_guc_db_mgr_max_shareable(struct xe_guc_db_mgr *dbm);
+
+int xe_guc_db_mgr_reserve_shareable(struct xe_guc_db_mgr *dbm, unsigned int count,
+				    unsigned int spare);
+int xe_guc_db_mgr_release_shareable(struct xe_guc_db_mgr *dbm, unsigned int id,
+				    unsigned int count);
+
 int xe_guc_db_mgr_reserve_id_locked(struct xe_guc_db_mgr *dbm);
 void xe_guc_db_mgr_release_id_locked(struct xe_guc_db_mgr *dbm, unsigned int id);
 

@@ -25,7 +25,7 @@ static void test_empty(struct kunit *test)
 	struct xe_guc_db_mgr *dbm = test->priv;
 
 	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, 0), 0);
-	KUNIT_ASSERT_EQ(test, dbm->count, 0);
+	KUNIT_ASSERT_EQ(test, dbm_total(dbm), 0);
 
 	mutex_lock(dbm_mutex(dbm));
 	KUNIT_EXPECT_LT(test, xe_guc_db_mgr_reserve_id_locked(dbm), 0);
@@ -39,7 +39,7 @@ static void test_default(struct kunit *test)
 	struct xe_guc_db_mgr *dbm = test->priv;
 
 	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, ~0), 0);
-	KUNIT_ASSERT_EQ(test, dbm->count, GUC_NUM_DOORBELLS);
+	KUNIT_ASSERT_EQ(test, dbm_total(dbm), GUC_NUM_DOORBELLS);
 }
 
 static const unsigned int guc_dbm_params[] = {
@@ -64,12 +64,12 @@ static void test_size(struct kunit *test)
 	int id;
 
 	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, *p), 0);
-	KUNIT_ASSERT_EQ(test, dbm->count, *p);
+	KUNIT_ASSERT_EQ(test, dbm_total(dbm), *p);
 
 	mutex_lock(dbm_mutex(dbm));
 	for (n = 0; n < *p; n++) {
 		KUNIT_EXPECT_GE(test, id = xe_guc_db_mgr_reserve_id_locked(dbm), 0);
-		KUNIT_EXPECT_LT(test, id, dbm->count);
+		KUNIT_EXPECT_LT(test, id, dbm_total(dbm));
 	}
 	KUNIT_EXPECT_LT(test, xe_guc_db_mgr_reserve_id_locked(dbm), 0);
 	mutex_unlock(dbm_mutex(dbm));
@@ -116,17 +116,17 @@ static void test_range_overlap(struct kunit *test)
 	unsigned int n;
 
 	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, ~0), 0);
-	KUNIT_ASSERT_LE(test, *p, dbm->count);
+	KUNIT_ASSERT_LE(test, *p, dbm_total(dbm));
 
 	KUNIT_ASSERT_GE(test, id1 = xe_guc_db_mgr_reserve_range(dbm, *p, 0), 0);
-	for (n = 0; n < dbm->count - *p; n++) {
+	for (n = 0; n < dbm_total(dbm) - *p; n++) {
 		KUNIT_ASSERT_GE(test, id2 = xe_guc_db_mgr_reserve_range(dbm, 1, 0), 0);
 		KUNIT_ASSERT_NE(test, id2, id1);
 		KUNIT_ASSERT_NE_MSG(test, id2 < id1, id2 > id1 + *p - 1,
 				    "id1=%d id2=%d", id1, id2);
 	}
 	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, 1, 0), 0);
-	xe_guc_db_mgr_release_range(dbm, 0, dbm->count);
+	xe_guc_db_mgr_release_range(dbm, 0, dbm_total(dbm));
 
 	if (*p >= 1) {
 		KUNIT_ASSERT_GE(test, id1 = xe_guc_db_mgr_reserve_range(dbm, 1, 0), 0);
@@ -134,7 +134,7 @@ static void test_range_overlap(struct kunit *test)
 		KUNIT_ASSERT_NE(test, id2, id1);
 		KUNIT_ASSERT_NE_MSG(test, id1 < id2, id1 > id2 + *p - 2,
 				    "id1=%d id2=%d", id1, id2);
-		for (n = 0; n < dbm->count - *p; n++) {
+		for (n = 0; n < dbm_total(dbm) - *p; n++) {
 			KUNIT_ASSERT_GE(test, id3 = xe_guc_db_mgr_reserve_range(dbm, 1, 0), 0);
 			KUNIT_ASSERT_NE(test, id3, id1);
 			KUNIT_ASSERT_NE(test, id3, id2);
@@ -142,7 +142,7 @@ static void test_range_overlap(struct kunit *test)
 					    "id3=%d id2=%d", id3, id2);
 		}
 		KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, 1, 0), 0);
-		xe_guc_db_mgr_release_range(dbm, 0, dbm->count);
+		xe_guc_db_mgr_release_range(dbm, 0, dbm_total(dbm));
 	}
 }
 
@@ -154,15 +154,15 @@ static void test_range_compact(struct kunit *test)
 
 	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, ~0), 0);
 	KUNIT_ASSERT_NE(test, *p, 0);
-	KUNIT_ASSERT_LE(test, *p, dbm->count);
-	if (dbm->count % *p)
+	KUNIT_ASSERT_LE(test, *p, dbm_total(dbm));
+	if (dbm_total(dbm) % *p)
 		kunit_skip(test, "must be divisible");
 
 	KUNIT_ASSERT_GE(test, xe_guc_db_mgr_reserve_range(dbm, *p, 0), 0);
-	for (n = 1; n < dbm->count / *p; n++)
+	for (n = 1; n < dbm_total(dbm) / *p; n++)
 		KUNIT_ASSERT_GE(test, xe_guc_db_mgr_reserve_range(dbm, *p, 0), 0);
 	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, 1, 0), 0);
-	xe_guc_db_mgr_release_range(dbm, 0, dbm->count);
+	xe_guc_db_mgr_release_range(dbm, 0, dbm_total(dbm));
 }
 
 static void test_range_spare(struct kunit *test)
@@ -172,12 +172,12 @@ static void test_range_spare(struct kunit *test)
 	int id;
 
 	KUNIT_ASSERT_EQ(test, xe_guc_db_mgr_init(dbm, ~0), 0);
-	KUNIT_ASSERT_LE(test, *p, dbm->count);
+	KUNIT_ASSERT_LE(test, *p, dbm_total(dbm));
 
-	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, *p, dbm->count), 0);
-	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, *p, dbm->count - *p + 1), 0);
-	KUNIT_ASSERT_EQ(test, id = xe_guc_db_mgr_reserve_range(dbm, *p, dbm->count - *p), 0);
-	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, 1, dbm->count - *p), 0);
+	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, *p, dbm_total(dbm)), 0);
+	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, *p, dbm_total(dbm) - *p + 1), 0);
+	KUNIT_ASSERT_EQ(test, id = xe_guc_db_mgr_reserve_range(dbm, *p, dbm_total(dbm) - *p), 0);
+	KUNIT_ASSERT_LT(test, xe_guc_db_mgr_reserve_range(dbm, 1, dbm_total(dbm) - *p), 0);
 	xe_guc_db_mgr_release_range(dbm, id, *p);
 }
 
