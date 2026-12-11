@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * AD9166-FMC-EBZ on Xilinx ZynqMP ZCU102 Rev 1.0 (FMC HPC0)
+ *
+ * JESD204B Link Mode 08: M2, L8, S2, F1, K32, NP'16, Interpolation: 2
+ * DAC clock 5 GHz, lane rate 12.5 Gbps
+ *
+ * hdl_project: <ad9166_ebz/zcu102>
+ * board_revision: <H>
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+
+#include "zynqmp-zcu102-rev1.0.dts"
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/jesd204/adxcvr.h>
+
+/* FMC HPC0 board-ID EEPROM (M24C02) */
+&i2c1 {
+	i2c-mux@75 {
+		i2c@0 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0>;
+
+			eeprom@50 {
+				compatible = "at24,24c02";
+				reg = <0x50>;
+			};
+		};
+	};
+};
+
+/ {
+	fpga_axi: fpga-axi@0 {
+		interrupt-parent = <&gic>;
+		compatible = "simple-bus";
+		#address-cells = <0x1>;
+		#size-cells = <0x1>;
+		ranges = <0 0 0 0xffffffff>;
+
+		/* HDL: ad_cpu_interconnect 0x45300000, ps-9 */
+		axi_spi_fmc: spi@85300000 {
+			compatible = "xlnx,xps-spi-2.00.a";
+			reg = <0x85300000 0x10000>;
+			interrupts = <0 105 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			bits-per-word = <8>;
+			fifo-size = <16>;
+			num-cs = <4>;
+			xlnx,num-ss-bits = <4>;
+			xlnx,spi-mode = <0>;
+		};
+
+		/* HDL: 0x7c420000, ps-12 */
+		tx_dma: dma-controller@9c420000 {
+			compatible = "adi,axi-dmac-1.00.a";
+			reg = <0x9c420000 0x10000>;
+			#dma-cells = <1>;
+			dma-coherent;
+			adi,cyclic;
+			interrupts = <0 108 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&zynqmp_clk 71>;
+		};
+
+		/* HDL: dac_jesd204_transport 0x44a04000 */
+		axi_ad9166_core: axi-ad9166-hpc@84a04000 {
+			compatible = "adi,axi-ad9162-1.0";
+			reg = <0x84a04000 0x10000>;
+			dmas = <&tx_dma 0>;
+			dma-names = "tx";
+			spibus-connected = <&dac0_ad9166>;
+			adi,axi-pl-fifo-enable;
+			/* jesd204-fsm support */
+			jesd204-device;
+			#jesd204-cells = <2>;
+			jesd204-inputs = <&axi_ad9166_jesd 0 0>;
+		};
+
+		/* HDL: dac_jesd204_link 0x44a90000, ps-10 */
+		axi_ad9166_jesd: axi-jesd204-tx@84a90000 {
+			compatible = "adi,axi-jesd204-tx-1.0";
+			reg = <0x84a90000 0x4000>;
+
+			interrupts = <0 106 IRQ_TYPE_LEVEL_HIGH>;
+
+			clocks = <&zynqmp_clk 71>, <&axi_ad9166_adxcvr 1>, <&axi_ad9166_adxcvr 0>;
+			clock-names = "s_axi_aclk", "device_clk", "lane_clk";
+
+			#clock-cells = <0>;
+			clock-output-names = "jesd_dac_lane_clk";
+
+			/* jesd204-fsm support */
+			jesd204-device;
+			#jesd204-cells = <2>;
+			jesd204-inputs = <&axi_ad9166_adxcvr 0 0>;
+		};
+
+		/* HDL: dac_jesd204_xcvr 0x44a60000, QPLL0, refclk 312.5 MHz */
+		axi_ad9166_adxcvr: axi-adxcvr-tx@84a60000 {
+			compatible = "adi,axi-adxcvr-1.0";
+			reg = <0x84a60000 0x1000>;
+
+			clocks = <&hmc7044 12>;
+			clock-names = "conv";
+
+			adi,sys-clk-select = <XCVR_QPLL>;
+			adi,out-clk-select = <XCVR_REFCLK>;	/* link clock = 312.5 MHz */
+			adi,use-lpm-enable;
+
+			#clock-cells = <1>;
+			clock-output-names = "dac_gt_clk", "tx_out_clk";
+
+			/* jesd204-fsm support */
+			jesd204-device;
+			#jesd204-cells = <2>;
+			jesd204-inputs = <&hmc7044 0 0>;
+		};
+
+		axi_sysid_0: axi-sysid-0@85000000 {
+			compatible = "adi,axi-sysid-1.00.a";
+			reg = <0x85000000 0x10000>;
+		};
+	};
+};
+
+#define fmc_spi axi_spi_fmc
+
+#include "adi-ad9166-fmc-ebz.dtsi"
