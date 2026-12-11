@@ -528,7 +528,7 @@ static void __process_descriptor(struct adi_dma_descriptor *desc)
 
 	channel->current_desc = desc;
 
-	dev_dbg(dma->dev, "dma config: src = 0x%llx, dst = 0x%llx\n", desc->src, desc->dest);
+	dev_dbg(dma->dev, "dma config: src = %pad, dst = %pad\n", &desc->src, &desc->dest);
 
 	dev_dbg(dma->dev, "  xcount = %d, xmod = %d, cfg = 0x%x\n",
 		desc->xcnt, desc->xmod, desc->cfg);
@@ -1215,8 +1215,11 @@ static int adi_dma_probe(struct platform_device *pdev)
 		dma_cap_set(DMA_MEMCPY, dma->dma_device.cap_mask);
 		dma_cap_set(DMA_MEMSET, dma->dma_device.cap_mask);
 
-		buswidths |= BIT(DMA_SLAVE_BUSWIDTH_16_BYTES) |
-			BIT(DMA_SLAVE_BUSWIDTH_32_BYTES);
+		/*
+		 * MDMA also does 32-byte transfers, but the u32 width masks
+		 * have no bit for them.
+		 */
+		buswidths |= BIT(DMA_SLAVE_BUSWIDTH_16_BYTES);
 
 		dma->dma_device.directions = BIT(DMA_MEM_TO_MEM);
 		dma->dma_device.src_addr_widths = buswidths;
