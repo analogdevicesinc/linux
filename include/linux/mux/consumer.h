@@ -142,7 +142,8 @@ static inline struct mux_control *devm_mux_control_get(struct device *dev, const
 {
 	return ERR_PTR(-EOPNOTSUPP);
 }
-static inline struct mux_state *devm_mux_state_get(struct device *dev, const char *mux_name)
+static inline struct mux_state *
+devm_mux_state_get_from_np(struct device *dev, const char *mux_name, struct device_node *np)
 {
 	return ERR_PTR(-EOPNOTSUPP);
 }
