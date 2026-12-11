@@ -9,7 +9,7 @@ title: Analog Devices SC59x (SHARC+) / SC84x (SHARC-FX) platforms
 maintainers:
   - Arturs Artamonovs <arturs.artamonovs@analog.com>
   - Qasim Ijaz <qasim.ijaz@analog.com>
-  - Caleb Ethridge <calen.ethridge@analog.com>
+  - Caleb Ethridge <caleb.ethridge@analog.com>
   - Vasileios Bimpikas <vasileios.bimpikas@analog.com>
 
 properties:
