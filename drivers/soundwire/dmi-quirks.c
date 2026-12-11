@@ -139,6 +139,23 @@ static const struct adr_remap ghost_rt711[] = {
 	{}
 };
 
+/*
+ * The Microsoft Surface Laptop 7th Edition with Intel describes its single
+ * physical RT1320 amplifier twice on link 0, as two _ADR entries differing
+ * only in SDCA class id and sharing the same unique id. Only the class 1
+ * entry enumerates; the class 0 entry is a ghost. Mirrors the upstream
+ * Surface Pro 11 (Intel) entry (commit d32e04c05234), keyed on this model's
+ * product SKU.
+ */
+static const struct adr_remap microsoft_sl7_intel[] = {
+	/* ghost rt1320 on link0 */
+	{
+		0x000030025d132000ull,
+		0x0000000000000000ull
+	},
+	{}
+};
+
 static const struct dmi_system_id adr_remap_quirk_table[] = {
 	/* TGL devices */
 	{
@@ -306,6 +323,15 @@ static const struct dmi_system_id adr_remap_quirk_table[] = {
 			DMI_MATCH(DMI_PRODUCT_NAME, "83R0"),
 		},
 		.driver_data = (void *)ghost_rt711,
+	},
+	/* LNL devices */
+	{
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "Microsoft Corporation"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_SKU,
+					"Surface_Laptop_7th_Edition_With_Intel_For_Business_2108")
+		},
+		.driver_data = (void *)microsoft_sl7_intel,
 	},
 	{}
 };
