@@ -528,7 +528,7 @@ static void __process_descriptor(struct adi_dma_descriptor *desc)
 
 	channel->current_desc = desc;
 
-	dev_dbg(dma->dev, "dma config: src = 0x%llx, dst = 0x%llx\n", desc->src, desc->dest);
+	dev_dbg(dma->dev, "dma config: src = %pad, dst = %pad\n", &desc->src, &desc->dest);
 
 	dev_dbg(dma->dev, "  xcount = %d, xmod = %d, cfg = 0x%x\n",
 		desc->xcnt, desc->xmod, desc->cfg);
