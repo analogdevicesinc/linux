@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/arm/adi.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Analog Devices SC59x (SHARC+) / SC84x (SHARC-FX) platforms
+title: Analog Devices Inc. ADSP platforms
 
 maintainers:
   - Arturs Artamonovs <arturs.artamonovs@analog.com>
