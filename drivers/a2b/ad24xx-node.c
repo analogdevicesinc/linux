@@ -560,9 +560,9 @@ int ad24xx_node_setup(struct a2b_node *node)
 		return ret;
 
 	/* IRQ domain for GPIOs */
-	adn->irqdomain = irq_domain_add_linear(adn->dev->of_node,
-					       AD24XX_MAX_GPIOS,
-					       &ad24xx_node_irqdomain_ops, adn);
+	adn->irqdomain = irq_domain_create_linear(of_fwnode_handle(adn->dev->of_node),
+						  AD24XX_MAX_GPIOS,
+						  &ad24xx_node_irqdomain_ops, adn);
 	if (!adn->irqdomain)
 		return -ENOMEM;
 
