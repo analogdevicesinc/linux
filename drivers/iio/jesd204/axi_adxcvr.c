@@ -1,20 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ADI AXI-ADXCVR Module
  *
- * Copyright 2016-2018 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2016-2026 Analog Devices Inc.
  *
  * https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
  */
 
 #include <asm/io.h>
+#include <linux/bitfield.h>
+#include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/of_device.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/platform_device.h>
+#include <linux/string_choices.h>
 #include <dt-bindings/jesd204/adxcvr.h>
 
 #include "axi_adxcvr.h"
@@ -28,6 +30,14 @@ static const char *const adxcvr_sys_clock_sel_names[] = {
 static struct adxcvr_state *xcvr_to_adxcvr(struct xilinx_xcvr *xcvr)
 {
 	return container_of(xcvr, struct adxcvr_state, xcvr);
+}
+
+static const char *adxcvr_pll_name(struct adxcvr_state *st)
+{
+	if (xilinx_xcvr_is_versal(st->xcvr.type))
+		return "LCPLL";
+
+	return adxcvr_sys_clock_sel_names[st->sys_clk_sel];
 }
 
 static inline unsigned int adxcvr_read(struct adxcvr_state *st,
@@ -47,6 +57,92 @@ static inline void adxcvr_write(struct adxcvr_state *st,
 			 reg, val);
 
 	iowrite32(val, st->regs + reg);
+}
+
+void adxcvr_versal_lane_slot(struct adxcvr_state *st, u32 lane, u32 *quad,
+			     u32 *ch)
+{
+	u32 slot;
+
+	slot = adxcvr_read(st, ADXCVR_REG_LANE_SLOTS(lane / 4));
+	slot = (slot >> (8 * (lane % 4))) & 0xFF;
+	*quad = slot / 4;
+	*ch = slot % 4;
+}
+
+#define ADXCVR_QREG_SPIN_US		100
+#define ADXCVR_QREG_TIMEOUT_US		10000
+
+static int adxcvr_versal_qreg_wait(struct adxcvr_state *st, u32 *status)
+{
+	int ret;
+
+	ret = readl_poll_timeout_atomic(st->regs + ADXCVR_REG_QREG_STATUS,
+					*status,
+					!(*status & ADXCVR_QREG_STATUS_BUSY),
+					0, ADXCVR_QREG_SPIN_US);
+	if (ret)
+		ret = readl_poll_timeout(st->regs + ADXCVR_REG_QREG_STATUS,
+					 *status,
+					 !(*status & ADXCVR_QREG_STATUS_BUSY),
+					 100, ADXCVR_QREG_TIMEOUT_US);
+	if (ret)
+		dev_err_ratelimited(st->dev, "QREG: busy timeout\n");
+
+	return ret;
+}
+
+static int adxcvr_versal_qreg_xfer_locked(struct adxcvr_state *st, u32 quad,
+					  u32 addr, bool wr, u32 wval,
+					  u32 *rval)
+{
+	u32 status;
+	int ret;
+
+	lockdep_assert_held(&st->mutex);
+
+	ret = adxcvr_versal_qreg_wait(st, &status);
+	if (ret)
+		return ret;
+
+	adxcvr_write(st, ADXCVR_REG_QREG_SEL, quad);
+	if (wr)
+		adxcvr_write(st, ADXCVR_REG_QREG_WDATA, wval);
+	adxcvr_write(st, ADXCVR_REG_QREG_CTRL,
+		     (wr ? ADXCVR_QREG_CTRL_WR : 0) |
+		     FIELD_PREP(ADXCVR_QREG_CTRL_ADDR, addr));
+
+	ret = adxcvr_versal_qreg_wait(st, &status);
+	if (ret)
+		return ret;
+
+	if (status & ADXCVR_QREG_STATUS_SLVERR) {
+		dev_err_ratelimited(st->dev,
+				    "QREG: quad %u 0x%04x %s error\n",
+				    quad, addr, str_write_read(wr));
+		return -EIO;
+	}
+
+	if (rval)
+		*rval = adxcvr_read(st, ADXCVR_REG_QREG_RDATA);
+
+	return 0;
+}
+
+int adxcvr_versal_qreg_read(struct adxcvr_state *st, u32 quad, u32 addr,
+			    u32 *val)
+{
+	guard(mutex)(&st->mutex);
+
+	return adxcvr_versal_qreg_xfer_locked(st, quad, addr, false, 0, val);
+}
+
+int adxcvr_versal_qreg_write(struct adxcvr_state *st, u32 quad, u32 addr,
+			     u32 val)
+{
+	guard(mutex)(&st->mutex);
+
+	return adxcvr_versal_qreg_xfer_locked(st, quad, addr, true, val, NULL);
 }
 
 static void adxcvr_bit_toggle_high(struct adxcvr_state *st,
@@ -138,15 +234,20 @@ static const struct xilinx_xcvr_drp_ops adxcvr_drp_ops = {
 	.write = adxcvr_drp_write,
 };
 
+#define ADXCVR_REG_ACCESS_QREG		BIT(30)
+#define ADXCVR_REG_ACCESS_QUAD		GENMASK(23, 16)
+
 static ssize_t adxcvr_debug_reg_write(struct device *dev,
 				      struct device_attribute *attr,
 				      const char *buf, size_t count)
 {
 	struct adxcvr_state *st = dev_get_drvdata(dev);
 	int ret, val, val2, val3;
-	char dest[] = "axi";
+	int num_quads;
+	char dest[5];
 
-	ret = sscanf(buf, "%3s %i %i %i", dest, &val, &val2, &val3);
+	/* The kernel's %[ takes no ranges, list the target letters */
+	ret = sscanf(buf, " %4[adegipqrx] %i %i %i", dest, &val, &val2, &val3);
 
 	if (ret > 1) {
 		if (strncmp(dest, "axi", sizeof(dest)) == 0) {
@@ -157,7 +258,8 @@ static ssize_t adxcvr_debug_reg_write(struct device *dev,
 				guard(mutex)(&st->mutex);
 				adxcvr_write(st, st->addr, val2);
 			}
-		} else if (strncmp(dest, "drp", sizeof(dest)) == 0 && ret > 2) {
+		} else if (strncmp(dest, "drp", sizeof(dest)) == 0 && ret > 2 &&
+			   !xilinx_xcvr_is_versal(st->xcvr.type)) {
 			st->addr = BIT(31) | (val & 0x1FF) << 16 |
 				   (val2 & 0xFFFF);
 
@@ -170,6 +272,25 @@ static ssize_t adxcvr_debug_reg_write(struct device *dev,
 					return ret;
 			}
 
+		} else if (strncmp(dest, "qreg", sizeof(dest)) == 0 && ret > 2 &&
+			   xilinx_xcvr_is_versal(st->xcvr.type)) {
+			num_quads = FIELD_GET(ADXCVR_NUM_QUADS_MASK,
+					      adxcvr_read(st, ADXCVR_REG_SYNTH_VERSAL));
+			if (val < 0 || val >= num_quads || val2 < 0 ||
+			    val2 > FIELD_MAX(ADXCVR_QREG_CTRL_ADDR))
+				return -EINVAL;
+
+			st->addr = ADXCVR_REG_ACCESS_QREG |
+				   FIELD_PREP(ADXCVR_REG_ACCESS_QUAD, val) |
+				   FIELD_PREP(ADXCVR_QREG_CTRL_ADDR, val2);
+
+			if (ret == 4) {
+				guard(mutex)(&st->mutex);
+				ret = adxcvr_versal_qreg_xfer_locked(st, val, val2,
+								     true, val3, NULL);
+				if (ret)
+					return ret;
+			}
 		} else {
 			return -EINVAL;
 		}
@@ -185,7 +306,7 @@ static ssize_t adxcvr_debug_reg_read(struct device *dev,
 				     char *buf)
 {
 	struct adxcvr_state *st = dev_get_drvdata(dev);
-	unsigned int val;
+	unsigned int val, quad, addr;
 	int ret;
 
 	guard(mutex)(&st->mutex);
@@ -197,6 +318,14 @@ static ssize_t adxcvr_debug_reg_read(struct device *dev,
 			return ret;
 
 		val = ret;
+	} else if (st->addr & ADXCVR_REG_ACCESS_QREG) {
+		quad = FIELD_GET(ADXCVR_REG_ACCESS_QUAD, st->addr);
+		addr = FIELD_GET(ADXCVR_QREG_CTRL_ADDR, st->addr);
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, addr, false, 0,
+						     &val);
+		if (ret)
+			return ret;
 	} else {
 		val = adxcvr_read(st, st->addr);
 	}
@@ -213,6 +342,7 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 {
 	struct adxcvr_state *st = dev_get_drvdata(dev);
 	unsigned int val, eval, rval, rst = 0;
+	bool reset = false;
 	int ret, i;
 
 	ret = kstrtouint(buf, 10, &rval);
@@ -227,7 +357,14 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 
 	guard(mutex)(&st->mutex);
 
-	if (st->xcvr.encoding == ENC_66B64B) {
+	/*
+	 * On Versal the TX generator runs with the async gearbox left on.
+	 * AM002's gearbox bypass steps (USE_GB 0, TXOUTCLK from TXPHYCLK)
+	 * make the lanes send a 2 UI square wave, whatever TXPRBSSEL is.
+	 */
+	if (st->xcvr.encoding == ENC_66B64B &&
+	    !xilinx_xcvr_is_versal(st->xcvr.type)) {
+		reset = true;
 		rst = adxcvr_read(st, ADXCVR_REG_RESETN);
 		adxcvr_write(st, ADXCVR_REG_RESETN, 0);
 
@@ -255,7 +392,7 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 	adxcvr_bit_toggle_high(st, ADXCVR_REG_REG_PRBS_CNTRL,
 		ADXCVR_PRBS_CNT_RESET);
 
-	if (st->xcvr.encoding == ENC_66B64B)
+	if (reset)
 		adxcvr_write(st, ADXCVR_REG_RESETN, rst);
 
 	return count;
@@ -305,6 +442,32 @@ static ssize_t adxcvr_prbs_counter_reset_store(struct device *dev,
 
 static DEVICE_ATTR(prbs_counter_reset, 0200, NULL, adxcvr_prbs_counter_reset_store);
 
+static int adxcvr_versal_prbs_err_cnt_get(struct adxcvr_state *st,
+					  unsigned int lane, unsigned int *cnt)
+{
+	u32 quad, ch, lsb = 0, msb = 0;
+	int ret;
+
+	adxcvr_versal_lane_slot(st, lane, &quad, &ch);
+
+	/* AM002: read the LSB first, then the MSB */
+	ret = adxcvr_versal_qreg_xfer_locked(st, quad, ADXCVR_VERSAL_CH(ch) +
+					     ADXCVR_VERSAL_PRBSERR_LSB,
+					     false, 0, &lsb);
+	if (ret)
+		return ret;
+
+	ret = adxcvr_versal_qreg_xfer_locked(st, quad, ADXCVR_VERSAL_CH(ch) +
+					     ADXCVR_VERSAL_PRBSERR_MSB,
+					     false, 0, &msb);
+	if (ret)
+		return ret;
+
+	*cnt = msb ? U32_MAX : lsb;
+
+	return 0;
+}
+
 static ssize_t adxcvr_prbs_error_counter_show(struct device *dev,
 				     struct device_attribute *attr,
 				     char *buf)
@@ -321,9 +484,13 @@ static ssize_t adxcvr_prbs_error_counter_show(struct device *dev,
 	if ((val & 0xF) == 0)
 		return -ENODATA;
 	for (i = 0; i < st->num_lanes; i++) {
-		ret = xilinx_xcvr_prbs_err_cnt_get(&st->xcvr,
-			ADXCVR_DRP_PORT_CHANNEL(i), &count);
-		if (ret < 0)
+		if (xilinx_xcvr_is_versal(st->xcvr.type))
+			ret = adxcvr_versal_prbs_err_cnt_get(st, i, &count);
+		else
+			ret = xilinx_xcvr_prbs_err_cnt_get(&st->xcvr,
+							   ADXCVR_DRP_PORT_CHANNEL(i),
+							   &count);
+		if (ret)
 			return ret;
 		len += sprintf(buf + len, "%u ", count);
 	}
@@ -335,6 +502,62 @@ static ssize_t adxcvr_prbs_error_counter_show(struct device *dev,
 
 static DEVICE_ATTR(prbs_error_counters, 0644, adxcvr_prbs_error_counter_show,
 	adxcvr_prbs_counter_reset_store);
+
+/*
+ * The CH*_TXPRBSFORCEERR port is reserved on Versal (AM002); errors are
+ * injected with the A_TXPRBSFORCEERR attribute, which GTY and GTYP keep in
+ * different registers. In edge mode each 0 -> 1 write injects one error.
+ */
+static int adxcvr_versal_prbs_error_inject(struct adxcvr_state *st)
+{
+	u32 quad, ch, base, addr, bit, mode, val;
+	unsigned int lane;
+	int ret;
+
+	if (st->xcvr.type == XILINX_XCVR_TYPE_VERSAL_GTYP) {
+		addr = ADXCVR_VERSAL_CHL_RSV_CFG1;
+		bit = ADXCVR_VERSAL_GTYP_TXPRBSFORCEERR;
+	} else {
+		addr = ADXCVR_VERSAL_TX_CRC_CFG0;
+		bit = ADXCVR_VERSAL_GTY_TXPRBSFORCEERR;
+	}
+
+	for (lane = 0; lane < st->num_lanes; lane++) {
+		adxcvr_versal_lane_slot(st, lane, &quad, &ch);
+		base = ADXCVR_VERSAL_CH(ch);
+		mode = base + ADXCVR_VERSAL_TX_PCS_CFG1;
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, mode, false, 0,
+						     &val);
+		if (ret)
+			return ret;
+
+		if (!(val & ADXCVR_VERSAL_TX_PRBS_FORCE_EDGE)) {
+			val |= ADXCVR_VERSAL_TX_PRBS_FORCE_EDGE;
+			ret = adxcvr_versal_qreg_xfer_locked(st, quad, mode, true,
+							     val, NULL);
+			if (ret)
+				return ret;
+		}
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, base + addr,
+						     false, 0, &val);
+		if (ret)
+			return ret;
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, base + addr,
+						     true, val | bit, NULL);
+		if (ret)
+			return ret;
+
+		ret = adxcvr_versal_qreg_xfer_locked(st, quad, base + addr,
+						     true, val & ~bit, NULL);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
 
 static ssize_t adxcvr_prbs_error_inject_store(struct device *dev,
 					struct device_attribute *attr,
@@ -348,8 +571,16 @@ static ssize_t adxcvr_prbs_error_inject_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	if (inject) {
-		guard(mutex)(&st->mutex);
+	if (!inject)
+		return count;
+
+	guard(mutex)(&st->mutex);
+
+	if (xilinx_xcvr_is_versal(st->xcvr.type)) {
+		ret = adxcvr_versal_prbs_error_inject(st);
+		if (ret)
+			return ret;
+	} else {
 		adxcvr_bit_toggle_high(st, ADXCVR_REG_REG_PRBS_CNTRL,
 			ADXCVR_PRBS_FORCE_ERR);
 	}
@@ -390,11 +621,27 @@ static ssize_t adxcvr_prbs_status_show(struct device *dev,
 
 static DEVICE_ATTR(prbs_status, 0444, adxcvr_prbs_status_show, NULL);
 
+static void adxcvr_versal_status_decode(unsigned int status, char *buf,
+					size_t len)
+{
+	int n = 0;
+
+	buf[0] = '\0';
+	if (status & ADXCVR_STATUS_PG_N)
+		n += scnprintf(buf + n, len - n, "GT power not good");
+	if (status & ADXCVR_STATUS_PLL_LOCK_N)
+		scnprintf(buf + n, len - n, "%sPLL not locked", n ? ", " : "");
+	else
+		scnprintf(buf + n, len - n, "%sPLL locked, reset done missing",
+			  n ? ", " : "");
+}
+
 static int adxcvr_status_error(struct device *dev)
 {
 	struct adxcvr_state *st = dev_get_drvdata(dev);
 	int timeout = 100;
 	unsigned int status;
+	char reason[64];
 
 	do {
 		mdelay(1);
@@ -402,21 +649,38 @@ static int adxcvr_status_error(struct device *dev)
 	} while ((timeout--) && !(status & BIT(0)));
 
 	if (!(status & BIT(0))) {
+		if (xilinx_xcvr_is_versal(st->xcvr.type)) {
+			adxcvr_versal_status_decode(status, reason,
+						    sizeof(reason));
+			if (!st->qpll_enable) {
+				dev_info(dev, "%s %s: Not ready (STATUS 0x%x: %s) defer probe",
+					 adxcvr_pll_name(st),
+					 st->tx_enable ? "TX" : "RX",
+					 status, reason);
+				return -EPROBE_DEFER;
+			}
+
+			dev_err(dev, "%s %s Error: STATUS 0x%x: %s",
+				adxcvr_pll_name(st),
+				st->tx_enable ? "TX" : "RX", status, reason);
+			return -EIO;
+		}
+
 		if (!st->qpll_enable && !st->cpll_enable) {
 			dev_info(dev, "%s %s: Not ready defer probe",
-				 adxcvr_sys_clock_sel_names[st->sys_clk_sel],
+				 adxcvr_pll_name(st),
 				 st->tx_enable ? "TX" : "RX");
 			return -EPROBE_DEFER;
 		}
 
 		if (st->xcvr.version >= ADI_AXI_PCORE_VER(17, 4, 'a'))
 			dev_err(dev, "%s %s %s Error: %x",
-				adxcvr_sys_clock_sel_names[st->sys_clk_sel],
+				adxcvr_pll_name(st),
 				st->tx_enable ? "TX" : "RX",
 				status & BIT(4) ? "Unlocked" : "", status);
 		else
 			dev_err(dev, "%s %s Error: %x",
-				adxcvr_sys_clock_sel_names[st->sys_clk_sel],
+				adxcvr_pll_name(st),
 				st->tx_enable ? "TX" : "RX", status);
 		return -EIO;
 	}
@@ -461,7 +725,7 @@ static int adxcvr_reset(struct adxcvr_state *st)
 		adxcvr_write(st, ADXCVR_REG_RESETN, ADXCVR_RESETN);
 		dev_dbg(st->dev, "%s: %s %s Reset\n",
 			__func__,
-			adxcvr_sys_clock_sel_names[st->sys_clk_sel],
+			adxcvr_pll_name(st),
 			st->tx_enable ? "TX" : "RX");
 		ret = adxcvr_status_error(st->dev);
 	} while (ret < 0 && retry--);
@@ -500,14 +764,14 @@ static int adxcvr_clk_enable(struct clk_hw *hw)
 		if (status & BIT(5))
 			dev_err(st->dev, "%s: %s %s %s error, status: 0x%x\n",
 				__func__,
-				adxcvr_sys_clock_sel_names[st->sys_clk_sel],
+				adxcvr_pll_name(st),
 				st->tx_enable ? "TX" : "RX",
 				"buffer underflow", status);
 
 		if (status & BIT(6))
 			dev_err(st->dev, "%s: %s %s %s error, status: 0x%x\n",
 				__func__,
-				adxcvr_sys_clock_sel_names[st->sys_clk_sel],
+				adxcvr_pll_name(st),
 				st->tx_enable ? "TX" : "RX",
 				"buffer overflow", status);
 	}
@@ -748,6 +1012,97 @@ static const struct clk_ops qpll_ops = {
 	.recalc_rate = adxcvr_qpll_recalc_rate,
 };
 
+static int adxcvr_versal_find_rate(struct adxcvr_state *st, unsigned long rate)
+{
+	char built[ADXCVR_VERSAL_MAX_RATES * 12] = "";
+	unsigned int i;
+	int len = 0;
+
+	for (i = 0; i < st->num_rates; i++) {
+		if (st->rate_table[i] == rate) {
+			st->rejected_rate = 0;
+			return i;
+		}
+
+		len += scnprintf(built + len, sizeof(built) - len, " %u",
+				 st->rate_table[i]);
+	}
+
+	/* The clock core retries a rejected request, report it once */
+	if (rate != st->rejected_rate) {
+		st->rejected_rate = rate;
+		dev_err(st->dev, "%s: lane rate %lu kHz not built, built rates (kHz):%s\n",
+			st->tx_enable ? "TX" : "RX", rate, built);
+	}
+
+	return -EINVAL;
+}
+
+static unsigned long adxcvr_versal_clk_recalc_rate(struct clk_hw *hw,
+						   unsigned long parent_rate)
+{
+	struct adxcvr_state *st =
+		container_of(hw, struct adxcvr_state, lane_clk_hw);
+	unsigned int sel;
+
+	sel = FIELD_GET(ADXCVR_RATE_MASK, adxcvr_read(st, ADXCVR_REG_CONTROL));
+
+	/* The HDL runs an unbuilt CONTROL.RATE as rate 0 */
+	if (sel >= st->num_rates)
+		sel = 0;
+
+	return st->rate_table[sel];
+}
+
+/*
+ * The clock core calls set_rate() with the rounded rate, so rounding to the
+ * closest built rate would run a link at a rate it did not ask for.
+ */
+static long adxcvr_versal_clk_round_rate(struct clk_hw *hw,
+					 unsigned long rate,
+					 unsigned long *prate)
+{
+	struct adxcvr_state *st =
+		container_of(hw, struct adxcvr_state, lane_clk_hw);
+	int ret;
+
+	ret = adxcvr_versal_find_rate(st, rate);
+
+	return ret < 0 ? ret : rate;
+}
+
+static int adxcvr_versal_clk_set_rate(struct clk_hw *hw,
+				      unsigned long rate,
+				      unsigned long parent_rate)
+{
+	struct adxcvr_state *st =
+		container_of(hw, struct adxcvr_state, lane_clk_hw);
+	unsigned int val;
+	int sel;
+
+	sel = adxcvr_versal_find_rate(st, rate);
+	if (sel < 0)
+		return sel;
+
+	guard(mutex)(&st->mutex);
+	val = adxcvr_read(st, ADXCVR_REG_CONTROL) & ~ADXCVR_RATE_MASK;
+	adxcvr_write(st, ADXCVR_REG_CONTROL, val | ADXCVR_RATE(sel));
+	st->lane_rate = rate;
+
+	if (!IS_ERR(st->lane_rate_div40_clk))
+		schedule_work(&st->work);
+
+	return 0;
+}
+
+static const struct clk_ops adxcvr_versal_clkout_ops = {
+	.recalc_rate = adxcvr_versal_clk_recalc_rate,
+	.enable = adxcvr_clk_enable,
+	.disable = adxcvr_clk_disable,
+	.round_rate = adxcvr_versal_clk_round_rate,
+	.set_rate = adxcvr_versal_clk_set_rate,
+};
+
 static int adxcvr_clk_register(struct device *dev,
 			       struct device_node *node,
 			       const char *parent_name)
@@ -765,6 +1120,10 @@ static int adxcvr_clk_register(struct device *dev,
 	if (num_clks < 1 || num_clks > 3)
 		return -EINVAL;
 
+	if (xilinx_xcvr_is_versal(st->xcvr.type) && num_clks > 2)
+		return dev_err_probe(dev, -EINVAL,
+				     "No QPLL clock output on Versal\n");
+
 	for (i = 0; i < num_clks; i++) {
 		ret = of_property_read_string_index(node, "clock-output-names",
 			i, &clk_names[i]);
@@ -773,7 +1132,10 @@ static int adxcvr_clk_register(struct device *dev,
 	}
 
 	init.name = clk_names[0];
-	init.ops = &clkout_ops;
+	if (xilinx_xcvr_is_versal(st->xcvr.type))
+		init.ops = &adxcvr_versal_clkout_ops;
+	else
+		init.ops = &clkout_ops;
 	init.flags = CLK_SET_RATE_GATE | CLK_SET_RATE_PARENT;
 
 	init.parent_names = (parent_name ? &parent_name : NULL);
@@ -834,6 +1196,9 @@ static int adxcvr_clk_register(struct device *dev,
 		case XILINX_XCVR_TYPE_US_GTH3:
 		case XILINX_XCVR_TYPE_US_GTH4:
 		case XILINX_XCVR_TYPE_US_GTY4:
+		case XILINX_XCVR_TYPE_VERSAL_GTYE5:
+		case XILINX_XCVR_TYPE_VERSAL_GTYP:
+		case XILINX_XCVR_TYPE_VERSAL_GTME5:
 			if (st->xcvr.encoding == ENC_66B64B)
 				out_clk_divider = 66; /* lane rate / 66 */
 			else
@@ -971,7 +1336,69 @@ static const char *adxcvr_gt_names[] = {
 	[XILINX_XCVR_TYPE_US_GTH3] = "GTH3",
 	[XILINX_XCVR_TYPE_US_GTH4] = "GTH4",
 	[XILINX_XCVR_TYPE_US_GTY4] = "GTY4",
+	[XILINX_XCVR_TYPE_VERSAL_GTYE5] = "GTYE5",
+	[XILINX_XCVR_TYPE_VERSAL_GTYP] = "GTYP",
+	[XILINX_XCVR_TYPE_VERSAL_GTME5] = "GTME5",
 };
+
+static bool adxcvr_has_prbs(struct adxcvr_state *st)
+{
+	if (xilinx_xcvr_is_versal(st->xcvr.type))
+		return st->versal_caps & ADXCVR_VERSAL_CAPS_PRBS;
+
+	return st->xcvr.version >= ADI_AXI_PCORE_VER(17, 2, 'a');
+}
+
+static int adxcvr_versal_setup(struct adxcvr_state *st)
+{
+	unsigned long conv_rate;
+	u32 ref_clk_khz, synth, val;
+	unsigned int i;
+	int ret;
+
+	synth = adxcvr_read(st, ADXCVR_REG_SYNTH_VERSAL);
+	st->versal_caps = synth & (ADXCVR_VERSAL_CAPS_EYESCAN |
+				   ADXCVR_VERSAL_CAPS_LPM |
+				   ADXCVR_VERSAL_CAPS_PRBS);
+	st->num_rates = FIELD_GET(ADXCVR_NUM_RATES_MASK, synth);
+	if (!st->num_rates || st->num_rates > ADXCVR_VERSAL_MAX_RATES)
+		return dev_err_probe(st->dev, -EINVAL,
+				     "Invalid number of built lane rates: %u\n",
+				     st->num_rates);
+
+	for (i = 0; i < st->num_rates; i++)
+		st->rate_table[i] = adxcvr_read(st, ADXCVR_REG_RATE_TABLE(i));
+
+	ref_clk_khz = adxcvr_read(st, ADXCVR_REG_REF_CLK_KHZ);
+	conv_rate = clk_get_rate(st->conv_clk);
+	if (abs_diff((u64)conv_rate, (u64)ref_clk_khz * 1000) > 1000)
+		dev_warn(st->dev,
+			 "conv clock is %lu Hz, the transceivers were built for %u kHz\n",
+			 conv_rate, ref_clk_khz);
+
+	/*
+	 * The refclk is fixed by the build. Keep the JESD204 link layer from
+	 * retuning it when a lane rate request is rejected.
+	 */
+	ret = devm_clk_rate_exclusive_get(st->dev, st->conv_clk);
+	if (ret)
+		return ret;
+
+	st->cpll_enable = false;
+	st->out_clk_sel = XCVR_PROGDIV_CLK;
+
+	if (st->versal_caps & ADXCVR_VERSAL_CAPS_LPM) {
+		val = adxcvr_read(st, ADXCVR_REG_CONTROL) & ~ADXCVR_LPM_DFE_N;
+		if (st->lpm_enable)
+			val |= ADXCVR_LPM_DFE_N;
+		adxcvr_write(st, ADXCVR_REG_CONTROL, val);
+	} else if (st->lpm_enable && !st->tx_enable) {
+		dev_info(st->dev,
+			 "adi,use-lpm-enable ignored, the HDL core fixes the RX equalizer mode\n");
+	}
+
+	return 0;
+}
 
 static const struct jesd204_dev_data adxcvr_jesd204_data = {
 };
@@ -995,7 +1422,7 @@ static void adxcvr_device_remove_files(void *data)
 {
 	struct adxcvr_state *st = data;
 
-	if (st->xcvr.version >= ADI_AXI_PCORE_VER(17, 2, 'a')) {
+	if (adxcvr_has_prbs(st)) {
 		if (st->tx_enable) {
 			device_remove_file(st->dev, &dev_attr_prbs_error_inject);
 		} else {
@@ -1148,6 +1575,19 @@ static int adxcvr_probe(struct platform_device *pdev)
 	case XILINX_XCVR_TYPE_US_GTH4:
 	case XILINX_XCVR_TYPE_US_GTY4:
 		break;
+	case XILINX_XCVR_TYPE_VERSAL_GTYE5:
+	case XILINX_XCVR_TYPE_VERSAL_GTYP:
+	case XILINX_XCVR_TYPE_VERSAL_GTME5:
+		if (st->xcvr.version >= ADI_AXI_PCORE_VER(17, 6, 'a'))
+			break;
+
+		dev_err(&pdev->dev,
+			"%s needs AXI-ADXCVR 17.06.a or later, found %d.%.2d.%c\n",
+			adxcvr_gt_names[st->xcvr.type],
+			ADI_AXI_PCORE_VER_MAJOR(st->xcvr.version),
+			ADI_AXI_PCORE_VER_MINOR(st->xcvr.version),
+			ADI_AXI_PCORE_VER_PATCH(st->xcvr.version));
+		return -ENODEV;
 	default:
 		dev_err(&pdev->dev, "Unknown transceiver type: %d\n",
 			st->xcvr.type);
@@ -1164,20 +1604,26 @@ static int adxcvr_probe(struct platform_device *pdev)
 
 	adxcvr_write(st, ADXCVR_REG_RESETN, 0);
 
-	adxcvr_write(st, ADXCVR_REG_CONTROL,
-				 ((st->lpm_enable ? ADXCVR_LPM_DFE_N : 0) |
-				  ADXCVR_SYSCLK_SEL(st->sys_clk_sel) |
-				  ADXCVR_OUTCLK_SEL(st->out_clk_sel)));
+	if (xilinx_xcvr_is_versal(st->xcvr.type)) {
+		ret = adxcvr_versal_setup(st);
+		if (ret)
+			return ret;
+	} else {
+		adxcvr_write(st, ADXCVR_REG_CONTROL,
+			     ((st->lpm_enable ? ADXCVR_LPM_DFE_N : 0) |
+			      ADXCVR_SYSCLK_SEL(st->sys_clk_sel) |
+			      ADXCVR_OUTCLK_SEL(st->out_clk_sel)));
 
-	if (!st->tx_enable) {
-		for (i = 0; i < st->num_lanes; i++) {
-			xilinx_xcvr_configure_lpm_dfe_mode(&st->xcvr,
-							   ADXCVR_DRP_PORT_CHANNEL(i),
-							   st->lpm_enable);
+		if (!st->tx_enable) {
+			for (i = 0; i < st->num_lanes; i++) {
+				xilinx_xcvr_configure_lpm_dfe_mode(&st->xcvr,
+								   ADXCVR_DRP_PORT_CHANNEL(i),
+								   st->lpm_enable);
+			}
 		}
-	}
 
-	adxcvr_enforce_settings(st);
+		adxcvr_enforce_settings(st);
+	}
 
 	ret = adxcvr_clk_register(&pdev->dev, np, __clk_get_name(st->conv_clk));
 	if (ret)
@@ -1193,7 +1639,7 @@ static int adxcvr_probe(struct platform_device *pdev)
 
 	device_create_file(st->dev, &dev_attr_reg_access);
 
-	if (st->xcvr.version >= ADI_AXI_PCORE_VER(17, 2, 'a')) {
+	if (adxcvr_has_prbs(st)) {
 		device_create_file(st->dev, &dev_attr_prbs_select);
 
 		if (st->tx_enable) {
@@ -1235,7 +1681,7 @@ static int adxcvr_probe(struct platform_device *pdev)
 		 st->tx_enable ? "TX" : "RX", ADI_AXI_PCORE_VER_MAJOR(st->xcvr.version),
 		 ADI_AXI_PCORE_VER_MINOR(st->xcvr.version),
 		 ADI_AXI_PCORE_VER_PATCH(st->xcvr.version),
-		 adxcvr_sys_clock_sel_names[st->sys_clk_sel], adxcvr_gt_names[st->xcvr.type],
+		 adxcvr_pll_name(st), adxcvr_gt_names[st->xcvr.type],
 		 st->num_lanes);
 
 	return 0;
