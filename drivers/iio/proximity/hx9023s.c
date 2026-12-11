@@ -1064,6 +1064,9 @@ static int hx9023s_bin_load(struct hx9023s_data *data, struct hx9023s_bin *bin)
 
 static int hx9023s_send_cfg(const struct firmware *fw, struct hx9023s_data *data)
 {
+	if (fw->size < FW_DATA_OFFSET || fw->size > U16_MAX)
+		return -EINVAL;
+
 	struct hx9023s_bin *bin __free(kfree) =
 		kzalloc(fw->size + sizeof(*bin), GFP_KERNEL);
 	if (!bin)
@@ -1074,7 +1077,8 @@ static int hx9023s_send_cfg(const struct firmware *fw, struct hx9023s_data *data
 	bin->fw_ver = bin->data[FW_VER_OFFSET];
 	bin->reg_count = get_unaligned_le16(bin->data + FW_REG_CNT_OFFSET);
 
-	release_firmware(fw);
+	if ((size_t)bin->reg_count * 2 > bin->fw_size - FW_DATA_OFFSET)
+		return -EINVAL;
 
 	return hx9023s_bin_load(data, bin);
 }
@@ -1086,11 +1090,13 @@ static void hx9023s_cfg_update(const struct firmware *fw, void *context)
 	int ret;
 
 	if (!fw || !fw->data) {
+		release_firmware(fw);
 		dev_warn(dev, "No firmware\n");
 		goto no_fw;
 	}
 
 	ret = hx9023s_send_cfg(fw, data);
+	release_firmware(fw);
 	if (ret) {
 		dev_warn(dev, "Firmware update failed: %d\n", ret);
 		goto no_fw;
