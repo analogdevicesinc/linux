@@ -4875,6 +4875,8 @@ retry:
 				goto retry_out;
 		}
 
+		trace_f2fs_writepage(folio, DATA);
+
 		/*
 		 * Checked after the retry block, so that it also covers cp_error
 		 * being set while the folio lock was dropped for f2fs_balance_fs()
