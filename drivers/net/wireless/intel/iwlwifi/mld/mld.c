@@ -487,20 +487,23 @@ iwl_op_mode_mld_start(struct iwl_trans *trans, const struct iwl_rf_cfg *cfg,
 	if (ret)
 		goto free_scan_cmd;
 
-	ret = iwl_mld_register_hw(mld);
-	if (ret)
-		goto low_latency_free;
-
-	iwl_mld_toggle_tx_ant(mld, &mld->mgmt_tx_ant);
-
-	iwl_mld_add_debugfs_files(mld, dbgfs_dir);
 	iwl_mld_thermal_initialize(mld);
 
 	iwl_mld_ptp_init(mld);
 
+	ret = iwl_mld_register_hw(mld);
+	if (ret)
+		goto ptp_remove;
+
+	iwl_mld_toggle_tx_ant(mld, &mld->mgmt_tx_ant);
+
+	iwl_mld_add_debugfs_files(mld, dbgfs_dir);
+
 	return op_mode;
 
-low_latency_free:
+ptp_remove:
+	iwl_mld_ptp_remove(mld);
+	iwl_mld_thermal_exit(mld);
 	iwl_mld_low_latency_free(mld);
 free_scan_cmd:
 	kfree(mld->scan.cmd);
