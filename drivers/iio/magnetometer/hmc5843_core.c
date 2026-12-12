@@ -11,6 +11,7 @@
  * Split to multiple files by Josef Gajdusek <atx@atx.name> - 2014
  */
 
+#include <linux/bitfield.h>
 #include <linux/module.h>
 #include <linux/regmap.h>
 #include <linux/iio/iio.h>
@@ -384,7 +385,9 @@ static int hmc5843_read_raw(struct iio_dev *indio_dev,
 		ret = regmap_read(data->regmap, HMC5843_CONFIG_REG_A, &rval);
 		if (ret < 0)
 			return ret;
-		rval >>= HMC5843_RATE_OFFSET;
+		rval = FIELD_GET(HMC5843_RATE_MASK, rval);
+		if (rval >= data->variant->n_regval_to_samp_freq)
+			return -ERANGE;
 		*val = data->variant->regval_to_samp_freq[rval][0];
 		*val2 = data->variant->regval_to_samp_freq[rval][1];
 		return IIO_VAL_INT_PLUS_MICRO;
