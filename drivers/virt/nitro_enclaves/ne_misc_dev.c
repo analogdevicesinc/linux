@@ -978,6 +978,7 @@ static int ne_set_user_memory_region_ioctl(struct ne_enclave *ne_enclave,
 	long gup_rc = 0;
 	unsigned long i = 0;
 	unsigned long max_nr_pages = 0;
+	unsigned long max_nr_regions = 0;
 	unsigned long memory_size = 0;
 	struct ne_mem_region *ne_mem_region = NULL;
 	struct pci_dev *pdev = ne_devs.ne_pci_dev->pdev;
@@ -994,15 +995,25 @@ static int ne_set_user_memory_region_ioctl(struct ne_enclave *ne_enclave,
 
 	max_nr_pages = mem_region.memory_size / NE_MIN_MEM_REGION_SIZE;
 
-	ne_mem_region->pages = kzalloc_objs(*ne_mem_region->pages, max_nr_pages);
+	/*
+	 * The slot takes at most max_mem_regions regions, so one entry more
+	 * than it can still take is enough to see that the region does not fit.
+	 */
+	max_nr_regions = max_nr_pages;
+	if (ne_enclave->max_mem_regions - ne_enclave->nr_mem_regions < max_nr_pages)
+		max_nr_regions = ne_enclave->max_mem_regions - ne_enclave->nr_mem_regions + 1;
+
+	ne_mem_region->pages = kvzalloc_objs(*ne_mem_region->pages, max_nr_pages,
+					     GFP_KERNEL_ACCOUNT | __GFP_NOWARN);
 	if (!ne_mem_region->pages) {
 		rc = -ENOMEM;
 
 		goto free_mem_region;
 	}
 
-	phys_contig_mem_regions.regions = kzalloc_objs(*phys_contig_mem_regions.regions,
-						       max_nr_pages);
+	phys_contig_mem_regions.regions = kvzalloc_objs(*phys_contig_mem_regions.regions,
+							max_nr_regions,
+							GFP_KERNEL_ACCOUNT | __GFP_NOWARN);
 	if (!phys_contig_mem_regions.regions) {
 		rc = -ENOMEM;
 
@@ -1049,19 +1060,19 @@ static int ne_set_user_memory_region_ioctl(struct ne_enclave *ne_enclave,
 		if (rc < 0)
 			goto put_pages;
 
+		if ((ne_enclave->nr_mem_regions + phys_contig_mem_regions.num) >
+		    ne_enclave->max_mem_regions) {
+			dev_err_ratelimited(ne_misc_dev.this_device,
+					    "Reached max memory regions %lld\n",
+					    ne_enclave->max_mem_regions);
+
+			rc = -NE_ERR_MEM_MAX_REGIONS;
+
+			goto put_pages;
+		}
+
 		memory_size += page_size(ne_mem_region->pages[i]);
 	} while (memory_size < mem_region.memory_size);
-
-	if ((ne_enclave->nr_mem_regions + phys_contig_mem_regions.num) >
-	    ne_enclave->max_mem_regions) {
-		dev_err_ratelimited(ne_misc_dev.this_device,
-				    "Reached max memory regions %lld\n",
-				    ne_enclave->max_mem_regions);
-
-		rc = -NE_ERR_MEM_MAX_REGIONS;
-
-		goto put_pages;
-	}
 
 	for (i = 0; i < phys_contig_mem_regions.num; i++) {
 		u64 phys_region_addr = phys_contig_mem_regions.regions[i].start;
@@ -1092,7 +1103,7 @@ static int ne_set_user_memory_region_ioctl(struct ne_enclave *ne_enclave,
 			dev_err_ratelimited(ne_misc_dev.this_device,
 					    "Error in slot add mem [rc=%d]\n", rc);
 
-			kfree(phys_contig_mem_regions.regions);
+			kvfree(phys_contig_mem_regions.regions);
 
 			/*
 			 * Exit here without put pages as memory regions may
@@ -1105,7 +1116,7 @@ static int ne_set_user_memory_region_ioctl(struct ne_enclave *ne_enclave,
 		ne_enclave->nr_mem_regions++;
 	}
 
-	kfree(phys_contig_mem_regions.regions);
+	kvfree(phys_contig_mem_regions.regions);
 
 	return 0;
 
@@ -1113,8 +1124,8 @@ put_pages:
 	for (i = 0; i < ne_mem_region->nr_pages; i++)
 		put_page(ne_mem_region->pages[i]);
 free_mem_region:
-	kfree(phys_contig_mem_regions.regions);
-	kfree(ne_mem_region->pages);
+	kvfree(phys_contig_mem_regions.regions);
+	kvfree(ne_mem_region->pages);
 	kfree(ne_mem_region);
 
 	return rc;
@@ -1504,7 +1515,7 @@ static void ne_enclave_remove_all_mem_region_entries(struct ne_enclave *ne_encla
 		for (i = 0; i < ne_mem_region->nr_pages; i++)
 			put_page(ne_mem_region->pages[i]);
 
-		kfree(ne_mem_region->pages);
+		kvfree(ne_mem_region->pages);
 
 		kfree(ne_mem_region);
 	}
