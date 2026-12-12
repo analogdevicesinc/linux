@@ -138,41 +138,6 @@ struct ne_phys_contig_mem_regions {
 };
 
 /**
- * ne_check_enclaves_created() - Verify if at least one enclave has been created.
- * @void:	No parameters provided.
- *
- * Context: Process context.
- * Return:
- * * 1 if at least one enclave is created.
- * * 0 otherwise.
- * * Negative return value if a fatal signal interrupted the wait.
- */
-static int ne_check_enclaves_created(void)
-{
-	struct ne_pci_dev *ne_pci_dev = NULL;
-	int rc;
-
-	rc = down_read_killable(&ne_devs.lock);
-	if (rc)
-		return rc;
-
-	ne_pci_dev = ne_devs.ne_pci_dev;
-	if (ne_pci_dev) {
-		/* A release can hold the list mutex for as long as a slot free takes. */
-		rc = mutex_lock_killable(&ne_pci_dev->enclaves_list_mutex);
-		if (!rc) {
-			rc = !list_empty(&ne_pci_dev->enclaves_list);
-
-			mutex_unlock(&ne_pci_dev->enclaves_list_mutex);
-		}
-	}
-
-	up_read(&ne_devs.lock);
-
-	return rc;
-}
-
-/**
  * ne_free_core_slots() - Free an array of cpumasks that holds the threads of
  *			  full CPU cores.
  * @threads_per_core:	The array with one cpumask per full CPU core.
@@ -487,22 +452,61 @@ static void ne_teardown_cpu_pool(void)
 static int ne_set_kernel_param(const char *val, const struct kernel_param *kp)
 {
 	char error_val[] = "";
+	struct ne_pci_dev *ne_pci_dev = NULL;
+	cpumask_var_t *threads_per_core = NULL;
+	unsigned int nr_cores = 0;
 	int rc = -EINVAL;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
-	rc = ne_check_enclaves_created();
-	if (rc < 0)
+	rc = down_read_killable(&ne_devs.lock);
+	if (rc)
 		return rc;
 
-	if (rc) {
-		pr_err("%s: The CPU pool is used by enclave(s)\n", ne_misc_dev.name);
+	ne_pci_dev = ne_devs.ne_pci_dev;
 
-		return -EPERM;
+	/*
+	 * Keep the enclave list from gaining an entry while the pool is being
+	 * replaced, so that no enclave ends up holding a core count that
+	 * describes a pool that is already gone. The list lives in the PCI
+	 * device, which is not bound yet when this runs for a value given on
+	 * the kernel command line; nothing can create an enclave then either.
+	 */
+	if (ne_pci_dev) {
+		rc = mutex_lock_killable(&ne_pci_dev->enclaves_list_mutex);
+		if (rc)
+			goto unlock_devs;
 	}
 
-	ne_teardown_cpu_pool();
+	if (ne_pci_dev && !list_empty(&ne_pci_dev->enclaves_list)) {
+		pr_err("%s: The CPU pool is used by enclave(s)\n", ne_misc_dev.name);
+
+		rc = -EPERM;
+
+		goto unlock;
+	}
+
+	/*
+	 * Take the pool out of the driver's view while the enclave list is
+	 * still locked, so an enclave created once the locks drop sees no pool
+	 * instead of the one that is going away. The CPUs change state only
+	 * after the locks drop: remove_cpu() and add_cpu() take
+	 * device_hotplug_lock, which ACPI hotplug holds around the probe and
+	 * remove callbacks, and those take ne_devs.lock.
+	 */
+	ne_detach_cpu_pool(&threads_per_core, &nr_cores);
+
+	if (ne_pci_dev)
+		mutex_unlock(&ne_pci_dev->enclaves_list_mutex);
+
+	up_read(&ne_devs.lock);
+
+	if (threads_per_core) {
+		ne_online_core_slots(threads_per_core, nr_cores);
+
+		ne_free_core_slots(threads_per_core, nr_cores);
+	}
 
 	rc = ne_setup_cpu_pool(val);
 	if (rc < 0) {
@@ -525,6 +529,15 @@ static int ne_set_kernel_param(const char *val, const struct kernel_param *kp)
 	}
 
 	return 0;
+
+unlock:
+	if (ne_pci_dev)
+		mutex_unlock(&ne_pci_dev->enclaves_list_mutex);
+
+unlock_devs:
+	up_read(&ne_devs.lock);
+
+	return rc;
 }
 
 /**
