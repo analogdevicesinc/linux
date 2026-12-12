@@ -1195,7 +1195,6 @@ struct dwc3_glue_ops {
  *		  before PM suspend.
  * @xhci_power_lost: the core was powered off for system suspend; xHCI
  *		     must not try to restore its state on resume
- * @skip_phy_init: set to skip phy management by xHCI stack
  * @imod_interval: set the interrupt moderation interval in 250ns
  *			increments or 0 to disable.
  * @max_cfg_eps: current max number of IN eps used across all USB configs.
