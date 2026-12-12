@@ -541,7 +541,7 @@ static int d3323aa_set_threshold(struct iio_dev *indio_dev, const int val)
 {
 	struct d3323aa_data *data = iio_priv(indio_dev);
 
-	if (val > ((1 << D3323AA_THRESH_REG_NR_BITS) - 1))
+	if (val < 0 || val > ((1 << D3323AA_THRESH_REG_NR_BITS) - 1))
 		return -EINVAL;
 
 	return d3323aa_setup(indio_dev, data->lp_filter_freq_idx,
