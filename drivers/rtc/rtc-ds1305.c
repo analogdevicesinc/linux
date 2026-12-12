@@ -292,9 +292,7 @@ static int ds1305_get_alarm(struct device *dev, struct rtc_wkalrm *alm)
 	if (status < 0)
 		return status;
 
-	dev_vdbg(dev, "%s: %02x %02x %02x %02x\n",
-		"alm0 read", buf[DS1305_SEC], buf[DS1305_MIN],
-		buf[DS1305_HOUR], buf[DS1305_WDAY]);
+	dev_vdbg(dev, "%s: %4ph\n", "alm0 read", &buf[DS1305_SEC]);
 
 	if ((DS1305_ALM_DISABLE & buf[DS1305_SEC])
 			|| (DS1305_ALM_DISABLE & buf[DS1305_MIN])
@@ -357,9 +355,7 @@ static int ds1305_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 	buf[1 + DS1305_HOUR] = hour2bcd(ds1305->hr12, alm->time.tm_hour);
 	buf[1 + DS1305_WDAY] = DS1305_ALM_DISABLE;
 
-	dev_dbg(dev, "%s: %02x %02x %02x %02x\n",
-		"alm0 write", buf[1 + DS1305_SEC], buf[1 + DS1305_MIN],
-		buf[1 + DS1305_HOUR], buf[1 + DS1305_WDAY]);
+	dev_dbg(dev, "%s: %4ph\n", "alm0 write", &buf[1 + DS1305_SEC]);
 
 	status = spi_write_then_read(spi, buf, sizeof(buf), NULL, 0);
 	if (status < 0)
