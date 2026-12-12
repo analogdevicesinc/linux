@@ -11,6 +11,7 @@
 #include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/pci_ids.h>
+#include <linux/rwsem.h>
 #include <linux/sched.h>
 #include <linux/wait.h>
 
@@ -332,6 +333,21 @@ static inline void ne_mutex_lock_idle(struct mutex *lock)
 	might_lock(lock);
 
 	while (!mutex_trylock(lock))
+		schedule_timeout_idle(msecs_to_jiffies(NE_LOCK_IDLE_POLL_MSECS));
+}
+
+/**
+ * ne_down_read_idle() - Take a rw_semaphore for reading the way
+ *			 ne_mutex_lock_idle() takes a mutex.
+ * @sem:	The rw_semaphore to take.
+ *
+ * Context: Process context.
+ */
+static inline void ne_down_read_idle(struct rw_semaphore *sem)
+{
+	might_lock_read(sem);
+
+	while (!down_read_trylock(sem))
 		schedule_timeout_idle(msecs_to_jiffies(NE_LOCK_IDLE_POLL_MSECS));
 }
 
