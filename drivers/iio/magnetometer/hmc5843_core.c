@@ -28,7 +28,6 @@
  * Beware: HMC5843 and HMC5883 have different recommended sensor field
  * ranges; default corresponds to +-1.0 Ga and +-1.3 Ga, respectively
  */
-#define HMC5843_RANGE_GAIN_OFFSET		0x05
 #define HMC5843_RANGE_GAIN_DEFAULT		0x01
 #define HMC5843_RANGE_GAIN_MASK		0xe0
 
@@ -47,7 +46,6 @@
  * HMC5843: Minimum data output rate
  * HMC5883: Typical data output rate
  */
-#define HMC5843_RATE_OFFSET			0x02
 #define HMC5843_RATE_DEFAULT			0x04
 #define HMC5843_RATE_MASK		0x1c
 
@@ -294,7 +292,7 @@ static int hmc5843_set_samp_freq(struct hmc5843_data *data, u8 rate)
 	mutex_lock(&data->lock);
 	ret = regmap_update_bits(data->regmap, HMC5843_CONFIG_REG_A,
 				 HMC5843_RATE_MASK,
-				 rate << HMC5843_RATE_OFFSET);
+				 FIELD_PREP(HMC5843_RATE_MASK, rate));
 	mutex_unlock(&data->lock);
 
 	return ret;
@@ -320,7 +318,7 @@ static int hmc5843_set_range_gain(struct hmc5843_data *data, u8 range)
 	mutex_lock(&data->lock);
 	ret = regmap_update_bits(data->regmap, HMC5843_CONFIG_REG_B,
 				 HMC5843_RANGE_GAIN_MASK,
-				 range << HMC5843_RANGE_GAIN_OFFSET);
+				 FIELD_PREP(HMC5843_RANGE_GAIN_MASK, range));
 	mutex_unlock(&data->lock);
 
 	return ret;
@@ -377,7 +375,7 @@ static int hmc5843_read_raw(struct iio_dev *indio_dev,
 		ret = regmap_read(data->regmap, HMC5843_CONFIG_REG_B, &rval);
 		if (ret < 0)
 			return ret;
-		rval >>= HMC5843_RANGE_GAIN_OFFSET;
+		rval = FIELD_GET(HMC5843_RANGE_GAIN_MASK, rval);
 		*val = 0;
 		*val2 = data->variant->regval_to_nanoscale[rval];
 		return IIO_VAL_INT_PLUS_NANO;
