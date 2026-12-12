@@ -220,10 +220,6 @@ int dwc3_host_init(struct dwc3 *dwc)
 		goto err;
 	}
 
-	/* Restore wakeup setting if switched from device */
-	if (dwc->sys_wakeup)
-		device_wakeup_enable(dwc->sysdev);
-
 	return 0;
 err:
 	platform_device_put(xhci);

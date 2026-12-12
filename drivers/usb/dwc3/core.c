@@ -2384,8 +2384,6 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
 	else
 		dwc->sysdev = dwc->dev;
 
-	dwc->sys_wakeup = device_may_wakeup(dwc->sysdev);
-
 	spin_lock_init(&dwc->lock);
 
 	dwc3_get_usb_power_supply(dwc);
@@ -2923,12 +2921,34 @@ void dwc3_pm_complete(struct dwc3 *dwc)
 		reg |= DWC3_GUCTL3_SPLITDISABLE;
 		dwc3_writel(dwc, DWC3_GUCTL3, reg);
 	}
+
+	if (dwc->wakeup_masked) {
+		device_wakeup_enable(dwc->sysdev);
+		dwc->wakeup_masked = false;
+	}
 }
 EXPORT_SYMBOL_GPL(dwc3_pm_complete);
 
 int dwc3_pm_prepare(struct dwc3 *dwc)
 {
 	struct device *dev = dwc->dev;
+
+	/*
+	 * Prevent unwanted system wakeup from connection detection when no
+	 * gadget driver is bound.
+	 */
+	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE &&
+	    !dwc->gadget_driver && device_may_wakeup(dwc->sysdev)) {
+		device_wakeup_disable(dwc->sysdev);
+		dwc->wakeup_masked = true;
+
+		/*
+		 * Don't let the parent sysdev (e.g. PCI) stay runtime
+		 * suspended so it sees the masked wakeup at suspend.
+		 */
+		if (dwc->sysdev != dev)
+			return 0;
+	}
 
 	/* Let xhci follow the controller's wakeup setting */
 	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_HOST && dwc->xhci)
