@@ -2639,7 +2639,7 @@ static inline bool userfaultfd_huge_must_wait(struct userfaultfd_ctx *ctx,
 
 	/* Entry is still missing, wait for userspace to resolve the fault. */
 	if (huge_pte_none(pte))
-		return !(reason & VM_UFFD_WP);
+		return !(reason & (VM_UFFD_WP | VM_UFFD_RWP));
 	/* UFFD PTE markers require userspace to resolve the fault. */
 	if (pte_is_uffd_marker(pte))
 		return true;
@@ -2685,10 +2685,11 @@ static inline bool userfaultfd_huge_must_wait(struct userfaultfd_ctx *ctx,
  * UFFDIO_COPY|ZEROPAGE are being run simultaneously on two different
  * threads.
  *
- * A pte_none() entry means wait, except for a write-protect fault: a pte_none()
- * entry is not write-protected, so there is nothing for userspace to resolve,
- * and the UFFDIO_WRITEPROTECT unprotect which cleared it may already have
- * been and gone without waking us.  Return false and the fault is retried.
+ * A pte_none() entry means wait, except for a WP or RWP fault: a pte_none()
+ * entry is not protected, so there is nothing for userspace to resolve, and
+ * the UFFDIO_WRITEPROTECT or UFFDIO_RWPROTECT unprotect which cleared it may
+ * already have been and gone without waking us.  Return false and the fault
+ * is retried.
  */
 static inline bool userfaultfd_must_wait(struct userfaultfd_ctx *ctx,
 					 struct vm_fault *vmf,
@@ -2719,7 +2720,7 @@ static inline bool userfaultfd_must_wait(struct userfaultfd_ctx *ctx,
 again:
 	_pmd = pmdp_get_lockless(pmd);
 	if (pmd_none(_pmd))
-		return !(reason & VM_UFFD_WP);
+		return !(reason & (VM_UFFD_WP | VM_UFFD_RWP));
 
 	/*
 	 * A race could arise which would result in a softleaf entry such as
@@ -2751,7 +2752,7 @@ again:
 	ret = true;
 	/* Entry is still missing, wait for userspace to resolve the fault. */
 	if (pte_none(ptent)) {
-		ret = !(reason & VM_UFFD_WP);
+		ret = !(reason & (VM_UFFD_WP | VM_UFFD_RWP));
 		goto out;
 	}
 	/* UFFD PTE markers require userspace to resolve the fault. */
