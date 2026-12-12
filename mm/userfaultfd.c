@@ -618,7 +618,7 @@ static int mfill_atomic_pte_zeropage(struct mfill_state *state)
 	struct vm_area_struct *dst_vma = state->vma;
 	unsigned long dst_addr = state->dst_addr;
 	pmd_t *dst_pmd = state->pmd;
-	pte_t _dst_pte, *dst_pte;
+	pte_t _dst_pte, *dst_pte, old_dst_pte;
 	spinlock_t *ptl;
 	int ret;
 
@@ -637,8 +637,14 @@ static int mfill_atomic_pte_zeropage(struct mfill_state *state)
 		goto out_unlock;
 	}
 	ret = -EEXIST;
-	if (!pte_none(ptep_get(dst_pte)))
-		goto out_unlock;
+	old_dst_pte = ptep_get(dst_pte);
+	/* A uffd-wp marker holds no data, only the protection: keep that */
+	if (unlikely(!pte_none(old_dst_pte))) {
+		if (pte_is_uffd_wp_marker(old_dst_pte))
+			_dst_pte = pte_mkuffd(_dst_pte);
+		else
+			goto out_unlock;
+	}
 	set_pte_at(dst_vma->vm_mm, dst_addr, dst_pte, _dst_pte);
 	/* No need to invalidate - it was non-present before */
 	update_mmu_cache(dst_vma, dst_addr, dst_pte);
