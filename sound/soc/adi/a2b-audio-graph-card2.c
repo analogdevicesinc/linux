@@ -89,6 +89,10 @@ static int a2b_graph_parse_routes(struct a2b_graph_priv *priv,
 		goto out;
 	}
 
+	/* devm_krealloc() does not zero the new routes */
+	memset(&routes[card->num_of_dapm_routes], 0,
+	       sizeof(*routes) * num_routes);
+
 	for (i = 0; i < num_routes; i++) {
 		int j = card->num_of_dapm_routes + i; /* offset into routes */
 
