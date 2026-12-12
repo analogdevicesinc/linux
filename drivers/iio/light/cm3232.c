@@ -321,6 +321,11 @@ static const struct iio_info cm3232_info = {
 	.attrs			= &cm3232_attribute_group,
 };
 
+static void cm3232_disable(void *client)
+{
+	i2c_smbus_write_byte_data(client, CM3232_REG_ADDR_CMD, CM3232_CMD_ALS_DISABLE);
+}
+
 static int cm3232_probe(struct i2c_client *client)
 {
 	const struct i2c_device_id *id = i2c_client_get_device_id(client);
@@ -351,17 +356,11 @@ static int cm3232_probe(struct i2c_client *client)
 		return ret;
 	}
 
-	return iio_device_register(indio_dev);
-}
+	ret = devm_add_action_or_reset(&client->dev, cm3232_disable, client);
+	if (ret)
+		return ret;
 
-static void cm3232_remove(struct i2c_client *client)
-{
-	struct iio_dev *indio_dev = i2c_get_clientdata(client);
-
-	i2c_smbus_write_byte_data(client, CM3232_REG_ADDR_CMD,
-		CM3232_CMD_ALS_DISABLE);
-
-	iio_device_unregister(indio_dev);
+	return devm_iio_device_register(&client->dev, indio_dev);
 }
 
 static const struct i2c_device_id cm3232_id[] = {
@@ -414,7 +413,6 @@ static struct i2c_driver cm3232_driver = {
 	},
 	.id_table	= cm3232_id,
 	.probe		= cm3232_probe,
-	.remove		= cm3232_remove,
 };
 
 module_i2c_driver(cm3232_driver);
