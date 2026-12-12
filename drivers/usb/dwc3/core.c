@@ -2930,6 +2930,11 @@ int dwc3_pm_prepare(struct dwc3 *dwc)
 {
 	struct device *dev = dwc->dev;
 
+	/* Let xhci follow the controller's wakeup setting */
+	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_HOST && dwc->xhci)
+		device_set_wakeup_enable(&dwc->xhci->dev,
+					 device_may_wakeup(dwc->sysdev));
+
 	/*
 	 * Indicate to the PM core that it may safely leave the device in
 	 * runtime suspend if runtime-suspended already in device mode.
