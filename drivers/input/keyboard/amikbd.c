@@ -27,7 +27,7 @@ MODULE_DESCRIPTION("Amiga keyboard driver");
 MODULE_LICENSE("GPL");
 
 #ifdef CONFIG_VT
-static unsigned char amikbd_keycode[0x78] __initdata = {
+static const unsigned char amikbd_keycode[0x78] __initconst = {
 	[0]	 = KEY_GRAVE,
 	[1]	 = KEY_1,
 	[2]	 = KEY_2,
