@@ -3651,13 +3651,8 @@ int format_counters(PER_THREAD_PARAMS)
 		outp += sprintf(outp, "%s%d", (printed++ ? delim : ""), p->pkg_temp_c);
 
 	/* GFXrc6 */
-	if (DO_BIC(BIC_GFX_rc6)) {
-		if (p->gfx_rc6_ms == -1) {	/* detect GFX counter reset */
-			outp += sprintf(outp, "%s**.**", (printed++ ? delim : ""));
-		} else {
-			outp += sprintf(outp, "%s%.2f", (printed++ ? delim : ""), pct(p->gfx_rc6_ms / 10.0, interval_float));
-		}
-	}
+	if (DO_BIC(BIC_GFX_rc6))
+		outp += sprintf(outp, "%s%.2f", (printed++ ? delim : ""), pct(p->gfx_rc6_ms / 1000.0, interval_float));
 
 	/* GFXMHz */
 	if (DO_BIC(BIC_GFXMHz))
@@ -3668,13 +3663,8 @@ int format_counters(PER_THREAD_PARAMS)
 		outp += sprintf(outp, "%s%d", (printed++ ? delim : ""), p->gfx_act_mhz);
 
 	/* SAMmc6 */
-	if (DO_BIC(BIC_SAM_mc6)) {
-		if (p->sam_mc6_ms == -1) {	/* detect GFX counter reset */
-			outp += sprintf(outp, "%s**.**", (printed++ ? delim : ""));
-		} else {
-			outp += sprintf(outp, "%s%.2f", (printed++ ? delim : ""), pct(p->sam_mc6_ms / 10.0, interval_float));
-		}
-	}
+	if (DO_BIC(BIC_SAM_mc6))
+		outp += sprintf(outp, "%s%.2f", (printed++ ? delim : ""), pct(p->sam_mc6_ms / 1000.0, interval_float));
 
 	/* SAMMHz */
 	if (DO_BIC(BIC_SAMMHz))
