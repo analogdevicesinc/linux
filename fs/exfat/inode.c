@@ -312,7 +312,7 @@ static const struct address_space_operations exfat_aops = {
 
 static inline unsigned long exfat_hash(loff_t i_pos)
 {
-	return hash_32(i_pos, EXFAT_HASH_BITS);
+	return hash_64(i_pos, EXFAT_HASH_BITS);
 }
 
 void exfat_hash_inode(struct inode *inode, loff_t i_pos)
