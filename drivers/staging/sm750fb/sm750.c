@@ -779,7 +779,6 @@ static int lynxfb_set_fbinfo(struct fb_info *info, int index)
 
 	info->pseudo_palette = &par->pseudo_palette[0];
 	info->screen_base = crtc->v_screen;
-	info->screen_size = line_length * var->yres_virtual;
 
 	/* set info->fix */
 	fix->type = FB_TYPE_PACKED_PIXELS;
