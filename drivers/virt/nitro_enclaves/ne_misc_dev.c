@@ -142,25 +142,28 @@ struct ne_phys_contig_mem_regions {
  *
  * Context: Process context.
  * Return:
- * * True if at least one enclave is created.
- * * False otherwise.
+ * * 1 if at least one enclave is created.
+ * * 0 otherwise.
+ * * Negative return value if a fatal signal interrupted the wait.
  */
-static bool ne_check_enclaves_created(void)
+static int ne_check_enclaves_created(void)
 {
 	struct ne_pci_dev *ne_pci_dev = ne_devs.ne_pci_dev;
-	bool ret = false;
+	int rc;
 
 	if (!ne_pci_dev)
-		return ret;
+		return 0;
 
-	mutex_lock(&ne_pci_dev->enclaves_list_mutex);
+	/* A release can hold the list mutex for as long as a slot free takes. */
+	rc = mutex_lock_killable(&ne_pci_dev->enclaves_list_mutex);
+	if (rc)
+		return rc;
 
-	if (!list_empty(&ne_pci_dev->enclaves_list))
-		ret = true;
+	rc = !list_empty(&ne_pci_dev->enclaves_list);
 
 	mutex_unlock(&ne_pci_dev->enclaves_list_mutex);
 
-	return ret;
+	return rc;
 }
 
 /**
@@ -435,7 +438,11 @@ static int ne_set_kernel_param(const char *val, const struct kernel_param *kp)
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
-	if (ne_check_enclaves_created()) {
+	rc = ne_check_enclaves_created();
+	if (rc < 0)
+		return rc;
+
+	if (rc) {
 		pr_err("%s: The CPU pool is used by enclave(s)\n", ne_misc_dev.name);
 
 		return -EPERM;
@@ -1155,7 +1162,9 @@ static long ne_enclave_ioctl(struct file *file, unsigned int cmd, unsigned long 
 		if (copy_from_user(&vcpu_id, (void __user *)arg, sizeof(vcpu_id)))
 			return -EFAULT;
 
-		mutex_lock(&ne_enclave->enclave_info_mutex);
+		rc = mutex_lock_killable(&ne_enclave->enclave_info_mutex);
+		if (rc)
+			return rc;
 
 		if (ne_enclave->state != NE_STATE_INIT) {
 			dev_err_ratelimited(ne_misc_dev.this_device,
@@ -1219,11 +1228,14 @@ static long ne_enclave_ioctl(struct file *file, unsigned int cmd, unsigned long 
 
 	case NE_GET_IMAGE_LOAD_INFO: {
 		struct ne_image_load_info image_load_info = {};
+		int rc;
 
 		if (copy_from_user(&image_load_info, (void __user *)arg, sizeof(image_load_info)))
 			return -EFAULT;
 
-		mutex_lock(&ne_enclave->enclave_info_mutex);
+		rc = mutex_lock_killable(&ne_enclave->enclave_info_mutex);
+		if (rc)
+			return rc;
 
 		if (ne_enclave->state != NE_STATE_INIT) {
 			dev_err_ratelimited(ne_misc_dev.this_device,
@@ -1267,7 +1279,9 @@ static long ne_enclave_ioctl(struct file *file, unsigned int cmd, unsigned long 
 			return -NE_ERR_INVALID_FLAG_VALUE;
 		}
 
-		mutex_lock(&ne_enclave->enclave_info_mutex);
+		rc = mutex_lock_killable(&ne_enclave->enclave_info_mutex);
+		if (rc)
+			return rc;
 
 		if (ne_enclave->state != NE_STATE_INIT) {
 			dev_err_ratelimited(ne_misc_dev.this_device,
@@ -1347,7 +1361,9 @@ static long ne_enclave_ioctl(struct file *file, unsigned int cmd, unsigned long 
 			return -NE_ERR_INVALID_ENCLAVE_CID;
 		}
 
-		mutex_lock(&ne_enclave->enclave_info_mutex);
+		rc = mutex_lock_killable(&ne_enclave->enclave_info_mutex);
+		if (rc)
+			return rc;
 
 		if (ne_enclave->state != NE_STATE_INIT) {
 			dev_err_ratelimited(ne_misc_dev.this_device,
@@ -1561,8 +1577,10 @@ static int ne_enclave_release(struct inode *inode, struct file *file)
 	/*
 	 * Acquire the enclave list mutex before the enclave mutex
 	 * in order to avoid deadlocks with @ref ne_event_work_handler.
+	 * Another release holds the list mutex while the device frees its
+	 * slot, which can take minutes.
 	 */
-	mutex_lock(&ne_pci_dev->enclaves_list_mutex);
+	ne_mutex_lock_idle(&ne_pci_dev->enclaves_list_mutex);
 	mutex_lock(&ne_enclave->enclave_info_mutex);
 
 	/*
@@ -1777,15 +1795,18 @@ static long ne_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	switch (cmd) {
 	case NE_CREATE_VM: {
-		int enclave_fd = -1;
 		struct ne_pci_dev *ne_pci_dev = ne_devs.ne_pci_dev;
 		u64 __user *slot_uid = (void __user *)arg;
+		int rc;
 
-		mutex_lock(&ne_pci_dev->enclaves_list_mutex);
-		enclave_fd = ne_create_vm_ioctl(ne_pci_dev, slot_uid);
+		rc = mutex_lock_killable(&ne_pci_dev->enclaves_list_mutex);
+		if (rc)
+			return rc;
+
+		rc = ne_create_vm_ioctl(ne_pci_dev, slot_uid);
 		mutex_unlock(&ne_pci_dev->enclaves_list_mutex);
 
-		return enclave_fd;
+		return rc;
 	}
 
 	default:

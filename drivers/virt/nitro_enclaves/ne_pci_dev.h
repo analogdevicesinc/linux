@@ -11,6 +11,7 @@
 #include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/pci_ids.h>
+#include <linux/sched.h>
 #include <linux/wait.h>
 
 /**
@@ -303,6 +304,32 @@ struct ne_pci_dev {
 	struct mutex		pci_dev_mutex;
 	struct pci_dev		*pdev;
 };
+
+/**
+ * NE_LOCK_IDLE_POLL_MSECS - How often ne_mutex_lock_idle() tries to take
+ *			     the mutex again.
+ */
+#define NE_LOCK_IDLE_POLL_MSECS	(10)
+
+/**
+ * ne_mutex_lock_idle() - Take a mutex that a slot free may hold for minutes.
+ * @lock:	The mutex to take.
+ *
+ * Wait for the mutex in the idle state, so that a wait behind a slot free
+ * is no hung task, and do not give up on a fatal signal: release has to
+ * free the slot of a process that is being killed too. The poll does not
+ * queue behind other waiters, so it is not fair to them, which is fine for
+ * the few callers that free a slot.
+ *
+ * Context: Process context.
+ */
+static inline void ne_mutex_lock_idle(struct mutex *lock)
+{
+	might_lock(lock);
+
+	while (!mutex_trylock(lock))
+		schedule_timeout_idle(msecs_to_jiffies(NE_LOCK_IDLE_POLL_MSECS));
+}
 
 /**
  * ne_do_request() - Submit command request to the PCI device based on the command
