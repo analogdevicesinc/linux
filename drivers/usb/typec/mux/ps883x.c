@@ -174,6 +174,18 @@ static void ps883x_reset(struct ps883x_retimer *retimer)
 	retimer->in_reset = true;
 }
 
+/* Must be called with the vregs enabled and the reset line asserted */
+static void ps883x_release_reset(struct ps883x_retimer *retimer)
+{
+	/* Let VDD IO stabilize before releasing reset */
+	msleep(20);
+
+	gpiod_set_value(retimer->reset_gpio, 0);
+
+	/* firmware initialization delay */
+	msleep(60);
+}
+
 static int ps883x_configure(struct ps883x_retimer *retimer, int cfg0,
 			    int cfg1, int cfg2, bool reset)
 {
@@ -189,10 +201,7 @@ static int ps883x_configure(struct ps883x_retimer *retimer, int cfg0,
 		if (ret)
 			return ret;
 
-		gpiod_set_value(retimer->reset_gpio, 0);
-
-		/* firmware initialization delay */
-		msleep(60);
+		ps883x_release_reset(retimer);
 
 		retimer->in_reset = false;
 	}
@@ -480,13 +489,7 @@ static int ps883x_retimer_probe(struct i2c_client *client)
 	} else {
 		gpiod_direction_output(retimer->reset_gpio, 1);
 
-		/* VDD IO supply enable to reset release delay */
-		usleep_range(4000, 14000);
-
-		gpiod_set_value(retimer->reset_gpio, 0);
-
-		/* firmware initialization delay */
-		msleep(60);
+		ps883x_release_reset(retimer);
 
 		/* make sure device is accessible */
 		ret = regmap_read(retimer->regmap, REG_USB_PORT_CONN_STATUS_0,
