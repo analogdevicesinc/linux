@@ -316,13 +316,13 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 	struct snd_jack *jack;
 	int rval, i;
 
-	rval = sdm845_jack_init(card, pdata);
-	if (rval)
-		return rval;
-
 	switch (cpu_dai->id) {
 	case PRIMARY_MI2S_RX:
-		jack  = pdata->jack.jack;
+		rval = sdm845_jack_init(card, pdata);
+		if (rval)
+			return rval;
+
+		jack = pdata->jack.jack;
 		component = codec_dai->component;
 
 		jack->private_data = component;
@@ -335,21 +335,39 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 		}
 		break;
 	case SLIMBUS_0_RX...SLIMBUS_6_TX:
-		/* setting up wcd multiple times for slim port is redundant */
-		if (pdata->slim_port_setup || !link->no_pcm)
+		if (!link->no_pcm)
 			return 0;
 
 		rval = sdm845_slim_port_setup(rtd, pdata);
 		if (rval)
 			return rval;
 
-		for_each_rtd_codec_dais(rtd, i, codec_dai) {
-			rval = snd_soc_component_set_jack(codec_dai->component,
-							  &pdata->jack, NULL);
-			if (rval != 0 && rval != -ENOTSUPP) {
-				dev_warn(card->dev, "Failed to set jack: %d\n", rval);
+		switch (cpu_dai->id) {
+		case SLIMBUS_0_RX:
+		case SLIMBUS_1_RX:
+		case SLIMBUS_2_RX:
+		case SLIMBUS_3_RX:
+		case SLIMBUS_4_RX:
+		case SLIMBUS_5_RX:
+		case SLIMBUS_6_RX:
+			if (pdata->jack_setup)
+				break;
+
+			rval = sdm845_jack_init(card, pdata);
+			if (rval)
 				return rval;
+
+			for_each_rtd_codec_dais(rtd, i, codec_dai) {
+				rval = snd_soc_component_set_jack(codec_dai->component,
+								  &pdata->jack, NULL);
+				if (rval != 0 && rval != -ENOTSUPP) {
+					dev_warn(card->dev, "Failed to set jack: %d\n", rval);
+					return rval;
+				}
 			}
+			break;
+		default:
+			break;
 		}
 
 		break;
