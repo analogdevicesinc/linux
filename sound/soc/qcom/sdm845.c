@@ -234,6 +234,39 @@ static void sdm845_jack_free(struct snd_jack *jack)
 	snd_soc_component_set_jack(component, NULL, NULL);
 }
 
+static int sdm845_jack_init(struct snd_soc_card *card,
+			    struct sdm845_snd_data *pdata)
+{
+	struct snd_jack *jack;
+	int rval;
+
+	if (pdata->jack_setup)
+		return 0;
+
+	rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
+					  SND_JACK_HEADSET |
+					  SND_JACK_HEADPHONE |
+					  SND_JACK_BTN_0 | SND_JACK_BTN_1 |
+					  SND_JACK_BTN_2 | SND_JACK_BTN_3,
+					  &pdata->jack,
+					  sdm845_jack_pins,
+					  ARRAY_SIZE(sdm845_jack_pins));
+	if (rval < 0) {
+		dev_err(card->dev, "Unable to add Headphone Jack\n");
+		return rval;
+	}
+
+	jack = pdata->jack.jack;
+
+	snd_jack_set_key(jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
+	snd_jack_set_key(jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
+	snd_jack_set_key(jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
+	snd_jack_set_key(jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
+	pdata->jack_setup = true;
+
+	return 0;
+}
+
 static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_component *component;
@@ -256,30 +289,9 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 					    140, 141, 142, 143};
 	int rval, i;
 
-
-	if (!pdata->jack_setup) {
-		rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
-						  SND_JACK_HEADSET |
-						  SND_JACK_HEADPHONE |
-						  SND_JACK_BTN_0 | SND_JACK_BTN_1 |
-						  SND_JACK_BTN_2 | SND_JACK_BTN_3,
-						  &pdata->jack,
-						  sdm845_jack_pins,
-						  ARRAY_SIZE(sdm845_jack_pins));
-
-		if (rval < 0) {
-			dev_err(card->dev, "Unable to add Headphone Jack\n");
-			return rval;
-		}
-
-		jack = pdata->jack.jack;
-
-		snd_jack_set_key(jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
-		snd_jack_set_key(jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
-		snd_jack_set_key(jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
-		snd_jack_set_key(jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
-		pdata->jack_setup = true;
-	}
+	rval = sdm845_jack_init(card, pdata);
+	if (rval)
+		return rval;
 
 	switch (cpu_dai->id) {
 	case PRIMARY_MI2S_RX:
