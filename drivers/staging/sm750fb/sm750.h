@@ -149,7 +149,6 @@ struct lynxfb_par {
 	unsigned int pseudo_palette[256];
 	struct lynxfb_crtc crtc;
 	struct lynxfb_output output;
-	struct fb_info *info;
 	struct sm750_dev *dev;
 };
 
