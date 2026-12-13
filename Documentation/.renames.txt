@@ -1126,7 +1126,6 @@ vm/unevictable-lru mm/unevictable-lru
 vm/userfaultfd admin-guide/mm/userfaultfd
 vm/vmalloc mm/vmalloc
 vm/vmalloced-kernel-stacks mm/vmalloced-kernel-stacks
-vm/vmemmap_dedup mm/vmemmap_dedup
 vm/zsmalloc mm/zsmalloc
 vm/zswap admin-guide/mm/zswap
 watch_queue core-api/watch_queue
