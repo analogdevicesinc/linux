@@ -1676,7 +1676,8 @@ static ssize_t ncm_opts_max_segment_size_store(struct config_item *item,
 	if (ret)
 		goto out;
 
-	if (segment_size > MAX_DATAGRAM_SIZE) {
+	if (segment_size < ETH_HLEN + opts->net->min_mtu ||
+	    segment_size > MAX_DATAGRAM_SIZE) {
 		ret = -EINVAL;
 		goto out;
 	}
