@@ -376,6 +376,10 @@ static int isl29018_write_raw(struct iio_dev *indio_dev,
 	switch (mask) {
 	case IIO_CHAN_INFO_CALIBSCALE:
 		if (chan->type == IIO_LIGHT) {
+			if (val < 0 || val2 < 0 || (val == 0 && val2 == 0)) {
+				ret = -ERANGE;
+				break;
+			}
 			chip->calibscale = val;
 			chip->ucalibscale = val2;
 			ret = 0;
