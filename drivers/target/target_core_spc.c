@@ -2361,7 +2361,7 @@ spc_fill_pd_text_id_info(struct se_cmd *cmd, u8 *cdb)
 		return TCM_OUT_OF_RESOURCES;
 	}
 
-	memcpy(rbuf, buf, buf_len);
+	memcpy(rbuf, buf, min_t(u32, buf_len, cmd->data_length));
 	transport_kunmap_data_sg(cmd);
 	kfree(buf);
 
