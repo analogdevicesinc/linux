@@ -267,15 +267,9 @@ static int sdm845_jack_init(struct snd_soc_card *card,
 	return 0;
 }
 
-static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+static int sdm845_slim_port_setup(struct snd_soc_pcm_runtime *rtd,
+				  struct sdm845_snd_data *pdata)
 {
-	struct snd_soc_component *component;
-	struct snd_soc_card *card = rtd->card;
-	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
-	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
-	struct sdm845_snd_data *pdata = snd_soc_card_get_drvdata(card);
-	struct snd_soc_dai_link *link = rtd->dai_link;
-	struct snd_jack *jack;
 	/*
 	 * Codec SLIMBUS configuration
 	 * RX1, RX2, RX3, RX4, RX5, RX6, RX7, RX8, RX9, RX10, RX11, RX12, RX13
@@ -287,6 +281,39 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 	unsigned int tx_ch[SLIM_MAX_TX_PORTS] = {128, 129, 130, 131, 132, 133,
 					    134, 135, 136, 137, 138, 139,
 					    140, 141, 142, 143};
+	struct snd_soc_dai *codec_dai;
+	int rval, i;
+
+	/* setting up wcd multiple times for slim port is redundant */
+	if (pdata->slim_port_setup)
+		return 0;
+
+	for_each_rtd_codec_dais(rtd, i, codec_dai) {
+		rval = snd_soc_dai_set_channel_map(codec_dai,
+						   ARRAY_SIZE(tx_ch), tx_ch,
+						   ARRAY_SIZE(rx_ch), rx_ch);
+		if (rval != 0 && rval != -ENOTSUPP)
+			return rval;
+
+		snd_soc_dai_set_sysclk(codec_dai, 0,
+				       WCD934X_DEFAULT_MCLK_RATE,
+				       SNDRV_PCM_STREAM_PLAYBACK);
+	}
+
+	pdata->slim_port_setup = true;
+
+	return 0;
+}
+
+static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+{
+	struct snd_soc_component *component;
+	struct snd_soc_card *card = rtd->card;
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdm845_snd_data *pdata = snd_soc_card_get_drvdata(card);
+	struct snd_soc_dai_link *link = rtd->dai_link;
+	struct snd_jack *jack;
 	int rval, i;
 
 	rval = sdm845_jack_init(card, pdata);
@@ -312,19 +339,11 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 		if (pdata->slim_port_setup || !link->no_pcm)
 			return 0;
 
+		rval = sdm845_slim_port_setup(rtd, pdata);
+		if (rval)
+			return rval;
+
 		for_each_rtd_codec_dais(rtd, i, codec_dai) {
-			rval = snd_soc_dai_set_channel_map(codec_dai,
-							  ARRAY_SIZE(tx_ch),
-							  tx_ch,
-							  ARRAY_SIZE(rx_ch),
-							  rx_ch);
-			if (rval != 0 && rval != -ENOTSUPP)
-				return rval;
-
-			snd_soc_dai_set_sysclk(codec_dai, 0,
-					       WCD934X_DEFAULT_MCLK_RATE,
-					       SNDRV_PCM_STREAM_PLAYBACK);
-
 			rval = snd_soc_component_set_jack(codec_dai->component,
 							  &pdata->jack, NULL);
 			if (rval != 0 && rval != -ENOTSUPP) {
@@ -332,8 +351,6 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 				return rval;
 			}
 		}
-
-		pdata->slim_port_setup = true;
 
 		break;
 	default:
