@@ -596,7 +596,7 @@ static struct mbox_chan *ti_msgmgr_of_xlate(struct mbox_controller *mbox,
 					    const struct of_phandle_args *p)
 {
 	struct ti_msgmgr_inst *inst;
-	int req_qid, req_pid;
+	u32 req_qid, req_pid;
 	struct ti_queue_inst *qinst;
 	const struct ti_msgmgr_desc *d;
 	int i, ncells;
@@ -625,7 +625,7 @@ static struct mbox_chan *ti_msgmgr_of_xlate(struct mbox_controller *mbox,
 	}
 
 	if (d->is_sproxy) {
-		if (req_pid >= d->num_valid_queues)
+		if (req_pid >= inst->num_valid_queues)
 			goto err;
 		qinst = &inst->qinsts[req_pid];
 		return qinst->chan;
@@ -638,7 +638,7 @@ static struct mbox_chan *ti_msgmgr_of_xlate(struct mbox_controller *mbox,
 	}
 
 err:
-	dev_err(inst->dev, "Queue ID %d, Proxy ID %d is wrong on %pOFn\n",
+	dev_err(inst->dev, "Queue ID %u, Proxy ID %u is wrong on %pOFn\n",
 		req_qid, req_pid, p->np);
 	return ERR_PTR(-ENOENT);
 }
