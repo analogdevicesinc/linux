@@ -703,6 +703,11 @@ static int adi_spi_prepare_message(struct spi_controller *controller, struct spi
 		return -EINVAL;
 	}
 
+	if (chip->dma)
+		iowrite32(SPI_IMSK_SET_ROM, &drv->regs->emaskst);
+	else
+		iowrite32(SPI_STAT_ERR, &drv->regs->emaskcl);
+
 	cr = chip->control;
 	cr |= cr_width | SPI_CTL_EN;
 	cr &= ~SPI_CTL_SOSI;
@@ -732,6 +737,10 @@ static int adi_spi_prepare_message(struct spi_controller *controller, struct spi
 static int adi_spi_unprepare_message(struct spi_controller *controller, struct spi_message *msg)
 {
 	struct adi_spi_controller *drv = spi_controller_get_devdata(controller);
+	struct adi_spi_device *chip = spi_get_ctldata(msg->spi);
+
+	if (chip->dma)
+		iowrite32(SPI_IMSK_CLR_ROM, &drv->regs->emaskcl);
 
 	adi_spi_disable(drv);
 	return 0;
@@ -908,7 +917,7 @@ static int adi_spi_probe(struct platform_device *pdev)
 		iowrite32(0x0, &drv_data->regs->delay);
 	}
 
-	iowrite32(SPI_IMSK_SET_ROM, &drv_data->regs->emaskst);
+	iowrite32(SPI_STAT_ERR, &drv_data->regs->emaskcl);
 
 	controller->dma_tx = dma_request_chan(dev, "tx");
 	if (IS_ERR(controller->dma_tx)) {
