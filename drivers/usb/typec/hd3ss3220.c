@@ -530,8 +530,7 @@ static int hd3ss3220_probe(struct i2c_client *client)
 
 	if (client->irq > 0) {
 		ret = devm_request_threaded_irq(&client->dev, client->irq, NULL,
-					hd3ss3220_irq_handler,
-					IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
+					hd3ss3220_irq_handler, IRQF_ONESHOT,
 					"hd3ss3220", &client->dev);
 		if (ret)
 			goto err_unreg_port;
