@@ -278,13 +278,14 @@ static irqreturn_t hd3ss3220_irq(struct hd3ss3220 *hd3ss3220)
 {
 	int err;
 
-	err = hd3ss3220_set_role(hd3ss3220);
-	if (err < 0)
-		return IRQ_NONE;
-
+	/* Clear first, so that a change from here on asserts INT_N again */
 	err = regmap_write_bits(hd3ss3220->regmap, HD3SS3220_REG_CN_STAT_CTRL,
 				HD3SS3220_REG_CN_STAT_CTRL_INT_STATUS,
 				HD3SS3220_REG_CN_STAT_CTRL_INT_STATUS);
+	if (err < 0)
+		return IRQ_NONE;
+
+	err = hd3ss3220_set_role(hd3ss3220);
 	if (err < 0)
 		return IRQ_NONE;
 
@@ -512,10 +513,6 @@ static int hd3ss3220_probe(struct i2c_client *client)
 	if (ret < 0)
 		goto err_unreg_port;
 
-	ret = hd3ss3220_set_role(hd3ss3220);
-	if (ret < 0)
-		goto err_unreg_port;
-
 	ret = regmap_read(hd3ss3220->regmap, HD3SS3220_REG_CN_STAT_CTRL, &data);
 	if (ret < 0)
 		goto err_unreg_port;
@@ -527,6 +524,10 @@ static int hd3ss3220_probe(struct i2c_client *client)
 		if (ret < 0)
 			goto err_unreg_port;
 	}
+
+	ret = hd3ss3220_set_role(hd3ss3220);
+	if (ret < 0)
+		goto err_unreg_port;
 
 	if (client->irq > 0) {
 		ret = devm_request_threaded_irq(&client->dev, client->irq, NULL,
