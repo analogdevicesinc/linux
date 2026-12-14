@@ -40,6 +40,7 @@ required:
   - "#iio-cells"
   - interrupt-parent
   - interrupts
+  - vref-supply
 
 additionalProperties: false
 
@@ -51,5 +52,6 @@ examples:
       interrupt-parent = <&gic>;
       interrupts = <GIC_SPI 186 IRQ_TYPE_EDGE_RISING>;
       #iio-cells = <1>;
+      vref-supply = <&hadc_vref>;
       status = "okay";
     };
