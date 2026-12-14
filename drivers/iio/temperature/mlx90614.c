@@ -327,8 +327,10 @@ static int mlx90614_read_raw(struct iio_dev *indio_dev,
 		if (ret < 0)
 			return ret;
 
-		idx = field_get(chip_info->iir_config_mask, ret) -
-		      chip_info->iir_valid_offset;
+		idx = field_get(chip_info->iir_config_mask, ret);
+		if (idx < chip_info->iir_valid_offset)
+			return -ERANGE;
+		idx -= chip_info->iir_valid_offset;
 
 		*val = chip_info->iir_values[idx] / 100;
 		*val2 = (chip_info->iir_values[idx] % 100) * 10000;
