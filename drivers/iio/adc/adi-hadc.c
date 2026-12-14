@@ -11,6 +11,7 @@
 
 #include <linux/bitops.h>
 #include <linux/bits.h>
+#include <linux/regulator/consumer.h>
 #include <linux/iio/iio.h>
 #include <linux/iio/buffer.h>
 #include <linux/iio/kfifo_buf.h>
@@ -72,6 +73,7 @@
 	.channel = _idx, \
 	.indexed = 1, \
 	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW), \
+	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE), \
 	.datasheet_name = _name, \
 	.scan_index = _idx, \
 	.scan_type = { \
@@ -102,6 +104,7 @@ struct adi_hadc {
 
 	/* 1 = in continuous mode, 0 = in fixed mode */
 	int continuous;
+	int vref_mv;
 
 	/* One copy of data to help */
 	u16 data[ARRAY_SIZE(adi_hadc_channels)];
@@ -223,8 +226,11 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 		ret = adi_hadc_read_channel(hadc, chan, val);
 		if (ret)
 			return ret;
-
 		return IIO_VAL_INT;
+	case IIO_CHAN_INFO_SCALE:
+		*val = hadc->vref_mv;
+		*val2 = 12;
+		return IIO_VAL_FRACTIONAL_LOG2;
 	default:
 		return -EINVAL;
 	}
@@ -298,6 +304,11 @@ static int adi_hadc_probe(struct platform_device *pdev)
 	hadc->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(hadc->base))
 		return PTR_ERR(hadc->base);
+
+	ret = devm_regulator_get_enable_read_voltage(dev, "vref");
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "failed to read vref voltage\n");
+	hadc->vref_mv = ret / 1000;
 
 	irq = of_irq_get(node, 0);
 	if (irq <= 0) {
