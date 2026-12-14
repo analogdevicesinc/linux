@@ -130,6 +130,7 @@ jobs:
       arch: "arm64"
       defconfig: "sc598-som-ezkit_defconfig"
       auto_from_range: false
+      kselftest: true
       checks: true
   build_gcc_aarch64_sc598-som-ezlite_defconfig:
     needs: [assert_checks]
@@ -142,6 +143,7 @@ jobs:
       arch: "arm64"
       defconfig: "sc598-som-ezlite_defconfig"
       auto_from_range: false
+      kselftest: true
   build_gcc_aarch64_sc846-som-ezkit_defconfig:
     needs: [assert_checks]
     uses: analogdevicesinc/linux/.github/workflows/build.yml@ci
@@ -153,6 +155,7 @@ jobs:
       arch: "arm64"
       defconfig: "sc846-som-ezkit_defconfig"
       auto_from_range: false
+      kselftest: true
   assert_build:
     runs-on: ${{ vars.RUNNER != '' && fromJSON(vars.RUNNER) || 'ubuntu-slim' }}
     permissions:
