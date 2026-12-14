@@ -713,6 +713,10 @@ static irqreturn_t adxl372_trigger_handler(int irq, void  *p)
 
 	if (st->fifo_mode != ADXL372_FIFO_BYPASSED &&
 	    ADXL372_STATUS_1_FIFO_FULL(status1)) {
+		if (fifo_entries < st->fifo_set_size ||
+		    fifo_entries > ADXL372_FIFO_SIZE)
+			goto err;
+
 		/*
 		 * When reading data from multiple axes from the FIFO,
 		 * to ensure that data is not overwritten and stored out
