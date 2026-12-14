@@ -215,6 +215,7 @@
 
 	slave {
 		compatible = "adi,generic-spidev";
+		spi-cpha;
 	}
 };
 
