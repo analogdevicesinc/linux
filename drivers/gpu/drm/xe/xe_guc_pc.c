@@ -365,7 +365,7 @@ static int pc_set_min_freq(struct xe_guc_pc *pc, u32 freq)
 				   freq);
 }
 
-static int pc_get_max_freq(struct xe_guc_pc *pc)
+static u32 pc_get_max_freq(struct xe_guc_pc *pc)
 {
 	u32 freq;
 
