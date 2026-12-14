@@ -316,11 +316,11 @@ static int ad24xx_codec_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 
 		break;
 	case SND_SOC_DAIFMT_DSP_A:
-		if (adc->node->alternating_sync || !adc->node->early_sync)
+		if (!adc->node->early_sync)
 			return -EINVAL;
 		break;
 	case SND_SOC_DAIFMT_DSP_B:
-		if (adc->node->alternating_sync || adc->node->early_sync)
+		if (adc->node->early_sync)
 			return -EINVAL;
 		break;
 	default:
