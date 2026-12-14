@@ -2458,8 +2458,9 @@ static void update_fs_metadata(struct f2fs_sb_info *sbi, int secs)
 		FDEV(last_dev).end_blk =
 				(long long)FDEV(last_dev).end_blk + blks;
 #ifdef CONFIG_BLK_DEV_ZONED
-		FDEV(last_dev).nr_blkz = FDEV(last_dev).nr_blkz +
-					div_u64(blks, sbi->blocks_per_blkz);
+		if (bdev_is_zoned(FDEV(last_dev).bdev))
+			FDEV(last_dev).nr_blkz = FDEV(last_dev).nr_blkz +
+					div_s64(blks, sbi->blocks_per_blkz);
 #endif
 	}
 }
