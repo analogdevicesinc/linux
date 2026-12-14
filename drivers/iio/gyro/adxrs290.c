@@ -333,6 +333,9 @@ static int adxrs290_read_raw(struct iio_dev *indio_dev,
 		switch (chan->type) {
 		case IIO_ANGL_VEL:
 			t = st->hpf_3db_freq_idx;
+			if (t >= ARRAY_SIZE(adxrs290_hpf_3db_freq_hz_table))
+				return -ERANGE;
+
 			*val = adxrs290_hpf_3db_freq_hz_table[t][0];
 			*val2 = adxrs290_hpf_3db_freq_hz_table[t][1];
 			return IIO_VAL_INT_PLUS_MICRO;
