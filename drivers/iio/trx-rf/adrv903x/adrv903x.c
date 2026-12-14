@@ -13,8 +13,10 @@
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/types.h>
+#include <linux/unaligned.h>
 #include <linux/slab.h>
 #include <linux/err.h>
+#include <linux/firmware.h>
 
 #include <linux/gpio/consumer.h>
 #include <linux/of.h>
@@ -31,6 +33,7 @@
 #include <dt-bindings/iio/adc/adi,adrv903x.h>
 
 #include "adrv903x.h"
+#include "adrv903x_cpu_device_profile_types.h"
 #include "initdata.h"
 
 #define ADI_FILE ADI_COMMON_FILE_HAL
@@ -570,6 +573,7 @@ enum lo_ext_info {
 	LOEXT_FREQ,
 	LOEXT_LOOP_BW,
 	LOEXT_PHASE_MARGIN,
+	LOEXT_BLACKOUT,
 };
 
 /* Init cals rerun after an LO change that invalidates the Tx cals */
@@ -578,6 +582,9 @@ enum lo_ext_info {
 	 ADI_ADRV903X_IC_TXLB_PATH_DLY | ADI_ADRV903X_IC_TXQEC | \
 	 ADI_ADRV903X_IC_TXLOL)
 #define ADRV903X_LO_RETUNE_CAL_TIMEOUT_MS	60000U
+
+/* Minimum distance of the LO from the Tx QEC tracking cal blackout frequencies */
+#define ADRV903X_LO_BLACKOUT_MARGIN_HZ		1000000ULL
 
 /* LO step from which the init cals must be rerun */
 #define ADRV903X_LO_RETUNE_MAX_STEP_HZ		100000000ULL
@@ -703,6 +710,71 @@ int adrv903x_lo_loop_filter_set(struct adrv903x_rf_phy *phy,
 	return ret;
 }
 
+/*
+ * The Tx DAC sample rate is not part of the data the API extracts from the
+ * profile, so read it from the Tx profile of the first enabled Tx channel.
+ */
+static int adrv903x_tx_dac_rate_get(struct adrv903x_rf_phy *phy)
+{
+	const u8 *assign = phy->palauDevice->initExtract.chanAssign;
+	struct device *dev = &phy->spi->dev;
+	const struct firmware *fw;
+	unsigned int i;
+	size_t offset;
+	int ret;
+
+	for (i = 0; i < ADRV903X_NUM_TXRX_CHAN; i++) {
+		if (assign[i] < ADRV903X_NUM_TX_PROFILES)
+			break;
+	}
+
+	if (i == ADRV903X_NUM_TXRX_CHAN)
+		return 0;
+
+	ret = request_firmware(&fw, phy->trxBinaryInfoPtr.cpuProfile.filePath,
+			       dev);
+	if (ret)
+		return ret;
+
+	offset = offsetof(adrv903x_RadioProfile_t, txConfig) +
+		 assign[i] * sizeof(adrv903x_TxConfig_t) +
+		 offsetof(adrv903x_TxConfig_t, txDacRate_kHz);
+
+	if (offset + sizeof(u32) <= fw->size)
+		phy->tx_dac_rate_khz = get_unaligned_le32(fw->data + offset);
+	else
+		ret = -EINVAL;
+
+	release_firmware(fw);
+
+	return ret;
+}
+
+/*
+ * The Tx QEC tracking cal needs the LO to be more than 1 MHz away from
+ * i * fs / (2 * m), for all integers i and m = 2, 4, ... 12, where fs is the
+ * Tx DAC sample rate. An LO frequency closer than that is a "blackout"
+ * frequency.
+ */
+static bool adrv903x_lo_is_blackout(struct adrv903x_rf_phy *phy, u64 freq_hz)
+{
+	u64 fs_hz = (u64)phy->tx_dac_rate_khz * 1000;
+	unsigned int m;
+	u64 rem;
+
+	if (!fs_hz || !freq_hz)
+		return false;
+
+	/* compare 2 * m * LO against the multiples of fs, to stay in integers */
+	for (m = 2; m <= 12; m += 2) {
+		div64_u64_rem(2 * m * freq_hz, fs_hz, &rem);
+		if (min(rem, fs_hz - rem) <= 2 * m * ADRV903X_LO_BLACKOUT_MARGIN_HZ)
+			return true;
+	}
+
+	return false;
+}
+
 static int adrv903x_phy_lo_freq_set(struct adrv903x_rf_phy *phy,
 				    int lo_idx, u64 freq_hz)
 {
@@ -712,8 +784,8 @@ static int adrv903x_phy_lo_freq_set(struct adrv903x_rf_phy *phy,
 		.loFrequency_Hz = freq_hz,
 	};
 	u32 saved_orx, saved_rx, saved_tx;
+	bool type2, blackout;
 	unsigned int i;
-	bool type2;
 	int ret, err;
 
 	if (phy->tx_cal_mode == ADRV903X_LO_CAL_NONE) {
@@ -726,6 +798,7 @@ static int adrv903x_phy_lo_freq_set(struct adrv903x_rf_phy *phy,
 
 	type2 = phy->tx_cal_mode == ADRV903X_LO_CAL_INIT ||
 		adrv903x_lo_change_is_type2(phy->lo_freq_hz[lo_idx], freq_hz);
+	blackout = adrv903x_lo_is_blackout(phy, freq_hz);
 
 	ret = adrv903x_api_call(phy, adi_adrv903x_RxTxEnableGet,
 				&saved_orx, &saved_rx, &saved_tx);
@@ -736,6 +809,12 @@ static int adrv903x_phy_lo_freq_set(struct adrv903x_rf_phy *phy,
 				&saved_tc);
 	if (ret)
 		return ret;
+
+	/* also restore what a previous blackout frequency left disabled */
+	if (phy->lo_blackout_tc_valid) {
+		for (i = 0; i < ADI_ADRV903X_NUM_TRACKING_CAL_CHANNELS; i++)
+			saved_tc.enableMask[i] |= phy->lo_blackout_tc.enableMask[i];
+	}
 
 	ret = adrv903x_api_call(phy, adi_adrv903x_TrackingCalsEnableSet,
 				ADI_ADRV903X_TC_ALL_CALS, 0xFFU,
@@ -754,6 +833,17 @@ static int adrv903x_phy_lo_freq_set(struct adrv903x_rf_phy *phy,
 		goto restore_en;
 
 	phy->lo_freq_hz[lo_idx] = freq_hz;
+
+	/*
+	 * Do not run the Tx cals at a blackout frequency: skip them and leave
+	 * the tracking cals disabled until the LO is moved away from it.
+	 */
+	if (blackout) {
+		dev_warn(&phy->spi->dev,
+			 "LO%d: %llu Hz is a blackout frequency, Tx cals skipped, tracking cals left disabled\n",
+			 lo_idx, freq_hz);
+		goto restore_en;
+	}
 
 	if (type2) {
 		adi_adrv903x_InitCals_t cals = {
@@ -795,6 +885,12 @@ restore_en:
 				saved_tx, saved_tx);
 	if (!ret)
 		ret = err;
+
+	if (blackout && !ret) {
+		phy->lo_blackout_tc = saved_tc;
+		phy->lo_blackout_tc_valid = true;
+		return 0;
+	}
 restore_tc:
 	for (i = 0; i < ADI_ADRV903X_NUM_TRACKING_CAL_CHANNELS; i++) {
 		if (!saved_tc.enableMask[i])
@@ -806,6 +902,9 @@ restore_tc:
 		if (!ret)
 			ret = err;
 	}
+
+	if (!ret)
+		phy->lo_blackout_tc_valid = false;
 
 	return ret;
 }
@@ -878,6 +977,10 @@ static ssize_t adrv903x_phy_lo_read(struct iio_dev *indio_dev,
 		if (private == LOEXT_LOOP_BW)
 			return sysfs_emit(buf, "%u\n", bw_khz);
 		return sysfs_emit(buf, "%u\n", phase_deg);
+	case LOEXT_BLACKOUT:
+		return sysfs_emit(buf, "%d\n",
+				  adrv903x_lo_is_blackout(phy,
+							  phy->lo_freq_hz[chan->channel]));
 	default:
 		return -EINVAL;
 	}
@@ -897,6 +1000,11 @@ static const struct iio_chan_spec_ext_info adrv903x_phy_ext_lo_info[] = {
 	_ADRV903X_EXT_LO_INFO("frequency", LOEXT_FREQ),
 	_ADRV903X_EXT_LO_INFO("lo_loop_filter_bandwidth_khz", LOEXT_LOOP_BW),
 	_ADRV903X_EXT_LO_INFO("lo_loop_filter_phase_margin_degrees", LOEXT_PHASE_MARGIN),
+	{
+		.name = "frequency_blackout",
+		.read = adrv903x_phy_lo_read,
+		.private = LOEXT_BLACKOUT,
+	},
 	{},
 };
 
@@ -3234,6 +3342,11 @@ static int adrv903x_probe(struct spi_device *spi)
 				     "Issue during CPU Profile Binary Image Extract");
 		return -EINVAL;
 	}
+
+	ret = adrv903x_tx_dac_rate_get(phy);
+	if (ret)
+		return dev_err_probe(&spi->dev, ret,
+				     "failed to read the Tx DAC rate from the profile\n");
 
 	phy->clk_data = devm_kzalloc(&spi->dev,
 				     struct_size(phy->clk_data, hws, NUM_ADRV903X_CLKS),

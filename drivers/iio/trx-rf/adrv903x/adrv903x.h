@@ -245,6 +245,11 @@ struct adrv903x_rf_phy {
 	adi_adrv903x_AgcCfg_t rx_agc[ADI_ADRV903X_MAX_RX_ONLY];
 	u64 lo_freq_hz[2];
 	enum adrv903x_lo_cal_mode tx_cal_mode;
+	/* Tx DAC sample rate from the profile, for the LO blackout check */
+	u32 tx_dac_rate_khz;
+	/* tracking cals left disabled by an LO change to a blackout frequency */
+	adi_adrv903x_TrackingCalEnableMasks_t lo_blackout_tc;
+	bool lo_blackout_tc_valid;
 
 	/* RX/ORx data capture storage */
 	u32 *rx_capture_data;
