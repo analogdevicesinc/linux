@@ -154,7 +154,7 @@ static inline s32 mlx90614_iir_search(const struct i2c_client *client,
 	for (i = chip_info->iir_valid_offset;
 	     i < ARRAY_SIZE(chip_info->iir_values);
 	     i++) {
-		if (value == chip_info->iir_values[i])
+		if (value == chip_info->iir_values[i - chip_info->iir_valid_offset])
 			break;
 	}
 
