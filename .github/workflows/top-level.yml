@@ -228,7 +228,8 @@ jobs:
     uses: analogdevicesinc/hw-test/.github/workflows/run-test.yml@main
     with:
       set: >-
-        {"name":"adsp/initramfs-boot","needs":${{ matrix.needs }}}
+        [{"name":"adsp/initramfs-boot","needs":${{ matrix.needs }}},
+         {"name":"adsp/kselftest","needs":${{ matrix.needs }}}]
     secrets: inherit
     permissions:
       actions: read
