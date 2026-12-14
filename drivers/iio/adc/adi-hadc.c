@@ -267,8 +267,6 @@ static int adi_hadc_probe(struct platform_device *pdev)
 	struct device_node *node = dev->of_node;
 	struct iio_dev *indio_dev;
 	struct adi_hadc *hadc;
-	struct resource *res;
-	void __iomem *base;
 	int irq = 0;
 	u32 val;
 	int ret;
@@ -279,17 +277,9 @@ static int adi_hadc_probe(struct platform_device *pdev)
 
 	hadc = iio_priv(indio_dev);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!res) {
-		dev_err(dev, "Missing base address\n");
-		return -ENODEV;
-	}
-
-	base = devm_ioremap(dev, res->start, resource_size(res));
-	if (IS_ERR(base)) {
-		dev_err(dev, "Cannot remap base address\n");
-		return PTR_ERR(base);
-	}
+	hadc->base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(hadc->base))
+		return PTR_ERR(hadc->base);
 
 	irq = of_irq_get(node, 0);
 	if (irq <= 0) {
@@ -304,7 +294,6 @@ static int adi_hadc_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	hadc->base = base;
 	hadc->dev = dev;
 	hadc->irq = irq;
 	spin_lock_init(&hadc->lock);
