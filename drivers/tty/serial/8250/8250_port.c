@@ -2297,11 +2297,18 @@ static void serial8250_iir_txen_test(struct uart_port *port)
 
 static void serial8250_initialize(struct uart_port *port)
 {
-	guard(uart_port_lock_irqsave)(port);
-	serial_port_out(port, UART_LCR, UART_LCR_WLEN8);
+	if (port->irq)
+		disable_irq(port->irq);
 
-	serial8250_init_mctrl(port);
-	serial8250_iir_txen_test(port);
+	scoped_guard(uart_port_lock_irqsave, port) {
+		serial_port_out(port, UART_LCR, UART_LCR_WLEN8);
+
+		serial8250_init_mctrl(port);
+		serial8250_iir_txen_test(port);
+	}
+
+	if (port->irq)
+		enable_irq(port->irq);
 }
 
 int serial8250_do_startup(struct uart_port *port)
