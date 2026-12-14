@@ -1757,6 +1757,7 @@ static int bmi323_read_raw(struct iio_dev *indio_dev,
 			   int *val2, long mask)
 {
 	struct bmi323_data *data = iio_priv(indio_dev);
+	int sensor;
 	int ret;
 
 	switch (mask) {
@@ -1783,10 +1784,12 @@ static int bmi323_read_raw(struct iio_dev *indio_dev,
 		switch (chan->type) {
 		case IIO_ACCEL:
 		case IIO_ANGL_VEL:
+			sensor = bmi323_iio_to_sensor(chan->type);
+			if (sensor < 0)
+				return sensor;
+
 			*val = 0;
-			return bmi323_get_scale(data,
-						bmi323_iio_to_sensor(chan->type),
-						val2);
+			return bmi323_get_scale(data, sensor, val2);
 		case IIO_TEMP:
 			*val = BMI323_TEMP_SCALE / MEGA;
 			*val2 = BMI323_TEMP_SCALE % MEGA;
