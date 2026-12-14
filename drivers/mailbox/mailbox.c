@@ -551,7 +551,11 @@ struct mbox_chan *mbox_request_channel(struct mbox_client *cl, int index)
 	ret = fwnode_property_get_reference_args(fwnode, "mboxes", "#mbox-cells",
 						 0, index, &fwspec);
 	if (ret) {
-		dev_err(dev, "%s: can't parse \"%s\" property\n", __func__, "mboxes");
+		/* A missing entry may be expected: let the client decide. */
+		if (ret == -ENOENT)
+			dev_dbg(dev, "%s: can't parse \"%s\" property\n", __func__, "mboxes");
+		else
+			dev_err(dev, "%s: can't parse \"%s\" property\n", __func__, "mboxes");
 		return ERR_PTR(ret);
 	}
 
