@@ -4005,6 +4005,9 @@ static int con_install(struct tty_driver *driver, struct tty_struct *tty)
 static int con_open(struct tty_struct *tty, struct file *filp)
 {
 	/* everything done in install */
+
+	/* a write takes the console lock, which can be held for a long time */
+	filp->f_mode &= ~FMODE_NOWAIT;
 	return 0;
 }
 
