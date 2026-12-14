@@ -166,10 +166,9 @@ static int adi_hadc_update_scan_mode(struct iio_dev *idev,
 	return 0;
 }
 
-static int adi_hadc_read_raw(struct iio_dev *idev,
-	struct iio_chan_spec const *chan, int *val, int *val2, long mask)
+static int adi_hadc_read_channel(struct adi_hadc *hadc,
+	 const struct iio_chan_spec *chan, int *val)
 {
-	struct adi_hadc *hadc = iio_priv(idev);
 	int ch = BIT(chan->channel);
 	u32 original_mask;
 	u32 regval;
@@ -209,7 +208,26 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 	// Restore channel scan mask
 	hadc_writel(hadc, original_mask, ADI_HADC_CHAN_MSK);
 
-	return IIO_VAL_INT;
+	return 0;
+}
+
+static int adi_hadc_read_raw(struct iio_dev *idev,
+			     struct iio_chan_spec const *chan,
+			     int *val, int *val2, long mask)
+{
+	struct adi_hadc *hadc = iio_priv(idev);
+	int ret;
+
+	switch (mask) {
+	case IIO_CHAN_INFO_RAW:
+		ret = adi_hadc_read_channel(hadc, chan, val);
+		if (ret)
+			return ret;
+
+		return IIO_VAL_INT;
+	default:
+		return -EINVAL;
+	}
 }
 
 static int adi_hadc_buffered_start(struct iio_dev *idev)
