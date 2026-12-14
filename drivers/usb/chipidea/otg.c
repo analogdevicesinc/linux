@@ -36,7 +36,7 @@ u32 hw_read_otgsc(struct ci_hdrc *ci, u32 mask)
 	 * detection overwrite OTGSC register value
 	 */
 	cable = &ci->platdata->vbus_extcon;
-	if (!IS_ERR(cable->edev) || ci->role_switch) {
+	if (!IS_ERR(cable->edev) || ci->use_role_switch) {
 		if (cable->changed)
 			val |= OTGSC_BSVIS;
 		else
@@ -54,7 +54,7 @@ u32 hw_read_otgsc(struct ci_hdrc *ci, u32 mask)
 	}
 
 	cable = &ci->platdata->id_extcon;
-	if (!IS_ERR(cable->edev) || ci->role_switch) {
+	if (!IS_ERR(cable->edev) || ci->use_role_switch) {
 		if (cable->changed)
 			val |= OTGSC_IDIS;
 		else
@@ -85,7 +85,7 @@ void hw_write_otgsc(struct ci_hdrc *ci, u32 mask, u32 data)
 	struct ci_hdrc_cable *cable;
 
 	cable = &ci->platdata->vbus_extcon;
-	if (!IS_ERR(cable->edev) || ci->role_switch) {
+	if (!IS_ERR(cable->edev) || ci->use_role_switch) {
 		if (data & mask & OTGSC_BSVIS)
 			cable->changed = false;
 
@@ -99,7 +99,7 @@ void hw_write_otgsc(struct ci_hdrc *ci, u32 mask, u32 data)
 	}
 
 	cable = &ci->platdata->id_extcon;
-	if (!IS_ERR(cable->edev) || ci->role_switch) {
+	if (!IS_ERR(cable->edev) || ci->use_role_switch) {
 		if (data & mask & OTGSC_IDIS)
 			cable->changed = false;
 
@@ -191,7 +191,7 @@ void ci_handle_id_switch(struct ci_hdrc *ci)
 
 		ci_role_stop(ci);
 
-		if (role == CI_ROLE_GADGET && !ci->role_switch &&
+		if (role == CI_ROLE_GADGET && !ci->use_role_switch &&
 		    IS_ERR(ci->platdata->vbus_extcon.edev))
 			/*
 			 * Wait vbus lower than OTGSC_BSV before connecting

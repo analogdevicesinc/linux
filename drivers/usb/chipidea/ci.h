@@ -209,6 +209,7 @@ struct hw_bank {
  * @supports_runtime_pm: if runtime pm is supported
  * @in_lpm: if the core in low power mode
  * @wakeup_int: if wakeup interrupt occur
+ * @use_role_switch: ID and VBUS state come from a USB role switch consumer
  * @rev: The revision number for controller
  * @mutex: protect code from concorrent running when doing role switch
  */
@@ -227,6 +228,7 @@ struct ci_hdrc {
 	unsigned			enabled_otg_timer_bits;
 	enum otg_fsm_timer		next_otg_timer;
 	struct usb_role_switch		*role_switch;
+	bool				use_role_switch;
 	struct work_struct		work;
 	struct work_struct		power_lost_work;
 	struct workqueue_struct		*wq;
