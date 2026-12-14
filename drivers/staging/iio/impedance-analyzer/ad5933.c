@@ -74,6 +74,13 @@
 #define AD5933_MAX_OUTPUT_FREQ_Hz	100000
 #define AD5933_MAX_RETRIES		100
 
+/*
+ * The DDS has 27 bits of frequency resolution, but the start frequency and
+ * frequency increment registers are only 24 bits wide.
+ */
+#define AD5933_FREQ_BITS		27
+#define AD5933_FREQ_REG_BITS		24
+
 #define AD5933_OUT_RANGE		1
 #define AD5933_OUT_RANGE_AVAIL		2
 #define AD5933_OUT_SETTLING_CYCLES	3
@@ -187,6 +194,24 @@ static int ad5933_wait_busy(struct ad5933_state *st, unsigned char event)
 	return -EAGAIN;
 }
 
+static u64 ad5933_freq_to_code(struct ad5933_state *st, unsigned int freq)
+{
+	return div64_ul(BIT_ULL(AD5933_FREQ_BITS) * freq, st->mclk_hz / 4);
+}
+
+/*
+ * The probe defaults can be too high for a slow external MCLK. Use the
+ * highest frequency that fits in 24 bits instead.
+ */
+static unsigned int ad5933_fit_freq(struct ad5933_state *st, unsigned int freq)
+{
+	if (ad5933_freq_to_code(st, freq) < BIT_ULL(AD5933_FREQ_REG_BITS))
+		return freq;
+
+	return ((BIT_ULL(AD5933_FREQ_REG_BITS) - 1) * (st->mclk_hz / 4)) >>
+	       AD5933_FREQ_BITS;
+}
+
 static int ad5933_set_freq(struct ad5933_state *st,
 			   unsigned int reg, unsigned long freq)
 {
@@ -196,7 +221,7 @@ static int ad5933_set_freq(struct ad5933_state *st,
 		u8 d8[4];
 	} dat;
 
-	freqreg = div64_ul(BIT_ULL(27) * freq, st->mclk_hz / 4);
+	freqreg = ad5933_freq_to_code(st, freq);
 
 	switch (reg) {
 	case AD5933_REG_FREQ_START:
@@ -222,11 +247,11 @@ static int ad5933_setup(struct ad5933_state *st)
 	if (ret < 0)
 		return ret;
 
-	ret = ad5933_set_freq(st, AD5933_REG_FREQ_START, 10000);
+	ret = ad5933_set_freq(st, AD5933_REG_FREQ_START, ad5933_fit_freq(st, 10000));
 	if (ret < 0)
 		return ret;
 
-	ret = ad5933_set_freq(st, AD5933_REG_FREQ_INC, 200);
+	ret = ad5933_set_freq(st, AD5933_REG_FREQ_INC, ad5933_fit_freq(st, 200));
 	if (ret < 0)
 		return ret;
 
@@ -305,6 +330,9 @@ static ssize_t ad5933_store_frequency(struct device *dev,
 		return ret;
 
 	if (val > AD5933_MAX_OUTPUT_FREQ_Hz)
+		return -EINVAL;
+
+	if (ad5933_freq_to_code(st, val) >= BIT_ULL(AD5933_FREQ_REG_BITS))
 		return -EINVAL;
 
 	if (!iio_device_claim_direct(indio_dev))
