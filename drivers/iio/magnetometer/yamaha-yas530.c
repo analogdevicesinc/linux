@@ -838,6 +838,12 @@ static int yas530_get_calibration_data(struct yas5xx *yas5xx)
 
 	/* Extract version */
 	yas5xx->version = data[15] & GENMASK(1, 0);
+	if (yas5xx->version > YAS530_VERSION_B) {
+		dev_warn(yas5xx->dev,
+			 "unknown YAS530 version %u, using version B\n",
+			 yas5xx->version);
+		yas5xx->version = YAS530_VERSION_B;
+	}
 
 	/* Extract the calibration from the bitfield */
 	c->Cx = data[0] * 6 - 768;
