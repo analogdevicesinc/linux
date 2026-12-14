@@ -73,6 +73,7 @@
 	.channel = _idx, \
 	.indexed = 1, \
 	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW), \
+			      BIT(IIO_CHAN_INFO_OFFSET), \
 	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE), \
 	.datasheet_name = _name, \
 	.scan_index = _idx, \
@@ -108,6 +109,7 @@ struct adi_hadc {
 
 	/* One copy of data to help */
 	u16 data[ARRAY_SIZE(adi_hadc_channels)];
+	int offset[ARRAY_SIZE(adi_hadc_channels)];
 };
 
 static void hadc_writel(struct adi_hadc *hadc, u32 val, u32 offset)
@@ -222,6 +224,9 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 	int ret;
 
 	switch (mask) {
+	case IIO_CHAN_INFO_OFFSET:
+		*val = hadc->offset[chan->channel];
+		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_RAW:
 		ret = adi_hadc_read_channel(hadc, chan, val);
 		if (ret)
@@ -231,6 +236,23 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 		*val = hadc->vref_mv;
 		*val2 = 12;
 		return IIO_VAL_FRACTIONAL_LOG2;
+	default:
+		return -EINVAL;
+	}
+}
+
+static int adi_hadc_write_raw(struct iio_dev *idev,
+			      struct iio_chan_spec const *chan,
+			      int val, int val2, long mask)
+{
+	struct adi_hadc *hadc = iio_priv(idev);
+
+	switch (mask) {
+	case IIO_CHAN_INFO_OFFSET:
+		if (val2 || val < -DATA_MASK || val > DATA_MASK)
+			return -EINVAL;
+		hadc->offset[chan->channel] = val;
+		return 0;
 	default:
 		return -EINVAL;
 	}
@@ -261,6 +283,7 @@ static const struct iio_buffer_setup_ops adi_hadc_setup_ops = {
 
 static const struct iio_info adi_hadc_iio_info = {
 	.read_raw = &adi_hadc_read_raw,
+	.write_raw = &adi_hadc_write_raw,
 	.update_scan_mode = adi_hadc_update_scan_mode,
 };
 
