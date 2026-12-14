@@ -417,13 +417,16 @@ static int adis16475_get_filter(struct adis16475 *st, u32 *filter)
 {
 	u16 filter_sz;
 	int ret;
-	const int mask = ADIS16475_FILT_CTRL_MASK;
 
 	ret = adis_read_reg_16(&st->adis, ADIS16475_REG_FILT_CTRL, &filter_sz);
 	if (ret)
 		return ret;
 
-	*filter = adis16475_3db_freqs[filter_sz & mask];
+	filter_sz = FIELD_GET(ADIS16475_FILT_CTRL_MASK, filter_sz);
+	if (filter_sz >= ARRAY_SIZE(adis16475_3db_freqs))
+		return -ERANGE;
+
+	*filter = adis16475_3db_freqs[filter_sz];
 
 	return 0;
 }
