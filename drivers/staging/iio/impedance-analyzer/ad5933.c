@@ -213,7 +213,7 @@ static unsigned int ad5933_fit_freq(struct ad5933_state *st, unsigned int freq)
 }
 
 static int ad5933_set_freq(struct ad5933_state *st,
-			   unsigned int reg, unsigned long freq)
+			   unsigned int reg, unsigned int freq)
 {
 	unsigned long long freqreg;
 	union {
@@ -306,10 +306,10 @@ static ssize_t ad5933_show_frequency(struct device *dev,
 	if (ret < 0)
 		return ret;
 
-	freqreg = be32_to_cpu(dat.d32) & 0xFFFFFF;
+	freqreg = be32_to_cpu(dat.d32) & GENMASK(AD5933_FREQ_REG_BITS - 1, 0);
 
-	freqreg = (u64)freqreg * (u64)(st->mclk_hz / 4);
-	do_div(freqreg, BIT(27));
+	freqreg *= st->mclk_hz / 4;
+	do_div(freqreg, BIT(AD5933_FREQ_BITS));
 
 	return sysfs_emit(buf, "%llu\n", freqreg);
 }
