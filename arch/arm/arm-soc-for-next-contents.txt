@@ -21,6 +21,14 @@ soc/dt
 		ARM: dts: aspeed: Correct white-space style
 		ARM: dts: mediatek: Correct white-space style
 		arm64: dts: mediatek: Correct white-space style
+	frank.li/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-dt64-7.5-part1
+	frank.li/dt32
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-dt-7.5
+	iwamatsu/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/iwamatsu/linux-visconti tags/visconti-soc-7.5
+	mediatek/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mediatek/linux tags/mtk-dts64-for-v7.5
 
 soc/drivers
 	linusw/sram-soc
@@ -29,6 +37,8 @@ soc/drivers
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-drivers-7.5
 	qcom/drivers
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5
+	mediatek/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mediatek/linux tags/mtk-soc-for-v7.5
 
 soc/defconfig
 	linusw/teo-arm64-cpuidle
