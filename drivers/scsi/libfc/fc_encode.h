@@ -200,7 +200,6 @@ static inline int fc_ct_ms_fill(struct fc_lport *lport,
 	case FC_FDMI_RHBA:
 		numattrs = 11;
 		len = sizeof(struct fc_fdmi_rhba);
-		len += (numattrs * FC_FDMI_ATTR_ENTRY_HEADER_LEN);
 		len += FC_FDMI_HBA_ATTR_NODENAME_LEN;
 		len += FC_FDMI_HBA_ATTR_MANUFACTURER_LEN;
 		len += FC_FDMI_HBA_ATTR_SERIALNUMBER_LEN;
@@ -223,6 +222,8 @@ static inline int fc_ct_ms_fill(struct fc_lport *lport,
 			len += FC_FDMI_HBA_ATTR_BIOSSTATE_LEN;
 			len += FC_FDMI_HBA_ATTR_VENDORIDENTIFIER_LEN;
 		}
+
+		len += (numattrs * FC_FDMI_ATTR_ENTRY_HEADER_LEN);
 
 		ct = fc_ct_hdr_fill(fp, op, len, FC_FST_MGMT,
 				FC_FDMI_SUBTYPE);
@@ -456,14 +457,12 @@ static inline int fc_ct_ms_fill(struct fc_lport *lport,
 	case FC_FDMI_RPA:
 		numattrs = 6;
 		len = sizeof(struct fc_fdmi_rpa);
-		len += (numattrs * FC_FDMI_ATTR_ENTRY_HEADER_LEN);
 		len += FC_FDMI_PORT_ATTR_FC4TYPES_LEN;
 		len += FC_FDMI_PORT_ATTR_SUPPORTEDSPEED_LEN;
 		len += FC_FDMI_PORT_ATTR_CURRENTPORTSPEED_LEN;
 		len += FC_FDMI_PORT_ATTR_MAXFRAMESIZE_LEN;
 		len += FC_FDMI_PORT_ATTR_OSDEVICENAME_LEN;
 		len += FC_FDMI_PORT_ATTR_HOSTNAME_LEN;
-
 
 		if (fc_host->fdmi_version == FDMI_V2) {
 			numattrs += 10;
@@ -478,8 +477,9 @@ static inline int fc_ct_ms_fill(struct fc_lport *lport,
 			len += FC_FDMI_PORT_ATTR_PORTSTATE_LEN;
 			len += FC_FDMI_PORT_ATTR_DISCOVEREDPORTS_LEN;
 			len += FC_FDMI_PORT_ATTR_PORTID_LEN;
-
 		}
+
+		len += (numattrs * FC_FDMI_ATTR_ENTRY_HEADER_LEN);
 
 		ct = fc_ct_hdr_fill(fp, op, len, FC_FST_MGMT,
 				    FC_FDMI_SUBTYPE);
