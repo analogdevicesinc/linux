@@ -9,10 +9,6 @@
 #include <linux/types.h>
 #include "core.h"
 
-#define DWC3_DEFAULT_PROPERTIES ((struct dwc3_properties){		\
-	.gsbuscfg0_reqinfo = DWC3_GSBUSCFG0_REQINFO_UNSPECIFIED,	\
-	})
-
 /**
  * dwc3_probe_data: Initialization parameters passed to dwc3_core_probe()
  * @dwc: Reference to dwc3 context structure
@@ -21,14 +17,16 @@
  *		be ignored by the DWC3 core, as they are managed by the glue
  * @skip_core_init_mode: Skip the final initialization of the target mode, as
  *		it must be managed by the glue
- * @properties: dwc3 software manage properties
+ * @fixup_properties: optional hook to set or override properties after
+ *		the core reads them from DT
  */
 struct dwc3_probe_data {
 	struct dwc3 *dwc;
 	struct resource *res;
 	bool ignore_clocks_and_resets;
 	bool skip_core_init_mode;
-	struct dwc3_properties properties;
+	void (*fixup_properties)(struct dwc3 *dwc,
+				 struct dwc3_properties *props);
 };
 
 /**

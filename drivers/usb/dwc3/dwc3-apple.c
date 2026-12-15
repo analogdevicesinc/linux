@@ -181,7 +181,6 @@ static int dwc3_apple_core_probe(struct dwc3_apple *appledwc)
 	probe_data.res = appledwc->mmio_resource;
 	probe_data.ignore_clocks_and_resets = true;
 	probe_data.skip_core_init_mode = true;
-	probe_data.properties = DWC3_DEFAULT_PROPERTIES;
 
 	ret = dwc3_core_probe(&probe_data);
 	if (ret)

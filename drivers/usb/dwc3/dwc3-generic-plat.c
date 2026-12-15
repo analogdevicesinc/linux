@@ -40,7 +40,8 @@ struct dwc3_generic {
 
 struct dwc3_generic_config {
 	int (*init)(struct dwc3_generic *dwc3g);
-	struct dwc3_properties properties;
+	void (*fixup_properties)(struct dwc3 *dwc,
+				 struct dwc3_properties *props);
 };
 
 #define to_dwc3_generic(d) container_of((d), struct dwc3_generic, dwc)
@@ -177,12 +178,10 @@ static int dwc3_generic_probe(struct platform_device *pdev)
 	probe_data.ignore_clocks_and_resets = true;
 
 	plat_config = of_device_get_match_data(dev);
-	if (!plat_config) {
-		probe_data.properties = DWC3_DEFAULT_PROPERTIES;
+	if (!plat_config)
 		goto core_probe;
-	}
 
-	probe_data.properties = plat_config->properties;
+	probe_data.fixup_properties = plat_config->fixup_properties;
 	if (plat_config->init) {
 		ret = plat_config->init(dwc3g);
 		if (ret)
@@ -260,21 +259,24 @@ static const struct dev_pm_ops dwc3_generic_dev_pm_ops = {
 
 static const struct dwc3_generic_config spacemit_k1_dwc3 = {
 	.init = dwc3_spacemit_k1_init,
-	.properties = DWC3_DEFAULT_PROPERTIES,
 };
 
+static void dwc3_ls1028a_fixup_properties(struct dwc3 *dwc,
+					  struct dwc3_properties *props)
+{
+	props->gsbuscfg0_reqinfo = 0x2222;
+}
+
 static const struct dwc3_generic_config fsl_ls1028_dwc3 = {
-	.properties.gsbuscfg0_reqinfo = 0x2222,
+	.fixup_properties = dwc3_ls1028a_fixup_properties,
 };
 
 static const struct dwc3_generic_config eic7700_dwc3 =  {
 	.init = dwc3_eic7700_init,
-	.properties = DWC3_DEFAULT_PROPERTIES,
 };
 
 static const struct dwc3_generic_config stm32mp25_dwc3 =  {
 	.init = dwc3_stm32mp25_init,
-	.properties = DWC3_DEFAULT_PROPERTIES,
 };
 
 static const struct of_device_id dwc3_generic_of_match[] = {

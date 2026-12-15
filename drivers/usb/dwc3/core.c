@@ -1735,26 +1735,13 @@ static void dwc3_core_exit_mode(struct dwc3 *dwc)
 	dwc3_set_prtcap(dwc, DWC3_GCTL_PRTCAP_DEVICE, true);
 }
 
-static void dwc3_get_software_properties(struct dwc3 *dwc,
-					 const struct dwc3_properties *properties)
+static void dwc3_get_software_properties(struct dwc3 *dwc)
 {
 	struct device *tmpdev;
 	u16 gsbuscfg0_reqinfo;
 	int ret;
 
-	if (properties->needs_full_reinit)
-		dwc->needs_full_reinit = true;
-
-	if (properties->skip_phy_init)
-		dwc->skip_phy_init = true;
-
 	dwc->gsbuscfg0_reqinfo = DWC3_GSBUSCFG0_REQINFO_UNSPECIFIED;
-
-	if (properties->gsbuscfg0_reqinfo !=
-	    DWC3_GSBUSCFG0_REQINFO_UNSPECIFIED) {
-		dwc->gsbuscfg0_reqinfo = properties->gsbuscfg0_reqinfo;
-		return;
-	}
 
 	/*
 	 * Iterate over all parent nodes for finding swnode properties
@@ -2377,7 +2364,10 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
 	dwc->regs_size	= resource_size(&dwc_res);
 
 	dwc3_get_properties(dwc);
-	dwc3_get_software_properties(dwc, &data->properties);
+	dwc3_get_software_properties(dwc);
+
+	if (data->fixup_properties)
+		data->fixup_properties(dwc, &dwc->properties);
 
 	if (dwc->sysdev_is_parent)
 		dwc->sysdev = dwc->dev->parent;
@@ -2551,7 +2541,6 @@ static int dwc3_probe(struct platform_device *pdev)
 
 	probe_data.dwc = dwc;
 	probe_data.res = res;
-	probe_data.properties = DWC3_DEFAULT_PROPERTIES;
 
 	return dwc3_core_probe(&probe_data);
 }
