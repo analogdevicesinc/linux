@@ -77,7 +77,7 @@
 	.channel = _idx, \
 	.indexed = 1, \
 	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | \
-			      BIT(IIO_CHAN_INFO_CALIBSCALE), \
+			      BIT(IIO_CHAN_INFO_CALIBSCALE) | \
 			      BIT(IIO_CHAN_INFO_OFFSET), \
 	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE), \
 	.datasheet_name = _name, \
