@@ -991,6 +991,15 @@ static int adf4371_setup(struct adf4371_state *st)
 			return ret;
 	}
 
+	/* RFAUX8 driven directly by the VCO instead of the divided output */
+	if (st->rf8aux_vco_en) {
+		ret = regmap_update_bits(st->regmap, ADF4371_REG(0x72),
+					 ADF4371_AUX_FREQ_SEL_MSK,
+					 ADF4371_AUX_FREQ_SEL(1));
+		if (ret < 0)
+			return ret;
+	}
+
 	mask = ADF4371_PD_POL_MSK | ADF4371_CP_CURRENT_MSK;
 	val = ADF4371_PD_POL(st->pd_pol) |
 	      ADF4371_CP_CURRENT(st->cp_settings.regval);
@@ -1092,6 +1101,10 @@ static int adf4371_parse_dt(struct adf4371_state *st)
 	if (device_property_read_bool(&st->spi->dev,
 				      "adi,differential-ref-clock"))
 		st->differential_ref_clk = true;
+
+	if (device_property_read_bool(&st->spi->dev,
+				      "adi,rfaux8-vco-output-enable"))
+		st->rf8aux_vco_en = true;
 
 	ret = device_property_read_u32(&st->spi->dev, "adi,muxout-select", &tmp);
 	if (ret < 0 && tmp > 10) {

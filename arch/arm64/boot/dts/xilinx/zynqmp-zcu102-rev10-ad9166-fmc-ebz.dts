@@ -3,7 +3,7 @@
  * AD9166-FMC-EBZ on Xilinx ZynqMP ZCU102 Rev 1.0 (FMC HPC0)
  *
  * JESD204B Link Mode 08: M2, L8, S2, F1, K32, NP'16, Interpolation: 2
- * DAC clock 5 GHz, lane rate 12.5 Gbps
+ * DAC clock 5 GHz, lane rate 12.5 Gbps (HMC7044 clocked from ADF4372 via FIN)
  *
  * hdl_project: <ad9166_ebz/zcu102>
  * board_revision: <H>

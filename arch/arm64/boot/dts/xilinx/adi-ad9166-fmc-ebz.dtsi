@@ -5,20 +5,25 @@
  * Board clocking (schematic 02-049306 Rev H, sheets 10-12):
  *   Y1 122.88 MHz VCXO -> 3-way splitter -> ADF4372 REFIN (VCXO_OUT0)
  *                                        -> HMC7044 OSCIN (VCXO_OUT1)
- *   ADF4372 RF8x    -> AD9166 DAC clock (ADF4371_CLK_P/N)
- *   ADF4372 RFAUX8x -> HMC7044 CLKIN1/FIN (not used here, see below)
+ *   ADF4372 RFAUX8x -> AD9166 DAC clock (net ADF4371_CLK_P/N, R188/R191)
+ *   ADF4372 RF8x    -> HMC7044 CLKIN1/FIN (net ADF4371_RF8, R192/R178)
  *   HMC7044 CLKOUT12  -> BR40_P/N       -> FMC D4/D5 GBTCLK0_M2C (FPGA ref clock)
  *   HMC7044 SCLKOUT13 -> SYSREF_FMC_P/N -> FMC G6/G7 LA00_CC     (FPGA SYSREF)
  *   HMC7044 SCLKOUT3  -> SYSREF_DAC_P/N -> AD9166 SYSREF+/-
  *   Note: both SCLKOUT13 and SCLKOUT3 are wired with P/N swapped on the PCB,
  *   so both SYSREFs are inverted the same way.
  *
- * The board default (UG-1698) feeds the HMC7044 from FIN, but FIN would be
- * the 5 GHz DAC clock and the hmc7044 driver limits the external VCO input
- * to 3.2 GHz. Instead PLL2 locks the internal VCO to the VCXO:
- *   fVCO = 122.88 MHz * 2 * 15625 / 1536 = 2500 MHz (exact)
+ * Clocking follows the board default (UG-1698): the HMC7044 runs from FIN
+ * (external VCO mode, PLL2 bypassed), so the DAC clock, the FPGA lane clock
+ * and SYSREF all come from the same ADF4372 VCO and cannot drift apart:
+ *   ADF4372 VCO = 5 GHz
+ *   RFAUX8 = VCO      = 5 GHz   -> DAC clock (interpolation 2 -> 12.5 Gbps)
+ *   RF8    = VCO / 2  = 2.5 GHz -> HMC7044 FIN (driver limit 3.2 GHz)
  *   BR40   = 2500 / 8   = 312.5 MHz = 12.5 Gbps / 40
  *   SYSREF = 2500 / 256 = 9.765625 MHz = LMFC (39.0625 MHz) / 4
+ *
+ * The HMC7044 must not run from PLL2: the DAC clock and the JESD clocks
+ * would then be in two PLL domains and drift apart (lanes lose sync).
  *
  * SPI (axi_spi_fmc, HDL spi_csn[3:0]):
  *   CS0 = FMC_CS1 AD9166 DAC   (4-wire, SDO on FMC_MISO)
@@ -58,13 +63,23 @@
 		clock-names = "clkin";
 		clock-output-names = "adf4372_rf8", "adf4372_rfaux8",
 				     "adf4372_rf16";
-		clock-scales = <1 10>;	/* 5 GHz, scaled for the CCF */
+		clock-scales = <1 10>;	/* GHz rates, scaled for the CCF */
 
 		adi,muxout-select = <1>;	/* MUXOUT -> DS5 LED */
 
-		/* RF8x: AD9166 DAC clock */
+		/* RFAUX8x outputs the VCO directly, RF8x the divided VCO */
+		adi,rfaux8-vco-output-enable;
+
+		/* RF8x -> HMC7044 CLKIN1/FIN: VCO / 2 (sets VCO = 5 GHz) */
 		channel@0 {
 			reg = <0>;
+			adi,output-enable;
+			adi,power-up-frequency = /bits/ 64 <2500000000>;
+		};
+
+		/* RFAUX8x -> AD9166 DAC clock: VCO */
+		channel@1 {
+			reg = <1>;
 			adi,output-enable;
 			adi,power-up-frequency = /bits/ 64 <5000000000>;
 		};
@@ -92,6 +107,15 @@
 		 */
 		adi,pll1-clkin-frequencies = <0 0 0 0>;
 		adi,vcxo-frequency = <122880000>;
+
+		/*
+		 * CLKIN1/FIN = ADF4372 RF8x as external VCO, PLL2 bypassed.
+		 * pll2-output-frequency is the FIN frequency in this mode.
+		 * No "clocks"/"clkin1" here: the driver would also use it as a
+		 * PLL1 reference and steer the VCXO that feeds the ADF4372.
+		 */
+		adi,clkin1-vco-in-enable;
+		adi,clkin1-buffer-mode = <0x07>;	/* enable, 100 ohm, AC coupled */
 		adi,pll2-output-frequency = <2500000000>;
 
 		adi,sysref-timer-divider = <256>;
@@ -142,7 +166,7 @@
 
 		spi-max-frequency = <10000000>;
 
-		clocks = <&adf4372_clk 0>;
+		clocks = <&adf4372_clk 1>;	/* adf4372_rfaux8 */
 		clock-names = "dac_clk";
 		dac_clk-clock-scales = <1 10>;
 

@@ -102,6 +102,15 @@ properties:
       If this property is present, then the phase detector polarity will be set
       to negative because of the positive tuning of the VCO.
 
+  adi,rfaux8-vco-output-enable:
+    type: boolean
+    description:
+      If this property is present, the RFAUX8x output (channel 1) is driven
+      directly by the VCO fundamental instead of the divided output shared
+      with RF8x. Then RF8x can run at VCO / 2^n while RFAUX8x stays at the VCO
+      frequency. The channel 1 power-up frequency must then be the VCO
+      frequency.
+
   '#address-cells':
     const: 1
 
