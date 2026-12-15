@@ -94,6 +94,7 @@
 			compatible = "adi,ad9744";
 			reset-gpios = <&gpio0 92 GPIO_ACTIVE_LOW>;
 			io-backends = <&axi_dac>;
+			adi,twos-complement;
 		};
 	};
 };

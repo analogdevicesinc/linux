@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * EVAL-AD9744 strapped for straight binary (MODE = DCOM), DAC clock 250 MHz:
+ * same as zynq-zed-adv7511-ad9744-250mhz.dts, but without adi,twos-complement,
+ * so the driver selects offset binary and the HDL converts the signed IIO data.
+ */
+#include "zynq-zed-adv7511-ad9744-250mhz.dts"
+
+&axi_dac {
+	dac@0 {
+		/delete-property/ adi,twos-complement;
+	};
+};
