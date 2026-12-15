@@ -18,6 +18,8 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/math64.h>
+#include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
@@ -26,6 +28,7 @@
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
+#include <linux/units.h>
 
 #define ADI_HADC_CTL		0x00
 #define ADI_HADC_CHAN_MSK	0x04
@@ -72,7 +75,8 @@
 	.type = IIO_VOLTAGE, \
 	.channel = _idx, \
 	.indexed = 1, \
-	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW), \
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | \
+			      BIT(IIO_CHAN_INFO_CALIBSCALE), \
 			      BIT(IIO_CHAN_INFO_OFFSET), \
 	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE), \
 	.datasheet_name = _name, \
@@ -110,6 +114,9 @@ struct adi_hadc {
 	/* One copy of data to help */
 	u16 data[ARRAY_SIZE(adi_hadc_channels)];
 	int offset[ARRAY_SIZE(adi_hadc_channels)];
+
+	/* Gain correction of each channel, in millionths */
+	u32 calibscale[ARRAY_SIZE(adi_hadc_channels)];
 };
 
 static void hadc_writel(struct adi_hadc *hadc, u32 val, u32 offset)
@@ -169,6 +176,13 @@ static int adi_hadc_update_scan_mode(struct iio_dev *idev,
 
 	hadc_writel(hadc, ch, ADI_HADC_CHAN_MSK);
 	return 0;
+}
+
+static u16 adi_hadc_calibrate(struct adi_hadc *hadc, int channel, u32 raw)
+{
+	u64 val = (u64)raw * hadc->calibscale[channel];
+
+	return min(DIV_ROUND_CLOSEST_ULL(val, MICRO), DATA_MASK);
 }
 
 static int adi_hadc_read_channel(struct adi_hadc *hadc,
@@ -231,11 +245,16 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 		ret = adi_hadc_read_channel(hadc, chan, val);
 		if (ret)
 			return ret;
+		*val = adi_hadc_calibrate(hadc, chan->channel, *val);
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_SCALE:
 		*val = hadc->vref_mv;
 		*val2 = 12;
 		return IIO_VAL_FRACTIONAL_LOG2;
+	case IIO_CHAN_INFO_CALIBSCALE:
+		*val = hadc->calibscale[chan->channel] / MICRO;
+		*val2 = hadc->calibscale[chan->channel] % MICRO;
+		return IIO_VAL_INT_PLUS_MICRO;
 	default:
 		return -EINVAL;
 	}
@@ -252,6 +271,12 @@ static int adi_hadc_write_raw(struct iio_dev *idev,
 		if (val2 || val < -DATA_MASK || val > DATA_MASK)
 			return -EINVAL;
 		hadc->offset[chan->channel] = val;
+		return 0;
+	case IIO_CHAN_INFO_CALIBSCALE:
+		/* The gain has to be above 0 and below 2 */
+		if (val < 0 || val > 1 || val2 < 0 || (!val && !val2))
+			return -EINVAL;
+		hadc->calibscale[chan->channel] = val * MICRO + val2;
 		return 0;
 	default:
 		return -EINVAL;
@@ -293,13 +318,16 @@ static irqreturn_t adi_hadc_handler(int irq, void *id)
 	struct adi_hadc *hadc = iio_priv(idev);
 	int bit;
 	size_t i;
+	u32 raw;
 
 	spin_lock(&hadc->lock);
 
 	i = 0;
 	iio_for_each_active_channel(idev, bit) {
-		if (bit <= ARRAY_SIZE(adi_hadc_channels))
-			hadc->data[i++] = hadc_readl(hadc, ADI_HADC_DATA(bit)) & DATA_MASK;
+		if (bit <= ARRAY_SIZE(adi_hadc_channels)) {
+			raw = hadc_readl(hadc, ADI_HADC_DATA(bit)) & DATA_MASK;
+			hadc->data[i++] = adi_hadc_calibrate(hadc, bit, raw);
+		}
 	}
 
 	iio_push_to_buffers(idev, hadc->data);
@@ -317,12 +345,16 @@ static int adi_hadc_probe(struct platform_device *pdev)
 	int irq = 0;
 	u32 val;
 	int ret;
+	int i;
 
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*hadc));
 	if (!indio_dev)
 		return -ENOMEM;
 
 	hadc = iio_priv(indio_dev);
+
+	for (i = 0; i < ARRAY_SIZE(hadc->calibscale); i++)
+		hadc->calibscale[i] = MICRO;
 
 	hadc->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(hadc->base))
