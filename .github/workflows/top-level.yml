@@ -231,3 +231,24 @@ jobs:
       actions: read
       contents: read
       id-token: write
+
+  storage-throughput:
+    needs: [assert_build, compile_devicetrees]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - needs: '["sc598", "ezkit"]'
+          - needs: '["sc598", "ezlite"]'
+          - needs: '["sc846", "ezkit"]'
+    # TODO: switch to @main and drop ref once the test is merged in hw-test.
+    uses: analogdevicesinc/hw-test/.github/workflows/run-test.yml@storage-throughput
+    with:
+      ref: storage-throughput
+      set: >-
+        {"name":"adsp/storage-throughput","needs":${{ matrix.needs }}}
+    secrets: inherit
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
