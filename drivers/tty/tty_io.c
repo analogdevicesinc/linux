@@ -1641,6 +1641,41 @@ void tty_kclose(struct tty_struct *tty)
 EXPORT_SYMBOL_GPL(tty_kclose);
 
 /**
+ * tty_kopen_finish - open a tty's underlying device and unlock the tty
+ * @tty: tty device as returned (locked) from tty_kopen_exclusive() or
+ *	 tty_init_dev()
+ *
+ * Calls tty->ops->open() and unlocks @tty, so that callers don't have to deal
+ * with the tty lock themselves. If the open fails, tty->ops->close() is called
+ * too, as drivers expect it even after a failed open (cf. tty_open() and
+ * tty_release()).
+ *
+ * @tty is unlocked on return in both cases. On failure, the caller is supposed
+ * to release @tty by tty_kclose() or tty_release_struct(), respectively.
+ *
+ * Return: 0 on success, negative error code otherwise.
+ */
+int tty_kopen_finish(struct tty_struct *tty)
+{
+	int ret = -ENODEV;
+
+	if (tty->ops->open)
+		ret = tty->ops->open(tty, NULL);
+
+	if (ret) {
+		if (tty->ops->close)
+			tty->ops->close(tty, NULL);
+	} else {
+		clear_bit(TTY_HUPPED, &tty->flags);
+	}
+
+	tty_unlock(tty);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(tty_kopen_finish);
+
+/**
  * tty_close - closes a tty's underlying device
  * @tty: tty device
  *
@@ -1648,8 +1683,8 @@ EXPORT_SYMBOL_GPL(tty_kclose);
  * have to take tty_lock()/tty_unlock() themselves.
  *
  * This is the first step of tearing down a tty obtained by tty_init_dev() or
- * tty_kopen_exclusive()/tty_kopen_shared(); it is to be followed by
- * tty_release_struct() or tty_kclose(), respectively.
+ * tty_kopen_exclusive() and opened by tty_kopen_finish(); it is to be followed
+ * by tty_release_struct() or tty_kclose(), respectively.
  */
 void tty_close(struct tty_struct *tty)
 {

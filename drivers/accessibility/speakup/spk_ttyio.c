@@ -155,20 +155,12 @@ static int spk_ttyio_initialise_ldisc(struct spk_synth *synth)
 	if (IS_ERR(tty))
 		return PTR_ERR(tty);
 
-	if (tty->ops->open)
-		ret = tty->ops->open(tty, NULL);
-	else
-		ret = -ENODEV;
-
+	ret = tty_kopen_finish(tty);
 	if (ret) {
-		if (tty->ops->close)
-			tty->ops->close(tty, NULL);
-		tty_unlock(tty);
 		tty_kclose(tty);
 		return ret;
 	}
 
-	clear_bit(TTY_HUPPED, &tty->flags);
 	/* ensure hardware flow control is enabled */
 	get_termios(tty, &tmp_termios);
 	if (!(tmp_termios.c_cflag & CRTSCTS)) {
@@ -183,8 +175,6 @@ static int spk_ttyio_initialise_ldisc(struct spk_synth *synth)
 		if (!(tmp_termios.c_cflag & CRTSCTS))
 			pr_warn("speakup: Failed to set hardware flow control\n");
 	}
-
-	tty_unlock(tty);
 
 	mutex_lock(&speakup_tty_mutex);
 	speakup_tty = tty;

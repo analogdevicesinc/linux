@@ -349,6 +349,7 @@ int __init tty_init(void);
 const char *tty_name(const struct tty_struct *tty);
 struct tty_struct *tty_kopen_exclusive(dev_t device);
 struct tty_struct *tty_kopen_shared(dev_t device);
+int tty_kopen_finish(struct tty_struct *tty);
 void tty_kclose(struct tty_struct *tty);
 void tty_close(struct tty_struct *tty);
 int tty_dev_name_to_number(const char *name, dev_t *number);
@@ -374,6 +375,8 @@ static inline const char *tty_name(const struct tty_struct *tty)
 { return "(none)"; }
 static inline struct tty_struct *tty_kopen_exclusive(dev_t device)
 { return ERR_PTR(-ENODEV); }
+static inline int tty_kopen_finish(struct tty_struct *tty)
+{ return -ENODEV; }
 static inline void tty_kclose(struct tty_struct *tty)
 { }
 static inline void tty_close(struct tty_struct *tty)

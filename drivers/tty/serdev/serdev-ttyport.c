@@ -108,6 +108,9 @@ static int ttyport_open(struct serdev_controller *ctrl)
 	struct ktermios ktermios;
 	int ret;
 
+	if (!serport->tty_drv->ops->open || !serport->tty_drv->ops->close)
+		return -ENODEV;
+
 	mutex_lock(&serport->lock);
 
 	if (test_bit(SERPORT_ACTIVE, &serport->flags)) {
@@ -122,16 +125,9 @@ static int ttyport_open(struct serdev_controller *ctrl)
 	}
 	serport->tty = tty;
 
-	if (!tty->ops->open || !tty->ops->close) {
-		ret = -ENODEV;
-		goto err_tty_unlock;
-	}
-
-	ret = tty->ops->open(serport->tty, NULL);
+	ret = tty_kopen_finish(tty);
 	if (ret)
-		goto err_close;
-
-	tty_unlock(serport->tty);
+		goto err_release;
 
 	/* Bring the UART into a known 8 bits no parity hw fc state */
 	ktermios = tty->termios;
@@ -154,10 +150,7 @@ static int ttyport_open(struct serdev_controller *ctrl)
 
 	return 0;
 
-err_close:
-	tty->ops->close(tty, NULL);
-err_tty_unlock:
-	tty_unlock(tty);
+err_release:
 	tty_release_struct(tty, serport->tty_idx);
 	serport->tty = NULL;
 err_flags_unlock:
