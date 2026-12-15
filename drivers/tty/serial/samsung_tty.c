@@ -1492,7 +1492,7 @@ static void s3c24xx_serial_set_termios(struct uart_port *port,
 
 	/* check to see if we need  to change clock source */
 
-	if (ourport->baudclk != clk) {
+	if (!clk_is_match(ourport->baudclk, clk)) {
 		clk_prepare_enable(clk);
 
 		s3c24xx_serial_setsource(port, clk_sel);
@@ -1504,10 +1504,13 @@ static void s3c24xx_serial_set_termios(struct uart_port *port,
 		}
 
 		ourport->baudclk = clk;
-		ourport->baudclk_rate = clk ? clk_get_rate(clk) : 0;
 	} else {
+		s3c24xx_serial_setsource(port, clk_sel);
 		clk_put(clk);
 	}
+
+	ourport->baudclk_rate = ourport->baudclk ?
+				clk_get_rate(ourport->baudclk) : 0;
 
 	if (ourport->info->has_divslot) {
 		unsigned int div = ourport->baudclk_rate / baud;
