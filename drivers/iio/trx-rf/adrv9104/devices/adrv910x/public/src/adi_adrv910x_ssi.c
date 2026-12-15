@@ -183,26 +183,6 @@ static __maybe_unused int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure_Validate(ad
 	ADI_API_RETURN(device);
 }
 
-static __maybe_unused int32_t adi_adrv910x_Ssi_Tx_CssiClearErrorFlags(adi_adrv910x_Device_t *device)
-{
-	ADI_MUTEX_ACQUIRE(device);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearRampShiftError_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearRampShiftError_Set, device, 0x1);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearRampShiftError_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxFifoClear_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxFifoClear_Set, device, 0x1);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxFifoClear_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearStrobeAlignError_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearStrobeAlignError_Set, device, 0x1);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearStrobeAlignError_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearDdrStrobeAlignError_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearDdrStrobeAlignError_Set, device, 0x1);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearDdrStrobeAlignError_Set, device, 0x0);
-	ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x1);
-	ADI_MUTEX_RELEASE(device);
-    ADI_API_RETURN(device);
-}
     
 /* Samples (and minimum time) the Tx test checkers look at in each check */
 #define ADI_ADRV910X_SSI_TX_CHECK_SAMPLES 32U
@@ -269,12 +249,14 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure(adi_adrv910x_Device_t *device,
 			if (ADI_ADRV910X_SSI_TESTMODE_DATA_RAMP_NIBBLE == ssiTestModeConfig->testData)
 			{
 				ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugLoad4bitsMode_Set, device, 0x1);
-				ADI_EXPECT(adi_adrv910x_Ssi_Tx_CssiClearErrorFlags, device);
+				ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x0);
+				ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x1);
 			}
 			else if (ADI_ADRV910X_SSI_TESTMODE_DATA_RAMP_16_BIT == ssiTestModeConfig->testData)
 			{
 				ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugLoad4bitsMode_Set, device, 0x0);
-				ADI_EXPECT(adi_adrv910x_Ssi_Tx_CssiClearErrorFlags, device);
+				ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x0);
+				ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x1);
 			}
 		}
 	}
@@ -327,16 +309,10 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure(adi_adrv910x_Device_t *device,
 					"Timer not working in adi_adrv910x_Ssi_Tx_TestMode_Configure()");
 				ADI_MUTEX_ERROR_RELEASE(device);
 				ADI_ERROR_RETURN(device->common.error.newAction);
-
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x0);
 			}
 			else if (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7 == ssiTestModeConfig->testData)
 			{
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7Enable_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorClear_Set, device, 0x0);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorClear_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorClear_Set, device, 0x0);
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7Restart_Set, device, 0x1);
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugStartErrorCheck_Set, device, 0x1);
 				recoveryAction = adi_common_hal_Wait_us(&device->common, 1000);
@@ -349,16 +325,10 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure(adi_adrv910x_Device_t *device,
 					"Timer not working in adi_adrv910x_Ssi_Tx_TestMode_Configure()");
 				ADI_MUTEX_ERROR_RELEASE(device);
 				ADI_ERROR_RETURN(device->common.error.newAction);
-
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x0);
 			}
 			else if (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS15 == ssiTestModeConfig->testData)
 			{
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs15Enable_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x0);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x0);
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs15Restart_Set, device, 0x1);
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugStartErrorCheck_Set, device, 0x1);
 				recoveryAction = adi_common_hal_Wait_us(&device->common, 1000);
@@ -371,9 +341,6 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure(adi_adrv910x_Device_t *device,
 					"Timer not working in adi_adrv910x_Ssi_Tx_TestMode_Configure()");
 				ADI_MUTEX_ERROR_RELEASE(device);
 				ADI_ERROR_RETURN(device->common.error.newAction);
-
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x1);
-				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x0);
 			}
 			/* Nothing to be configured for fixed pattern */
 		}
@@ -626,9 +593,36 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Status_Inspect(adi_adrv910x_Device_t *devic
 		}
 		else
 		{
-			/* The error flag was just cleared, let the checker look at some data first */
-			ADI_EXPECT(adi_adrv910x_Ssi_Tx_SamplesWait, device, channel, ADI_ADRV910X_SSI_TX_CHECK_SAMPLES, ADI_ADRV910X_SSI_TX_CHECK_MIN_US);
-			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugRampShiftError_Get, device, &ssiTestModeStatus->dataError);
+			/* The FIFO and strobe flags (read below) cover the whole check */
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxFifoClear_Set, device, 0x0);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxFifoClear_Set, device, 0x1);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxFifoClear_Set, device, 0x0);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearStrobeAlignError_Set, device, 0x0);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearStrobeAlignError_Set, device, 0x1);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearStrobeAlignError_Set, device, 0x0);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearDdrStrobeAlignError_Set, device, 0x0);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearDdrStrobeAlignError_Set, device, 0x1);
+			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearDdrStrobeAlignError_Set, device, 0x0);
+			/*
+			 * The ramp checker only looks at the nibble (of I or Q) selected below and has a single
+			 * error flag. Check all of them, each with its own checker restart, clear and wait.
+			 */
+			ssiTestModeStatus->dataError = 0;
+			for (i = 0; (i < 2) && (0 == ssiTestModeStatus->dataError); i++)
+			{
+				for (nibSel = 0; (nibSel < 4) && (0 == ssiTestModeStatus->dataError); nibSel++)
+				{
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugQSel_Set, device, i);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugNibbleSel_Set, device, nibSel);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x0);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearRampShiftError_Set, device, 0x0);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearRampShiftError_Set, device, 0x1);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxClearRampShiftError_Set, device, 0x0);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugStartRamp_Set, device, 0x1);
+					ADI_EXPECT(adi_adrv910x_Ssi_Tx_SamplesWait, device, channel, ADI_ADRV910X_SSI_TX_CHECK_SAMPLES, ADI_ADRV910X_SSI_TX_CHECK_MIN_US);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugRampShiftError_Get, device, &ssiTestModeStatus->dataError);
+				}
+			}
 		}
 
 		ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDdrSel_Get, device, &ddrSet);
@@ -648,13 +642,41 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Status_Inspect(adi_adrv910x_Device_t *devic
 	else /* LVDS */
 	{
 		if ((ADI_ADRV910X_SSI_TESTMODE_DATA_RAMP_16_BIT == ssiTestModeConfig->testData) ||
-		    (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS15 == ssiTestModeConfig->testData))
+		    (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS15 == ssiTestModeConfig->testData) ||
+		    (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7 == ssiTestModeConfig->testData))
 		{
-			ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs15RampShiftErrorCount_Get, device, &ssiTestModeStatus->dataError);
-		}
-		else if (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7 == ssiTestModeConfig->testData)
-		{
-			ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorCount_Get, device, &ssiTestModeStatus->dataError);
+			/*
+			 * The checker only looks at the channel (I or Q) selected below and has a single error
+			 * counter. Check both. Switching channels does not need a checker restart.
+			 */
+			ssiTestModeStatus->dataError = 0;
+			for (i = 0; (i < 2) && (0 == ssiTestModeStatus->dataError); i++)
+			{
+				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugQSel_Set, device, i);
+				if (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7 == ssiTestModeConfig->testData)
+				{
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorClear_Set, device, 0x0);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorClear_Set, device, 0x1);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorClear_Set, device, 0x0);
+				}
+				else
+				{
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x0);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x1);
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x0);
+				}
+				ADI_EXPECT(adi_adrv910x_Ssi_Tx_SamplesWait, device, channel, ADI_ADRV910X_SSI_TX_CHECK_SAMPLES, ADI_ADRV910X_SSI_TX_CHECK_MIN_US);
+				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x1);
+				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x0);
+				if (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7 == ssiTestModeConfig->testData)
+				{
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs7ErrorCount_Get, device, &ssiTestModeStatus->dataError);
+				}
+				else
+				{
+					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugPrbs15RampShiftErrorCount_Get, device, &ssiTestModeStatus->dataError);
+				}
+			}
 		}
 		else /* Fixed Pattern */
 		{
