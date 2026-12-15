@@ -687,8 +687,9 @@ static inline int __get_secs_required(struct f2fs_sb_info *sbi)
 		separate_dent = false;
 	}
 
-	get_additional_blocks_required(sbi, &total_node_blocks, &total_dent_blocks,
-			&total_data_blocks, separate_dent);
+	get_additional_blocks_required(sbi, &total_node_blocks,
+				       &total_data_blocks, &total_dent_blocks,
+				       separate_dent);
 
 	return DIV_ROUND_UP(total_node_blocks, CAP_BLKS_PER_SEC(sbi)) +
 			DIV_ROUND_UP(total_dent_blocks, CAP_BLKS_PER_SEC(sbi)) +
