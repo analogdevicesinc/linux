@@ -1879,13 +1879,18 @@ static void intel_restore_hostown(struct intel_pinctrl *pctrl, unsigned int c,
 	struct device *dev = pctrl->dev;
 	const char *dummy;
 	u32 requested = 0;
-	unsigned int i;
 
 	if (padgrp->gpio_base == INTEL_GPIO_BASE_NOMAP)
 		return;
 
 	for_each_requested_gpio_in_range(&pctrl->chip, i, padgrp->gpio_base, padgrp->size, dummy)
 		requested |= BIT(i);
+
+	/* Lines used as interrupts are not requested, but are saved and restored too */
+	for (unsigned int i = 0; i < padgrp->size; i++) {
+		if (gpiochip_line_is_irq(&pctrl->chip, padgrp->gpio_base + i))
+			requested |= BIT(i);
+	}
 
 	if (!intel_gpio_update_reg(base + gpp * 4, requested, saved))
 		return;
