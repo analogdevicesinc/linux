@@ -3975,9 +3975,10 @@ xe_guc_exec_queue_snapshot_capture(struct xe_exec_queue *q)
 
 	if (snapshot->lrc) {
 		for (i = 0; i < q->width; ++i) {
-			struct xe_lrc *lrc = q->lrc[i];
-
-			snapshot->lrc[i] = xe_lrc_snapshot_capture(lrc);
+			/* LRCs are created and replaced after the queue is in the lookup */
+			guard(spinlock)(&q->lrc_lookup_lock);
+			snapshot->lrc[i] = q->lrc[i] ?
+				xe_lrc_snapshot_capture(q->lrc[i]) : NULL;
 		}
 	}
 
