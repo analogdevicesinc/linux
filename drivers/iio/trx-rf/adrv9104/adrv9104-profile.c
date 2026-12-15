@@ -31,6 +31,8 @@
 
 #include <linux/iio/iio.h>
 
+#include <kunit/visibility.h>
+
 #include "adrv9104.h"
 #include "adrv9104-profile.h"
 
@@ -1229,6 +1231,7 @@ int adrv9104_profile_serialize(struct adrv9104_rf_phy *phy, char *out, size_t ou
 
 	return w.len;
 }
+EXPORT_SYMBOL_IF_KUNIT(adrv9104_profile_serialize);
 
 int adrv9104_profile_load(struct adrv9104_rf_phy *phy)
 {
@@ -1242,6 +1245,7 @@ int adrv9104_profile_load(struct adrv9104_rf_phy *phy)
 
 	return adrv9104_profile_parse(phy->dev, fw->data, fw->size, &phy->profile_bundle);
 }
+EXPORT_SYMBOL_IF_KUNIT(adrv9104_profile_load);
 
 static enum fw_upload_err adrv9104_profile_fwu_prepare(struct fw_upload *fwu,
 						       const u8 *data, u32 size)
