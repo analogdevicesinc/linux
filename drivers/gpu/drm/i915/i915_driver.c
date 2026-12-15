@@ -1137,6 +1137,8 @@ static int i915_drm_suspend_late(struct drm_device *dev, bool hibernation)
 	if (!dev_priv->uncore.user_forcewake_count)
 		intel_runtime_pm_driver_release(rpm);
 
+	intel_display_driver_mmio_suspend_late(display);
+
 	return ret;
 }
 
