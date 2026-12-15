@@ -204,6 +204,47 @@ static __maybe_unused int32_t adi_adrv910x_Ssi_Tx_CssiClearErrorFlags(adi_adrv91
     ADI_API_RETURN(device);
 }
     
+/* Samples (and minimum time) the Tx test checkers look at in each check */
+#define ADI_ADRV910X_SSI_TX_CHECK_SAMPLES 32U
+#define ADI_ADRV910X_SSI_TX_CHECK_MIN_US 1000U
+
+/* Wait for the given number of Tx samples, but at least min_us. */
+static int32_t adi_adrv910x_Ssi_Tx_SamplesWait(adi_adrv910x_Device_t *device,
+	adi_common_ChannelNumber_e channel,
+	uint32_t samples,
+	uint32_t min_us)
+{
+	uint8_t chanIdx = 0;
+	uint32_t rate_kHz = 0;
+	uint32_t wait_us = 0;
+	int32_t halError = 0;
+
+	adi_common_channel_to_index(channel, &chanIdx);
+	rate_kHz = device->devStateInfo.txInputRate_kHz[chanIdx];
+	/* Rates below 1 kHz are stored as 0 */
+	if (0 == rate_kHz)
+	{
+		rate_kHz = 1;
+	}
+
+	wait_us = (samples * 1000U + rate_kHz - 1) / rate_kHz;
+	if (wait_us < min_us)
+	{
+		wait_us = min_us;
+	}
+
+	halError = adi_common_hal_Wait_us(&device->common, wait_us);
+	ADI_ERROR_REPORT(&device->common,
+		ADI_COMMON_ERRSRC_ADI_HAL,
+		halError,
+		ADI_COMMON_ACT_ERR_CHECK_TIMER,
+		device,
+		"Timer not working");
+	ADI_ERROR_RETURN(device->common.error.newAction);
+
+	ADI_API_RETURN(device);
+}
+
 int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure(adi_adrv910x_Device_t *device,
 	adi_common_ChannelNumber_e channel,
 	ssiType_e ssiType,
@@ -585,6 +626,8 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Status_Inspect(adi_adrv910x_Device_t *devic
 		}
 		else
 		{
+			/* The error flag was just cleared, let the checker look at some data first */
+			ADI_EXPECT(adi_adrv910x_Ssi_Tx_SamplesWait, device, channel, ADI_ADRV910X_SSI_TX_CHECK_SAMPLES, ADI_ADRV910X_SSI_TX_CHECK_MIN_US);
 			ADI_EXPECT(adrv910x_NvsRegmapTx_CssiTxDebugRampShiftError_Get, device, &ssiTestModeStatus->dataError);
 		}
 
