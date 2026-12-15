@@ -5937,29 +5937,19 @@ F:	Documentation/devicetree/bindings/mtd/cdns,hp-nfc.yaml
 F:	drivers/mtd/nand/raw/cadence-nand-controller.c
 
 CADENCE USB3 DRD IP DRIVER
-M:	Peter Chen <peter.chen@kernel.org>
 M:	Pawel Laszczak <pawell@cadence.com>
+R:	Peter Chen <peter.chen@kernel.org>
 R:	Roger Quadros <rogerq@kernel.org>
 L:	linux-usb@vger.kernel.org
 S:	Maintained
-T:	git git://git.kernel.org/pub/scm/linux/kernel/git/peter.chen/usb.git
 F:	Documentation/devicetree/bindings/usb/cdns,usb3.yaml
 F:	drivers/usb/cdns3/
-X:	drivers/usb/cdns3/cdnsp*
 
 CADENCE USBHS DRIVER
 M:	Pawel Laszczak <pawell@cadence.com>
 L:	linux-usb@vger.kernel.org
 S:	Maintained
 F:	drivers/usb/gadget/udc/cdns2
-
-CADENCE USBSSP DRD IP DRIVER
-M:	Pawel Laszczak <pawell@cadence.com>
-L:	linux-usb@vger.kernel.org
-S:	Maintained
-T:	git git://git.kernel.org/pub/scm/linux/kernel/git/peter.chen/usb.git
-F:	drivers/usb/cdns3/
-X:	drivers/usb/cdns3/cdns3*
 
 CADET FM/AM RADIO RECEIVER DRIVER
 M:	Hans Verkuil <hverkuil@kernel.org>
@@ -6283,10 +6273,10 @@ S:	Maintained
 F:	Documentation/translations/zh_CN/
 
 CHIPIDEA USB HIGH SPEED DUAL ROLE CONTROLLER
-M:	Peter Chen <peter.chen@kernel.org>
+M:	Xu Yang <xu.yang_2@nxp.com>
+R:	Peter Chen <peter.chen@kernel.org>
 L:	linux-usb@vger.kernel.org
 S:	Maintained
-T:	git git://git.kernel.org/pub/scm/linux/kernel/git/peter.chen/usb.git
 F:	drivers/usb/chipidea/
 
 CHIPONE ICN8318 I2C TOUCHSCREEN DRIVER
@@ -8562,7 +8552,7 @@ F:	Documentation/devicetree/bindings/display/panel/novatek,nt51021.yaml
 F:	drivers/gpu/drm/panel/panel-novatek-nt51021.c
 
 DRM DRIVER FOR NVIDIA GEFORCE/QUADRO GPUS
-M:	Lyude Paul <lyude@redhat.com>
+M:	Lyude Paul <lyude.paul@maintainer.cc>
 M:	Danilo Krummrich <dakr@kernel.org>
 L:	dri-devel@lists.freedesktop.org
 L:	nouveau@lists.freedesktop.org
@@ -20131,7 +20121,6 @@ F:	drivers/nvme/target/fabrics-cmd-auth.c
 F:	include/linux/nvme-auth.h
 
 NVM EXPRESS FC TRANSPORT DRIVERS
-M:	Justin Tee <justin.tee@broadcom.com>
 M:	Naresh Gottumukkala <nareshgottumukkala83@gmail.com>
 M:	Paul Ely <paul.ely@broadcom.com>
 L:	linux-nvme@lists.infradead.org
@@ -21095,8 +21084,8 @@ F:	include/uapi/linux/ovpn.h
 F:	tools/testing/selftests/net/ovpn/
 
 OPENVSWITCH
-M:	Aaron Conole <aconole@redhat.com>
-M:	Eelco Chaudron <echaudro@redhat.com>
+M:	Aaron Conole <aconole@ovn.org>
+M:	Eelco Chaudron <echaudron@ovn.org>
 M:	Ilya Maximets <i.maximets@ovn.org>
 L:	netdev@vger.kernel.org
 L:	dev@openvswitch.org
@@ -27759,6 +27748,12 @@ S:	Maintained
 F:	Documentation/devicetree/bindings/leds/ti,tps61310.yaml
 F:	drivers/leds/flash/leds-tps6131x.c
 
+TEXAS INSTRUMENTS TPS6598X USB POWER DELIVERY CONTROLLER DRIVER
+M:	Sven Peter <sven@kernel.org>
+L:	linux-usb@vger.kernel.org
+S:	Maintained
+F:	drivers/usb/typec/tipd/
+
 TEXAS INSTRUMENTS' DAC7612 DAC DRIVER
 M:	Ricardo Ribalda <ribalda@kernel.org>
 L:	linux-iio@vger.kernel.org
@@ -29585,7 +29580,7 @@ F:	virt/lib/
 VIRTIO AND VHOST VSOCK DRIVER
 M:	Stefan Hajnoczi <stefanha@redhat.com>
 M:	Stefano Garzarella <sgarzare@redhat.com>
-R:	Bobby Eshleman <bobbyeshleman@meta.com>
+M:	Bobby Eshleman <bobbyeshleman@meta.com>
 L:	kvm@vger.kernel.org
 L:	virtualization@lists.linux.dev
 L:	netdev@vger.kernel.org
@@ -29902,7 +29897,7 @@ F:	drivers/media/test-drivers/vivid/*
 
 VM SOCKETS (AF_VSOCK)
 M:	Stefano Garzarella <sgarzare@redhat.com>
-R:	Bobby Eshleman <bobbyeshleman@meta.com>
+M:	Bobby Eshleman <bobbyeshleman@meta.com>
 L:	virtualization@lists.linux.dev
 L:	netdev@vger.kernel.org
 S:	Maintained
@@ -30519,6 +30514,7 @@ XDP SOCKETS (AF_XDP)
 M:	Magnus Karlsson <magnus.karlsson@intel.com>
 M:	Maciej Fijalkowski <maciej.fijalkowski@intel.com>
 R:	Stanislav Fomichev <sdf@fomichev.me>
+R:	Björn Töpel <bjorn@kernel.org>
 L:	netdev@vger.kernel.org
 L:	bpf@vger.kernel.org
 S:	Maintained
