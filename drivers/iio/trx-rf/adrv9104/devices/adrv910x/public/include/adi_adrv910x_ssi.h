@@ -68,6 +68,10 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure(adi_adrv910x_Device_t *adrv910x,
  * \brief Inspect the SSI test mode status for the specified Tx channel
  *
  * \note Message type: \ref timing_direct "Direct register access"
+ * \note For ramp and PRBS patterns, the checker only looks at one channel (LVDS) or nibble (CMOS) at a
+ *       time. This function checks each of them in turn (I and Q for LVDS, every nibble of I and Q for
+ *       CMOS), clearing the error flag or counter first, and looks at 32 samples (1ms minimum) of
+ *       each. It stops at the first error.
  *
  * \param[in]  adrv910x           Context variable - Pointer to the ADRV910X device data structure
  * \param[in]  channel            The Tx channel for which to inspect SSI test mode status
