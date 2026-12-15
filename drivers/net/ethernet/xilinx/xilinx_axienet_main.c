@@ -227,46 +227,6 @@ static struct axienet_ethtools_stat axienet_get_ethtools_strings_stats[] = {
 };
 
 /**
- * axienet_free_tx_bufs - Release the buffers still held by the TX ring
- * @lp:		Pointer to the axienet_local structure
- *
- * Unmap every descriptor whose mapping is still live, free any skb still
- * attached, and clear the descriptor for reuse.  axienet_free_tx_chain()
- * clears cntrl when it reclaims a descriptor, so a non-zero value means
- * the mapping is live.  The DMA engine must be stopped.
- */
-static void axienet_free_tx_bufs(struct axienet_local *lp)
-{
-	struct axidma_bd *cur_p;
-	u32 i;
-
-	for (i = 0; i < lp->tx_bd_num; i++) {
-		cur_p = &lp->tx_bd_v[i];
-		if (cur_p->cntrl) {
-			dma_addr_t addr = desc_get_phys_addr(lp, cur_p);
-
-			dma_unmap_single(lp->dev, addr,
-					 (cur_p->cntrl &
-					  XAXIDMA_BD_CTRL_LENGTH_MASK),
-					 DMA_TO_DEVICE);
-		}
-		/* not reclaimed by axienet_free_tx_chain(), so a drop */
-		if (cur_p->skb)
-			dev_kfree_skb_any(cur_p->skb);
-		cur_p->phys = 0;
-		cur_p->phys_msb = 0;
-		cur_p->cntrl = 0;
-		cur_p->status = 0;
-		cur_p->app0 = 0;
-		cur_p->app1 = 0;
-		cur_p->app2 = 0;
-		cur_p->app3 = 0;
-		cur_p->app4 = 0;
-		cur_p->skb = NULL;
-	}
-}
-
-/**
  * axienet_dma_bd_release - Release buffer descriptor rings
  * @ndev:	Pointer to the net_device structure
  *
