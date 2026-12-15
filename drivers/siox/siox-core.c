@@ -799,6 +799,7 @@ void siox_master_unregister(struct siox_master *smaster)
 
 	siox_master_unlock(smaster);
 
+	kthread_stop(smaster->poll_thread);
 	put_device(&smaster->dev);
 }
 EXPORT_SYMBOL_GPL(siox_master_unregister);
