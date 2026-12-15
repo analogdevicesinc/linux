@@ -14,5 +14,6 @@ struct iio_dev;
 
 int adrv9104_profile_load(struct adrv9104_rf_phy *phy);
 int adrv9104_profile_register(struct adrv9104_rf_phy *phy, struct iio_dev *indio_dev);
+int adrv9104_profile_serialize(struct adrv9104_rf_phy *phy, char *out, size_t outlen);
 
 #endif

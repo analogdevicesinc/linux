@@ -4,13 +4,14 @@
  *
  * The device profile (deviceProfileBundle_t: the profile plus its PFIR
  * coefficient banks) is provided as a Configurator JSON blob. This file parses
- * that JSON into the packed bundle, using a table-driven schema where every
- * JSON key is bound to its struct member via offsetof()/sizeof(). A default
- * profile is loaded from firmware at probe and new profiles are pushed at
- * runtime through the firmware-upload interface.
+ * that JSON into the packed bundle and serialises it back, using a table-driven
+ * schema where every JSON key is bound to its struct member via
+ * offsetof()/sizeof(). A default profile is loaded from firmware at probe and
+ * new profiles are pushed at runtime through the firmware-upload interface.
  */
 #include <linux/array_size.h>
 #include <linux/base64.h>
+#include <linux/bitops.h>
 #include <linux/cleanup.h>
 #include <linux/compiler.h>
 #include <linux/ctype.h>
@@ -734,6 +735,25 @@ static const struct adrv9104_profile_field adrv9104_bundle_fields[] = {
 static const struct adrv9104_profile_schema adrv9104_sch_bundle =
 	ADRV9104_SCHEMA(adrv9104_bundle_fields);
 
+static u32 adrv9104_profile_read_int(const void *p, unsigned int size, bool is_signed)
+{
+	u32 value;
+
+	switch (size) {
+	case 1:
+		value = *(const u8 *)p;
+		break;
+	case 2:
+		value = *(const u16 *)p;
+		break;
+	default:
+		value = *(const u32 *)p;
+		break;
+	}
+
+	return is_signed ? sign_extend32(value, size * 8 - 1) : value;
+}
+
 static void adrv9104_profile_write_int(void *p, unsigned int size, u32 value)
 {
 	switch (size) {
@@ -1029,6 +1049,185 @@ static int adrv9104_profile_parse(struct device *dev, const char *buf, size_t le
 	};
 
 	return adrv9104_profile_parse_schema(&p, &adrv9104_sch_bundle, out);
+}
+
+struct adrv9104_profile_writer {
+	char *buf;
+	size_t cap;
+	size_t len;
+};
+
+static int adrv9104_profile_put_mem(struct adrv9104_profile_writer *w, const char *src, size_t n)
+{
+	if (w->len + n >= w->cap)
+		return -ENOSPC;
+
+	memcpy(w->buf + w->len, src, n);
+	w->len += n;
+
+	return 0;
+}
+
+static int adrv9104_profile_put_char(struct adrv9104_profile_writer *w, char c)
+{
+	return adrv9104_profile_put_mem(w, &c, 1);
+}
+
+static int adrv9104_profile_put_str(struct adrv9104_profile_writer *w, const char *s)
+{
+	return adrv9104_profile_put_mem(w, s, strlen(s));
+}
+
+static int adrv9104_profile_put_int(struct adrv9104_profile_writer *w, const void *p,
+				    unsigned int size, bool is_signed)
+{
+	u32 value = adrv9104_profile_read_int(p, size, is_signed);
+	char tmp[24];
+	int n;
+
+	if (is_signed)
+		n = snprintf(tmp, sizeof(tmp), "%d", (int)value);
+	else
+		n = snprintf(tmp, sizeof(tmp), "%u", value);
+
+	return adrv9104_profile_put_mem(w, tmp, n);
+}
+
+static int adrv9104_profile_put_base64(struct adrv9104_profile_writer *w, const u8 *src,
+				       unsigned int count)
+{
+	int ret;
+
+	ret = adrv9104_profile_put_char(w, '"');
+	if (ret)
+		return ret;
+
+	if (w->len + ADRV9104_B64_LEN(count) >= w->cap)
+		return -ENOSPC;
+
+	w->len += base64_encode(src, count, w->buf + w->len);
+
+	return adrv9104_profile_put_char(w, '"');
+}
+
+static int adrv9104_profile_put_schema(struct adrv9104_profile_writer *w,
+				       const struct adrv9104_profile_schema *s, const void *base)
+{
+	bool need_comma = false;
+	int ret;
+
+	ret = adrv9104_profile_put_char(w, '{');
+	if (ret)
+		return ret;
+
+	for (unsigned int i = 0; i < s->nfields; i++) {
+		const struct adrv9104_profile_field *field = &s->fields[i];
+		const u8 *src = (const u8 *)base + field->offset;
+
+		if (field->type == ADRV9104_PROFILE_SKIP)
+			continue;
+
+		if (need_comma) {
+			ret = adrv9104_profile_put_char(w, ',');
+			if (ret)
+				return ret;
+		} else {
+			need_comma = true;
+		}
+
+		ret = adrv9104_profile_put_char(w, '"');
+		if (ret)
+			return ret;
+
+		ret = adrv9104_profile_put_str(w, field->name);
+		if (ret)
+			return ret;
+
+		ret = adrv9104_profile_put_str(w, "\":");
+		if (ret)
+			return ret;
+
+		switch (field->type) {
+		case ADRV9104_PROFILE_INT:
+			ret = adrv9104_profile_put_int(w, src, field->elem_size, field->is_signed);
+			break;
+		case ADRV9104_PROFILE_BOOL: {
+			bool value = !!adrv9104_profile_read_int(src, field->elem_size, false);
+
+			ret = adrv9104_profile_put_str(w, value ? "true" : "false");
+			break;
+		}
+		case ADRV9104_PROFILE_BYTES:
+			ret = adrv9104_profile_put_base64(w, src, field->count);
+			break;
+		case ADRV9104_PROFILE_INT_ARRAY:
+			ret = adrv9104_profile_put_char(w, '[');
+			if (ret)
+				return ret;
+
+			for (unsigned int j = 0; j < field->count; j++) {
+				ret = adrv9104_profile_put_int(w, src + j * field->elem_size,
+							       field->elem_size, field->is_signed);
+				if (ret)
+					return ret;
+
+				if (j + 1 == field->count)
+					break;
+
+				ret = adrv9104_profile_put_char(w, ',');
+				if (ret)
+					return ret;
+			}
+
+			ret = adrv9104_profile_put_char(w, ']');
+			break;
+		case ADRV9104_PROFILE_STRUCT:
+			ret = adrv9104_profile_put_schema(w, field->sub, src);
+			break;
+		case ADRV9104_PROFILE_STRUCT_ARRAY:
+			ret = adrv9104_profile_put_char(w, '[');
+			if (ret)
+				return ret;
+
+			for (unsigned int j = 0; j < field->count; j++) {
+				ret = adrv9104_profile_put_schema(w, field->sub,
+								  src + j * field->stride);
+				if (ret)
+					return ret;
+
+				if (j + 1 == field->count)
+					break;
+
+				ret = adrv9104_profile_put_char(w, ',');
+				if (ret)
+					return ret;
+			}
+
+			ret = adrv9104_profile_put_char(w, ']');
+			break;
+		default:
+			return -EINVAL;
+		}
+
+		if (ret)
+			return ret;
+	}
+
+	return adrv9104_profile_put_char(w, '}');
+}
+
+int adrv9104_profile_serialize(struct adrv9104_rf_phy *phy, char *out, size_t outlen)
+{
+	struct adrv9104_profile_writer w = { .buf = out, .cap = outlen };
+	int ret;
+
+	ret = adrv9104_profile_put_schema(&w, &adrv9104_sch_bundle, &phy->profile_bundle);
+	if (ret)
+		return ret;
+
+	w.buf[w.len] = '\0';
+
+	return w.len;
 }
 
 int adrv9104_profile_load(struct adrv9104_rf_phy *phy)
