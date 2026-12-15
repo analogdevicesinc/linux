@@ -33,6 +33,7 @@ adrv9104_drv-y += devices/adrv910x/public/src/adi_adrv910x_syncdetect.o
 adrv9104_drv-y += devices/adrv910x/public/src/adi_adrv910x_tx.o
 
 obj-$(CONFIG_ADRV9104) += adrv9104_drv.o
+obj-$(CONFIG_ADRV9104_KUNIT_TEST) += adrv9104-kunit.o
 
 ccflags-y += -I$(src)/devices/adrv910x/private/include \
 	-I$(src)/devices/adrv910x/private/include/bitfields/c0 \
