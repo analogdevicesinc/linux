@@ -231,7 +231,8 @@ jobs:
           model: ${{ inputs.model }}
           prompt-file: ${{ env.prompt_file }}
           skills: |
-            if_base_ref="*adsp*" remote=analogdevicesinc/doctools@skills skill="adsp"
+            if_base_ref="*adsp*" remote=analogdevicesinc/system-level@main skill=".agents/skills/adsp"
+            if_base_ref="*adsp*" remote=analogdevicesinc/system-level@main skill=".agents/skills/technical-docs"
           api-key: ${{ secrets.PORTKEY_API_KEY }}
           py-venv: ${{ env.py_venv }}
           sh-source: ${{ env.sh_source }}
