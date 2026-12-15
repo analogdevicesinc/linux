@@ -1,0 +1,529 @@
+/*
+ * Device tree for ADI sc589-mini board
+ *
+ * Copyright 2014 - 2018 Analog Devices Inc.
+ *
+ * Licensed under the GPL-2 or later.
+ *
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/net/ti-dp83867.h>
+#include <dt-bindings/pinctrl/adi,adsp-sc589-pinctrl.h>
+#include <dt-bindings/pinctrl/adi-adsp-sru.h>
+#include "sc58x.dtsi"
+
+/ {
+	model = "ADI sc589-mini";
+	compatible = "adi,sc589-mini", "adi,sc58x";
+
+	aliases {
+	};
+
+	audio_clk: clock-24576000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24576000>;
+		clock-output-names = "audio_clk";
+	};
+
+	memory@C3000000 {
+		device_type = "memory";
+		reg = <0xC3000000 0xF000000>;
+	};
+
+	reserved-memory {
+		vdev0vrings: vdev0vring0@200A0000 {
+			reg = <0x200A0000 0x4000>;
+			no-map;
+		};
+
+		vdev0buffer: vdev0buffer@200A4000 {
+			compatible = "shared-dma-pool";
+			reg = <0x200A4000 0xC000>;
+			no-map;
+		};
+
+		vdev1vrings: vdev0vring0@200B0000 {
+			reg = <0x200B0000 0x4000>;
+			no-map;
+		};
+
+		vdev1buffer: vdev0buffer@200B4000 {
+			compatible = "shared-dma-pool";
+			reg = <0x200B4000 0xC000>;
+			no-map;
+		};
+	};
+
+	scb {
+		button0: button@0 {
+			compatible = "adi,button-led";
+			button_gpio = <80>;
+			led_gpio = <49>;
+		};
+
+		button1: button@1 {
+			compatible = "adi,button-led";
+			button_gpio = <81>;
+			led_gpio = <50>;
+		};
+
+		remoteproc { // XXX find a better name than "remoteproc"
+			compatible = "simple-bus";
+
+			#address-cells = <2>;
+			#size-cells = <1>;
+
+			/*
+			 * Translations between ARM and SHARC. Each item
+			 * consists of SHARC id, SHARC's address base,
+			 * corresponding ARM address base and region size
+			 */
+			ranges = <0x0 0x00240000 0x28240000 0x00160000>,
+				 <0x0 0x20080000 0x20080000 0x00040000>,
+				 <0x1 0x00240000 0x28a40000 0x00160000>,
+				 <0x1 0x20080000 0x20080000 0x00040000>;
+
+			sharc@0 {
+				compatible = "adi,adsp-sc589-rproc", "adi,adsp-sc598-rproc";
+				reg = <0x0 0x00240000 0x00160000>,
+				      <0x0 0x20080000 0x00040000>;
+				reg-names = "l1", "l2";
+				core-id = <1>;
+				firmware-name = "adi/rpmsg_echo_sharc_core1.ldr";
+				interrupts = <GIC_SPI 251 IRQ_TYPE_EDGE_RISING>;
+				adi,svect = <&rcu 0x24>;
+				resets = <&rcu 1 0>, <&rcu 1 1>;
+				reset-names = "crst", "start";
+				mboxes = <&tru 97>; /* trigger master SOFT4 */
+				mbox-names = "kick";
+				adi,rsc-table = <&rsc_tbl0>;
+			};
+
+			sharc@1 {
+				compatible = "adi,adsp-sc589-rproc", "adi,adsp-sc598-rproc";
+				reg = <0x1 0x00240000 0x00160000>,
+				      <0x1 0x20080000 0x00040000>;
+				reg-names = "l1", "l2";
+				core-id = <2>;
+				firmware-name = "adi/rpmsg_echo_sharc_core2.ldr";
+				interrupts = <GIC_SPI 251 IRQ_TYPE_EDGE_RISING>;
+				adi,svect = <&rcu 0x28>;
+				resets = <&rcu 2 0>, <&rcu 2 1>;
+				reset-names = "crst", "start";
+				mboxes = <&tru 98>; /* trigger master SOFT5 */
+				mbox-names = "kick";
+				adi,rsc-table = <&rsc_tbl1>;
+			};
+		};
+	};
+
+	sound {
+		compatible = "simple-audio-card";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		simple-audio-card,name = "sound";
+		simple-audio-card,widgets = "Line", "LINE IN",
+					    "Line", "LINE OUT";
+		simple-audio-card,routing = "LINE OUT", "CODEC LOUT",
+					    "LINE OUT", "CODEC ROUT",
+					    "CODEC LINN", "LINE IN",
+					    "CODEC RINN", "LINE IN";
+
+		simple-audio-card,dai-link@0 {
+			reg = <0>;
+			format = "i2s";
+
+			cpu {
+				sound-dai = <&i2s0 0>;
+			};
+
+			codec {
+				sound-dai = <&codec>;
+				frame-master;
+				bitclock-master;
+				playback-only;
+			};
+		};
+
+		simple-audio-card,dai-link@1 {
+			reg = <1>;
+			format = "i2s";
+
+			cpu {
+				sound-dai = <&i2s0 1>;
+			};
+
+			codec {
+				sound-dai = <&codec>;
+				frame-master;
+				bitclock-master;
+				capture-only;
+			};
+		};
+	};
+};
+
+&spi0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi0_default>;
+	status = "okay";
+
+	cs-gpios = <&gpc 12 GPIO_ACTIVE_LOW>,
+				<&gpc 0 GPIO_ACTIVE_LOW>;
+
+	spidev@0 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "rohm,dh2228fv";
+		spi-max-frequency = <5000000>;
+		reg = <0>;
+	};
+};
+
+&spi2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi2_quad>;
+
+	status = "okay";
+
+	flash@1 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "micron,mt25ql512", "jedec,spi-nor";
+		spi-max-frequency = <5000000>;
+		reg = <1>;
+
+		partition@0 {
+			label = "u-boot-spl";
+			reg = <0x0 0x20000>;
+		};
+
+		partition@1 {
+			label = "u-boot";
+			reg = <0x20000 0xb0000>;
+		};
+
+		partition@2 {
+			label = "kernel";
+			reg = <0x00d0000 0x810000>;
+		};
+
+		partition@3 {
+			label = "rootfs";
+			reg = <0x08e0000 0x3720000>;
+		};
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_default>;
+	status = "okay";
+};
+
+&crc0 {
+	status = "okay";
+};
+
+&crc1 {
+	status = "okay";
+};
+
+&i2c0 {
+	status = "okay";
+
+	codec: audio-codec@38{
+		/* ADAU1761 with DSP bypass by probing as ADAU1361 */
+		compatible = "adi,adau1361";
+		reg = <0x38>;
+		clock-names = "mclk";
+		clocks = <&audio_clk>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "CODEC";
+	};
+};
+
+&i2c1 {
+	status = "okay";
+};
+
+&i2c2 {
+	status = "okay";
+};
+
+&i2s0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sru_dai0>;
+	sound-name-prefix = "SPORT0";
+
+	status = "okay";
+};
+
+&emac0 {
+	snps,reset-gpio = <&gpb 7 0>;
+	snps,reset-active-low;
+	snps,reset-delays-us = <0 10000 1000000>;
+	phy-handle = <&dp83867>;
+	phy-mode = "rgmii-id";
+	pinctrl-names = "default";
+	pinctrl-0 = <&eth0_default>;
+	status = "okay";
+	mdio0 {
+		compatible = "snps,dwmac-mdio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		dp83867: ethernet-phy@0 {
+			reg = <0>;
+			ti,rx-internal-delay = <DP83867_RGMIIDCTL_2_00_NS>;
+			ti,tx-internal-delay = <DP83867_RGMIIDCTL_2_00_NS>;
+			ti,fifo-depth = <DP83867_PHYCR_FIFO_DEPTH_8_B_NIB>;
+			ti,dp83867-rxctrl-strap-quirk;
+		};
+	};
+};
+
+&usb0_phy {
+	status = "okay";
+};
+
+&usb0 {
+	/* mode = <2>; Place OTG port into Device Mode */
+	/* mode = <1>; Place OTG port into Host Mode */
+	mode = <1>;
+	status = "okay";
+};
+
+&usb1_phy {
+	status = "okay";
+};
+
+&usb1 {
+	mode = <1>; /* Host port */
+	status = "okay";
+};
+
+&mmc0 {
+	bus-width = <4>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc0_4bgrp>;
+	cap-sd-highspeed;
+	status = "okay";
+};
+
+&sram_mmap {
+	status = "okay";
+};
+
+&dai0 {
+	status = "okay";
+
+	sru_dai0: sru_dai0_mux {
+		route {
+			sru-routing =
+				<DAI0_HIGH_F         DAI0_PBEN01_I>,  /* set DAI0_PIN01 for ADAU1761 DAC data as an output */
+				<DAI0_LOW_F          DAI0_PBEN02_I>,  /* set DAI0_PIN02 for ADAU1761 ADC data as an input */
+				<DAI0_LOW_F          DAI0_PBEN03_I>,  /* set DAI0_PIN03 for ADAU1761 CLK as an input */
+				<DAI0_LOW_F          DAI0_PBEN04_I>,  /* set DAI0_PIN04 for ADAU1761 FS as an input */
+
+				<DAI0_PB01_O_ABCDE   SPT0_AD0_I>,  /* DAI0_PIN01 to SPT0_AD0 */
+				<DAI0_PB03_O_ABCDE   SPT0_ACLK_I>, /* DAI0_PIN03 to SPT0_ACLK */
+				<DAI0_PB04_O_ABCDE   SPT0_AFS_I>,  /* DAI0_PIN04 to SPT0_AFS */
+
+				<DAI0_PB02_O_ABCDE   SPT0_BD0_I>,  /* DAI0_PIN02 to SPT0_BD0 */
+				<DAI0_PB03_O_ABCDE   SPT0_BCLK_I>, /* DAI0_PIN03 to SPT0_BCLK */
+				<DAI0_PB04_O_ABCDE   SPT0_BFS_I>;  /* DAI0_PIN04 to SPT0_BFS */
+		};
+	};
+};
+
+&dai1 {
+	status = "okay";
+};
+
+&tru {
+	rpmsg_to_a55: channel@0 {
+		adi,tru-master-id = <96>; /* trigger master SOFT3 */
+		adi,tru-slave-id = <87>; /* TRU0_IRQ3 */
+	};
+
+	rpmsg_to_sharc0: channel@1 {
+		adi,tru-master-id = <97>; /* trigger master SOFT4 */
+		adi,tru-slave-id = <91>; /* TRU0_IRQ7 */
+	};
+
+	rpmsg_to_sharc1: channel@2 {
+		adi,tru-master-id = <98>; /* trigger master SOFT5 */
+		adi,tru-slave-id = <95>; /* TRU0_IRQ11 */
+	};
+};
+
+&pinctrl {
+	uart0_default: uart0-default-pins {
+		pinmux = <ADSP_SC589_PC13__UART0_TX
+			  ADSP_SC589_PC14__UART0_RX>;
+	};
+
+	uart0_hwflow: uart0-hwflow-pins {
+		pinmux = <ADSP_SC589_PC13__UART0_TX
+			  ADSP_SC589_PC14__UART0_RX
+			  ADSP_SC589_PC15__UART0_RTS
+			  ADSP_SC589_PD00__UART0_CTS>;
+	};
+
+	spi0_default: spi0-default-pins {
+		pinmux = <ADSP_SC589_PC09__SPI0_CLK
+			  ADSP_SC589_PC10__SPI0_MISO
+			  ADSP_SC589_PC11__SPI0_MOSI>;
+	};
+
+	spi1_default: spi1-default-pins {
+		pinmux = <ADSP_SC589_PE13__SPI1_CLK
+			  ADSP_SC589_PE14__SPI1_MISO
+			  ADSP_SC589_PE15__SPI1_MOSI>;
+	};
+
+	spi2_quad: spi2-quad-pins {
+		pinmux = <ADSP_SC589_PC01__SPI2_CLK
+			  ADSP_SC589_PC02__SPI2_MISO
+			  ADSP_SC589_PC03__SPI2_MOSI
+			  ADSP_SC589_PC04__SPI2_D2
+			  ADSP_SC589_PC05__SPI2_D3
+			  ADSP_SC589_PC06__SPI2_SEL1>;
+	};
+
+	eth0_default: eth0-default-pins {
+		pinmux = <ADSP_SC589_PA00__ETH0_TXD0
+			  ADSP_SC589_PA01__ETH0_TXD1
+			  ADSP_SC589_PA02__ETH0_MDC
+			  ADSP_SC589_PA03__ETH0_MDIO
+			  ADSP_SC589_PA04__ETH0_RXD0
+			  ADSP_SC589_PA05__ETH0_RXD1
+			  ADSP_SC589_PA06__ETH0_RXCLK_REFCLK
+			  ADSP_SC589_PA07__ETH0_CRS
+			  ADSP_SC589_PA08__ETH0_RXD2
+			  ADSP_SC589_PA09__ETH0_RXD3
+			  ADSP_SC589_PA10__ETH0_TXEN
+			  ADSP_SC589_PA11__ETH0_TXCLK
+			  ADSP_SC589_PA12__ETH0_TXD2
+			  ADSP_SC589_PA13__ETH0_TXD3>;
+	};
+
+	mmc0_4bgrp: mmc0-4bgrp-pins {
+		pinmux = <ADSP_SC589_PF02__MSI0_D0
+			  ADSP_SC589_PF03__MSI0_D1
+			  ADSP_SC589_PF04__MSI0_D2
+			  ADSP_SC589_PF05__MSI0_D3
+			  ADSP_SC589_PF10__MSI0_CMD
+			  ADSP_SC589_PF11__MSI0_CLK
+			  ADSP_SC589_PF12__MSI0_CD>;
+	};
+
+	ppi0_8b: ppi0-8b-pins {
+		pinmux = <ADSP_SC589_PE01__PPI0_FS2
+			  ADSP_SC589_PE02__PPI0_FS1
+			  ADSP_SC589_PE03__PPI0_CLK
+			  ADSP_SC589_PC15__PPI0_FS3
+			  ADSP_SC589_PE12__PPI0_D00
+			  ADSP_SC589_PE11__PPI0_D01
+			  ADSP_SC589_PE10__PPI0_D02
+			  ADSP_SC589_PE09__PPI0_D03
+			  ADSP_SC589_PE08__PPI0_D04
+			  ADSP_SC589_PE07__PPI0_D05
+			  ADSP_SC589_PE06__PPI0_D06
+			  ADSP_SC589_PE05__PPI0_D07>;
+	};
+
+	ppi0_16b: ppi0-16b-pins {
+		pinmux = <ADSP_SC589_PE01__PPI0_FS2
+			  ADSP_SC589_PE02__PPI0_FS1
+			  ADSP_SC589_PE03__PPI0_CLK
+			  ADSP_SC589_PC15__PPI0_FS3
+			  ADSP_SC589_PE12__PPI0_D00
+			  ADSP_SC589_PE11__PPI0_D01
+			  ADSP_SC589_PE10__PPI0_D02
+			  ADSP_SC589_PE09__PPI0_D03
+			  ADSP_SC589_PE08__PPI0_D04
+			  ADSP_SC589_PE07__PPI0_D05
+			  ADSP_SC589_PE06__PPI0_D06
+			  ADSP_SC589_PE05__PPI0_D07
+			  ADSP_SC589_PE04__PPI0_D08
+			  ADSP_SC589_PE00__PPI0_D09
+			  ADSP_SC589_PD15__PPI0_D10
+			  ADSP_SC589_PD14__PPI0_D11
+			  ADSP_SC589_PB04__PPI0_D12
+			  ADSP_SC589_PB05__PPI0_D13
+			  ADSP_SC589_PB00__PPI0_D14
+			  ADSP_SC589_PB01__PPI0_D15>;
+	};
+
+	ppi0_24b: ppi0-24b-pins {
+		pinmux = <ADSP_SC589_PE01__PPI0_FS2
+			  ADSP_SC589_PE02__PPI0_FS1
+			  ADSP_SC589_PE03__PPI0_CLK
+			  ADSP_SC589_PC15__PPI0_FS3
+			  ADSP_SC589_PE12__PPI0_D00
+			  ADSP_SC589_PE11__PPI0_D01
+			  ADSP_SC589_PE10__PPI0_D02
+			  ADSP_SC589_PE09__PPI0_D03
+			  ADSP_SC589_PE08__PPI0_D04
+			  ADSP_SC589_PE07__PPI0_D05
+			  ADSP_SC589_PE06__PPI0_D06
+			  ADSP_SC589_PE05__PPI0_D07
+			  ADSP_SC589_PE04__PPI0_D08
+			  ADSP_SC589_PE00__PPI0_D09
+			  ADSP_SC589_PD15__PPI0_D10
+			  ADSP_SC589_PD14__PPI0_D11
+			  ADSP_SC589_PB04__PPI0_D12
+			  ADSP_SC589_PB05__PPI0_D13
+			  ADSP_SC589_PB00__PPI0_D14
+			  ADSP_SC589_PB01__PPI0_D15
+			  ADSP_SC589_PB02__PPI0_D16
+			  ADSP_SC589_PB03__PPI0_D17
+			  ADSP_SC589_PD13__PPI0_D18
+			  ADSP_SC589_PD12__PPI0_D19
+			  ADSP_SC589_PE13__PPI0_D20
+			  ADSP_SC589_PE14__PPI0_D21
+			  ADSP_SC589_PE15__PPI0_D22
+			  ADSP_SC589_PD00__PPI0_D23>;
+	};
+
+	lp0_default: lp0-default-pins {
+		pinmux = <ADSP_SC589_PD02__LP0_D0
+			  ADSP_SC589_PD03__LP0_D1
+			  ADSP_SC589_PD04__LP0_D2
+			  ADSP_SC589_PD05__LP0_D3
+			  ADSP_SC589_PD06__LP0_D4
+			  ADSP_SC589_PD07__LP0_D5
+			  ADSP_SC589_PD08__LP0_D6
+			  ADSP_SC589_PD09__LP0_D7
+			  ADSP_SC589_PD10__LP0_CLK
+			  ADSP_SC589_PD11__LP0_ACK>;
+	};
+
+	lp1_default: lp1-default-pins {
+		pinmux = <ADSP_SC589_PB07__LP1_D0
+			  ADSP_SC589_PB08__LP1_D1
+			  ADSP_SC589_PB09__LP1_D2
+			  ADSP_SC589_PB10__LP1_D3
+			  ADSP_SC589_PB11__LP1_D4
+			  ADSP_SC589_PB12__LP1_D5
+			  ADSP_SC589_PB13__LP1_D6
+			  ADSP_SC589_PB14__LP1_D7
+			  ADSP_SC589_PC00__LP1_CLK
+			  ADSP_SC589_PB15__LP1_ACK>;
+	};
+
+	can0_default: can0-default-pins {
+		pinmux = <ADSP_SC589_PC07__CAN0_RX
+			  ADSP_SC589_PC08__CAN0_TX>;
+	};
+
+	can1_default: can1-default-pins {
+		pinmux = <ADSP_SC589_PB10__CAN1_RX
+			  ADSP_SC589_PB09__CAN1_TX>;
+	};
+};

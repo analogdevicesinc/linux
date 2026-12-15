@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/adi/adi,reset-controller.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Analog Devices Reset Controller for SC5XX processor family
+
+maintainers:
+  - Arturs Artamonovs <arturs.artamonovs@analog.com>
+  - Utsav Agarwal <Utsav.Agarwal@analog.com>
+
+description:
+  SHARC and ARM core reset control unit for starting/stopping/resetting
+  processors
+
+properties:
+  compatible:
+    items:
+      - const: adi,reset-controller
+      - const: syscon
+
+  reg:
+    maxItems: 1
+
+  "#reset-cells":
+    const: 2
+    description:
+      Two cells are required, the SHARC core ID and the reset function
+      (0 = full core reset pulse, 1 = start/stop via MSG register).
+
+  adi,sharc-min:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Minimum valid SHARC core ID/count
+    minimum: 1
+    maximum: 2
+
+  adi,sharc-max:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Maximum valid SHARC core ID/count
+    minimum: 1
+    maximum: 2
+
+  adi,core-stop-irqs:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description:
+      SEC interrupt IDs used to signal each SHARC core to stop, ordered
+      by core ID starting from core 1.
+    items:
+      - description: SEC interrupt ID for SHARC core 1
+      - description: SEC interrupt ID for SHARC core 2
+
+  adi,enable-reboot:
+    type: boolean
+    description:
+      If present, register the RCU as the system restart handler.
+
+required:
+  - compatible
+  - reg
+  - "#reset-cells"
+  - adi,sharc-min
+  - adi,sharc-max
+  - adi,core-stop-irqs
+
+additionalProperties: false
+
+examples:
+  - |
+    rcu: rcu@3108c000 {
+      compatible = "adi,reset-controller", "syscon";
+      reg = <0x3108c000 0x1000>;
+      #reset-cells = <2>;
+      adi,sharc-min = <1>;
+      adi,sharc-max = <2>;
+      adi,core-stop-irqs = <106 107>;
+      adi,enable-reboot;
+    };

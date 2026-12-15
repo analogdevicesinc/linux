@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config COMMON_CLK_ADI_PLL
+	bool
+
+config COMMON_CLK_ADI_ADSP_CDU
+	bool
+	help
+	 Support for the Clock Distribution Unit (CDU) in Analog Devices
+	 ADSP SoCs. The CDU selects and routes core system clocks to
+	 various SoC specific peripherals.
+
+config COMMON_CLK_ADI_ADSP_PCG
+	tristate "Analog Devices ADSP PCG driver"
+	depends on ADI_ADSP_DAI || COMPILE_TEST
+	default ADI_ADSP_DAI
+	select AUXILIARY_BUS
+	help
+	  This enables the driver for the Precision Clock Generator (PCG) found
+	  on Analog Devices ADSP SoCs.
+
+	  The driver can also be built as a module. If so, the module will be
+	  called clk-adsp-pcg.
+
+config COMMON_CLK_ADI_SC57X
+	bool "ADI SC573 clock driver"
+	depends on ARCH_SC57X || COMPILE_TEST
+	select COMMON_CLK_ADI_PLL
+	select COMMON_CLK_ADI_ADSP_CDU
+	help
+	  This enables the ADI SC573-ezlite clock driver. The driver provides
+	  support for the clock controller on the ADI SC573-ezlite SoC.
+	  If you are using the ADI SC573-ezlite SoC, say Y here.
+	  If unsure, say N.
+
+config COMMON_CLK_ADI_SC58X
+	bool "ADI SC589 clock driver"
+	depends on ARCH_SC58X || COMPILE_TEST
+	select COMMON_CLK_ADI_PLL
+	select COMMON_CLK_ADI_ADSP_CDU
+	help
+	  This enables the ADI SC589 clock driver. The driver provides
+	  support for the clock controller on the ADI SC589 SoC.
+	  If you are using the ADI SC589 SoC, say Y here.
+	  If unsure, say N.
+
+config COMMON_CLK_ADI_SC594
+	bool "ADI SC594 clock driver"
+	depends on ARCH_SC59X || COMPILE_TEST
+	select COMMON_CLK_ADI_PLL
+	select COMMON_CLK_ADI_ADSP_CDU
+	help
+	  This enables the ADI SC594 clock driver. The driver provides
+	  support for the clock controller on the ADI SC594 SoC.
+	  If you are using the ADI SC594 SoC, say Y here.
+	  If unsure, say N.
+
+config COMMON_CLK_ADI_SC598
+	bool "ADI SC598 clock driver"
+	depends on ARCH_SC59X_64 || COMPILE_TEST
+	select COMMON_CLK_ADI_PLL
+	select COMMON_CLK_ADI_ADSP_CDU
+	help
+	  This enables the ADI SC598 clock driver. The driver provides
+	  support for the clock controller on the ADI SC598 SoC.
+	  If you are using the ADI SC598 SoC, say Y here.
+	  If unsure, say N.
+
+config COMMON_CLK_ADI_SC846
+	bool "ADI SC846 clock driver"
+	depends on ARCH_SC84X || COMPILE_TEST
+	select COMMON_CLK_ADI_PLL
+	select COMMON_CLK_ADI_ADSP_CDU
+	help
+	  This enables the ADI SC846 clock driver. The driver provides
+	  support for the clock controller on the ADI SC846 SoC.
+	  If you are using the ADI SC846 SoC, say Y here.
+	  If unsure, say N.

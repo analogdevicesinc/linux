@@ -1,0 +1,1380 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2026 Analog Devices, Inc.
+ *
+ * SoC level description for the ADSP-SC84x (SC846) family.
+ */
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/clock/adi,adsp-sc846-cdu.h>
+#include <dt-bindings/clock/adi-sc5xx-clock.h>
+#include <dt-bindings/reset/adi,sc846-miscreg-reset.h>
+
+/ {
+	model = "ADI 64-bit SC84X";
+	compatible = "adi,sc59x-64","adi,sc84x";
+
+	interrupt-parent = <&gic>;
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	chosen { };
+
+	aliases {
+		serial0 = &uart0;
+		serial2 = &uart2;
+		timer0 = &gptimer0;
+		timer1 = &gptimer1;
+		timer2 = &gptimer2;
+		timer3 = &gptimer3;
+		timer4 = &gptimer4;
+		timer5 = &gptimer5;
+		timer6 = &gptimer6;
+		timer7 = &gptimer7;
+		ethernet0 = &emac0;
+		spi0   = &spi0;
+		spi1   = &spi1;
+		spi2   = &spi2;
+		spi5   = &spi5;
+		can0 = &can0;
+		can1 = &can1;
+		mmc0 = &mmc0;
+	};
+
+	cpus {
+		#address-cells = <0x1>;
+		#size-cells = <0x0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x0>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0xdeadbeef>;
+			clocks = <&cdu ADSP_SC846_CLK_CDU_ARM>;
+		};
+
+		cpu1: cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x100>;
+			enable-method = "spin-table";
+			cpu-release-addr = <0x0 0x0>; /* set by u-boot */
+			clocks = <&cdu ADSP_SC846_CLK_CDU_ARM>;
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x40000000>;
+	};
+
+	pmu {
+		/* compatible = "arm,cortex-a53-pmu"; */
+		compatible = "arm,armv8-pmuv3";
+		/*interrupts = <GIC_SPI 253 IRQ_TYPE_LEVEL_HIGH>;*/
+		interrupts = <GIC_PPI 7 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-parent = <&gic>;
+	};
+
+	gic: interrupt-controller@31200000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <3>;
+		interrupt-controller;
+		interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
+		reg = <0x31200000 0x40000>, /* GIC Dist */
+		      <0x31240000 0x40000>; /* GICR*2 */
+		#redistributor-regions = <1>;
+		redistributor-stride = <0x0 0x20000>;
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(2) |
+					  IRQ_TYPE_LEVEL_LOW)>, /* Physical Secure */
+			     <GIC_PPI 14 (GIC_CPU_MASK_SIMPLE(2) |
+					  IRQ_TYPE_LEVEL_LOW)>, /* Physical Non-Secure */
+			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(2) |
+					  IRQ_TYPE_LEVEL_LOW)>, /* Virtual */
+			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(2) |
+					  IRQ_TYPE_LEVEL_LOW)>, /* Hypervisor Physical */
+			     <GIC_PPI 12 (GIC_CPU_MASK_SIMPLE(2) |
+					  IRQ_TYPE_LEVEL_LOW)>; /* Hypervisor Virtual */
+	};
+
+	sys_clkin0: clock-sys-clkin0 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+		clock-output-names = "sys_clkin0";
+	};
+
+	sys_clkin1: clock-sys-clkin1 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+		clock-output-names = "sys_clkin1";
+	};
+
+	clk: clock-controller@3108d000 {
+		compatible = "adi,sc846-clocks";
+		reg = <0x3108d000 0x1000>,
+			<0x3108e000 0x1000>;
+		#clock-cells = <1>;
+		clocks = <&sys_clkin0>;
+		clock-names = "sys_clkin0";
+		status = "okay";
+	};
+
+	cdu: clock-controller@3108f000 {
+		compatible = "adi,adsp-sc846-cdu";
+		reg = <0x3108f000 0x100>;
+		#clock-cells = <1>;
+		clocks = <&clk ADSP_SC846_CLK_CGU0_CCLK0>,
+			 <&clk ADSP_SC846_CLK_CGU0_CCLK2_0>,
+			 <&clk ADSP_SC846_CLK_CGU0_SYSCLK>,
+			 <&clk ADSP_SC846_CLK_CGU0_SCLK0>,
+			 <&clk ADSP_SC846_CLK_CGU0_SCLK1>,
+			 <&clk ADSP_SC846_CLK_CGU0_DCLK>,
+			 <&clk ADSP_SC846_CLK_CGU0_DCLK1_0>,
+			 <&clk ADSP_SC846_CLK_CGU0_OCLK>,
+			 <&clk ADSP_SC846_CLK_CGU1_CCLK0>,
+			 <&clk ADSP_SC846_CLK_CGU1_CCLK2_1>,
+			 <&clk ADSP_SC846_CLK_CGU1_SYSCLK>,
+			 <&clk ADSP_SC846_CLK_CGU1_SCLK0>,
+			 <&clk ADSP_SC846_CLK_CGU1_SCLK1>,
+			 <&clk ADSP_SC846_CLK_CGU1_DCLK>,
+			 <&clk ADSP_SC846_CLK_CGU1_OCLK>;
+		clock-names = "cclk0_0",
+			      "cclk2_0",
+			      "sysclk_0",
+			      "sclk0_0",
+			      "sclk1_0",
+			      "dclk_0",
+			      "dclk1_0",
+			      "oclk_0",
+			      "cclk0_1",
+			      "cclk2_1",
+			      "sysclk_1",
+			      "sclk0_1",
+			      "sclk1_1",
+			      "dclk_1",
+			      "oclk_1";
+	};
+
+	gptimers: gptimers@31018000 {
+		compatible = "adi,sc5xx-gptimers";
+		reg = <0x31018000 0x200>;
+		clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gptimer0: gptimer@0 {
+			reg = <0>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 329 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			adi,offset = <0x60>;
+			adi,is-clocksource;
+			adi,reset-timer;
+		};
+
+		gptimer1: gptimer@1 {
+			reg = <1>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 330 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0x80>;
+			adi,is-clockevent;
+			adi,reset-timer;
+		};
+
+		gptimer2: gptimer@2 {
+			reg = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 331 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0xa0>;
+		};
+
+		gptimer3: gptimer@3 {
+			reg = <3>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 332 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0xc0>;
+		};
+
+		gptimer4: gptimer@4 {
+			reg = <4>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0xe0>;
+		};
+
+		gptimer5: gptimer@5 {
+			reg = <5>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 334 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0x100>;
+		};
+
+		gptimer6: gptimer@6 {
+			reg = <6>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 335 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0x120>;
+		};
+
+		gptimer7: gptimer@7 {
+			reg = <7>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 336 IRQ_TYPE_LEVEL_HIGH>;
+			adi,offset = <0x140>;
+		};
+	};
+
+	gptimer_counter: gptimer-counter {
+		compatible = "adi,gptimer-counter";
+		status = "okay";
+	};
+
+	pinctrl: pinctrl {
+		compatible = "adi,adsp-sc846-pinctrl", "adi,adsp-sc598-pinctrl";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		adi,pads-syscon = <&pads_syscon>;
+
+		gpa: gpio@31004000 {
+			reg = <0x31004000 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 0 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint0>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpb: gpio@31004080 {
+			reg = <0x31004080 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 16 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint1>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpc: gpio@31004100 {
+			reg = <0x31004100 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 32 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint2>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpd: gpio@31004180 {
+			reg = <0x31004180 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 48 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint3>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpe: gpio@31004200 {
+			reg = <0x31004200 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 64 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint4>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpf: gpio@31004280 {
+			reg = <0x31004280 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 80 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint5>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpg: gpio@31004300 {
+			reg = <0x31004300 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 96 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint6>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gph: gpio@31004380 {
+			reg = <0x31004380 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 112 16>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&pint7>;
+			adi,interrupt-ranges = <0 0 16>;
+		};
+
+		gpi: gpio@31004400 {
+			reg = <0x31004400 0x80>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pinctrl 0 128 6>;
+		};
+	};
+
+	scb: scb {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		pads_syscon: syscon@31004600 {
+			compatible = "adi,sc5xx-pads-syscon", "syscon";
+			reg = <0x31004600 0x200>;
+			status = "okay";
+		};
+
+		miscreg: syscon@310a9000 {
+			compatible = "adi,sc846-miscreg", "syscon";
+			reg = <0x310a9000 0x1000>;
+			#reset-cells = <1>;
+		};
+
+		dmc_pmu: dmc-pmu@31070000 {
+			compatible = "adi,dmc-pmu";
+			reg = <0x31070000 0x200>;
+			status = "okay";
+		};
+
+		sram_ctrl: sram-controller@31080000 {
+			compatible = "adi,sram-controller";
+			reg = <0x31080000 0x100>;
+			/* adi,sram = <&sram0>, <&sram1>; */
+			interrupts = <GIC_SPI 143 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		rcu: rcu@3108c000 {
+			compatible = "adi,reset-controller", "syscon";
+			reg = <0x3108c000 0x1000>;
+			#reset-cells = <2>;
+			adi,sharc-min = <1>;
+			adi,sharc-max = <2>;
+			adi,core-stop-irqs = <106 107>;
+			adi,enable-reboot;
+			status = "okay";
+		};
+
+		sec: sec@31089000 {
+			compatible = "adi,system-event-controller";
+			reg = <0x31089000 0x1000>;
+			adi,rcu = <&rcu>;
+			adi,sharc-cores = <2>;
+			status = "okay";
+		};
+
+		tru: mailbox@3108a000 {
+			compatible = "adi,trigger-routing-unit";
+			reg = <0x3108a000 0x1000>;
+			#mbox-cells = <1>;
+			adi,max-master-id = <200>;
+			adi,max-slave-id = <237>;
+			status = "okay";
+		};
+
+		thermal: thermal-sensor@31016800 {
+			compatible = "adi,sc59x-thermal";
+			reg = <0x31016800 0x100>;
+			#thermal-sensor-cells = <0>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 347 IRQ_TYPE_EDGE_RISING>,
+						 <GIC_SPI 348 IRQ_TYPE_EDGE_RISING>;
+			adi,gain = <0x4>; /* 10-bit two's complement */
+			adi,offset = <0x7D40>; /* Q9.7 fixed point */
+			status = "disabled";
+		};
+
+		hadc: adc@31016000 {
+			compatible = "adi,hadc";
+			reg = <0x31016000 0x100>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 118 IRQ_TYPE_EDGE_RISING>;
+			#iio-cells = <1>;
+			status = "okay";
+		};
+
+		uart0: serial@31003000 {
+			compatible = "adi,uart4";
+			reg = <0x31003000 0x40>;
+			dmas = <&dma_cluster2 20>, <&dma_cluster2 21>;
+			dma-names = "tx", "rx";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			interrupt-parent = <&gic>;
+			interrupt-names = "tx", "rx", "status";
+			interrupts = <GIC_SPI 367 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 368 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 369 IRQ_TYPE_LEVEL_HIGH>;
+			adi,use-edbo;
+			status = "disabled";
+		};
+
+		uart1: serial@31003400 {
+			compatible = "adi,uart4";
+			reg = <0x31003400 0x40>;
+			dmas = <&dma_cluster2 34>, <&dma_cluster2 35>;
+			dma-names = "tx", "rx";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			interrupt-parent = <&gic>;
+			interrupt-names = "tx", "rx", "status";
+			interrupts = <GIC_SPI 370 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 371 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 372 IRQ_TYPE_LEVEL_HIGH>;
+			adi,use-edbo;
+			status = "disabled";
+		};
+
+		uart2: serial@31003800 {
+			compatible = "adi,uart4";
+			reg = <0x31003800 0x40>;
+			dmas = <&dma_cluster2 37>, <&dma_cluster2 38>;
+			dma-names = "tx", "rx";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			interrupt-parent = <&gic>;
+			interrupt-names = "tx", "rx", "status";
+			interrupts = <GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 374 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 375 IRQ_TYPE_LEVEL_HIGH>;
+			adi,use-edbo;
+			status = "disabled";
+		};
+
+		can0: can@31000200 {
+			/*
+			 * The SC846 controllers are CAN FD (HRM ch.19); the
+			 * legacy adi,can binding/driver predates CAN FD and
+			 * needs updating before these nodes can be enabled.
+			 */
+			compatible = "adi,can";
+			reg = <0x31000200 0x5FF>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 2 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 3 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		can1: can@31000a00 {
+			compatible = "adi,can";
+			reg = <0x31000a00 0x5FF>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 4 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 5 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 6 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		i2c0: i2c@31001400 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,twi";
+			reg = <0x31001400 0xFF>;
+			interrupts = <GIC_SPI 361 IRQ_TYPE_LEVEL_HIGH>;
+			clock-khz = <100>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			status = "disabled";
+		};
+
+		i2c1: i2c@31001500 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,twi";
+			reg = <0x31001500 0xFF>;
+			interrupts = <GIC_SPI 362 IRQ_TYPE_LEVEL_HIGH>;
+			clock-khz = <100>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			status = "disabled";
+		};
+
+		i2c2: i2c@31001600 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,twi";
+			reg = <0x31001600 0xFF>;
+			interrupts = <GIC_SPI 363 IRQ_TYPE_LEVEL_HIGH>;
+			clock-khz = <100>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			status = "disabled";
+		};
+
+		i2c3: i2c@31001000 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,twi";
+			reg = <0x31001000 0xFF>;
+			interrupts = <GIC_SPI 364 IRQ_TYPE_LEVEL_HIGH>;
+			clock-khz = <100>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			status = "disabled";
+		};
+
+		i2c4: i2c@31001100 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,twi";
+			reg = <0x31001100 0xFF>;
+			interrupts = <GIC_SPI 365 IRQ_TYPE_LEVEL_HIGH>;
+			clock-khz = <100>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			status = "disabled";
+		};
+
+		i2c5: i2c@31001200 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,twi";
+			reg = <0x31001200 0xFF>;
+			interrupts = <GIC_SPI 366 IRQ_TYPE_LEVEL_HIGH>;
+			clock-khz = <100>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+			status = "disabled";
+		};
+
+		i2s0: i2s@31002000 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002000 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 255 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 257 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb1_dma 0>, <&scb1_dma 1>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s1: i2s@31002100 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002100 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 259 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb1_dma 2>, <&scb1_dma 3>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s2: i2s@31002200 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002200 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 263 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 265 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb1_dma 4>, <&scb1_dma 5>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s3: i2s@31002300 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002300 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 267 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 269 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb1_dma 6>, <&scb1_dma 7>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s4: i2s@31002400 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002400 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 271 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 273 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb2_dma 10>, <&scb2_dma 11>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s5: i2s@31002500 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002500 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 275 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 277 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb2_dma 12>, <&scb2_dma 13>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s6: i2s@31002600 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002600 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 279 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 281 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb2_dma 14>, <&scb2_dma 15>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		i2s7: i2s@31002700 {
+			compatible = "adi,adsp-sc846-sport",
+				     "adi,adsp-sc598-sport";
+			reg = <0x31002700 0x100>;
+			interrupt-names = "hsport-a", "hsport-b";
+			interrupts = <GIC_SPI 283 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 285 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&scb2_dma 16>, <&scb2_dma 17>;
+			dma-names = "hsport-a", "hsport-b";
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+		};
+
+		watchdog: watchdog@31008000 {
+			compatible = "adi,watchdog";
+			reg = <0x31008000 0x10>;
+			timeout-sec = <30>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>;
+			clock-names = "sclk0";
+		};
+
+		spi0: spi@3102e000 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,spi3";
+			reg = <0x3102e000 0xFF>;
+			interrupts = <GIC_SPI 233 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&spi_cluster 22>, <&spi_cluster 23>;
+			dma-names = "tx", "rx";
+			clocks = <&cdu ADSP_SC846_CLK_CDU_SPI>;
+			clock-names = "spi";
+			status = "disabled";
+		};
+
+		spi1: spi@3102f000 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,spi3";
+			reg = <0x3102f000 0xFF>;
+			interrupts = <GIC_SPI 237 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&spi_cluster 24>, <&spi_cluster 25>;
+			dma-names = "tx", "rx";
+			clocks = <&cdu ADSP_SC846_CLK_CDU_SPI>;
+			clock-names = "spi";
+			status = "disabled";
+		};
+
+		spi2: spi@31030000 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,spi3";
+			reg = <0x31030000 0xFF>;
+			interrupts = <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&spi_cluster 26>, <&spi_cluster 27>;
+			dma-names = "tx", "rx";
+			clocks = <&cdu ADSP_SC846_CLK_CDU_SPI>;
+			clock-names = "spi";
+			status = "disabled";
+		};
+
+		spi5: spi@31033000 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "adi,spi3";
+			reg = <0x31033000 0xFF>;
+			interrupts = <GIC_SPI 245 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&spi_cluster 59>, <&spi_cluster 60>;
+			dma-names = "tx", "rx";
+			clocks = <&cdu ADSP_SC846_CLK_CDU_SPI>;
+			clock-names = "spi";
+			status = "disabled";
+		};
+
+		xspi0: spi@3101c000 {
+			compatible = "adi,sc846-xspi-nor";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0x3101c000 0x1040>,
+			      <0x60000000 0x2000>,
+			      <0x3101e000 0x100>;
+			reg-names = "io", "sdma", "aux";
+			interrupts = <GIC_SPI 386 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cdu ADSP_SC846_CLK_CDU_XSPI0>;
+			resets = <&miscreg ADI_SC846_RESET_XSPI0>;
+			status = "disabled";
+		};
+
+		xspi1: spi@3114c000 {
+			compatible = "adi,sc846-xspi-nor";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0x3114c000 0x1040>,
+			      <0x50000000 0x2000>,
+			      <0x3114e000 0x100>;
+			reg-names = "io", "sdma", "aux";
+			interrupts = <GIC_SPI 387 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cdu ADSP_SC846_CLK_CDU_XSPI1>;
+			resets = <&miscreg ADI_SC846_RESET_XSPI1>;
+			status = "disabled";
+		};
+
+		emac0: ethernet@31040000 {
+			compatible = "adi,dwmac", "snps,dwmac-4.20a", "snps,dwmac-5.20a";
+			reg = <0x31040000 0x2000>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 94 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "macirq";
+			/*
+			 * REVISIT: Workaround: mixed-burst MAC DMA can hang
+			 * the SoC fabric under sustained traffic, fixed bursts
+			 * are stable. The hang may be related to the Rev B SOM
+			 * LPDDR4 signal-margin issue (fixed in Rev C); revisit
+			 * once the root cause is confirmed.
+			 */
+			snps,fixed-burst;
+			snps,pbl = <8>;
+			snps,force_sf_dma_mode;
+			snps,perfect-filter-entries = <32>;
+			snps,tso;
+			clocks = <&cdu ADSP_SC846_CLK_CDU_GIGE>;
+			clock-names = "stmmaceth";
+			adi,pads-syscon = <&pads_syscon>;
+			status = "disabled";
+		};
+
+		crc0: crc@310a5000 {
+			compatible = "adi,hmac-crc";
+			reg = <0x310a5000 0x100>;
+			interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&crc_cluster 8>;
+			dma-names = "mdma_chan";
+			crypto_crc_poly = <0x04c11db7>;
+			status = "disabled";
+		};
+
+		crc1: crc@310a6000 {
+			compatible = "adi,hmac-crc";
+			reg = <0x310a6000 0x100>;
+			interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&crc_cluster 18>;
+			dma-names = "mdma_chan";
+			crypto_crc_poly = <0x04c11db7>;
+			status = "disabled";
+		};
+
+		crc2: crc@310aa000 {
+			compatible = "adi,hmac-crc";
+			reg = <0x310aa000 0x100>;
+			interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&crc_cluster 45>;
+			dma-names = "mdma_chan";
+			crypto_crc_poly = <0x04c11db7>;
+			status = "disabled";
+		};
+
+		crc3: crc@310ab000 {
+			compatible = "adi,hmac-crc";
+			reg = <0x310ab000 0x100>;
+			interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
+			dmas = <&crc_cluster 47>;
+			dma-names = "mdma_chan";
+			crypto_crc_poly = <0x04c11db7>;
+			status = "disabled";
+		};
+
+		pint0: interrupt-controller@31005000 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005000 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 217 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint1: interrupt-controller@31005100 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005100 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 218 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint2: interrupt-controller@31005200 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005200 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 219 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint3: interrupt-controller@31005300 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005300 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 220 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint4: interrupt-controller@31005400 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005400 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 221 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint5: interrupt-controller@31005500 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005500 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 222 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint6: interrupt-controller@31005600 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005600 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 223 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		pint7: interrupt-controller@31005700 {
+			compatible = "adi,adsp-sc846-pint", "adi,adsp-sc598-pint";
+			reg = <0x31005700 0x40>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 224 IRQ_TYPE_LEVEL_HIGH>;
+			adi,pint-assign = <0x00000000>;
+		};
+
+		dai0: audio-controller@310c9000 {
+			compatible = "adi,adsp-sc846-dai";
+			reg = <0x310c9000 0x400>;
+			#clock-cells = <1>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>,
+				 <&sys_clkin0>, <&sys_clkin1>;
+			clock-names = "sclk", "sys_clkin0", "sys_clkin1";
+			adi,pads-syscon = <&pads_syscon>;
+			status = "disabled";
+		};
+
+		dai1: audio-controller@310ca000 {
+			compatible = "adi,adsp-sc846-dai";
+			reg = <0x310ca000 0x400>;
+			#clock-cells = <1>;
+			clocks = <&clk ADSP_SC846_CLK_CGU0_SCLK0>,
+				 <&sys_clkin0>, <&sys_clkin1>;
+			clock-names = "sclk", "sys_clkin0", "sys_clkin1";
+			adi,pads-syscon = <&pads_syscon>;
+			status = "disabled";
+		};
+
+		mmc0: mmc@31152000 {
+			compatible = "adi,adsp-sc846-dwcmshc";
+			reg = <0x31152000 0x1000>;
+			interrupts = <GIC_SPI 214 IRQ_TYPE_LEVEL_HIGH>; /* Status */
+				     /*<GIC_SPI 215 IRQ_TYPE_LEVEL_HIGH>;*/ /* Wakeup */
+			clocks = <&cdu ADSP_SC846_CLK_CDU_MSHC>,
+				 <&clk ADSP_SC846_CLK_CGU0_SYSCLK>;
+			clock-names = "core", "timer";
+			bus-width = <8>;
+			status = "disabled";
+		};
+
+		gp_counter: counter@3100b000 {
+			compatible = "adi,gp_counter";
+			reg = <0x3100b000 0xff>;
+			interrupts = <GIC_SPI 9 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		pkte1: crypto@310cd000 {
+			compatible = "adi,pkte";
+			reg = <0x310cd000 0x400>;
+			interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_HIGH>;
+			status = "disabled";
+		};
+
+		scb1_dma: dma-controller@31022000 {
+			compatible = "adi,dma-controller";
+			reg = <0x31022000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			#dma-cells = <1>;
+
+			channel@0 {
+				reg = <0>;
+				adi,id = <0>;
+				adi,src-offset = <0>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 290 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@1 {
+				reg = <1>;
+				adi,id = <1>;
+				adi,src-offset = <0x80>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 256 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 291 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@2 {
+				reg = <2>;
+				adi,id = <2>;
+				adi,src-offset = <0x100>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 258 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 292 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@3 {
+				reg = <3>;
+				adi,id = <3>;
+				adi,src-offset = <0x180>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 260 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 293 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@4 {
+				reg = <4>;
+				adi,id = <4>;
+				adi,src-offset = <0x200>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 262 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@5 {
+				reg = <5>;
+				adi,id = <5>;
+				adi,src-offset = <0x280>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 264 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@6 {
+				reg = <6>;
+				adi,id = <6>;
+				adi,src-offset = <0x300>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 266 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@7 {
+				reg = <7>;
+				adi,id = <7>;
+				adi,src-offset = <0x380>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+		};
+
+		scb2_dma: dma-controller@31023000 {
+			compatible = "adi,dma-controller";
+			reg = <0x31023000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			#dma-cells = <1>;
+
+			channel@a {
+				reg = <10>;
+				adi,id = <10>;
+				adi,src-offset = <0>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 270 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@b {
+				reg = <11>;
+				adi,id = <11>;
+				adi,src-offset = <0x80>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 272 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 299 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@c {
+				reg = <12>;
+				adi,id = <12>;
+				adi,src-offset = <0x100>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 274 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@d {
+				reg = <13>;
+				adi,id = <13>;
+				adi,src-offset = <0x180>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 276 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 301 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@e {
+				reg = <14>;
+				adi,id = <14>;
+				adi,src-offset = <0x200>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 278 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@f {
+				reg = <15>;
+				adi,id = <15>;
+				adi,src-offset = <0x280>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 280 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 303 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@10 {
+				reg = <16>;
+				adi,id = <16>;
+				adi,src-offset = <0x300>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 282 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+
+			channel@11 {
+				reg = <17>;
+				adi,id = <17>;
+				adi,src-offset = <0x380>;
+				adi,skip-interrupts = <0>;
+				interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+			};
+		};
+
+		spi_cluster: dma@3102d000 {
+			compatible = "adi,dma-controller";
+			reg = <0x3102d000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			#dma-cells = <1>;
+
+			spi0_tx: channel@16 {
+				reg = <22>;
+				adi,id = <22>;
+				interrupts = <GIC_SPI 230 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 246 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0>;
+			};
+
+			spi0_rx: channel@17 {
+				reg = <23>;
+				adi,id = <23>;
+				interrupts = <GIC_SPI 231 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x80>;
+			};
+
+			spi1_tx: channel@18 {
+				reg = <24>;
+				adi,id = <24>;
+				interrupts = <GIC_SPI 234 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x100>;
+			};
+
+			spi1_rx: channel@19 {
+				reg = <25>;
+				adi,id = <25>;
+				interrupts = <GIC_SPI 235 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 249 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x180>;
+			};
+
+			spi2_tx: channel@1a {
+				reg = <26>;
+				adi,id = <26>;
+				interrupts = <GIC_SPI 238 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x200>;
+			};
+
+			spi2_rx: channel@1b {
+				reg = <27>;
+				adi,id = <27>;
+				interrupts = <GIC_SPI 239 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x280>;
+			};
+
+			spi5_tx: channel@3b {
+				reg = <59>;
+				adi,id = <59>;
+				interrupts = <GIC_SPI 242 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x500>;
+			};
+
+			spi5_rx: channel@3c {
+				reg = <60>;
+				adi,id = <60>;
+				interrupts = <GIC_SPI 243 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 253 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x580>;
+			};
+		};
+
+		crc_cluster: dma@310a7000 {
+			compatible = "adi,dma-controller";
+			reg = <0x310a7000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			#dma-cells = <1>;
+
+			crc0_dma: channel@8 { /* MDMA0_SRC */
+				reg = <8>;
+				adi,id = <8>;
+				interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x0>;
+			};
+
+			crc1_dma: channel@12 { /* MDMA1_SRC */
+				reg = <18>;
+				adi,id = <18>;
+				interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 52 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x100>;
+			};
+
+			crc2_dma: channel@2d { /* MDMA4_SRC */
+				reg = <45>;
+				adi,id = <45>;
+				interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 54 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x200>;
+			};
+
+			crc3_dma: channel@2f { /* MDMA5_SRC */
+				reg = <47>;
+				adi,id = <47>;
+				interrupts = <GIC_SPI 46 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 56 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x300>;
+			};
+		};
+
+		dma_cluster2: dma@31026000 {
+			compatible = "adi,dma-controller";
+			reg = <0x31026000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			#dma-cells = <1>;
+
+			uart0_tx: channel@14 {
+				reg = <20>;
+				adi,id = <20>;
+				interrupts = <GIC_SPI 367 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x80>;
+			};
+
+			uart0_rx: channel@15 {
+				reg = <21>;
+				adi,id = <21>;
+				interrupts = <GIC_SPI 368 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 377 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0>;
+			};
+
+			uart1_tx: channel@22 {
+				reg = <34>;
+				adi,id = <34>;
+				interrupts = <GIC_SPI 370 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 378 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x180>;
+			};
+
+			uart1_rx: channel@23 {
+				reg = <35>;
+				adi,id = <35>;
+				interrupts = <GIC_SPI 371 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 379 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x100>;
+			};
+
+			uart2_tx: channel@25 {
+				reg = <37>;
+				adi,id = <37>;
+				interrupts = <GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 380 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x280>;
+			};
+
+			uart2_rx: channel@26 {
+				reg = <38>;
+				adi,id = <38>;
+				interrupts = <GIC_SPI 374 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 381 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error";
+				adi,src-offset = <0x200>;
+			};
+		};
+
+		mdma: dma@3109a000 {
+			compatible = "adi,mdma-controller";
+			reg = <0x3109a000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			sdma2: channel@28 {
+				reg = <40>;
+				adi,id = <40>;
+				// The destination interrupts are used for primary complete detection
+				interrupts = <GIC_SPI 168 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 176 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 167 IRQ_TYPE_LEVEL_HIGH>,
+					<GIC_SPI 175 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "complete", "error", "complete2", "error2";
+				adi,src-offset = <0>;
+				adi,dest-offset = <0x80>;
+			};
+		};
+
+		trng: rng@310d0000 {
+			compatible = "adi,sc5xx-trng";
+			reg = <0x310d0000 0x74>, <0x310d8000 0x14>;
+			interrupts = <GIC_SPI 225 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "pkic0_irq";
+			startup-cycles = <0xff>;
+			minref-cycles = <0x21>;
+			maxref-cycles = <0x22>;
+			alarm-thresh  = <0xff>;
+			shdn-thresh = <0x04>;
+			poll-data = <0>; /* Use IRQ for data */
+			status = "okay";
+		};
+	};
+};

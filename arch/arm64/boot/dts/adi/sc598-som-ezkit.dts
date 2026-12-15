@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2026 Analog Devices Incorporated
+ */
+
+/dts-v1/;
+
+#include "sc598-som-ezkit.dtsi"
+
+&mmc0 {
+	pinctrl-0 = <&mmc0_8bgrp>, <&mmc_som_grp>;
+	non-removable;
+	no-1-8-v;
+	status = "okay";
+};
