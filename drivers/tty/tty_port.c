@@ -591,9 +591,9 @@ int tty_port_block_til_ready(struct tty_port *port,
 			retval = -ERESTARTSYS;
 			break;
 		}
-		tty_unlock_ref(tty);
+		tty_unlock(tty);
 		schedule();
-		tty_lock_ref(tty);
+		tty_lock(tty);
 	}
 	finish_wait(&port->open_wait, &wait);
 
