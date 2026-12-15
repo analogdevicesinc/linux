@@ -35,9 +35,10 @@
 #define ADI_HADC_IMSK		0x08
 #define ADI_HADC_STAT		0x0c
 
-// There are 16 channels (0-15) supported by hardware
-// but for now we only export the 8 that are "built in" and do
-// not require the external multiplexer
+/* There are 16 channels (0-15) supported by hardware
+ * but for now we only export the 8 that are "built in" and do
+ * not require the external multiplexer
+ */
 #define ADI_HADC_DATA(n)	(0x10 + ((n)*4))
 
 #define CTL_ENLS		BIT(13)
@@ -68,7 +69,7 @@
 
 #define ADI_HADC_ALL_CHANNELS_MASKED 0xffff
 
-// in us
+/* in us */
 #define HADC_CONVERSION_TIMEOUT	100000
 
 #define HADC_CHANNEL(_idx, _name) { \
@@ -192,17 +193,18 @@ static int adi_hadc_read_channel(struct adi_hadc *hadc,
 	u32 original_mask;
 	u32 regval;
 
-	// Make sure the channel we want is unmasked
+	/* Make sure the channel we want is unmasked */
 	original_mask = hadc_readl(hadc, ADI_HADC_CHAN_MSK);
 	regval = original_mask & ~ch;
 	hadc_writel(hadc, regval, ADI_HADC_CHAN_MSK);
 
-	// Clear completion bit for that channel
+	/* Clear completion bit for that channel */
 	regval = ch << STAT_CHAN_SHIFT;
 	hadc_writel(hadc, regval, ADI_HADC_STAT);
 
-	// If we're in fixed conversion mode, need to wait for ready and then
-	// signal a start
+	/* If we're in fixed conversion mode, need to wait for ready and then
+	 * signal a start
+	 **/
 	if (!hadc->continuous) {
 		if (readl_poll_timeout(hadc->base + ADI_HADC_STAT, regval,
 			regval & STAT_RDY, 0, HADC_CONVERSION_TIMEOUT)) {
@@ -215,7 +217,7 @@ static int adi_hadc_read_channel(struct adi_hadc *hadc,
 		hadc_writel(hadc, regval, ADI_HADC_CTL);
 	}
 
-	// Wait until channel is complete
+	/* Wait until channel is complete */
 	if (readl_poll_timeout(hadc->base + ADI_HADC_STAT, regval,
 		regval & (ch << STAT_CHAN_SHIFT), 0, HADC_CONVERSION_TIMEOUT)) {
 		dev_err(hadc->dev, "timeout waiting for conversion to finish\n");
@@ -224,7 +226,7 @@ static int adi_hadc_read_channel(struct adi_hadc *hadc,
 
 	*val = hadc_readl(hadc, ADI_HADC_DATA(chan->channel)) & DATA_MASK;
 
-	// Restore channel scan mask
+	/* Restore channel scan mask */
 	hadc_writel(hadc, original_mask, ADI_HADC_CHAN_MSK);
 
 	return 0;
@@ -382,8 +384,9 @@ static int adi_hadc_probe(struct platform_device *pdev)
 	hadc->irq = irq;
 	spin_lock_init(&hadc->lock);
 
-	// IRQs start disabled until we have a buffer enabled and switch to
-	// continuous conversion mode
+	/* IRQs start disabled until we have a buffer enabled and switch to
+	 * continuous conversion mode
+	 */
 	disable_irq(irq);
 	hadc->continuous = 0;
 
@@ -396,26 +399,26 @@ static int adi_hadc_probe(struct platform_device *pdev)
 	indio_dev->num_channels = ARRAY_SIZE(adi_hadc_channels);
 	indio_dev->setup_ops = &adi_hadc_setup_ops;
 
-	// Ensure we're in reset mode to make changes
+	/* Ensure we're in reset mode to make changes */
 	val = hadc_readl(hadc, ADI_HADC_CTL);
 	val &= ~CTL_NRST;
 	hadc_writel(hadc, val, ADI_HADC_CTL);
 
-	// Set a single non-continuous conversion with a 125 MHz/32 =  clock
+	/* Set a single non-continuous conversion with a 125 MHz/32 =  clock */
 	val &= ~CTL_CONT & ~CTL_FDIV & ~CTL_FIXEDCNV;
 	val |= (15 << CTL_DIV_SHIFT) & CTL_FDIV;
 	val |= (1 << CTL_FIXED_SHIFT) & CTL_FIXEDCNV;
 	hadc_writel(hadc, val, ADI_HADC_CTL);
 
-	// Mask all channels
+	/* Mask all channels */
 	val = ADI_HADC_ALL_CHANNELS_MASKED;
 	hadc_writel(hadc, val, ADI_HADC_CHAN_MSK);
 
-	// Only unmask the sequence completion interrupt
+	/* Only unmask the sequence completion interrupt */
 	val = IMSK_CHAN | IMSK_RDY;
 	hadc_writel(hadc, val, ADI_HADC_IMSK);
 
-	// Clear PD, RST, and enable level shifters
+	/* Clear PD, RST, and enable level shifters */
 	val = hadc_readl(hadc, ADI_HADC_CTL);
 	val &= ~CTL_PD;
 	val |= CTL_NRST | CTL_ENLS;
