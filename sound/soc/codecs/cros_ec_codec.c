@@ -872,6 +872,7 @@ static void wov_remove(struct snd_soc_component *component)
 
 	blocking_notifier_chain_unregister(
 			&priv->ec_device->event_notifier, &priv->wov_notifier);
+	cancel_delayed_work_sync(&priv->wov_copy_work);
 }
 
 static int wov_pcm_open(struct snd_soc_component *component,
