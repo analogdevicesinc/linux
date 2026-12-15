@@ -67,6 +67,9 @@
 
 #define DATA_MASK		GENMASK(11, 0)
 
+/* The largest sample. A plain int, so that it can be negated. */
+#define ADI_HADC_MAX_CODE	4095
+
 #define ADI_HADC_ALL_CHANNELS_MASKED 0xffff
 
 /* in us */
@@ -270,7 +273,7 @@ static int adi_hadc_write_raw(struct iio_dev *idev,
 
 	switch (mask) {
 	case IIO_CHAN_INFO_OFFSET:
-		if (val2 || val < -DATA_MASK || val > DATA_MASK)
+		if (val2 || val < -ADI_HADC_MAX_CODE || val > ADI_HADC_MAX_CODE)
 			return -EINVAL;
 		hadc->offset[chan->channel] = val;
 		return 0;
