@@ -835,8 +835,8 @@ static void scsi_disk_release(struct device *dev)
 {
 	struct scsi_disk *sdkp = to_scsi_disk(dev);
 
-	if (sdkp->index >= 0)
-		ida_free(&sd_index_ida, sdkp->index);
+	/* An index of -1U means a multipath disk, which ida_free() ignores */
+	ida_free(&sd_index_ida, sdkp->index);
 	put_device(&sdkp->device->sdev_gendev);
 	free_opal_dev(sdkp->opal_dev);
 
@@ -4698,8 +4698,8 @@ static int sd_probe(struct scsi_device *sdp)
 	return 0;
 
  out_free_index:
-	if (index >= 0)
-		ida_free(&sd_index_ida, index);
+	/* ida_free() ignores initial index of -1 */
+	ida_free(&sd_index_ida, index);
  out_put:
 	put_disk(gd);
  out_free:
