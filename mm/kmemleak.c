@@ -127,6 +127,15 @@ struct kmemleak_scan_area {
 #define KMEMLEAK_BLACK	-1
 
 /*
+ * Address type stored in kmemleak_object and used for object tree lookups.
+ * phys_addr_t is always at least as wide as unsigned long, so it can hold both
+ * virtual/per-CPU pointers and physical addresses (including >4GB on 32-bit
+ * kernels with 64-bit phys_addr_t) while keeping tree arithmetic 32-bit when
+ * physical addresses are 32-bit.
+ */
+typedef phys_addr_t kmemleak_addr_t;
+
+/*
  * Structure holding the metadata for each allocated memory block.
  * Modifications to such objects should be made while holding the
  * object->lock. Insertions or deletions from object_list, gray_list or
@@ -144,7 +153,7 @@ struct kmemleak_object {
 	/* object usage count; object freed when use_count == 0 */
 	atomic_t use_count;
 	unsigned int del_state;		/* deletion state */
-	unsigned long pointer;
+	kmemleak_addr_t pointer;
 	size_t size;
 	/* pass surplus references to this pointer */
 	unsigned long excess_ref;
@@ -306,7 +315,7 @@ static void warn_or_seq_hex_dump(struct seq_file *seq, int prefix_type,
 static void hex_dump_object(struct seq_file *seq,
 			    struct kmemleak_object *object)
 {
-	const u8 *ptr = (const u8 *)object->pointer;
+	const u8 *ptr = (const u8 *)(unsigned long)object->pointer;
 	size_t len;
 
 	if (WARN_ON_ONCE(object->flags & OBJECT_PHYS))
@@ -320,7 +329,7 @@ static void hex_dump_object(struct seq_file *seq,
 		return;
 
 	if (object->flags & OBJECT_PERCPU)
-		ptr = (const u8 *)this_cpu_ptr((void __percpu *)object->pointer);
+		ptr = (const u8 *)this_cpu_ptr((void __percpu *)(unsigned long)object->pointer);
 
 	/* limit the number of lines to HEX_MAX_LINES */
 	len = min_t(size_t, object->size, HEX_MAX_LINES * HEX_ROW_SIZE);
@@ -390,9 +399,9 @@ static void __print_unreferenced(struct seq_file *seq,
 	unsigned int nr_entries;
 
 	nr_entries = stack_depot_fetch(object->trace_handle, &entries);
-	warn_or_seq_printf(seq, "unreferenced object%s 0x%08lx (size %zu):\n",
+	warn_or_seq_printf(seq, "unreferenced object%s 0x%08llx (size %zu):\n",
 			   __object_type_str(object),
-			   object->pointer, object->size);
+			   (unsigned long long)object->pointer, object->size);
 	warn_or_seq_printf(seq, "  comm \"%s\", pid %d, jiffies %lu\n",
 			   object->comm, object->pid, object->jiffies);
 	if (hex_dump)
@@ -418,8 +427,9 @@ static void print_unreferenced(struct seq_file *seq,
  */
 static void dump_object_info(struct kmemleak_object *object)
 {
-	pr_notice("Object%s 0x%08lx (size %zu):\n",
-		  __object_type_str(object), object->pointer, object->size);
+	pr_notice("Object%s 0x%08llx (size %zu):\n",
+		  __object_type_str(object),
+		  (unsigned long long)object->pointer, object->size);
 	pr_notice("  comm \"%s\", pid %d, jiffies %lu\n",
 		  object->comm, object->pid, object->jiffies);
 	pr_notice("  min_count = %d\n", object->min_count);
@@ -441,23 +451,42 @@ static struct rb_root *object_tree(unsigned long objflags)
 }
 
 /*
+ * Address used as the object-tree key. Physical addresses are kept whole so
+ * a 32-bit kernel with 64-bit phys_addr_t does not drop the upper bits.
+ * Virtual addresses are untagged.
+ */
+static kmemleak_addr_t object_tree_addr(kmemleak_addr_t ptr,
+					unsigned int objflags)
+{
+	if (objflags & OBJECT_PHYS)
+		return ptr;
+
+	return (unsigned long)kasan_reset_tag((void *)(unsigned long)ptr);
+}
+
+/*
  * Look-up a memory block metadata (kmemleak_object) in the object search
  * tree based on a pointer value. If alias is 0, only values pointing to the
  * beginning of the memory block are allowed. The kmemleak_lock must be held
  * when calling this function.
  */
-static struct kmemleak_object *__lookup_object(unsigned long ptr, int alias,
+static struct kmemleak_object *__lookup_object(kmemleak_addr_t ptr, int alias,
 					       unsigned int objflags)
 {
 	struct rb_node *rb = object_tree(objflags)->rb_node;
-	unsigned long untagged_ptr = (unsigned long)kasan_reset_tag((void *)ptr);
+	kmemleak_addr_t untagged_ptr;
+
+	if (!(objflags & OBJECT_PHYS) && ptr > ULONG_MAX)
+		return NULL;
+
+	untagged_ptr = object_tree_addr(ptr, objflags);
 
 	while (rb) {
 		struct kmemleak_object *object;
-		unsigned long untagged_objp;
+		kmemleak_addr_t untagged_objp;
 
 		object = rb_entry(rb, struct kmemleak_object, rb_node);
-		untagged_objp = (unsigned long)kasan_reset_tag((void *)object->pointer);
+		untagged_objp = object_tree_addr(object->pointer, objflags);
 
 		if (untagged_ptr < untagged_objp)
 			rb = object->rb_node.rb_left;
@@ -471,8 +500,8 @@ static struct kmemleak_object *__lookup_object(unsigned long ptr, int alias,
 			 * This is done to avoid deadlock.
 			 */
 			printk_deferred_enter();
-			kmemleak_warn("Found object by alias at 0x%08lx\n",
-				      ptr);
+			kmemleak_warn("Found object by alias at 0x%08llx\n",
+				      (unsigned long long)ptr);
 			dump_object_info(object);
 			printk_deferred_exit();
 			break;
@@ -600,7 +629,8 @@ static void put_object(struct kmemleak_object *object)
 /*
  * Look up an object in the object search tree and increase its use_count.
  */
-static struct kmemleak_object *__find_and_get_object(unsigned long ptr, int alias,
+static struct kmemleak_object *__find_and_get_object(kmemleak_addr_t ptr,
+						     int alias,
 						     unsigned int objflags)
 {
 	unsigned long flags;
@@ -637,7 +667,7 @@ static void __remove_object(struct kmemleak_object *object)
 	object->del_state |= DELSTATE_REMOVED;
 }
 
-static struct kmemleak_object *__find_and_remove_object(unsigned long ptr,
+static struct kmemleak_object *__find_and_remove_object(kmemleak_addr_t ptr,
 							int alias,
 							unsigned int objflags)
 {
@@ -655,7 +685,8 @@ static struct kmemleak_object *__find_and_remove_object(unsigned long ptr,
  * tree root and object_list. The returned object's use_count should be at
  * least 1, as initially set by create_object().
  */
-static struct kmemleak_object *find_and_remove_object(unsigned long ptr, int alias,
+static struct kmemleak_object *find_and_remove_object(kmemleak_addr_t ptr,
+						      int alias,
 						      unsigned int objflags)
 {
 	unsigned long flags;
@@ -733,40 +764,43 @@ static struct kmemleak_object *__alloc_object(gfp_t gfp)
 	return object;
 }
 
-static int __link_object(struct kmemleak_object *object, unsigned long ptr,
+static int __link_object(struct kmemleak_object *object, kmemleak_addr_t ptr,
 			 size_t size, int min_count, unsigned int objflags)
 {
-
+	kmemleak_addr_t untagged_ptr, untagged_objp;
 	struct kmemleak_object *parent;
 	struct rb_node **link, *rb_parent;
-	unsigned long untagged_ptr;
-	unsigned long untagged_objp;
 
 	object->flags = OBJECT_ALLOCATED | objflags;
 	object->pointer = ptr;
-	object->size = kfence_ksize((void *)ptr) ?: size;
+	object->size = (objflags & OBJECT_PHYS) ? size :
+		(kfence_ksize((void *)(unsigned long)ptr) ?: size);
 	object->min_count = min_count;
 	object->jiffies = jiffies;
 
-	untagged_ptr = (unsigned long)kasan_reset_tag((void *)ptr);
+	untagged_ptr = object_tree_addr(ptr, objflags);
 	/*
 	 * Only update min_addr and max_addr with object storing virtual
 	 * address. And update min_percpu_addr max_percpu_addr for per-CPU
 	 * objects.
 	 */
 	if (objflags & OBJECT_PERCPU) {
-		min_percpu_addr = min(min_percpu_addr, untagged_ptr);
-		max_percpu_addr = max(max_percpu_addr, untagged_ptr + size);
+		unsigned long addr = untagged_ptr;
+
+		min_percpu_addr = min(min_percpu_addr, addr);
+		max_percpu_addr = max(max_percpu_addr, addr + size);
 	} else if (!(objflags & OBJECT_PHYS)) {
-		min_addr = min(min_addr, untagged_ptr);
-		max_addr = max(max_addr, untagged_ptr + size);
+		unsigned long addr = untagged_ptr;
+
+		min_addr = min(min_addr, addr);
+		max_addr = max(max_addr, addr + size);
 	}
 	link = &object_tree(objflags)->rb_node;
 	rb_parent = NULL;
 	while (*link) {
 		rb_parent = *link;
 		parent = rb_entry(rb_parent, struct kmemleak_object, rb_node);
-		untagged_objp = (unsigned long)kasan_reset_tag((void *)parent->pointer);
+		untagged_objp = object_tree_addr(parent->pointer, objflags);
 		if (untagged_ptr + size <= untagged_objp)
 			link = &parent->rb_node.rb_left;
 		else if (untagged_objp + parent->size <= untagged_ptr)
@@ -777,8 +811,8 @@ static int __link_object(struct kmemleak_object *object, unsigned long ptr,
 			 * This is done to avoid deadlock.
 			 */
 			printk_deferred_enter();
-			kmemleak_stop("Cannot insert 0x%lx into the object search tree (overlaps existing)\n",
-				      ptr);
+			kmemleak_stop("Cannot insert 0x%llx into the object search tree (overlaps existing)\n",
+				      (unsigned long long)ptr);
 			/*
 			 * No need for parent->lock here since "parent" cannot
 			 * be freed while the kmemleak_lock is held.
@@ -799,7 +833,7 @@ static int __link_object(struct kmemleak_object *object, unsigned long ptr,
  * Create the metadata (struct kmemleak_object) corresponding to an allocated
  * memory block and add it to the object_list and object tree.
  */
-static void __create_object(unsigned long ptr, size_t size,
+static void __create_object(kmemleak_addr_t ptr, size_t size,
 				int min_count, gfp_t gfp, unsigned int objflags)
 {
 	struct kmemleak_object *object;
@@ -825,7 +859,7 @@ static void create_object(unsigned long ptr, size_t size,
 }
 
 /* Create kmemleak object which allocated with physical address. */
-static void create_object_phys(unsigned long ptr, size_t size,
+static void create_object_phys(phys_addr_t ptr, size_t size,
 			       int min_count, gfp_t gfp)
 {
 	__create_object(ptr, size, min_count, gfp, OBJECT_PHYS);
@@ -862,7 +896,7 @@ static void __delete_object(struct kmemleak_object *object)
  * Look up the metadata (struct kmemleak_object) corresponding to ptr and
  * delete it.
  */
-static void delete_object_full(unsigned long ptr, unsigned int objflags)
+static void delete_object_full(kmemleak_addr_t ptr, unsigned int objflags)
 {
 	struct kmemleak_object *object;
 
@@ -881,11 +915,12 @@ static void delete_object_full(unsigned long ptr, unsigned int objflags)
  * delete it. If the memory block is partially freed, the function may create
  * additional metadata for the remaining parts of the block.
  */
-static void delete_object_part(unsigned long ptr, size_t size,
+static void delete_object_part(kmemleak_addr_t ptr, size_t size,
 			       unsigned int objflags)
 {
 	struct kmemleak_object *object, *object_l, *object_r;
-	unsigned long start, end, flags;
+	kmemleak_addr_t start, end;
+	unsigned long flags;
 
 	object_l = __alloc_object(GFP_KERNEL);
 	if (!object_l)
@@ -922,8 +957,8 @@ unlock:
 		__delete_object(object);
 	} else {
 #ifdef DEBUG
-		kmemleak_warn("Partially freeing unknown object at 0x%08lx (size %zu)\n",
-			      ptr, size);
+		kmemleak_warn("Partially freeing unknown object at 0x%08llx (size %zu)\n",
+			      (unsigned long long)ptr, size);
 #endif
 	}
 
@@ -950,7 +985,7 @@ static void paint_it(struct kmemleak_object *object, int color)
 	raw_spin_unlock_irqrestore(&object->lock, flags);
 }
 
-static void paint_ptr(unsigned long ptr, int color, unsigned int objflags)
+static void paint_ptr(kmemleak_addr_t ptr, int color, unsigned int objflags)
 {
 	struct kmemleak_object *object;
 
@@ -978,7 +1013,7 @@ static void make_gray_object(unsigned long ptr)
  * Mark the object as black-colored so that it is ignored from scans and
  * reporting.
  */
-static void make_black_object(unsigned long ptr, unsigned int objflags)
+static void make_black_object(kmemleak_addr_t ptr, unsigned int objflags)
 {
 	paint_ptr(ptr, KMEMLEAK_BLACK, objflags);
 }
@@ -1025,7 +1060,7 @@ static void add_scan_area(unsigned long ptr, size_t size, gfp_t gfp)
 	}
 
 	untagged_ptr = (unsigned long)kasan_reset_tag((void *)ptr);
-	untagged_objp = (unsigned long)kasan_reset_tag((void *)object->pointer);
+	untagged_objp = (unsigned long)kasan_reset_tag((void *)(unsigned long)object->pointer);
 
 	if (scan_area_cache)
 		area = kmem_cache_alloc_noprof(scan_area_cache,
@@ -1376,7 +1411,7 @@ void __ref kmemleak_alloc_phys(phys_addr_t phys, size_t size, gfp_t gfp)
 		 * Create object with OBJECT_PHYS flag and
 		 * assume min_count 0.
 		 */
-		create_object_phys((unsigned long)phys, size, 0, gfp);
+		create_object_phys(phys, size, 0, gfp);
 }
 EXPORT_SYMBOL(kmemleak_alloc_phys);
 
@@ -1392,7 +1427,7 @@ void __ref kmemleak_free_part_phys(phys_addr_t phys, size_t size)
 	pr_debug("%s(0x%px)\n", __func__, &phys);
 
 	if (READ_ONCE(kmemleak_enabled))
-		delete_object_part((unsigned long)phys, size, OBJECT_PHYS);
+		delete_object_part(phys, size, OBJECT_PHYS);
 }
 EXPORT_SYMBOL(kmemleak_free_part_phys);
 
@@ -1406,7 +1441,7 @@ void __ref kmemleak_ignore_phys(phys_addr_t phys)
 	pr_debug("%s(0x%px)\n", __func__, &phys);
 
 	if (READ_ONCE(kmemleak_enabled))
-		make_black_object((unsigned long)phys, OBJECT_PHYS);
+		make_black_object(phys, OBJECT_PHYS);
 }
 EXPORT_SYMBOL(kmemleak_ignore_phys);
 
@@ -1427,13 +1462,15 @@ static bool update_checksum(struct kmemleak_object *object)
 
 		object->checksum = 0;
 		for_each_possible_cpu(cpu) {
-			void *ptr = per_cpu_ptr((void __percpu *)object->pointer, cpu);
+			void *ptr = per_cpu_ptr((void __percpu *)(unsigned long)object->pointer,
+						 cpu);
 
 			object->checksum = crc32(object->checksum,
 						 kasan_reset_tag((void *)ptr), object->size);
 		}
 	} else {
-		object->checksum = crc32(0, kasan_reset_tag((void *)object->pointer), object->size);
+		object->checksum = crc32(0, kasan_reset_tag((void *)(unsigned long)object->pointer),
+					 object->size);
 	}
 	kasan_enable_current();
 	kcsan_enable_current();
@@ -1646,7 +1683,8 @@ static void scan_object(struct kmemleak_object *object)
 		unsigned int cpu;
 
 		for_each_possible_cpu(cpu) {
-			void *start = per_cpu_ptr((void __percpu *)object->pointer, cpu);
+			void *start = per_cpu_ptr((void __percpu *)(unsigned long)object->pointer,
+						  cpu);
 			void *end = start + object->size;
 
 			scan_block(start, end, object);
@@ -1660,8 +1698,8 @@ static void scan_object(struct kmemleak_object *object)
 	} else if (hlist_empty(&object->area_list) ||
 	    object->flags & OBJECT_FULL_SCAN) {
 		void *start = object->flags & OBJECT_PHYS ?
-				__va((phys_addr_t)object->pointer) :
-				(void *)object->pointer;
+				__va(object->pointer) :
+				(void *)(unsigned long)object->pointer;
 		void *end = start + object->size;
 		void *next;
 
@@ -1989,7 +2027,7 @@ static int __kmemleak_scan(bool full)
 		/* ignore objects outside lowmem (paint them black) */
 		if ((object->flags & OBJECT_PHYS) &&
 		   !(object->flags & OBJECT_NO_SCAN)) {
-			unsigned long phys = object->pointer;
+			phys_addr_t phys = object->pointer;
 
 			if (PHYS_PFN(phys) < min_low_pfn ||
 			    PHYS_PFN(phys + object->size) > max_low_pfn)
@@ -2363,7 +2401,7 @@ static int kmemleak_open(struct inode *inode, struct file *file)
 	return seq_open(file, &kmemleak_seq_ops);
 }
 
-static bool __dump_str_object_info(unsigned long addr, unsigned int objflags)
+static bool __dump_str_object_info(kmemleak_addr_t addr, unsigned int objflags)
 {
 	unsigned long flags;
 	struct kmemleak_object *object;
@@ -2383,18 +2421,22 @@ static bool __dump_str_object_info(unsigned long addr, unsigned int objflags)
 
 static int dump_str_object_info(const char *str)
 {
-	unsigned long addr;
 	bool found = false;
+	u64 addr;
 
-	if (kstrtoul(str, 0, &addr))
+	if (kstrtou64(str, 0, &addr))
 		return -EINVAL;
 
-	found |= __dump_str_object_info(addr, 0);
-	found |= __dump_str_object_info(addr, OBJECT_PHYS);
-	found |= __dump_str_object_info(addr, OBJECT_PERCPU);
+	if (addr <= ULONG_MAX) {
+		found |= __dump_str_object_info(addr, 0);
+		found |= __dump_str_object_info(addr, OBJECT_PERCPU);
+	}
+	if (addr <= PHYS_ADDR_MAX)
+		found |= __dump_str_object_info(addr, OBJECT_PHYS);
 
 	if (!found) {
-		pr_info("Unknown object at 0x%08lx\n", addr);
+		pr_info("Unknown object at 0x%08llx\n",
+			(unsigned long long)addr);
 		return -EINVAL;
 	}
 
