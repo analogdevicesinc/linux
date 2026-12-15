@@ -34,6 +34,9 @@ properties:
     maxItems: 1
     minItems: 1
 
+  vref-supply:
+    description: Reference voltage of the ADC, the HADC0_VREFP pin.
+
 required:
   - compatible
   - reg
