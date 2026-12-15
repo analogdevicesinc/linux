@@ -187,6 +187,8 @@ static __maybe_unused int32_t adi_adrv910x_Ssi_Tx_TestMode_Configure_Validate(ad
 /* Samples (and minimum time) the Tx test checkers look at in each check */
 #define ADI_ADRV910X_SSI_TX_CHECK_SAMPLES 32U
 #define ADI_ADRV910X_SSI_TX_CHECK_MIN_US 1000U
+/* Samples for the LVDS Tx error counter to be latched (it takes ~3 at 24kSPS) */
+#define ADI_ADRV910X_SSI_TX_LSSI_LATCH_SAMPLES 4U
 
 /* Wait for the given number of Tx samples, but at least min_us. */
 static int32_t adi_adrv910x_Ssi_Tx_SamplesWait(adi_adrv910x_Device_t *device,
@@ -666,7 +668,12 @@ int32_t adi_adrv910x_Ssi_Tx_TestMode_Status_Inspect(adi_adrv910x_Device_t *devic
 					ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugAfterFifoErrorClear_Set, device, 0x0);
 				}
 				ADI_EXPECT(adi_adrv910x_Ssi_Tx_SamplesWait, device, channel, ADI_ADRV910X_SSI_TX_CHECK_SAMPLES, ADI_ADRV910X_SSI_TX_CHECK_MIN_US);
+				/*
+				 * At low rates, latching the counter takes longer than the SPI accesses and reading
+				 * it right away returns the previous latched value.
+				 */
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x1);
+				ADI_EXPECT(adi_adrv910x_Ssi_Tx_SamplesWait, device, channel, ADI_ADRV910X_SSI_TX_LSSI_LATCH_SAMPLES, 0);
 				ADI_EXPECT(adrv910x_NvsRegmapTx_LssiTxDebugErrorCounterRead_Set, device, 0x0);
 				if (ADI_ADRV910X_SSI_TESTMODE_DATA_PRBS7 == ssiTestModeConfig->testData)
 				{
