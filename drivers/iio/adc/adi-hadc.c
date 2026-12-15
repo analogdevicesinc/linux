@@ -11,6 +11,7 @@
 
 #include <linux/bitops.h>
 #include <linux/bits.h>
+#include <linux/compiler.h>
 #include <linux/regulator/consumer.h>
 #include <linux/iio/iio.h>
 #include <linux/iio/buffer.h>
@@ -119,7 +120,11 @@ struct adi_hadc {
 	u16 data[ARRAY_SIZE(adi_hadc_channels)];
 	int offset[ARRAY_SIZE(adi_hadc_channels)];
 
-	/* Gain correction of each channel, in millionths */
+	/*
+	 * Gain correction of each channel, in millionths. write_raw() changes
+	 * it while the interrupt handler may be using it, hence READ_ONCE()
+	 * and WRITE_ONCE().
+	 */
 	u32 calibscale[ARRAY_SIZE(adi_hadc_channels)];
 };
 
@@ -184,7 +189,7 @@ static int adi_hadc_update_scan_mode(struct iio_dev *idev,
 
 static u16 adi_hadc_calibrate(struct adi_hadc *hadc, int channel, u32 raw)
 {
-	u64 val = (u64)raw * hadc->calibscale[channel];
+	u64 val = (u64)raw * READ_ONCE(hadc->calibscale[channel]);
 
 	return min(DIV_ROUND_CLOSEST_ULL(val, MICRO), DATA_MASK);
 }
@@ -240,6 +245,7 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 			     int *val, int *val2, long mask)
 {
 	struct adi_hadc *hadc = iio_priv(idev);
+	u32 calibscale;
 	int ret;
 
 	switch (mask) {
@@ -257,8 +263,9 @@ static int adi_hadc_read_raw(struct iio_dev *idev,
 		*val2 = 12;
 		return IIO_VAL_FRACTIONAL_LOG2;
 	case IIO_CHAN_INFO_CALIBSCALE:
-		*val = hadc->calibscale[chan->channel] / MICRO;
-		*val2 = hadc->calibscale[chan->channel] % MICRO;
+		calibscale = READ_ONCE(hadc->calibscale[chan->channel]);
+		*val = calibscale / MICRO;
+		*val2 = calibscale % MICRO;
 		return IIO_VAL_INT_PLUS_MICRO;
 	default:
 		return -EINVAL;
@@ -281,7 +288,7 @@ static int adi_hadc_write_raw(struct iio_dev *idev,
 		/* The gain has to be above 0 and below 2 */
 		if (val < 0 || val > 1 || val2 < 0 || (!val && !val2))
 			return -EINVAL;
-		hadc->calibscale[chan->channel] = val * MICRO + val2;
+		WRITE_ONCE(hadc->calibscale[chan->channel], val * MICRO + val2);
 		return 0;
 	default:
 		return -EINVAL;
