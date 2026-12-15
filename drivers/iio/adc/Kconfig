@@ -570,13 +570,13 @@ config ADI_HADC
 	select IIO_BUFFER
 	select IIO_KFIFO_BUF
 	help
-            Say yes here to build support for the Housekeeping ADC (HADC) on
-            Analog Devices ADSP-SC59x SoCs. The channels are available through
-            the IIO sysfs interface and to other drivers through the IIO
-            consumer API.
+	  Say yes here to build support for the Housekeeping ADC (HADC) on
+	  Analog Devices ADSP-SC59x SoCs. The channels are available through
+	  the IIO sysfs interface and to other drivers through the IIO
+	  consumer API.
 
-            To compile this driver as a module, choose M here: the module will
-            be called adi-hadc.
+	  To compile this driver as a module, choose M here: the module will
+	  be called adi-hadc.
 
 config ASPEED_ADC
 	tristate "Aspeed ADC"
