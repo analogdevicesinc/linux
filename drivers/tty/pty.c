@@ -823,10 +823,10 @@ static int ptmx_open(struct inode *inode, struct file *filp)
 
 	tty_debug_hangup(tty, "opening (count=%d)\n", tty->count);
 
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 	return 0;
 err_release:
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 	// This will also put-ref the fsi
 	tty_release(inode, filp);
 	return retval;

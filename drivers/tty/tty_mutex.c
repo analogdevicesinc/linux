@@ -9,14 +9,14 @@
  * Getting the big tty mutex.
  */
 
-void tty_lock(struct tty_struct *tty)
+void tty_lock_ref(struct tty_struct *tty)
 {
 	tty_kref_get(tty);
 	mutex_lock(&tty->legacy_mutex);
 }
-EXPORT_SYMBOL(tty_lock);
+EXPORT_SYMBOL(tty_lock_ref);
 
-int tty_lock_interruptible(struct tty_struct *tty)
+int tty_lock_interruptible_ref(struct tty_struct *tty)
 {
 	int ret;
 
@@ -27,23 +27,23 @@ int tty_lock_interruptible(struct tty_struct *tty)
 	return ret;
 }
 
-void tty_unlock(struct tty_struct *tty)
+void tty_unlock_ref(struct tty_struct *tty)
 {
 	mutex_unlock(&tty->legacy_mutex);
 	tty_kref_put(tty);
 }
-EXPORT_SYMBOL(tty_unlock);
+EXPORT_SYMBOL(tty_unlock_ref);
 
 void tty_lock_slave(struct tty_struct *tty)
 {
 	if (tty && tty != tty->link)
-		tty_lock(tty);
+		tty_lock_ref(tty);
 }
 
 void tty_unlock_slave(struct tty_struct *tty)
 {
 	if (tty && tty != tty->link)
-		tty_unlock(tty);
+		tty_unlock_ref(tty);
 }
 
 void tty_set_lock_subclass(struct tty_struct *tty)

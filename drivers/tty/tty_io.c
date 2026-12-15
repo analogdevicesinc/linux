@@ -578,10 +578,10 @@ static void __tty_hangup(struct tty_struct *tty, int exit_session)
 
 	f = tty_release_redirect(tty);
 
-	tty_lock(tty);
+	tty_lock_ref(tty);
 
 	if (test_bit(TTY_HUPPED, &tty->flags)) {
-		tty_unlock(tty);
+		tty_unlock_ref(tty);
 		return;
 	}
 
@@ -651,7 +651,7 @@ static void __tty_hangup(struct tty_struct *tty, int exit_session)
 	 */
 	set_bit(TTY_HUPPED, &tty->flags);
 	clear_bit(TTY_HUPPING, &tty->flags);
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 
 	if (f)
 		fput(f);
@@ -1378,7 +1378,7 @@ struct tty_struct *tty_init_dev(struct tty_driver *driver, int idx)
 		goto err_module_put;
 	}
 
-	tty_lock(tty);
+	tty_lock_ref(tty);
 	retval = tty_driver_install_tty(driver, tty);
 	if (retval < 0)
 		goto err_free_tty;
@@ -1411,7 +1411,7 @@ struct tty_struct *tty_init_dev(struct tty_driver *driver, int idx)
 	return tty;
 
 err_free_tty:
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 	free_tty_struct(tty);
 err_module_put:
 	module_put(driver->owner);
@@ -1423,7 +1423,7 @@ err_release_tty:
 	tty_info_ratelimited(tty, "ldisc open failed (%d), clearing slot %d\n",
 			     retval, idx);
 err_release_lock:
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 	release_tty(tty, idx);
 	return ERR_PTR(retval);
 }
@@ -1669,7 +1669,7 @@ int tty_kopen_finish(struct tty_struct *tty)
 		clear_bit(TTY_HUPPED, &tty->flags);
 	}
 
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 
 	return ret;
 }
@@ -1688,10 +1688,10 @@ EXPORT_SYMBOL_GPL(tty_kopen_finish);
  */
 void tty_close(struct tty_struct *tty)
 {
-	tty_lock(tty);
+	tty_lock_ref(tty);
 	if (tty->ops->close)
 		tty->ops->close(tty, NULL);
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 }
 EXPORT_SYMBOL_GPL(tty_close);
 
@@ -1754,7 +1754,7 @@ int tty_release(struct inode *inode, struct file *filp)
 	if (tty_paranoia_check(tty, inode, __func__))
 		return 0;
 
-	tty_lock(tty);
+	tty_lock_ref(tty);
 	check_tty_count(tty, __func__);
 
 	__tty_fasync(-1, filp, 0);
@@ -1765,7 +1765,7 @@ int tty_release(struct inode *inode, struct file *filp)
 		o_tty = tty->link;
 
 	if (tty_release_checks(tty, idx)) {
-		tty_unlock(tty);
+		tty_unlock_ref(tty);
 		return 0;
 	}
 
@@ -1868,7 +1868,7 @@ int tty_release(struct inode *inode, struct file *filp)
 	final = !tty->count && !(o_tty && o_tty->count);
 
 	tty_unlock_slave(o_tty);
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 
 	/* At this point, the tty->count == 0 should ensure a dead tty
 	 * cannot be re-opened by a racing opener.
@@ -1908,12 +1908,12 @@ static struct tty_struct *tty_open_current_tty(dev_t device, struct file *filp)
 
 	filp->f_flags |= O_NONBLOCK; /* Don't let /dev/tty block */
 	/* noctty = 1; */
-	tty_lock(tty);
+	tty_lock_ref(tty);
 	tty_kref_put(tty);	/* safe to drop the kref now */
 
 	retval = tty_reopen(tty);
 	if (retval < 0) {
-		tty_unlock(tty);
+		tty_unlock_ref(tty);
 		tty = ERR_PTR(retval);
 	}
 	return tty;
@@ -2086,7 +2086,7 @@ static struct tty_struct *tty_open_by_driver(dev_t device,
 			goto out;
 		}
 		mutex_unlock(&tty_mutex);
-		retval = tty_lock_interruptible(tty);
+		retval = tty_lock_interruptible_ref(tty);
 		tty_kref_put(tty);  /* drop kref from tty_driver_lookup_tty() */
 		if (retval) {
 			if (retval == -EINTR)
@@ -2096,7 +2096,7 @@ static struct tty_struct *tty_open_by_driver(dev_t device,
 		}
 		retval = tty_reopen(tty);
 		if (retval < 0) {
-			tty_unlock(tty);
+			tty_unlock_ref(tty);
 			tty = ERR_PTR(retval);
 		}
 	} else { /* Returns with the tty_lock held for now */
@@ -2172,7 +2172,7 @@ retry_open:
 	if (retval) {
 		tty_debug_hangup(tty, "open error %d, releasing\n", retval);
 
-		tty_unlock(tty); /* need to call tty_release without BTM */
+		tty_unlock_ref(tty); /* need to call tty_release without BTM */
 		tty_release(inode, filp);
 		if (retval != -ERESTARTSYS)
 			return retval;
@@ -2197,7 +2197,7 @@ retry_open:
 		  tty->driver->subtype == PTY_TYPE_MASTER);
 	if (!noctty)
 		tty_open_proc_set_tty(filp, tty);
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 	return 0;
 }
 
@@ -2277,10 +2277,10 @@ static int tty_fasync(int fd, struct file *filp, int on)
 	struct tty_struct *tty = file_tty(filp);
 	int retval = -ENOTTY;
 
-	tty_lock(tty);
+	tty_lock_ref(tty);
 	if (!tty_hung_up_p(filp))
 		retval = __tty_fasync(fd, filp, on);
-	tty_unlock(tty);
+	tty_unlock_ref(tty);
 
 	return retval;
 }
