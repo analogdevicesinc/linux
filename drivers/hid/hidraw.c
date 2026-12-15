@@ -58,6 +58,8 @@ static ssize_t hidraw_read_report(struct kiocb *iocb, struct iov_iter *to)
 
 	if (hidraw_is_revoked(list))
 		return -ENODEV;
+	if (!count)
+		return 0;
 
 	mutex_lock(&list->read_mutex);
 
@@ -116,11 +118,17 @@ out:
 
 /*
  * One report is returned per read(), and per segment for readv() as the VFS
- * calls ->read() once per segment. Do the same here.
+ * calls ->read() once per segment. Do the same here. Once data has been
+ * returned, don't block waiting for further reports; return what we have.
  */
 static ssize_t hidraw_read(struct kiocb *iocb, struct iov_iter *to)
 {
+	int saved_flags = iocb->ki_flags;
 	ssize_t ret = 0;
+
+	/* only an iovec has segments set by the caller */
+	if (!iter_is_iovec(to) && !iov_iter_is_kvec(to))
+		return hidraw_read_report(iocb, to);
 
 	do {
 		size_t len = iov_iter_single_seg_count(to);
@@ -138,8 +146,11 @@ static ssize_t hidraw_read(struct kiocb *iocb, struct iov_iter *to)
 		iov_iter_advance(to, nr);
 		if (nr != len)
 			break;
+		/* never sleep for the remaining segments */
+		iocb->ki_flags |= IOCB_NOWAIT;
 	} while (iov_iter_count(to));
 
+	iocb->ki_flags = saved_flags;
 	return ret;
 }
 
