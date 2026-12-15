@@ -1951,6 +1951,7 @@ static int do_garbage_collect(struct f2fs_sb_info *sbi,
 	while (segno < end_segno) {
 		unsigned int cur_segno;
 		unsigned int block_end_segno;
+		bool is_log;
 
 		/* find segment summary of victim */
 		struct f2fs_cached_block *sum_entry =
@@ -1968,7 +1969,16 @@ static int do_garbage_collect(struct f2fs_sb_info *sbi,
 		if (unlikely(freezing(current)))
 			goto next_block;
 
-		if (is_cursec(sbi, GET_SEC_FROM_SEG(sbi, segno))) {
+		/*
+		 * f2fs_do_replace_block() may switch a curseg to this segment
+		 * and back under sentry_lock, so check curseg w/ it held to
+		 * avoid seeing the transient state.
+		 */
+		down_read(&SIT_I(sbi)->sentry_lock);
+		is_log = is_cursec(sbi, GET_SEC_FROM_SEG(sbi, segno));
+		up_read(&SIT_I(sbi)->sentry_lock);
+
+		if (is_log) {
 			f2fs_err(sbi, "%s: segment %u is used by log",
 							__func__, segno);
 			f2fs_bug_on(sbi, 1);
