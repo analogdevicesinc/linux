@@ -2076,6 +2076,7 @@ int f2fs_gc(struct f2fs_sb_info *sbi, struct f2fs_gc_control *gc_control)
 	};
 	unsigned int skipped_round = 0, round = 0;
 	unsigned int upper_secs;
+	bool checkpointed = false;
 
 	trace_f2fs_gc_begin(sbi->sb, gc_type, gc_control->no_bg_gc,
 				gc_control->nr_free_secs,
@@ -2116,6 +2117,7 @@ gc_more:
 				goto stop;
 			/* Reset due to checkpoint */
 			sec_freed = 0;
+			checkpointed = true;
 		}
 	}
 
@@ -2137,6 +2139,31 @@ retry:
 			f2fs_unpin_all_sections(sbi, false);
 			goto retry;
 		}
+		/*
+		 * If no collectable dirty segment is available for FG_GC while
+		 * dirty checkpointable metadata blocks are holding up free
+		 * sections, write a checkpoint to flush them and reclaim or
+		 * dirty obsolete segments before giving up.
+		 */
+		if (ret == -ENODATA && gc_type == FG_GC &&
+		    segno == NULL_SEGNO &&
+		    !is_sbi_flag_set(sbi, SBI_CP_DISABLED) &&
+		    !checkpointed &&
+		    has_not_enough_free_secs_for_cp(sbi)) {
+			stat_inc_cp_call_count(sbi, TOTAL_CALL);
+			ret = f2fs_write_checkpoint(sbi, &cpc);
+			if (ret)
+				goto stop;
+			/* Reset due to checkpoint */
+			sec_freed = 0;
+			checkpointed = true;
+			if (has_enough_free_secs(sbi, 0, 0) &&
+			    !gc_control->err_gc_skipped &&
+			    (gc_control->no_bg_gc ||
+			     total_sec_freed >= gc_control->nr_free_secs))
+				goto stop;
+			goto go_gc_more;
+		}
 		goto stop;
 	}
 
@@ -2145,6 +2172,9 @@ retry:
 				gc_control->one_time);
 	if (seg_freed < 0)
 		goto stop;
+
+	if (seg_freed)
+		checkpointed = false;
 
 	total_freed += seg_freed;
 
@@ -2192,6 +2222,7 @@ retry:
 			goto stop;
 		/* Reset due to checkpoint */
 		sec_freed = 0;
+		checkpointed = true;
 	}
 go_gc_more:
 	segno = NULL_SEGNO;

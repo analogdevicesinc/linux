@@ -665,7 +665,8 @@ static inline void get_additional_blocks_required(struct f2fs_sb_info *sbi,
  * needs to account dirty data as well in lfs mode when checkpoint
  * is disabled.
  */
-static inline int __get_secs_required(struct f2fs_sb_info *sbi)
+static inline unsigned int __get_secs_required_blocks(struct f2fs_sb_info *sbi,
+						      bool include_data)
 {
 	unsigned int total_node_blocks = get_nr_caches(sbi, F2FS_DIRTY_NODES) +
 					get_nr_caches(sbi, F2FS_DIRTY_DENTS) +
@@ -674,7 +675,7 @@ static inline int __get_secs_required(struct f2fs_sb_info *sbi)
 	unsigned int total_data_blocks = 0;
 	bool separate_dent = true;
 
-	if (f2fs_lfs_mode(sbi))
+	if (include_data)
 		total_data_blocks = get_nr_caches(sbi, F2FS_DIRTY_DATA);
 
 	/*
@@ -694,6 +695,25 @@ static inline int __get_secs_required(struct f2fs_sb_info *sbi)
 	return DIV_ROUND_UP(total_node_blocks, CAP_BLKS_PER_SEC(sbi)) +
 			DIV_ROUND_UP(total_dent_blocks, CAP_BLKS_PER_SEC(sbi)) +
 			DIV_ROUND_UP(total_data_blocks, CAP_BLKS_PER_SEC(sbi));
+}
+
+static inline int __get_secs_required(struct f2fs_sb_info *sbi)
+{
+	return __get_secs_required_blocks(sbi, f2fs_lfs_mode(sbi));
+}
+
+static inline bool has_not_enough_free_secs_for_cp(struct f2fs_sb_info *sbi)
+{
+	unsigned int cp_secs;
+
+	if (unlikely(is_sbi_flag_set(sbi, SBI_POR_DOING)))
+		return false;
+
+	cp_secs = __get_secs_required_blocks(sbi, false);
+	if (!cp_secs)
+		return false;
+
+	return free_sections(sbi) < reserved_sections(sbi) + cp_secs;
 }
 
 static inline bool has_not_enough_free_secs(struct f2fs_sb_info *sbi,
