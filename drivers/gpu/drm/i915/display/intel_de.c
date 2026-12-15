@@ -627,12 +627,20 @@ void intel_de_init(struct intel_display *display)
 		else
 			display->mmio.funcs = &i9xx_mmio_funcs;
 	} else {
-		if (DISPLAY_VER(display) >= 30)
+		/*
+		 * TODO: On BMG FPGA_DBG_RM_NOCLAIM is stuck on
+		 * while PG1 is disabled. Thus unclaimed register
+		 * detection will give false positives while DC5/6
+		 * is possible. For now disable it altogether.
+		 */
+		if (display->platform.battlemage)
+			display->mmio.funcs = &i9xx_mmio_funcs;
+		else if (DISPLAY_VER(display) >= 30)
 			display->mmio.funcs = &ptl_mmio_funcs;
 		else if (DISPLAY_VER(display) >= 20)
 			display->mmio.funcs = &lnl_mmio_funcs;
 		else
-			display->mmio.funcs = &i9xx_mmio_funcs;
+			display->mmio.funcs = &tgl_mmio_funcs;
 	}
 
 	if (display->mmio.funcs->check_for_unclaimed_mmio)
