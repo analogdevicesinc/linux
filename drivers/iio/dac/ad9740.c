@@ -161,11 +161,11 @@ static const struct iio_buffer_setup_ops ad9740_buffer_setup_ops = {
 	.output = 1, \
 	.ext_info = ad9740_ext_info, \
 	.scan_type = { \
-		.sign = 'u', \
+		.sign = 's', \
 		.realbits = (bits), \
 		.storagebits = 16, \
 		.shift = (shft), \
-		.endianness = IIO_BE, \
+		.endianness = IIO_LE, \
 	}, \
 }
 
