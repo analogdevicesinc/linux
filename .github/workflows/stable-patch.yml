@@ -114,13 +114,17 @@ jobs:
       - name: Get sources
         run: |
           file=$(echo "${{ github.workflow_ref }}" | cut -d'/' -f3- | cut -d'@' -f1)
-          workflow_ref=$(awk '
+          workflow_ref=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/${{ github.workflow_sha }}/$file" | awk '
             $0 ~ "uses:" && $0 ~ job".yml" {
               sub(/^[[:space:]]*uses:[[:space:]]*/, "", $0);
               print $0;
               exit
             }
-          ' "$file")
+          ')
+          if [[ -z "$workflow_ref" ]]; then
+            workflow_ref="$GITHUB_REPOSITORY/$file@${{ github.workflow_sha }}"
+          fi
           echo $workflow_ref
 
           org_repo="$(echo "$workflow_ref" | cut -d'/' -f1-2)"
