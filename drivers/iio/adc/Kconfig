@@ -566,7 +566,6 @@ config ADI_AXI_ADC
 config ADI_HADC
 	tristate "Analog Devices Housekeeping ADC"
 	depends on ARCH_SC59X || ARCH_SC59X_64 || COMPILE_TEST
-	depends on OF
 	select IIO_BUFFER
 	select IIO_KFIFO_BUF
 	help
