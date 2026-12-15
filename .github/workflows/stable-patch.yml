@@ -112,18 +112,38 @@ jobs:
           git worktree remove --force "$rules_worktree"
 
       - name: Get sources
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ci_ref: ${{ github.workflow_sha }}
         run: |
+          file=$(echo "${{ github.workflow_ref }}" | cut -d'/' -f3- | cut -d'@' -f1)
+          workflow_ref=$(awk '
+            $0 ~ "uses:" && $0 ~ job".yml" {
+              sub(/^[[:space:]]*uses:[[:space:]]*/, "", $0);
+              print $0;
+              exit
+            }
+          ' "$file")
+          echo $workflow_ref
+
+          org_repo="$(echo "$workflow_ref" | cut -d'/' -f1-2)"
+          ref="$(echo "$workflow_ref" | cut -d'@' -f2)"
+
           ci_worktree=$(mktemp -d)
-          for f in ci/merge_conflict.py ci/build.sh ci/symbols_depend.py ci/touched_kconfig.awk \
-                   arch/arm/configs/adi_ci_defconfig arch/arm64/configs/adi_ci_defconfig \
-                   arch/x86/configs/adi_ci_defconfig; do
-            mkdir -p "$ci_worktree/$(dirname "$f")"
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o "$ci_worktree/$f" \
-              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$ci_ref/$f"
-          done
+          cd "$ci_worktree"
+
+          get_file () {
+            echo https://raw.githubusercontent.com/$org_repo/$ref/$1
+            curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -o $1 \
+                https://raw.githubusercontent.com/$org_repo/$ref/$1
+          }
+
+          mkdir -p ci
+          mkdir -p arch/arm/configs arch/arm64/configs arch/x86/configs
+          get_file ci/merge_conflict.py
+          get_file ci/build.sh
+          get_file ci/symbols_depend.py
+          get_file ci/touched_kconfig.awk
+          get_file arch/arm/configs/adi_ci_defconfig
+          get_file arch/arm64/configs/adi_ci_defconfig
+          get_file arch/x86/configs/adi_ci_defconfig
 
           echo "CI_WORKTREE=$ci_worktree" >> "$GITHUB_ENV"
           echo "sh_source=$ci_worktree/ci/build.sh" >> "$GITHUB_ENV"
