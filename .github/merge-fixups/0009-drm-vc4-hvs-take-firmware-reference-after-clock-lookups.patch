@@ -1,0 +1,50 @@
+drm/vc4: hvs: take the firmware reference after the clock lookups
+
+Stable commit c52881da8a4b ("drm/vc4: Fix firmware reference leak in
+vc4_hvs_bind()", upstream af200e91c7b9) moves the rpi_firmware_find_node()
+and rpi_firmware_get() calls below the core clock lookup, so that the
+firmware and device node references are not leaked when devm_clk_get()
+fails. In the stable tree that code lives in vc4_hvs_bind(), but the
+hunk conflicted with rpi-6.12.y, which reworked the HVS setup
+(__vc4_hvs_alloc() / vc4_hvs_bind() split, BCM2712 "core"/"disp" clocks),
+so the conflict was resolved keeping the downstream code and the fix was
+not applied.
+
+Apply the upstream approach to the downstream vc4_hvs_bind(): look up the
+firmware after both the core and the disp clocks, right before reading
+the firmware property and releasing the reference.
+
+--- a/drivers/gpu/drm/vc4/vc4_hvs.c
++++ b/drivers/gpu/drm/vc4/vc4_hvs.c
+@@ -2037,15 +2037,6 @@
+ 		struct device_node *node;
+ 		unsigned int max_rate;
+ 
+-		node = rpi_firmware_find_node();
+-		if (!node)
+-			return -EINVAL;
+-
+-		firmware = rpi_firmware_get(node);
+-		of_node_put(node);
+-		if (!firmware)
+-			return -EPROBE_DEFER;
+-
+ 		hvs->core_clk = devm_clk_get(&pdev->dev,
+ 					     (vc4->gen >= VC4_GEN_6_C) ? "core" : NULL);
+ 		if (IS_ERR(hvs->core_clk)) {
+@@ -2060,6 +2051,15 @@
+ 			return PTR_ERR(hvs->disp_clk);
+ 		}
+ 
++		node = rpi_firmware_find_node();
++		if (!node)
++			return -EINVAL;
++
++		firmware = rpi_firmware_get(node);
++		of_node_put(node);
++		if (!firmware)
++			return -EPROBE_DEFER;
++
+ 		max_rate = rpi_firmware_clk_get_max_rate(firmware,
+ 							 RPI_FIRMWARE_CORE_CLK_ID);
+ 		rpi_firmware_put(firmware);
