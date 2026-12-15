@@ -507,13 +507,4 @@ int vt_ioctl(struct tty_struct *tty, unsigned int cmd, unsigned long arg);
 long vt_compat_ioctl(struct tty_struct *tty, unsigned int cmd,
 		unsigned long arg);
 
-/* tty_mutex.c */
-/* functions for preparation of BKL removal */
-void tty_lock_ref(struct tty_struct *tty);
-int  tty_lock_interruptible_ref(struct tty_struct *tty);
-void tty_unlock_ref(struct tty_struct *tty);
-void tty_lock_slave(struct tty_struct *tty);
-void tty_unlock_slave(struct tty_struct *tty);
-void tty_set_lock_subclass(struct tty_struct *tty);
-
 #endif

@@ -60,6 +60,12 @@ static inline void tty_unlock(struct tty_struct *tty)
 DEFINE_LOCK_GUARD_1(tty_lock, struct tty_struct, tty_lock(_T->lock),
 		    tty_unlock(_T->lock));
 
+void tty_lock_ref(struct tty_struct *tty);
+void tty_unlock_ref(struct tty_struct *tty);
+void tty_lock_slave(struct tty_struct *tty);
+void tty_unlock_slave(struct tty_struct *tty);
+void tty_set_lock_subclass(struct tty_struct *tty);
+
 /* Values for tty->flow_change */
 enum tty_flow_change {
 	TTY_FLOW_NO_CHANGE,

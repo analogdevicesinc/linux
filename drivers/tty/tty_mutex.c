@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/tty.h>
-#include <linux/export.h>
 #include "tty.h"
 
 /* Legacy tty mutex glue */
@@ -20,18 +19,6 @@ void tty_lock_ref(struct tty_struct *tty)
 	tty_kref_get(tty);
 	tty_lock(tty);
 }
-EXPORT_SYMBOL(tty_lock_ref);
-
-int tty_lock_interruptible_ref(struct tty_struct *tty)
-{
-	int ret;
-
-	tty_kref_get(tty);
-	ret = tty_lock_interruptible(tty);
-	if (ret)
-		tty_kref_put(tty);
-	return ret;
-}
 
 /**
  * tty_unlock_ref - unlock a tty and drop a reference to it
@@ -45,7 +32,6 @@ void tty_unlock_ref(struct tty_struct *tty)
 	tty_unlock(tty);
 	tty_kref_put(tty);
 }
-EXPORT_SYMBOL(tty_unlock_ref);
 
 void tty_lock_slave(struct tty_struct *tty)
 {
