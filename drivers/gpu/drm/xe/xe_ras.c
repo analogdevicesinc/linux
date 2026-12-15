@@ -664,7 +664,7 @@ static u8 handle_soc_internal_errors(struct xe_device *xe, struct xe_ras_error_a
 	memcpy(&raw_source, source, sizeof(raw_source));
 	xe_log_comp(xe, ras_sev_to_cper_sev(arr->counter.common.severity), SOC_INTERNAL,
 		    &arr->counter, sizeof(arr->counter),
-		    "Unknown error detected: 0x%08x\n", raw_source);
+		    "error detected: 0x%08x\n", raw_source);
 	return XE_RAS_RECOVERY_ACTION_RESET;
 }
 
@@ -720,7 +720,7 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 		break;
 	default:
 		xe_log_comp(xe, cper_sev, DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
-			    "Unknown error detected\n");
+			    "error detected: 0x%08x\n", info->category);
 		return XE_RAS_RECOVERY_ACTION_RESET;
 	}
 
