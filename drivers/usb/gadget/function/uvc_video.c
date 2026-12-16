@@ -651,6 +651,22 @@ static void uvcg_video_pump(struct work_struct *work)
 			break;
 		}
 
+		if (!is_bulk) {
+			unsigned int data_size;
+
+			/*
+			 * A buffer can be queued before STREAMON, when the request
+			 * layout is unset or still reflects a previous stream.
+			 */
+			data_size = buf->bytesused / video->reqs_per_frame;
+			if (buf->bytesused % video->reqs_per_frame)
+				data_size++;
+			data_size = min(data_size, video->req_size);
+			buf->req_payload_size = data_size +
+				min(video->req_size - data_size,
+				    UVCG_REQUEST_HEADER_LEN);
+		}
+
 		video->encode(req, video, buf);
 
 		spin_unlock_irqrestore(&queue->irqlock, flags);
@@ -844,4 +860,19 @@ int uvcg_video_init(struct uvc_video *video, struct uvc_device *uvc)
 	/* Initialize the video buffers queue. */
 	return uvcg_queue_init(&video->queue, uvc->v4l2_dev.dev->parent,
 			V4L2_BUF_TYPE_VIDEO_OUTPUT, &video->mutex);
+}
+
+void uvcg_video_deinit(struct uvc_video *video)
+{
+	kthread_cancel_work_sync(&video->hw_submit);
+
+	if (!IS_ERR_OR_NULL(video->kworker)) {
+		kthread_destroy_worker(video->kworker);
+		video->kworker = NULL;
+	}
+
+	if (video->async_wq) {
+		destroy_workqueue(video->async_wq);
+		video->async_wq = NULL;
+	}
 }
