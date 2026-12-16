@@ -47,6 +47,7 @@ struct irq_info {
 	int			irq;
 	spinlock_t		lock;	/* Protects list not the hash */
 	struct list_head	*head;
+	const char		*name;	/* owned copy for request_irq() */
 };
 
 #define IRQ_HASH_BITS		5	/* Can be adjusted later */
@@ -108,6 +109,8 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
  */
 static void serial_do_unlink(struct irq_info *i, struct uart_8250_port *up)
 {
+	lockdep_assert_held(&hash_mutex);
+
 	spin_lock_irq(&i->lock);
 
 	if (!list_empty(i->head)) {
@@ -122,6 +125,7 @@ static void serial_do_unlink(struct irq_info *i, struct uart_8250_port *up)
 	/* List empty so throw away the hash node */
 	if (i->head == NULL) {
 		hlist_del(&i->node);
+		kfree(i->name);
 		kfree(i);
 	}
 }
@@ -135,7 +139,7 @@ static struct irq_info *serial_get_or_create_irq_info(const struct uart_8250_por
 {
 	struct irq_info *i;
 
-	guard(mutex)(&hash_mutex);
+	lockdep_assert_held(&hash_mutex);
 
 	hash_for_each_possible(irq_lists, i, node, up->port.irq)
 		if (i->irq == up->port.irq)
@@ -144,6 +148,12 @@ static struct irq_info *serial_get_or_create_irq_info(const struct uart_8250_por
 	i = kzalloc_obj(*i);
 	if (i == NULL)
 		return ERR_PTR(-ENOMEM);
+
+	i->name = kstrdup(up->port.name, GFP_KERNEL);
+	if (!i->name) {
+		kfree(i);
+		return ERR_PTR(-ENOMEM);
+	}
 
 	spin_lock_init(&i->lock);
 	i->irq = up->port.irq;
@@ -156,6 +166,8 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 {
 	struct irq_info *i;
 	int ret;
+
+	guard(mutex)(&hash_mutex);
 
 	i = serial_get_or_create_irq_info(up);
 	if (IS_ERR(i))
@@ -172,7 +184,7 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 		i->head = &up->list;
 	}
 
-	ret = request_irq(up->port.irq, serial8250_interrupt, up->port.irqflags, up->port.name, i);
+	ret = request_irq(up->port.irq, serial8250_interrupt, up->port.irqflags, i->name, i);
 	if (ret < 0)
 		serial_do_unlink(i, up);
 
@@ -307,9 +319,6 @@ static void univ8250_release_irq(struct uart_8250_port *up)
 		serial_unlink_irq_chain(up);
 }
 
-const struct uart_ops *univ8250_port_base_ops;
-struct uart_ops univ8250_port_ops;
-
 static const struct uart_8250_ops univ8250_driver_ops = {
 	.setup_irq	= univ8250_setup_irq,
 	.release_irq	= univ8250_release_irq,
@@ -352,9 +361,6 @@ struct uart_8250_port *serial8250_setup_port(int index)
 	up->port.port_id = index;
 
 	serial8250_init_port(up);
-	if (!univ8250_port_base_ops)
-		univ8250_port_base_ops = up->port.ops;
-	up->port.ops = &univ8250_port_ops;
 
 	timer_setup(&up->timer, serial8250_timeout, 0);
 
@@ -686,8 +692,6 @@ static bool serial8250_match_port(const struct uart_port *port1,
 		return false;
 	else if (port1->iotype == UPIO_PORT)
 		return port1->iobase == port2->iobase;
-	else if (port1->iotype == UPIO_HUB6)
-		return hub6_match_port(port1, port2);
 	else if (uart_iotype_mmio(port1->iotype))
 		return port1->mapbase == port2->mapbase;
 	else
@@ -800,6 +804,7 @@ static int __serial8250_register_8250_port(struct uart_8250_port *uart,
 	 * Only call mctrl_gpio_init(), if the device has no ACPI
 	 * companion device
 	 */
+	uart->gpios = NULL;
 	if (uart->port.dev && !has_acpi_companion(uart->port.dev)) {
 		struct mctrl_gpios *gpios = mctrl_gpio_init(&uart->port, 0);
 		if (IS_ERR(gpios))
@@ -929,6 +934,7 @@ struct uart_8250_port *serial8250_register_8250_port(const struct uart_8250_port
 	ret = __serial8250_register_8250_port(uart, up);
 	if (ret < 0) {
 		uart->port.dev = NULL;
+		uart->gpios = NULL;
 		return ERR_PTR(ret);
 	}
 
@@ -953,6 +959,7 @@ void serial8250_unregister_port(struct uart_8250_port *uart)
 	}
 
 	uart_remove_one_port(&serial8250_reg, &uart->port);
+	uart->gpios = NULL;
 	if (serial8250_isa_devs) {
 		uart->port.flags &= ~UPF_BOOT_AUTOCONF;
 		uart->port.type = PORT_UNKNOWN;

@@ -31,7 +31,26 @@ static unsigned int dw8250_get_divisor(struct uart_port *p, unsigned int baud,
 
 	quot = p->uartclk / base_baud;
 	rem = p->uartclk % base_baud;
+
+	/*
+	 * A fraction close to one can round up to 2^dlf_size, which DLF
+	 * cannot hold. Carry the extra bit into the integer divisor.
+	 */
 	*frac = DIV_ROUND_CLOSEST(rem << d->dlf_size, base_baud);
+	if (*frac == BIT(d->dlf_size)) {
+		*frac = 0;
+		quot++;
+	}
+
+	/*
+	 * The integer divisor may already exceed UART_DIV_MAX before the
+	 * carry above, because the minimum baud rate is rounded down.
+	 * Clamp both parts to the largest supported divisor.
+	 */
+	if (quot > UART_DIV_MAX) {
+		quot = UART_DIV_MAX;
+		*frac = BIT(d->dlf_size) - 1;
+	}
 
 	return quot;
 }

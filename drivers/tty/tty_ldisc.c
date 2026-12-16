@@ -323,6 +323,9 @@ void tty_ldisc_unlock(struct tty_struct *tty)
 	/* Can be cleared here - ldisc_unlock will wake up writers firstly */
 	clear_bit(TTY_LDISC_CHANGING, &tty->flags);
 	__tty_ldisc_unlock(tty);
+	/* nonblocking I/O gets -EAGAIN while this is held, have it retry */
+	wake_up_interruptible(&tty->read_wait);
+	wake_up_interruptible(&tty->write_wait);
 }
 
 static int
