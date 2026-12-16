@@ -1470,7 +1470,7 @@ static int fsl_sai_read_dlcfg(struct fsl_sai *sai)
 
 	num_cfg = elems / 3;
 	/*  Add one more for default value */
-	cfg = devm_kcalloc(&pdev->dev, num_cfg + 1, sizeof(*cfg), GFP_KERNEL);
+	cfg = devm_kzalloc_objs(&pdev->dev, *cfg, num_cfg + 1);
 	if (!cfg)
 		return -ENOMEM;
 
@@ -1549,7 +1549,7 @@ static int fsl_sai_probe(struct platform_device *pdev)
 	u32 dmas[4];
 	u32 val;
 
-	sai = devm_kzalloc(dev, sizeof(*sai), GFP_KERNEL);
+	sai = devm_kzalloc_obj(dev, *sai);
 	if (!sai)
 		return -ENOMEM;
 
@@ -1928,6 +1928,9 @@ static int fsl_sai_runtime_suspend(struct device *dev)
 {
 	struct fsl_sai *sai = dev_get_drvdata(dev);
 
+	/* Block register access before disabling the clocks. */
+	regcache_cache_only(sai->regmap, true);
+
 	if (sai->mclk_streams & BIT(SNDRV_PCM_STREAM_CAPTURE))
 		clk_disable_unprepare(sai->mclk_clk[sai->mclk_id[0]]);
 
@@ -1938,8 +1941,6 @@ static int fsl_sai_runtime_suspend(struct device *dev)
 
 	if (sai->soc_data->flags & PMQOS_CPU_LATENCY)
 		cpu_latency_qos_remove_request(&sai->pm_qos_req);
-
-	regcache_cache_only(sai->regmap, true);
 
 	return 0;
 }
