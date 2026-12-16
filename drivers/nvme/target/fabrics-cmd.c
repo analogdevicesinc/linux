@@ -312,6 +312,15 @@ static void nvmet_execute_admin_connect(struct nvmet_req *req)
 		goto out;
 	}
 
+	if (le16_to_cpu(c->sqsize) >= NVME_AQ_DEPTH) {
+		pr_warn_ratelimited("admin sqsize %u is larger than %u\n",
+				    le16_to_cpu(c->sqsize), NVME_AQ_DEPTH - 1);
+		args.status = NVME_SC_CONNECT_INVALID_PARAM | NVME_STATUS_DNR;
+		args.error_loc = offsetof(struct nvmf_connect_command, sqsize);
+		args.result = IPO_IATTR_CONNECT_SQE(sqsize);
+		goto out;
+	}
+
 	d->subsysnqn[NVMF_NQN_FIELD_LEN - 1] = '\0';
 	d->hostnqn[NVMF_NQN_FIELD_LEN - 1] = '\0';
 

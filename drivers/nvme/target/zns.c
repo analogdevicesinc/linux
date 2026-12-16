@@ -545,14 +545,15 @@ void nvmet_bdev_execute_zone_mgmt_send(struct nvmet_req *req)
 static void nvmet_bdev_zone_append_bio_done(struct bio *bio)
 {
 	struct nvmet_req *req = bio->bi_private;
+	blk_status_t blk_status = bio->bi_status;
 
-	if (bio->bi_status == BLK_STS_OK) {
+	if (blk_status == BLK_STS_OK) {
 		req->cqe->result.u64 =
 			nvmet_sect_to_lba(req->ns, bio->bi_iter.bi_sector);
 	}
 
-	nvmet_req_complete(req, blk_to_nvme_status(req, bio->bi_status));
 	nvmet_req_bio_put(req, bio);
+	nvmet_req_complete(req, blk_to_nvme_status(req, blk_status));
 }
 
 void nvmet_bdev_execute_zone_append(struct nvmet_req *req)

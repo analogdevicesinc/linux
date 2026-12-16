@@ -1,13 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
--*- linux-c -*-
-   drbd_receiver.c
-   This file is part of DRBD by Philipp Reisner and Lars Ellenberg.
-
-   Copyright (C) 2001-2008, LINBIT Information Technologies GmbH.
-   Copyright (C) 1999-2008, Philipp Reisner <philipp.reisner@linbit.com>.
-   Copyright (C) 2002-2008, Lars Ellenberg <lars.ellenberg@linbit.com>.
-
+ * Copyright (C) 1999-2008, Philipp Reisner <philipp.reisner@linbit.com>.
+ * Copyright (C) 2002-2008, Lars Ellenberg <lars.ellenberg@linbit.com>.
+ * Copyright (C) 2001-2008, LINBIT Information Technologies GmbH.
+ * Copyright (C) 2008, LINBIT HA-Solutions GmbH.
  */
 
 #ifndef _DRBD_VLI_H
@@ -301,8 +297,10 @@ static inline int bitstream_get_bits(struct bitstream *bs, u64 *out, int bits)
 	/* n may be at most 9, if cur.bit + bits > 64 */
 	/* which means this copies at most 8 byte */
 	if (n) {
-		memcpy(&val, bs->cur.b+1, n - 1);
-		val = le64_to_cpu(val) << (8 - bs->cur.bit);
+		__le64 le_val = 0;
+
+		memcpy(&le_val, bs->cur.b + 1, n - 1);
+		val = le64_to_cpu(le_val) << (8 - bs->cur.bit);
 	}
 
 	/* we still need the low bits */

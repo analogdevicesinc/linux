@@ -1688,14 +1688,20 @@ static int virtblk_freeze_priv(struct virtio_device *vdev)
 static int virtblk_restore_priv(struct virtio_device *vdev)
 {
 	struct virtio_blk *vblk = vdev->priv;
+	struct request_queue *q = vblk->disk->queue;
 	int ret;
 
 	ret = init_vq(vdev->priv);
 	if (ret)
 		return ret;
 
+	/* The reset reverted the cache mode set through cache_type. */
+	if (virtio_has_feature(vdev, VIRTIO_BLK_F_CONFIG_WCE))
+		virtio_cwrite8(vdev, offsetof(struct virtio_blk_config, wce),
+			       !!(q->limits.features & BLK_FEAT_WRITE_CACHE));
+
 	virtio_device_ready(vdev);
-	blk_mq_unquiesce_queue(vblk->disk->queue);
+	blk_mq_unquiesce_queue(q);
 
 	return 0;
 }
