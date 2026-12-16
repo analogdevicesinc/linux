@@ -143,6 +143,10 @@ soc/drivers
 		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux-mem-ctrl tags/memory-controller-drv-7.5
 	chleroy/fsl-driver
 		https://git.kernel.org/pub/scm/linux/kernel/git/chleroy/linux tags/soc_fsl-7.5-1
+	qcom/drivers-3
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5-3
+	sunxi/allwinner-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/sunxi/linux tags/sunxi-drivers-for-7.5
 
 soc/defconfig
 	linusw/teo-arm64-cpuidle
@@ -167,6 +171,8 @@ soc/defconfig
 		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/riscv-config-for-v7.5
 	broadcom/defconfig
 		https://github.com/Broadcom/stblinux tags/arm-soc/for-7.5/defconfig
+	qcom/arm64-defconfig-3
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-defconfig-for-7.5-3
 
 soc/late
 
