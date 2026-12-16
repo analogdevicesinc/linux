@@ -483,8 +483,9 @@ static int i2c_imx_dma_wait(struct imx_i2c_struct *i2c_imx)
 
 	if (result)
 		dmaengine_terminate_sync(dma->chan_using);
-	dma_unmap_single(dma->chan_using->device->dev, dma->dma_buf,
-			 dma->dma_len, dma->dma_data_dir);
+
+	dma_unmap_single(dmaengine_get_dma_device(dma->chan_using),
+			 dma->dma_buf, dma->dma_len, dma->dma_data_dir);
 
 	return result;
 }
@@ -495,7 +496,7 @@ static int i2c_imx_dma_xfer(struct imx_i2c_struct *i2c_imx,
 	struct imx_i2c_dma *dma = i2c_imx->dma;
 	struct dma_async_tx_descriptor *txdesc;
 	struct device *dev = &i2c_imx->adapter.dev;
-	struct device *chan_dev = dma->chan_using->device->dev;
+	struct device *chan_dev = dmaengine_get_dma_device(dma->chan_using);
 
 	dma->dma_buf = dma_map_single(chan_dev, msgs->buf,
 					dma->dma_len, dma->dma_data_dir);
@@ -1970,7 +1971,6 @@ rpm_disable:
 	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
 	return ret;
 }
 
@@ -2005,7 +2005,6 @@ static void i2c_imx_remove(struct platform_device *pdev)
 
 	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
-	pm_runtime_dont_use_autosuspend(&pdev->dev);
 }
 
 static int i2c_imx_runtime_suspend(struct device *dev)
@@ -2132,18 +2131,7 @@ static struct platform_driver i2c_imx_driver = {
 	},
 	.id_table = imx_i2c_devtype,
 };
-
-static int __init i2c_adap_imx_init(void)
-{
-	return platform_driver_register(&i2c_imx_driver);
-}
-subsys_initcall(i2c_adap_imx_init);
-
-static void __exit i2c_adap_imx_exit(void)
-{
-	platform_driver_unregister(&i2c_imx_driver);
-}
-module_exit(i2c_adap_imx_exit);
+subsys_platform_driver(i2c_imx_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Darius Augulis");
