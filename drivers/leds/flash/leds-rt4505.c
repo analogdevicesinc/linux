@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <linux/bitops.h>
+#include <linux/cleanup.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
 #include <linux/led-class-flash.h>
@@ -341,7 +342,7 @@ static void rt4505_init_flash_properties(struct rt4505_priv *priv,
 static int rt4505_probe(struct i2c_client *client)
 {
 	struct rt4505_priv *priv;
-	struct fwnode_handle *child;
+	struct fwnode_handle *child __free(fwnode_handle) = NULL;
 	struct led_init_data init_data = {};
 	struct v4l2_flash_config v4l2_config = {};
 	int ret;

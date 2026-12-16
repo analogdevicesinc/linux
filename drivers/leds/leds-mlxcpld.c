@@ -66,7 +66,7 @@
  * @offset: offset for LED access in CPLD device
  * @mask: mask for LED access in CPLD device
  * @base_color: base color code for LED
-**/
+ */
 struct mlxcpld_param {
 	u8 offset;
 	u8 mask;
@@ -77,7 +77,7 @@ struct mlxcpld_param {
  * struct mlxcpld_led_priv - LED private data:
  * @cdev: LED class device instance
  * @param: LED CPLD access parameters
-**/
+ */
 struct mlxcpld_led_priv {
 	struct led_classdev cdev;
 	struct mlxcpld_param param;
@@ -92,7 +92,7 @@ struct mlxcpld_led_priv {
  * @base_color: base color code
  * @brightness: default brightness setting (on/off)
  * @name: LED name
-**/
+ */
 struct mlxcpld_led_profile {
 	u8 offset;
 	u8 mask;
@@ -108,7 +108,7 @@ struct mlxcpld_led_profile {
  * @profile: system configuration profile
  * @num_led_instances: number of LED instances
  * @lock: device access lock
-**/
+ */
 struct mlxcpld_led_pdata {
 	struct platform_device *pdev;
 	struct mlxcpld_led_priv *pled;

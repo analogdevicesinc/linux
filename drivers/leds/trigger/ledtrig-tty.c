@@ -67,7 +67,7 @@ static ssize_t ttyname_show(struct device *dev,
 		return completion;
 
 	if (trigger_data->ttyname)
-		len = sprintf(buf, "%s\n", trigger_data->ttyname);
+		len = sysfs_emit(buf, "%s\n", trigger_data->ttyname);
 
 	return len;
 }
@@ -94,8 +94,10 @@ static ssize_t ttyname_store(struct device *dev,
 
 	reinit_completion(&trigger_data->sysfs);
 	completion = ledtrig_tty_wait_for_completion(dev);
-	if (completion < 0)
+	if (completion < 0) {
+		kfree(ttyname);
 		return completion;
+	}
 
 	kfree(trigger_data->ttyname);
 	tty_kref_put(trigger_data->tty);
