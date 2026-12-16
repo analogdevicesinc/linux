@@ -303,6 +303,9 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 		if (ret)
 			xe_err(xe, "[RAS]: Failed to store offlined page 0x%llx: %d\n",
 			       page_address, ret);
+	} else if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
+		xe_dbg(xe, "[RAS]: Page address 0x%llx already offlined, removed from queue\n",
+		       page_address);
 	} else {
 		xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n", page_address);
 	}
@@ -310,7 +313,8 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 	return 0;
 }
 
-static int handle_page_offline(struct xe_device *xe, u64 page_address, bool notify_fw)
+static int handle_page_offline(struct xe_device *xe, u64 page_address, bool notify_fw,
+			       struct xe_ras_error_class *counter)
 {
 	struct xe_ras_state *state = &xe->ras.state;
 	enum xe_ras_page_action action;
@@ -321,6 +325,12 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 		xe_err(xe, "[RAS]: Unaligned page address: 0x%llx\n", page_address);
 		return -EINVAL;
 	}
+
+	/* Suppress reports for already hard-offlined pages */
+	if (counter && !xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
+		xe_log_comp(xe, ras_sev_to_cper_sev(counter->common.severity), DEVICE_MEMORY,
+			    counter, sizeof(*counter),
+			    "Double-bit ECC error detected at sw address 0x%llx\n", page_address);
 
 	/* User policy set to disable page offlining */
 	if (!xe_ras_get_enable_vram_page_offline(xe)) {
@@ -444,7 +454,7 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
 				((struct xe_ras_offline_list_response *)resp)->max_entries;
 
 		for (i = 0; i < common->pages_returned && i < XE_RAS_NUM_PAGES; i++) {
-			handle_page_offline(xe, common->page_addresses[i], notify_fw);
+			handle_page_offline(xe, common->page_addresses[i], notify_fw, NULL);
 			/* The pages are already offlined by firmware */
 			if (!notify_fw) {
 				index = common->page_addresses[i] >> XE_PTE_SHIFT;
@@ -560,6 +570,17 @@ static void ras_send_error_event(struct xe_device *xe, u8 severity, u8 component
 	drm_component = xe_to_drm_ras_component(component);
 
 	xe_drm_ras_event(xe, drm_component, drm_severity, value);
+}
+
+static bool is_page_hard_offlined(struct xe_device *xe, const struct xe_ras_error_array *arr)
+{
+	const struct xe_ras_memory_error *info = (const void *)arr->details;
+
+	return arr->counter.common.component == XE_RAS_COMP_DEVICE_MEMORY &&
+	       info->category == XE_RAS_MEMORY_DB_ECC &&
+	       IS_ALIGNED(info->sw_address, XE_PAGE_SIZE) &&
+	       xe_ras_get_enable_vram_page_offline(xe) &&
+	       xa_load(&xe->ras.state.offlined_pages, info->sw_address >> XE_PTE_SHIFT);
 }
 
 static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
@@ -687,11 +708,7 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 			break;
 		}
 
-		ret = handle_page_offline(xe, info->sw_address, true);
-		xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
-			    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
-			    "Double-bit ECC error detected at sw address 0x%llx\n",
-			    info->sw_address);
+		ret = handle_page_offline(xe, info->sw_address, true, &arr->counter);
 		/*
 		 * Wedge the device with a bus reset for errors that require SBR to recover.
 		 * TODO: Trigger SBR using pci_reset_bus
@@ -706,6 +723,19 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 			    "Unknown error detected\n");
 		return XE_RAS_RECOVERY_ACTION_RESET;
 	}
+
+	return XE_RAS_RECOVERY_ACTION_RECOVERED;
+}
+
+static u8 handle_pcie_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+{
+	struct xe_ras_ieh_error *info = (void *)arr->details;
+
+	xe_log_comp(xe, ras_sev_to_cper_sev(arr->counter.common.severity), PCIE, &arr->counter,
+		    sizeof(arr->counter), "error detected: 0x%08x\n", info->global_error_status);
+
+	if (info->global_error_status & XE_RAS_PCIE_IEH_GPMA)
+		return XE_RAS_RECOVERY_ACTION_RESET;
 
 	return XE_RAS_RECOVERY_ACTION_RECOVERED;
 }
@@ -892,11 +922,8 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 			if (!ras_counter_is_valid(xe, &arr->counter))
 				continue;
 
-			xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
-				sev_to_str(severity));
-
 			/* Send event once per component */
-			if (!(sent & BIT(component))) {
+			if (!is_page_hard_offlined(xe, arr) && !(sent & BIT(component))) {
 				sent |= BIT(component);
 				ras_send_error_event(xe, severity, component);
 			}
@@ -910,6 +937,9 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 				break;
 			case XE_RAS_COMP_DEVICE_MEMORY:
 				action = handle_device_memory_errors(xe, arr);
+				break;
+			case XE_RAS_COMP_PCIE:
+				action = handle_pcie_errors(xe, arr);
 				break;
 			case XE_RAS_COMP_FABRIC:
 				xe_log_comp(xe, ras_sev_to_cper_sev(severity), FABRIC,
