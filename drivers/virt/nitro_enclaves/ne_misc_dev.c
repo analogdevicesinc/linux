@@ -24,6 +24,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/nitro_enclaves.h>
+#include <linux/numa.h>
 #include <linux/pci.h>
 #include <linux/poll.h>
 #include <linux/range.h>
@@ -36,8 +37,8 @@
 
 /**
  * NE_CPUS_SIZE - Size for max 128 CPUs, for now, in a cpu-list string, comma
- *		  separated. The NE CPU pool includes CPUs from a single NUMA
- *		  node.
+ *		  separated. The NE CPU pool may include CPUs from more than
+ *		  one NUMA node.
  */
 #define NE_CPUS_SIZE		(512)
 
@@ -128,13 +129,27 @@ static const struct kernel_param *ne_cpus_kp;
  *				from the pool rather than derived from a thread
  *				count, so a machine whose cores do not all have
  *				the same number of threads is sized correctly.
- * @numa_node:			NUMA node of the CPUs in the pool.
+ * @numa_node:			NUMA node of the CPUs in the pool, or
+ *				NUMA_NO_NODE if the pool spans multiple nodes or
+ *				no pool is set up.
+ * @core_nid:			The NUMA node of each core slot, indexed the
+ *				same way as @avail_threads_per_core. Every slot
+ *				holds a core, so every entry names a node. A slot
+ *				keeps its node after its core is handed to an
+ *				enclave, because ne_get_cpu_from_cpu_pool()
+ *				still reads it when it reuses a sibling of that
+ *				core. Read while
+ *				the pool CPUs are still online, before
+ *				ne_setup_cpu_pool() offlines them, because
+ *				cpu_to_node() is not documented to answer for an
+ *				offline CPU.
  */
 struct ne_cpu_pool {
 	cpumask_var_t	*avail_threads_per_core;
 	struct mutex	mutex;
 	unsigned int	nr_parent_vm_cores;
 	int		numa_node;
+	int		*core_nid;
 };
 
 static struct ne_cpu_pool ne_cpu_pool = {
@@ -155,21 +170,24 @@ struct ne_phys_contig_mem_regions {
  * ne_free_core_slots() - Free an array of cpumasks that holds the threads of
  *			  full CPU cores.
  * @threads_per_core:	The array with one cpumask per full CPU core.
- * @nr_cores:		The size of the array.
+ * @core_nid:		The array with the NUMA node of each core slot.
+ * @nr_cores:		The size of the arrays.
  *
  * Context: Process context.
  */
-static void ne_free_core_slots(cpumask_var_t *threads_per_core, unsigned int nr_cores)
+static void ne_free_core_slots(cpumask_var_t *threads_per_core, int *core_nid,
+			       unsigned int nr_cores)
 {
 	unsigned int i = 0;
 
-	if (!threads_per_core)
-		return;
+	if (threads_per_core) {
+		for (i = 0; i < nr_cores; i++)
+			free_cpumask_var(threads_per_core[i]);
 
-	for (i = 0; i < nr_cores; i++)
-		free_cpumask_var(threads_per_core[i]);
+		kfree(threads_per_core);
+	}
 
-	kfree(threads_per_core);
+	kfree(core_nid);
 }
 
 /**
@@ -198,23 +216,27 @@ static void ne_online_core_slots(cpumask_var_t *threads_per_core, unsigned int n
 /**
  * ne_detach_cpu_pool() - Take the CPU pool out of the driver's view.
  * @threads_per_core:	Returns the array with one cpumask per core of the pool.
- * @nr_cores:		Returns the size of the array.
+ * @core_nid:		Returns the array with the NUMA node of each core slot.
+ * @nr_cores:		Returns the size of both arrays.
  *
- * The caller owns the returned array: it onlines the CPUs and frees the array
- * once no reader can see the pool anymore.
+ * The caller owns the returned arrays: it onlines the CPUs and frees the
+ * arrays once no reader can see the pool anymore.
  *
  * Context: Process context.
  */
-static void ne_detach_cpu_pool(cpumask_var_t **threads_per_core, unsigned int *nr_cores)
+static void ne_detach_cpu_pool(cpumask_var_t **threads_per_core, int **core_nid,
+			       unsigned int *nr_cores)
 {
 	mutex_lock(&ne_cpu_pool.mutex);
 
 	*threads_per_core = ne_cpu_pool.avail_threads_per_core;
+	*core_nid = ne_cpu_pool.core_nid;
 	*nr_cores = ne_cpu_pool.nr_parent_vm_cores;
 
 	ne_cpu_pool.avail_threads_per_core = NULL;
+	ne_cpu_pool.core_nid = NULL;
 	ne_cpu_pool.nr_parent_vm_cores = 0;
-	ne_cpu_pool.numa_node = -1;
+	ne_cpu_pool.numa_node = NUMA_NO_NODE;
 
 	mutex_unlock(&ne_cpu_pool.mutex);
 }
@@ -224,7 +246,8 @@ static void ne_detach_cpu_pool(cpumask_var_t **threads_per_core, unsigned int *n
  *			   a slot of the NE CPU pool arrays.
  * @cpu_pool:	The CPU pool as parsed out of the ne_cpus parameter.
  * @slots:	Returns the array with one cpumask per core of the pool.
- * @nr_cores:	Returns the size of the array.
+ * @nids:	Returns the array with the NUMA node of each core slot.
+ * @nr_cores:	Returns the size of both arrays.
  *
  * The slots preserve the CPU topology of the pool once its CPUs are offlined.
  * topology_core_id() is package-local on x86, so two cores in different
@@ -241,7 +264,8 @@ static void ne_detach_cpu_pool(cpumask_var_t **threads_per_core, unsigned int *n
  * * Negative return value on failure.
  */
 static int ne_build_core_slots(const struct cpumask *cpu_pool,
-			       cpumask_var_t **slots, unsigned int *nr_cores)
+			       cpumask_var_t **slots, int **nids,
+			       unsigned int *nr_cores)
 {
 	unsigned int cpu = 0;
 	unsigned int cpu_sibling = 0;
@@ -249,6 +273,7 @@ static int ne_build_core_slots(const struct cpumask *cpu_pool,
 	unsigned int next_core_idx = 0;
 	unsigned int nr = 0;
 	cpumask_var_t *threads_per_core = NULL;
+	int *core_nid = NULL;
 	cpumask_var_t processed;
 	int rc = -ENOMEM;
 
@@ -268,6 +293,10 @@ static int ne_build_core_slots(const struct cpumask *cpu_pool,
 	if (!threads_per_core)
 		goto free_processed;
 
+	core_nid = kmalloc_objs(*core_nid, nr);
+	if (!core_nid)
+		goto free_slots;
+
 	for (i = 0; i < nr; i++)
 		if (!zalloc_cpumask_var(&threads_per_core[i], GFP_KERNEL))
 			goto free_slots;
@@ -286,18 +315,21 @@ static int ne_build_core_slots(const struct cpumask *cpu_pool,
 			cpumask_set_cpu(cpu_sibling, processed);
 		}
 
+		core_nid[next_core_idx] = cpu_to_node(cpu);
+
 		next_core_idx++;
 	}
 
 	free_cpumask_var(processed);
 
 	*slots = threads_per_core;
+	*nids = core_nid;
 	*nr_cores = nr;
 
 	return 0;
 
 free_slots:
-	ne_free_core_slots(threads_per_core, nr);
+	ne_free_core_slots(threads_per_core, core_nid, nr);
 free_processed:
 	free_cpumask_var(processed);
 
@@ -329,9 +361,12 @@ static int ne_setup_cpu_pool(const struct cpumask *cpu_pool)
 	unsigned int cpu = 0;
 	unsigned int cpu_sibling = 0;
 	unsigned int nr_parent_vm_cores = 0;
-	int numa_node = -1;
+	bool have_node = false;
+	bool multi_node = false;
+	int numa_node = NUMA_NO_NODE;
 	int rc = -EINVAL;
 	cpumask_var_t *threads_per_core = NULL;
+	int *core_nid = NULL;
 
 	cpus_read_lock();
 
@@ -359,29 +394,34 @@ static int ne_setup_cpu_pool(const struct cpumask *cpu_pool)
 		}
 
 	/*
-	 * Check if the CPUs from the NE CPU pool are from the same NUMA node.
+	 * Determine the NUMA node of the CPUs in the pool. If the pool spans
+	 * multiple NUMA nodes, set numa_node to NUMA_NO_NODE; the pool is then
+	 * treated as node-agnostic for placement and memory-locality checks.
+	 * A CPU that reports no node at all is refused, because otherwise such
+	 * a CPU would join a single-node pool and turn it into a spanning one.
 	 */
-	for_each_cpu(cpu, cpu_pool)
-		if (numa_node < 0) {
-			numa_node = cpu_to_node(cpu);
-			if (numa_node < 0) {
-				pr_err("%s: Invalid NUMA node %d\n",
-				       ne_misc_dev.name, numa_node);
+	for_each_cpu(cpu, cpu_pool) {
+		int nid = cpu_to_node(cpu);
 
-				rc = -EINVAL;
+		if (nid < 0) {
+			pr_err("%s: CPU %d reports no NUMA node\n",
+			       ne_misc_dev.name, cpu);
 
-				goto unlock_hotplug;
-			}
-		} else {
-			if (numa_node != cpu_to_node(cpu)) {
-				pr_err("%s: CPUs with different NUMA nodes\n",
-				       ne_misc_dev.name);
+			rc = -EINVAL;
 
-				rc = -EINVAL;
-
-				goto unlock_hotplug;
-			}
+			goto unlock_hotplug;
 		}
+
+		if (!have_node) {
+			numa_node = nid;
+			have_node = true;
+		} else if (numa_node != nid) {
+			multi_node = true;
+		}
+	}
+
+	if (multi_node)
+		numa_node = NUMA_NO_NODE;
 
 	/*
 	 * Check if CPU 0 and its siblings are included in the provided CPU pool
@@ -424,7 +464,8 @@ static int ne_setup_cpu_pool(const struct cpumask *cpu_pool)
 		}
 	}
 
-	rc = ne_build_core_slots(cpu_pool, &threads_per_core, &nr_parent_vm_cores);
+	rc = ne_build_core_slots(cpu_pool, &threads_per_core, &core_nid,
+				 &nr_parent_vm_cores);
 	if (rc < 0)
 		goto unlock_hotplug;
 
@@ -456,6 +497,7 @@ static int ne_setup_cpu_pool(const struct cpumask *cpu_pool)
 	mutex_lock(&ne_cpu_pool.mutex);
 
 	ne_cpu_pool.avail_threads_per_core = threads_per_core;
+	ne_cpu_pool.core_nid = core_nid;
 	ne_cpu_pool.nr_parent_vm_cores = nr_parent_vm_cores;
 	ne_cpu_pool.numa_node = numa_node;
 
@@ -466,7 +508,7 @@ static int ne_setup_cpu_pool(const struct cpumask *cpu_pool)
 online_cpus:
 	for_each_cpu(cpu, cpu_pool)
 		add_cpu(cpu);
-	ne_free_core_slots(threads_per_core, nr_parent_vm_cores);
+	ne_free_core_slots(threads_per_core, core_nid, nr_parent_vm_cores);
 
 	return rc;
 
@@ -487,16 +529,17 @@ unlock_hotplug:
 static void ne_teardown_cpu_pool(void)
 {
 	cpumask_var_t *threads_per_core = NULL;
+	int *core_nid = NULL;
 	unsigned int nr_cores = 0;
 
-	ne_detach_cpu_pool(&threads_per_core, &nr_cores);
+	ne_detach_cpu_pool(&threads_per_core, &core_nid, &nr_cores);
 
 	if (!threads_per_core)
 		return;
 
 	ne_online_core_slots(threads_per_core, nr_cores);
 
-	ne_free_core_slots(threads_per_core, nr_cores);
+	ne_free_core_slots(threads_per_core, core_nid, nr_cores);
 }
 
 /**
@@ -534,6 +577,7 @@ static int ne_replace_cpu_pool(const char *val, const struct kernel_param *kp)
 	cpumask_var_t old_pool;
 	struct ne_pci_dev *ne_pci_dev = NULL;
 	cpumask_var_t *threads_per_core = NULL;
+	int *core_nid = NULL;
 	unsigned int nr_cores = 0;
 	int rc = -EINVAL;
 
@@ -608,7 +652,7 @@ static int ne_replace_cpu_pool(const char *val, const struct kernel_param *kp)
 	 */
 	ne_snapshot_cpu_pool(old_pool);
 
-	ne_detach_cpu_pool(&threads_per_core, &nr_cores);
+	ne_detach_cpu_pool(&threads_per_core, &core_nid, &nr_cores);
 
 	if (ne_pci_dev)
 		mutex_unlock(&ne_pci_dev->enclaves_list_mutex);
@@ -618,7 +662,7 @@ static int ne_replace_cpu_pool(const char *val, const struct kernel_param *kp)
 	if (threads_per_core) {
 		ne_online_core_slots(threads_per_core, nr_cores);
 
-		ne_free_core_slots(threads_per_core, nr_cores);
+		ne_free_core_slots(threads_per_core, core_nid, nr_cores);
 	}
 
 	rc = ne_setup_cpu_pool(cpu_pool);
@@ -729,7 +773,13 @@ static bool ne_donated_cpu(struct ne_enclave *ne_enclave, unsigned int cpu)
 /**
  * ne_get_unused_core_from_cpu_pool() - Get the id of a full core from the
  *					NE CPU pool.
- * @void:	No parameters provided.
+ * @nid:	Required NUMA node for the core, or NUMA_NO_NODE for no
+ *		node constraint.
+ *
+ * When @nid names a specific node, only a free core whose CPUs are
+ * on that node is returned; if none is available the function returns -1
+ * rather than spilling onto another node. When @nid is NUMA_NO_NODE, any
+ * free core is returned.
  *
  * Context: Process context. This function is called with the ne_enclave and
  *	    ne_cpu_pool mutexes held.
@@ -737,19 +787,19 @@ static bool ne_donated_cpu(struct ne_enclave *ne_enclave, unsigned int cpu)
  * * Core id.
  * * -1 if no CPU core available in the pool.
  */
-static int ne_get_unused_core_from_cpu_pool(void)
+static int ne_get_unused_core_from_cpu_pool(int nid)
 {
-	int core_id = -1;
 	unsigned int i = 0;
 
-	for (i = 0; i < ne_cpu_pool.nr_parent_vm_cores; i++)
-		if (!cpumask_empty(ne_cpu_pool.avail_threads_per_core[i])) {
-			core_id = i;
+	for (i = 0; i < ne_cpu_pool.nr_parent_vm_cores; i++) {
+		if (cpumask_empty(ne_cpu_pool.avail_threads_per_core[i]))
+			continue;
+		if (nid != NUMA_NO_NODE && ne_cpu_pool.core_nid[i] != nid)
+			continue;
+		return i;
+	}
 
-			break;
-		}
-
-	return core_id;
+	return -1;
 }
 
 /**
@@ -806,39 +856,62 @@ static int ne_set_enclave_threads_per_core(struct ne_enclave *ne_enclave,
  *				sibling of a new CPU core.
  * @ne_enclave :	Private data associated with the current enclave.
  * @vcpu_id:		vCPU to get from the NE CPU pool.
+ * @nid:		Required NUMA node for a newly taken core, or
+ *			NUMA_NO_NODE for no node constraint. A core already
+ *			held by the enclave is subject to the same
+ *			constraint, so that a run of requests for one node
+ *			does not hand back a sibling on another.
  *
- * Context: Process context. This function is called with the ne_enclave mutex held.
+ * The sibling walk reads ne_enclave->threads_per_core[] and
+ * ne_cpu_pool.core_nid[] at the same index, and stays below the smaller of
+ * their two lengths.
+ *
+ * Context: Process context. This function is called with the ne_enclave mutex
+ *	    held, and takes the ne_cpu_pool mutex over the sibling walk and the
+ *	    new-core path.
  * Return:
  * * 0 on success.
  * * Negative return value on failure.
  */
-static int ne_get_cpu_from_cpu_pool(struct ne_enclave *ne_enclave, u32 *vcpu_id)
+static int ne_get_cpu_from_cpu_pool(struct ne_enclave *ne_enclave, u32 *vcpu_id,
+				    int nid)
 {
+	unsigned int nr_cores = 0;
 	int core_id = -1;
 	unsigned int cpu = 0;
 	unsigned int i = 0;
 	int rc = -EINVAL;
 
+	mutex_lock(&ne_cpu_pool.mutex);
+
+	nr_cores = min(ne_enclave->nr_parent_vm_cores,
+		       ne_cpu_pool.nr_parent_vm_cores);
+
 	/*
 	 * If previously allocated a thread of a core to this enclave, first
 	 * check remaining sibling(s) for new CPU allocations, so that full
-	 * CPU cores are used for the enclave.
+	 * CPU cores are used for the enclave. Cores on a node other than the
+	 * requested one are skipped, so a run of requests for one node does
+	 * not hand back a sibling on another.
 	 */
-	for (i = 0; i < ne_enclave->nr_parent_vm_cores; i++)
+	for (i = 0; i < nr_cores; i++) {
+		if (nid != NUMA_NO_NODE && ne_cpu_pool.core_nid[i] != nid)
+			continue;
+
 		for_each_cpu(cpu, ne_enclave->threads_per_core[i])
 			if (!ne_donated_cpu(ne_enclave, cpu)) {
 				*vcpu_id = cpu;
+				rc = 0;
 
-				return 0;
+				goto unlock_mutex;
 			}
-
-	mutex_lock(&ne_cpu_pool.mutex);
+	}
 
 	/*
 	 * If no remaining siblings, get a core from the NE CPU pool and keep
 	 * track of all the threads in the enclave threads per core data structure.
 	 */
-	core_id = ne_get_unused_core_from_cpu_pool();
+	core_id = ne_get_unused_core_from_cpu_pool(nid);
 
 	rc = ne_set_enclave_threads_per_core(ne_enclave, core_id, *vcpu_id);
 	if (rc < 0)
@@ -1066,7 +1139,8 @@ static int ne_sanity_check_user_mem_region_page(struct ne_enclave *ne_enclave,
 		return -NE_ERR_INVALID_PAGE_SIZE;
 	}
 
-	if (ne_enclave->numa_node != page_to_nid(mem_region_page)) {
+	if (ne_enclave->numa_node != NUMA_NO_NODE &&
+	    ne_enclave->numa_node != page_to_nid(mem_region_page)) {
 		dev_err_ratelimited(ne_misc_dev.this_device,
 				    "Page is not from NUMA node %d\n",
 				    ne_enclave->numa_node);
@@ -1434,7 +1508,8 @@ static long ne_enclave_do_ioctl(struct file *file, unsigned int cmd, unsigned lo
 
 		if (!vcpu_id) {
 			/* Use the CPU pool for choosing a CPU for the enclave. */
-			rc = ne_get_cpu_from_cpu_pool(ne_enclave, &vcpu_id);
+			rc = ne_get_cpu_from_cpu_pool(ne_enclave, &vcpu_id,
+						      NUMA_NO_NODE);
 			if (rc < 0) {
 				dev_err_ratelimited(ne_misc_dev.this_device,
 						    "Error in get CPU from pool [rc=%d]\n",
