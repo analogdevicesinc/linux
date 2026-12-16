@@ -76,6 +76,11 @@ else  # CONFIG_32BIT_REDUCED
 ld-emul			= $(32bit-emul)
 cflags-y		+= -march=la32rv1.0 -mabi=ilp32s -mcmodel=normal
 endif
+
+# Keep .debug_str labels from exhausting the 24-bit ELF32 relocation index.
+ifdef CONFIG_DEBUG_INFO
+KBUILD_CFLAGS			+= $(call cc-option,-fno-merge-debug-strings)
+endif
 endif
 
 ifdef CONFIG_64BIT
