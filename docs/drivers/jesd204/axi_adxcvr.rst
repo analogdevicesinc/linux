@@ -283,6 +283,26 @@ Example:
                jesd204-inputs =  <&hmc7044 0 DEFRAMER_LINK_TX>;
            };
 
+Versal
+""""""
+
+On Versal the HDL builds the GTYE5, GTYP and GTME5 transceivers with the AMD
+Transceiver Wizard (see :external+hdl:ref:`util_adxcvr`); the driver needs
+AXI_ADXCVR 17.06.a or later. The devicetree is the same as above, with these
+differences:
+
+- Only the lane rates the bitstream was built for can be selected; other rates
+  are rejected. The ``conv`` clock must run at the reference clock the
+  bitstream was built for: the driver warns when it does not and keeps its rate
+  fixed.
+- The transceivers always use the LCPLL and the PROGDIV clocks, so
+  **adi,sys-clk-select** and **adi,out-clk-select** are ignored and
+  **clock-output-names** has at most two entries.
+- **adi,use-lpm-enable** selects LPM on GTYE5 and GTYP. GTME5 has no LPM/DFE
+  control, PRBS or eye scan.
+- PRBS, eye scan and ``reg_access`` use the quad registers (QREG) instead of
+  DRP.
+
 Driver testing
 --------------
 
@@ -513,6 +533,9 @@ the GT architecture). Reading returns the selected type.
 prbs_error_inject
 ^^^^^^^^^^^^^^^^^
 
+On Versal each write injects exactly one error per lane, through the
+A_TXPRBSFORCEERR transceiver attribute.
+
 Writing 1 injects a series of errors´(used for testing)
 
 **Example:** ::
@@ -532,7 +555,8 @@ feature, since you can modify registers on the back of the driver.
 
 The DEBUG register access sysfs attribute ``reg_access`` allows access to the
 the AXI HDL Core register space as well as to the Dynamic Reconfiguration Port
-(DRP) interfaces. Accessing this sysfs attribute requires root privileges.
+(DRP) interfaces, or on Versal to the quad registers (QREG). Accessing this
+sysfs attribute requires root privileges.
 
 AXI register access
 ^^^^^^^^^^^^^^^^^^^
@@ -587,6 +611,30 @@ DRP register access
    root@analog:/sys/bus/platform/devices/84a60000.axi-adxcvr-rx# echo drp 0x101 0x88 > reg_access
    root@analog:/sys/bus/platform/devices/84a60000.axi-adxcvr-rx# cat reg_access
    0x2AA
+
+QREG register access (Versal)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+On Versal the transceiver registers are reached through the quad register
+(APB3) interface; DRP access is not available.
+
+**Please see the Versal Adaptive SoC GTY and GTYP Transceivers Architecture
+Manual (AM002) for the register map.**
+
+**Format:**
+
+::
+
+   qreg <QUAD> <REGISTER ADDRESS> [<WRITE VAL>]
+
+QUAD is the quad index within the core and REGISTER ADDRESS the AM002 word
+address; channel n of the quad is at the channel 0 address + n * 0x100.
+
+**Example reading CH0_RX_PCS_CFG0 of quad 0:** ::
+
+   root@analog:/sys/bus/platform/devices/a4a60000.axi-adxcvr-rx# echo qreg 0 0xc65 > reg_access
+   root@analog:/sys/bus/platform/devices/a4a60000.axi-adxcvr-rx# cat reg_access
+   0x2835F130
 
 More Information
 ----------------
