@@ -100,6 +100,19 @@ soc/dt
 	gclement/mvebu-dt
 gclement/mvebu-dt64
 		git://git.kernel.org/pub/scm/linux/kernel/git/gclement/mvebu tags/mvebu-dt64-7.5-1
+	aleksapaunovic-htec/mips-dt
+		https://github.com/aleksapaunovic-htec/linux tags/riscv-mips-dt-for-v7.5
+	patch
+		ARM: dts: ux500: Use the HASH1 peripheral clock for HASH1
+	bmc/aspeed-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-7.5-devicetree-0
+	bmc/aspeed-dt-64
+bmc/nuvoton-dt64
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-arm64-7.5-devicetree-0
+	bmc/nuvoton-dt32
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/nuvoton-arm-7.5-devicetree-0
+	bmc/aspeed-maintainer
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-7.5-maintainers-0
 
 soc/drivers
 	linusw/sram-soc
