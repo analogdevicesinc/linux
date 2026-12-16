@@ -104,18 +104,6 @@ static int adi_sram_show(struct seq_file *s, void *data)
 	return 0;
 }
 
-static int adi_sram_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, adi_sram_show, NULL);
-}
-
-static const struct proc_ops adi_sram_ops = {
-	.proc_open		= adi_sram_open,
-	.proc_read		= seq_read,
-	.proc_lseek		= seq_lseek,
-	.proc_release	= single_release,
-};
-
 static const struct of_device_id adi_sram_of_match[] = {
 	{ .compatible = "adi,sram-controller" },
 	{ }
@@ -133,7 +121,7 @@ static int adi_sram_probe(struct platform_device *pdev)
 	sram_dev = &pdev->dev;
 
 	/* create sram proc show data */
-	d = proc_create("sraminfo", 0, NULL, &adi_sram_ops);
+	d = proc_create_single("sraminfo", 0, NULL, adi_sram_show);
 	if (!d) {
 		dev_err(dev, "Cannot create proc sraminfo entry\n");
 		return -ENOMEM;
