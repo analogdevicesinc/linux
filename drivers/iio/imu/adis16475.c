@@ -1564,9 +1564,8 @@ static void adis16475_burst32_check(struct adis16475 *st)
 	}
 }
 
-static int adis16475_push_single_sample(struct iio_poll_func *pf)
+static int adis16475_push_single_sample(struct iio_dev *indio_dev, s64 timestamp)
 {
-	struct iio_dev *indio_dev = pf->indio_dev;
 	struct adis16475 *st = iio_priv(indio_dev);
 	struct adis *adis = &st->adis;
 	int ret, bit, buff_offset = 0, i = 0;
@@ -1655,7 +1654,7 @@ static int adis16475_push_single_sample(struct iio_poll_func *pf)
 	}
 
 	/* There might not be a timestamp option for some devices. */
-	iio_push_to_buffers_with_timestamp(indio_dev, st->data, pf->timestamp);
+	iio_push_to_buffers_with_timestamp(indio_dev, st->data, timestamp);
 
 	return 0;
 }
@@ -1666,7 +1665,7 @@ static irqreturn_t adis16475_trigger_handler(int irq, void *p)
 	struct iio_dev *indio_dev = pf->indio_dev;
 	struct adis16475 *st = iio_priv(indio_dev);
 
-	adis16475_push_single_sample(pf);
+	adis16475_push_single_sample(indio_dev, pf->timestamp);
 	/*
 	 * We only check the burst mode at the end of the current capture since
 	 * it takes a full data ready cycle for the device to update the burst
@@ -1697,9 +1696,9 @@ static void adis16575_update_msg_for_burst(struct adis *adis, u8 burst_req)
 	tx[0] = ADIS_READ_REG(burst_req);
 }
 
-static int adis16575_custom_burst_read(struct iio_poll_func *pf, u8 burst_req)
+static int adis16575_custom_burst_read(struct iio_dev *indio_dev, u8 burst_req,
+				       s64 timestamp)
 {
-	struct iio_dev *indio_dev = pf->indio_dev;
 	struct adis16475 *st = iio_priv(indio_dev);
 	struct adis *adis = &st->adis;
 
@@ -1708,7 +1707,7 @@ static int adis16575_custom_burst_read(struct iio_poll_func *pf, u8 burst_req)
 	if (burst_req)
 		return spi_sync(adis->spi, &adis->msg);
 
-	return adis16475_push_single_sample(pf);
+	return adis16475_push_single_sample(indio_dev, timestamp);
 }
 
 /*
@@ -1751,18 +1750,19 @@ static irqreturn_t adis16475_trigger_handler_with_fifo(int irq, void *p)
 	 * First burst request - FIFO pop: popped data will be returned in the
 	 * next burst request.
 	 */
-	ret = adis16575_custom_burst_read(pf, adis->data->burst_reg_cmd);
+	ret = adis16575_custom_burst_read(indio_dev, adis->data->burst_reg_cmd,
+					  pf->timestamp);
 	if (ret)
 		goto unlock;
 
 	for (i = 0; i < fifo_cnt - 1; i++) {
-		ret = adis16475_push_single_sample(pf);
+		ret = adis16475_push_single_sample(indio_dev, pf->timestamp);
 		if (ret)
 			goto unlock;
 	}
 
 	/* FIFO read without popping */
-	ret = adis16575_custom_burst_read(pf, 0);
+	ret = adis16575_custom_burst_read(indio_dev, 0, pf->timestamp);
 
 unlock:
 	/*
