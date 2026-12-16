@@ -3,6 +3,12 @@ soc/arm
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/soc/soc tags/board-remove-for-7.5
 	frank.li/arm-mach
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-soc-7.5
+	tegra/arm
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-arm-core
+	khilman/omap
+		git://git.kernel.org/pub/scm/linux/kernel/git/khilman/linux-omap tags/omap-for-v7.5/soc-signed
+	mmind/rockchip-arm
+		https://git.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-soc32-1
 
 soc/dt
 	stefandoesinger/zx29-dts
@@ -39,6 +45,38 @@ soc/drivers
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5
 	mediatek/drivers
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mediatek/linux tags/mtk-soc-for-v7.5
+	sudeep.holla/arm-fw
+		git://git.kernel.org/pub/scm/linux/kernel/git/sudeep.holla/linux tags/arm-fw-updates-7.5
+	jenswi/tee
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/optee-for-v7.5
+	krzk/samsung-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux tags/samsung-drivers-7.5
+	amlogic/drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/amlogic/linux tags/amlogic-drivers-for-v7.5
+	tegra/soc-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-soc
+	tegra/firmware-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-firmware
+	geert/renesas-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-drivers-for-v7.5-tag1
+	xilinx/soc-drivers
+		https://github.com/Xilinx/linux-xlnx tags/zynqmp-soc-for-7.5
+	khilman/omap-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/khilman/linux-omap tags/omap-for-v7.5/drivers-signed
+	sven/apple-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/sven/linux tags/apple-soc-drivers-7.5
+	pza/reset-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/pza/linux tags/reset-for-v7.5
+	conor/riscv-soc-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/riscv-soc-fixes-for-v7.5
+	conor/cache-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/cache-for-v7.5
+	bmc/aspeed-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-7.5-drivers-0
+	krzk/memory-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux-mem-ctrl tags/memory-controller-drv-7.5
+	chleroy/fsl-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/chleroy/linux tags/soc_fsl-7.5-1
 
 soc/defconfig
 	linusw/teo-arm64-cpuidle
@@ -55,36 +93,22 @@ soc/defconfig
 		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-arm-defconfig-for-v7.5-tag1
 	qcom/defconfig
 		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-defconfig-for-7.5
+	tegra/defconfig
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-arm64-defconfig
+	ti/defconfig
+		https://git.kernel.org/pub/scm/linux/kernel/git/ti/linux tags/ti-k3-config-for-v7.5
+	conor/riscv-config
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/riscv-config-for-v7.5
+	broadcom/defconfig
+		https://github.com/Broadcom/stblinux tags/arm-soc/for-7.5/defconfig
 
 soc/late
 
 arm/fixes
-	<no branch> (5f1bad1c10cbd008a6b2042cc4cb486f6b2e29e2)
-		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/qtee-fix-for-v7.4
-	<no branch> (c44eef6401b625f292f51e854e5a829e2e6748e1)
-		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-fixes-for-7.4
-	<no branch> (67b58fac77db8d2653e53266f62964cba96397fb)
-		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-fixes-for-7.4
-	<no branch> (76313284b6a34ae7fde7ce18f815d25bdb1f5e62)
-		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix-for-v7.4
-	<no branch> (e4284bb8eb05d78cd1d79f618bd4c931d9ad33d5)
-		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix2-for-v7.4
-	<no branch> (12f2ff98369b3b1072e8ceb98f3bdc13154304bd)
-		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix3-for-v7.4
-	<no branch> (6a03553ffeb58e618b8938b11f59b8c8729f278c)
-		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/tee-fix4-for-v7.4
-	<no branch> (a06ba9d002b09160f99b19996ea244726765811a)
-		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/optee-fix-for-v7.4
-	patch
-		pinctrl: spear: replace GPLv2 license headers with SPDX-License-Identifier
-	<no branch> (c810a7d641c5daea788fd1e6e88cd9ca6d393006)
-		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.4-soc-fixes
-	<no branch> (8ba5d858f3477d70ac5da09b7b887e79f5fa6cea)
-		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.4-arm64-dt-fixes
-	<no branch> (566085204d669ed4bd0d8d230b10f94f963e2481)
-		https://git.kernel.org/pub/scm/linux/kernel/git/ti/linux tags/ti-k3-dt-fixes-for-v7.4
-	patch
-		Revert "arm64: enable HAVE_SHARED_GPIOS for all ARM64 platforms"
+	<no branch> (c9ce314711bc587963f3a2d90400df95eb4e4cf0)
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-fixes-for-7.4-2
+	<no branch> (c4ed2d0162282f49aab6763eaa2f857622b0c0ca)
+		git://git.kernel.org/pub/scm/linux/kernel/git/gclement/mvebu tags/mvebu-fixes-7.4-1
 
 soc/newsoc
 	newsoc/ambarella
