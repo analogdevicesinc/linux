@@ -6,7 +6,7 @@
 #ifndef __INTEL_DBUF_BW_H__
 #define __INTEL_DBUF_BW_H__
 
-#include <drm/drm_atomic.h>
+#include <linux/types.h>
 
 struct intel_atomic_state;
 struct intel_dbuf_bw_state;

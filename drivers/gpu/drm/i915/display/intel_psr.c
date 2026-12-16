@@ -1909,8 +1909,9 @@ void intel_psr_compute_config(struct intel_dp *intel_dp,
 
 	crtc_state->has_sel_update = intel_sel_update_config_valid(crtc_state, conn_state);
 
-	/* Plain PSR1 is not supported with joiner. */
-	if (crtc_state->joiner_pipes && !crtc_state->has_panel_replay &&
+	/* Plain PSR1 is not supported with joiner before display version 35. */
+	if (DISPLAY_VER(display) < 35 && crtc_state->joiner_pipes &&
+	    !crtc_state->has_panel_replay &&
 	    !crtc_state->has_sel_update) {
 		drm_dbg_kms(display->drm,
 			    "PSR disabled, PSR1 not supported with joiner\n");
@@ -4762,8 +4763,8 @@ void intel_psr_compute_config_late(struct intel_dp *intel_dp,
 		crtc_state->enable_psr2_su_region_et = false;
 		crtc_state->enable_psr2_sel_fetch = false;
 
-		/* Plain PSR1 is not supported with joiner. */
-		if (crtc_state->joiner_pipes)
+		/* Plain PSR1 is not supported with joiner before display version 35. */
+		if (DISPLAY_VER(display) < 35 && crtc_state->joiner_pipes)
 			crtc_state->has_psr = false;
 	}
 

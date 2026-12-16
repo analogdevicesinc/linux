@@ -8,12 +8,10 @@
 
 #include <drm/intel/pick.h>
 #include <drm/intel/reg_bits.h>
+#include <drm/intel/reg_type.h>
 
-typedef struct {
-	u32 reg;
-} i915_reg_t;
-
-#define _MMIO(r) ((const i915_reg_t){ .reg = (r) })
+/* FIXME: drop the dependency on reg_type.h */
+typedef __intel_reg_t i915_reg_t;
 
 typedef struct {
 	u32 reg;

@@ -222,7 +222,7 @@ config DRM_I915_SELFTEST_BROKEN
 
 config DRM_I915_KUNIT_TEST
 	tristate "KUnit tests for the drm i915 driver" if !KUNIT_ALL_TESTS
-	depends on DRM_I915 && KUNIT && DEBUG_FS
+	depends on DRM_I915 && KUNIT
 	default KUNIT_ALL_TESTS
 	help
 	  Choose this option to allow the driver to perform selftests under

@@ -14,7 +14,7 @@
 #include <drm/intel/display_parent_interface.h>
 
 #include "intel_display.h"
-#include "intel_display_core.h"
+#include "intel_display_power.h"
 #include "intel_display_device.h"
 #include "intel_display_driver.h"
 #include "intel_display_irq.h"
