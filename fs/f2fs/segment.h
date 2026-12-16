@@ -687,8 +687,9 @@ static inline int __get_secs_required(struct f2fs_sb_info *sbi)
 		separate_dent = false;
 	}
 
-	get_additional_blocks_required(sbi, &total_node_blocks, &total_dent_blocks,
-			&total_data_blocks, separate_dent);
+	get_additional_blocks_required(sbi, &total_node_blocks,
+				       &total_data_blocks, &total_dent_blocks,
+				       separate_dent);
 
 	return DIV_ROUND_UP(total_node_blocks, CAP_BLKS_PER_SEC(sbi)) +
 			DIV_ROUND_UP(total_dent_blocks, CAP_BLKS_PER_SEC(sbi)) +
@@ -718,17 +719,17 @@ static inline bool has_enough_free_secs(struct f2fs_sb_info *sbi,
 
 static inline bool has_enough_free_blks(struct f2fs_sb_info *sbi)
 {
-	unsigned int total_free_blocks = 0;
+	unsigned int valid_user_block_count;
 	unsigned int avail_user_block_count;
 
 	spin_lock(&sbi->stat_lock);
 
 	avail_user_block_count = get_available_block_count(sbi, NULL, true);
-	total_free_blocks = avail_user_block_count - (unsigned int)valid_user_blocks(sbi);
+	valid_user_block_count = (unsigned int)valid_user_blocks(sbi);
 
 	spin_unlock(&sbi->stat_lock);
 
-	return total_free_blocks > 0;
+	return avail_user_block_count > valid_user_block_count;
 }
 
 static inline bool f2fs_is_checkpoint_ready(struct f2fs_sb_info *sbi)
