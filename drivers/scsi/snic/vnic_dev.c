@@ -421,8 +421,8 @@ static void vnic_dev_deinit_devcmd2(struct vnic_dev *vdev)
 	vdev->devcmd2 = NULL;
 	vdev->devcmd_rtn = NULL;
 
-	svnic_dev_free_desc_ring(vdev, &dc2c->results_ring);
 	svnic_wq_disable(&dc2c->wq);
+	svnic_dev_free_desc_ring(vdev, &dc2c->results_ring);
 	svnic_wq_free(&dc2c->wq);
 	kfree(dc2c);
 }
