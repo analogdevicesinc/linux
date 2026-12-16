@@ -11,6 +11,8 @@
 #include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/pci_ids.h>
+#include <linux/rwsem.h>
+#include <linux/sched.h>
 #include <linux/wait.h>
 
 /**
@@ -279,6 +281,9 @@ struct ne_pci_dev_cmd_reply {
  * struct ne_pci_dev - Nitro Enclaves (NE) PCI device.
  * @cmd_reply_avail:		Variable set if a reply has been sent by the
  *				PCI device.
+ * @failed:			A command got no reply in time, or the device did
+ *				not stop or free a slot. No command is sent to
+ *				the device after that.
  * @cmd_reply_wait_q:		Wait queue for handling command reply from the
  *				PCI device.
  * @enclaves_list:		List of the enclaves managed by the PCI device.
@@ -294,6 +299,7 @@ struct ne_pci_dev_cmd_reply {
  */
 struct ne_pci_dev {
 	atomic_t		cmd_reply_avail;
+	bool			failed;
 	wait_queue_head_t	cmd_reply_wait_q;
 	struct list_head	enclaves_list;
 	struct mutex		enclaves_list_mutex;
@@ -303,6 +309,47 @@ struct ne_pci_dev {
 	struct mutex		pci_dev_mutex;
 	struct pci_dev		*pdev;
 };
+
+/**
+ * NE_LOCK_IDLE_POLL_MSECS - How often ne_mutex_lock_idle() tries to take
+ *			     the mutex again.
+ */
+#define NE_LOCK_IDLE_POLL_MSECS	(10)
+
+/**
+ * ne_mutex_lock_idle() - Take a mutex that a slot free may hold for minutes.
+ * @lock:	The mutex to take.
+ *
+ * Wait for the mutex in the idle state, so that a wait behind a slot free
+ * is no hung task, and do not give up on a fatal signal: release has to
+ * free the slot of a process that is being killed too. The poll does not
+ * queue behind other waiters, so it is not fair to them, which is fine for
+ * the few callers that free a slot.
+ *
+ * Context: Process context.
+ */
+static inline void ne_mutex_lock_idle(struct mutex *lock)
+{
+	might_lock(lock);
+
+	while (!mutex_trylock(lock))
+		schedule_timeout_idle(msecs_to_jiffies(NE_LOCK_IDLE_POLL_MSECS));
+}
+
+/**
+ * ne_down_read_idle() - Take a rw_semaphore for reading the way
+ *			 ne_mutex_lock_idle() takes a mutex.
+ * @sem:	The rw_semaphore to take.
+ *
+ * Context: Process context.
+ */
+static inline void ne_down_read_idle(struct rw_semaphore *sem)
+{
+	might_lock_read(sem);
+
+	while (!down_read_trylock(sem))
+		schedule_timeout_idle(msecs_to_jiffies(NE_LOCK_IDLE_POLL_MSECS));
+}
 
 /**
  * ne_do_request() - Submit command request to the PCI device based on the command
