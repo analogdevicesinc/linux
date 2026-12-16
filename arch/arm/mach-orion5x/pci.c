@@ -1005,7 +1005,7 @@ void pci_common_init(struct hw_pci *hw)
 		/*
 		 * We insert PCI resources into the iomem_resource and
 		 * ioport_resource trees in either pci_bus_claim_resources()
-		 * or pci_bus_assign_resources().
+		 * or pci_assign_unassigned_bus_resources().
 		 */
 		if (pci_has_flag(PCI_PROBE_ONLY)) {
 			pci_bus_claim_resources(bus);
@@ -1013,7 +1013,7 @@ void pci_common_init(struct hw_pci *hw)
 			struct pci_bus *child;
 
 			pci_bus_size_bridges(bus);
-			pci_bus_assign_resources(bus);
+			pci_assign_unassigned_bus_resources(bus);
 
 			list_for_each_entry(child, &bus->children, node)
 				pcie_bus_configure_settings(child);
