@@ -283,7 +283,8 @@ static int st95hf_send_recv_cmd(struct st95hf_context *st95context,
 		unsigned char st95hf_response_arr[2];
 
 		ret = st95hf_spi_recv_response(&st95context->spicontext,
-					       st95hf_response_arr);
+					       st95hf_response_arr,
+					       sizeof(st95hf_response_arr));
 		if (ret < 0) {
 			dev_err(dev, "spi error from st95hf_spi_recv_response(), err = 0x%x\n",
 				ret);
@@ -666,6 +667,8 @@ static int st95hf_error_handling(struct st95hf_context *stcontext,
 	switch (stcontext->current_rf_tech) {
 	case NFC_DIGITAL_RF_TECH_106A:
 		if (stcontext->sendrcv_trflag == TRFLAG_NFCA_STD_FRAME_CRC) {
+			if (res_len < 5)
+				return -EIO;
 			error_byte = skb_resp->data[res_len - 3];
 			if (error_byte & ST95HF_NFCA_CRC_ERR_MASK) {
 				/* CRC error occurred */
@@ -677,6 +680,8 @@ static int st95hf_error_handling(struct st95hf_context *stcontext,
 		break;
 	case NFC_DIGITAL_RF_TECH_106B:
 	case NFC_DIGITAL_RF_TECH_ISO15693:
+		if (res_len < 3)
+			return -EIO;
 		error_byte = skb_resp->data[res_len - 1];
 		if (error_byte & ST95HF_NFCB_CRC_ERR_MASK) {
 			/* CRC error occurred */
@@ -711,40 +716,56 @@ static int st95hf_response_handler(struct st95hf_context *stcontext,
 
 	skb_len = skb_resp->len;
 
-	/* check if it is case of RATS request reply & FWI is present */
-	if (nfcddev->curr_protocol == NFC_PROTO_ISO14443 && cb_arg->rats &&
-	    (skb_resp->data[1] & RATS_TB1_PRESENT_MASK)) {
-		if (skb_resp->data[1] & RATS_TA1_PRESENT_MASK)
-			stcontext->fwi =
-				(skb_resp->data[3] & TB1_FWI_MASK) >> 4;
-		else
-			stcontext->fwi =
-				(skb_resp->data[2] & TB1_FWI_MASK) >> 4;
-
-		val_mm = cmd_array[CMD_ISO14443A_PROTOCOL_SELECT].cmd_params[3];
-
-		result = iso14443_config_fdt(stcontext, val_mm);
-		if (result) {
-			dev_err(dev, "error in config_fdt to handle fwi of ATS, error=%d\n",
-				result);
-			return result;
-		}
-	}
-	cb_arg->rats = false;
-
 	/* Remove CRC bytes only if received frames data has an eod (CRC) */
 	switch (stcontext->current_rf_tech) {
 	case NFC_DIGITAL_RF_TECH_106A:
-		if (stcontext->sendrcv_trflag == TRFLAG_NFCA_STD_FRAME_CRC)
+		if (stcontext->sendrcv_trflag == TRFLAG_NFCA_STD_FRAME_CRC) {
+			if (skb_len < 5)
+				return -EIO;
 			skb_trim(skb_resp, (skb_len - 5));
-		else
+		} else {
+			if (skb_len < 3)
+				return -EIO;
 			skb_trim(skb_resp, (skb_len - 3));
+		}
 		break;
 	case NFC_DIGITAL_RF_TECH_106B:
 	case NFC_DIGITAL_RF_TECH_ISO15693:
+		if (skb_len < 3)
+			return -EIO;
 		skb_trim(skb_resp, (skb_len - 3));
 		break;
 	}
+
+	skb_len = skb_resp->len;
+
+	/* check if it is case of RATS request reply & FWI is present */
+	if (nfcddev->curr_protocol == NFC_PROTO_ISO14443 && cb_arg->rats) {
+		if (skb_len >= 2 && (skb_resp->data[1] & RATS_TB1_PRESENT_MASK)) {
+			if (skb_resp->data[1] & RATS_TA1_PRESENT_MASK) {
+				if (skb_len < 4)
+					return -EIO;
+				stcontext->fwi =
+					(skb_resp->data[3] & TB1_FWI_MASK) >> 4;
+			} else {
+				if (skb_len < 3)
+					return -EIO;
+				stcontext->fwi =
+					(skb_resp->data[2] & TB1_FWI_MASK) >> 4;
+			}
+
+			val_mm = cmd_array[CMD_ISO14443A_PROTOCOL_SELECT].cmd_params[3];
+
+			result = iso14443_config_fdt(stcontext, val_mm);
+			if (result) {
+				dev_err(dev, "error in config_fdt to handle fwi of ATS, error=%d\n",
+					result);
+				cb_arg->rats = false;
+				return result;
+			}
+		}
+	}
+	cb_arg->rats = false;
 
 	return result;
 }
@@ -796,14 +817,18 @@ static irqreturn_t st95hf_irq_thread_handler(int irq, void  *st95hfcontext)
 	}
 
 	cb_arg = &stcontext->complete_cb_arg;
-	skb_resp = cb_arg->skb_resp;
+	/* Pairs with smp_store_release() in st95hf_in_send_cmd(). */
+	skb_resp = smp_load_acquire(&cb_arg->skb_resp);
+	if (!skb_resp)
+		return IRQ_NONE;
 
 	mutex_lock(&stcontext->rm_lock);
 	res_len = st95hf_spi_recv_response(&stcontext->spicontext,
-					   skb_resp->data);
-	if (res_len < 0) {
+					   skb_resp->data,
+					   skb_tailroom(skb_resp));
+	if (res_len < 2) {
 		dev_err(spidevice, "TISR spi response err = 0x%x\n", res_len);
-		result = res_len;
+		result = res_len < 0 ? res_len : -EIO;
 		goto end;
 	}
 
@@ -813,7 +838,7 @@ static irqreturn_t st95hf_irq_thread_handler(int irq, void  *st95hfcontext)
 		goto end;
 	}
 
-	if (skb_resp->data[2] == WTX_REQ_FROM_TAG) {
+	if (res_len >= 4 && skb_resp->data[2] == WTX_REQ_FROM_TAG) {
 		/* Request for new FWT from tag */
 		result = st95hf_handle_wtx(stcontext, true, skb_resp->data[3]);
 		if (result)
@@ -846,6 +871,8 @@ static irqreturn_t st95hf_irq_thread_handler(int irq, void  *st95hfcontext)
 	/* call digital layer callback */
 	cb_arg->complete_cb(stcontext->ddev, cb_arg->cb_usrarg, skb_resp);
 
+	WRITE_ONCE(cb_arg->skb_resp, NULL);
+
 	/* up the semaphore before returning */
 	up(&stcontext->exchange_lock);
 	mutex_unlock(&stcontext->rm_lock);
@@ -859,6 +886,7 @@ end:
 	skb_resp = ERR_PTR(result);
 	/* call of callback with error */
 	cb_arg->complete_cb(stcontext->ddev, cb_arg->cb_usrarg, skb_resp);
+	WRITE_ONCE(cb_arg->skb_resp, NULL);
 	/* up the semaphore before returning */
 	up(&stcontext->exchange_lock);
 	mutex_unlock(&stcontext->rm_lock);
@@ -946,14 +974,6 @@ static int st95hf_in_send_cmd(struct nfc_digital_dev *ddev,
 	skb->data[1] = SEND_RECEIVE_CMD;
 	skb->data[2] = len_data_to_tag;
 
-	stcontext->complete_cb_arg.skb_resp = skb_resp;
-	stcontext->complete_cb_arg.cb_usrarg = arg;
-	stcontext->complete_cb_arg.complete_cb = cb;
-
-	if ((skb->data[3] == ISO14443A_RATS_REQ) &&
-	    ddev->curr_protocol == NFC_PROTO_ISO14443)
-		stcontext->complete_cb_arg.rats = true;
-
 	/*
 	 * down the semaphore to indicate to remove func that an
 	 * ISR is pending, note that it will not block here in any case.
@@ -961,9 +981,19 @@ static int st95hf_in_send_cmd(struct nfc_digital_dev *ddev,
 	 */
 	rc = down_killable(&stcontext->exchange_lock);
 	if (rc) {
-		WARN(1, "Semaphore is not found up in st95hf_in_send_cmd\n");
+		WARN(1, "Semaphore is not found up in %s\n", __func__);
 		goto free_skb_resp;
 	}
+
+	stcontext->complete_cb_arg.cb_usrarg = arg;
+	stcontext->complete_cb_arg.complete_cb = cb;
+
+	if ((skb->data[3] == ISO14443A_RATS_REQ) &&
+	    ddev->curr_protocol == NFC_PROTO_ISO14443)
+		stcontext->complete_cb_arg.rats = true;
+
+	/* Pairs with smp_load_acquire() in st95hf_irq_thread_handler(). */
+	smp_store_release(&stcontext->complete_cb_arg.skb_resp, skb_resp);
 
 	rc = st95hf_spi_send(&stcontext->spicontext, skb->data,
 			     skb->len,
@@ -971,6 +1001,8 @@ static int st95hf_in_send_cmd(struct nfc_digital_dev *ddev,
 	if (rc) {
 		dev_err(&stcontext->nfcdev->dev,
 			"Error %d trying to perform data_exchange", rc);
+		WRITE_ONCE(stcontext->complete_cb_arg.skb_resp, NULL);
+		stcontext->complete_cb_arg.rats = false;
 		/* up the semaphore since ISR will never come in this case */
 		up(&stcontext->exchange_lock);
 		goto free_skb_resp;
