@@ -590,6 +590,7 @@ static int adi_spi_dma_xfer(struct spi_controller *controller, struct spi_device
 	struct dma_async_tx_descriptor *tx_desc;
 	struct dma_async_tx_descriptor *rx_desc;
 	bool spi_mode = spi_controller_is_target(controller);
+	u32 num_words = xfer->len / (xfer->bits_per_word / 8);
 
 	if (xfer->tx_buf) {
 		tx_desc = dmaengine_prep_slave_sg(controller->dma_tx, xfer->tx_sg.sgl,
@@ -605,8 +606,14 @@ static int adi_spi_dma_xfer(struct spi_controller *controller, struct spi_device
 		}
 		drv->tx_cookie = dmaengine_submit(tx_desc);
 
+		if (!spi_mode) {
+			iowrite32(num_words, &drv->regs->twc);
+			iowrite32(0, &drv->regs->twcr);
+		}
+
 		iowrite32(SPI_TXCTL_TEN | SPI_TXCTL_TDR_NF |
-			  (spi_mode ? 0 : SPI_TXCTL_TTI), &drv->regs->tx_control);
+			  (spi_mode ? 0 : (SPI_TXCTL_TTI | SPI_TXCTL_TWCEN)),
+			  &drv->regs->tx_control);
 		dma_async_issue_pending(controller->dma_tx);
 	}
 
@@ -621,8 +628,15 @@ static int adi_spi_dma_xfer(struct spi_controller *controller, struct spi_device
 		rx_desc->callback = adi_spi_rx_dma_isr;
 		rx_desc->callback_param = drv;
 		drv->rx_cookie = dmaengine_submit(rx_desc);
+
+		if (!spi_mode) {
+			iowrite32(num_words, &drv->regs->rwc);
+			iowrite32(0, &drv->regs->rwcr);
+		}
+
 		iowrite32(SPI_RXCTL_REN | SPI_RXCTL_RDR_NE |
-			  (spi_mode ? 0 : SPI_RXCTL_RTI), &drv->regs->rx_control);
+			  (spi_mode ? 0 : (SPI_RXCTL_RTI | SPI_RXCTL_RWCEN)),
+			  &drv->regs->rx_control);
 		dma_async_issue_pending(controller->dma_rx);
 	}
 
