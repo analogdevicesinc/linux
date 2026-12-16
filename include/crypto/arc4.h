@@ -12,7 +12,7 @@
 #define ARC4_MAX_KEY_SIZE	256
 
 struct arc4_ctx {
-	u32 S[256];
+	u8 S[256];
 	u32 x, y;
 };
 
