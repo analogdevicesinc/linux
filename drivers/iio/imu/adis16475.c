@@ -15,6 +15,7 @@
 #include <linux/iio/iio.h>
 #include <linux/iio/imu/adis.h>
 #include <linux/iio/sysfs.h>
+#include <linux/iio/trigger.h>
 #include <linux/iio/trigger_consumer.h>
 #include <linux/irq.h>
 #include <linux/lcm.h>
@@ -116,6 +117,7 @@ struct adis16475_chip_info {
 #define ADIS16475_HAS_BURST_DELTA_DATA	BIT(1)
 #define ADIS16475_HAS_TIMESTAMP32	BIT(2)
 #define ADIS16475_NEEDS_BURST_REQUEST	BIT(3)
+#define ADIS16475_HAS_LEGACY_TRIGGER	BIT(4)
 	const long flags;
 	u32 num_channels;
 	u32 gyro_max_val;
@@ -520,9 +522,26 @@ static int adis16475_buffer_postenable(struct iio_dev *indio_dev)
 {
 	struct adis16475 *st = iio_priv(indio_dev);
 	struct adis *adis = &st->adis;
+	int ret;
 
-	return adis_update_bits(adis, ADIS16475_REG_FIFO_CTRL,
-				ADIS16575_FIFO_EN_MASK, (u16)ADIS16575_FIFO_EN(1));
+	ret = adis_update_bits(adis, ADIS16475_REG_FIFO_CTRL,
+			       ADIS16575_FIFO_EN_MASK, (u16)ADIS16575_FIFO_EN(1));
+	if (ret)
+		return ret;
+
+	enable_irq(adis->spi->irq);
+
+	return 0;
+}
+
+static int adis16475_buffer_predisable(struct iio_dev *indio_dev)
+{
+	struct adis16475 *st = iio_priv(indio_dev);
+
+	/* Not under the adis lock: this waits for the IRQ thread, which takes it */
+	disable_irq(st->adis.spi->irq);
+
+	return 0;
 }
 
 static int adis16475_buffer_postdisable(struct iio_dev *indio_dev)
@@ -544,6 +563,7 @@ static int adis16475_buffer_postdisable(struct iio_dev *indio_dev)
 
 static const struct iio_buffer_setup_ops adis16475_buffer_ops = {
 	.postenable = adis16475_buffer_postenable,
+	.predisable = adis16475_buffer_predisable,
 	.postdisable = adis16475_buffer_postdisable,
 };
 
@@ -1339,7 +1359,8 @@ static const struct adis16475_chip_info adis16475_chip_info[] = {
 		.flags = ADIS16475_HAS_BURST32 |
 			 ADIS16475_HAS_BURST_DELTA_DATA |
 			 ADIS16475_NEEDS_BURST_REQUEST |
-			 ADIS16475_HAS_TIMESTAMP32,
+			 ADIS16475_HAS_TIMESTAMP32 |
+			 ADIS16475_HAS_LEGACY_TRIGGER,
 		.adis_data = ADIS16475_DATA(16575, &adis1657x_timeouts,
 					    ADIS16575_BURST32_DATA_TS32,
 					    ADIS16575_BURST_MAX_SPEED, true),
@@ -1362,7 +1383,8 @@ static const struct adis16475_chip_info adis16475_chip_info[] = {
 		.flags = ADIS16475_HAS_BURST32 |
 			 ADIS16475_HAS_BURST_DELTA_DATA |
 			 ADIS16475_NEEDS_BURST_REQUEST |
-			 ADIS16475_HAS_TIMESTAMP32,
+			 ADIS16475_HAS_TIMESTAMP32 |
+			 ADIS16475_HAS_LEGACY_TRIGGER,
 		.adis_data = ADIS16475_DATA(16575, &adis1657x_timeouts,
 					    ADIS16575_BURST32_DATA_TS32,
 					    ADIS16575_BURST_MAX_SPEED, true),
@@ -1385,7 +1407,8 @@ static const struct adis16475_chip_info adis16475_chip_info[] = {
 		.flags = ADIS16475_HAS_BURST32 |
 			 ADIS16475_HAS_BURST_DELTA_DATA |
 			 ADIS16475_NEEDS_BURST_REQUEST |
-			 ADIS16475_HAS_TIMESTAMP32,
+			 ADIS16475_HAS_TIMESTAMP32 |
+			 ADIS16475_HAS_LEGACY_TRIGGER,
 		.adis_data = ADIS16475_DATA(16576, &adis1657x_timeouts,
 					    ADIS16575_BURST32_DATA_TS32,
 					    ADIS16575_BURST_MAX_SPEED, true),
@@ -1408,7 +1431,8 @@ static const struct adis16475_chip_info adis16475_chip_info[] = {
 		.flags = ADIS16475_HAS_BURST32 |
 			 ADIS16475_HAS_BURST_DELTA_DATA |
 			 ADIS16475_NEEDS_BURST_REQUEST |
-			 ADIS16475_HAS_TIMESTAMP32,
+			 ADIS16475_HAS_TIMESTAMP32 |
+			 ADIS16475_HAS_LEGACY_TRIGGER,
 		.adis_data = ADIS16475_DATA(16576, &adis1657x_timeouts,
 					    ADIS16575_BURST32_DATA_TS32,
 					    ADIS16575_BURST_MAX_SPEED, true),
@@ -1431,7 +1455,8 @@ static const struct adis16475_chip_info adis16475_chip_info[] = {
 		.flags = ADIS16475_HAS_BURST32 |
 			 ADIS16475_HAS_BURST_DELTA_DATA |
 			 ADIS16475_NEEDS_BURST_REQUEST |
-			 ADIS16475_HAS_TIMESTAMP32,
+			 ADIS16475_HAS_TIMESTAMP32 |
+			 ADIS16475_HAS_LEGACY_TRIGGER,
 		.adis_data = ADIS16475_DATA(16577, &adis1657x_timeouts,
 					    ADIS16575_BURST32_DATA_TS32,
 					    ADIS16575_BURST_MAX_SPEED, true),
@@ -1454,7 +1479,8 @@ static const struct adis16475_chip_info adis16475_chip_info[] = {
 		.flags = ADIS16475_HAS_BURST32 |
 			 ADIS16475_HAS_BURST_DELTA_DATA |
 			 ADIS16475_NEEDS_BURST_REQUEST |
-			 ADIS16475_HAS_TIMESTAMP32,
+			 ADIS16475_HAS_TIMESTAMP32 |
+			 ADIS16475_HAS_LEGACY_TRIGGER,
 		.adis_data = ADIS16475_DATA(16577, &adis1657x_timeouts,
 					    ADIS16575_BURST32_DATA_TS32,
 					    ADIS16575_BURST_MAX_SPEED, true),
@@ -1711,7 +1737,7 @@ static int adis16575_custom_burst_read(struct iio_dev *indio_dev, u8 burst_req,
 }
 
 /*
- * This handler is meant to be used for devices which support burst readings
+ * This IRQ thread is meant to be used for devices which support burst readings
  * from FIFO (namely devices from adis1657x family).
  * In order to pop the FIFO the 0x68 0x00 FIFO pop burst request has to be sent.
  * If the previous device command was not a FIFO pop burst request, the FIFO pop
@@ -1724,12 +1750,12 @@ static int adis16575_custom_burst_read(struct iio_dev *indio_dev, u8 burst_req,
  * different from a 0x68 0x00 or a 0x00 0x00 burst request, the FIFO data popped
  * previously will be lost.
  */
-static irqreturn_t adis16475_trigger_handler_with_fifo(int irq, void *p)
+static irqreturn_t adis16475_fifo_irq_thread(int irq, void *p)
 {
-	struct iio_poll_func *pf = p;
-	struct iio_dev *indio_dev = pf->indio_dev;
+	struct iio_dev *indio_dev = p;
 	struct adis16475 *st = iio_priv(indio_dev);
 	struct adis *adis = &st->adis;
+	s64 timestamp = iio_get_time_ns(indio_dev);
 	int ret;
 	u16 fifo_cnt, i;
 
@@ -1739,10 +1765,7 @@ static irqreturn_t adis16475_trigger_handler_with_fifo(int irq, void *p)
 	if (ret)
 		goto unlock;
 
-	/*
-	 * If no sample is available, nothing can be read. This can happen if
-	 * a the used trigger has a higher frequency than the selected sample rate.
-	 */
+	/* If no sample is available, nothing can be read. */
 	if (!fifo_cnt)
 		goto unlock;
 
@@ -1751,18 +1774,18 @@ static irqreturn_t adis16475_trigger_handler_with_fifo(int irq, void *p)
 	 * next burst request.
 	 */
 	ret = adis16575_custom_burst_read(indio_dev, adis->data->burst_reg_cmd,
-					  pf->timestamp);
+					  timestamp);
 	if (ret)
 		goto unlock;
 
 	for (i = 0; i < fifo_cnt - 1; i++) {
-		ret = adis16475_push_single_sample(indio_dev, pf->timestamp);
+		ret = adis16475_push_single_sample(indio_dev, timestamp);
 		if (ret)
 			goto unlock;
 	}
 
 	/* FIFO read without popping */
-	ret = adis16575_custom_burst_read(indio_dev, 0, pf->timestamp);
+	ret = adis16575_custom_burst_read(indio_dev, 0, timestamp);
 
 unlock:
 	/*
@@ -1770,7 +1793,6 @@ unlock:
 	 * reading data from registers will impact the FIFO reading.
 	 */
 	adis16475_burst32_check(st);
-	iio_trigger_notify_done(indio_dev->trig);
 
 	return IRQ_HANDLED;
 }
@@ -1938,6 +1960,32 @@ static int adis16475_config_irq_pin(struct adis16475 *st)
 	return 0;
 }
 
+static const struct iio_trigger_ops adis16475_legacy_trigger_ops = {
+	.validate_device = iio_trigger_validate_own_device,
+};
+
+/*
+ * The devices which had a FIFO before they got a kfifo buffer registered a
+ * trigger, and trigger/current_trigger is user visible. Keep it for them. The
+ * trigger is never used to push samples, so writing it is accepted but has no
+ * effect. Devices added later do not get it.
+ */
+static int adis16475_register_legacy_trigger(struct adis16475 *st,
+					     struct iio_dev *indio_dev)
+{
+	struct device *dev = &st->adis.spi->dev;
+
+	st->adis.trig = devm_iio_trigger_alloc(dev, "%s-dev%d", indio_dev->name,
+					       iio_device_id(indio_dev));
+	if (!st->adis.trig)
+		return -ENOMEM;
+
+	st->adis.trig->ops = &adis16475_legacy_trigger_ops;
+	indio_dev->modes |= INDIO_HARDWARE_TRIGGERED;
+
+	return devm_iio_trigger_register(dev, st->adis.trig);
+}
+
 static int adis16475_probe(struct spi_device *spi)
 {
 	struct iio_dev *indio_dev;
@@ -1981,12 +2029,18 @@ static int adis16475_probe(struct spi_device *spi)
 		return ret;
 
 	if (st->adis.data->has_fifo) {
-		ret = devm_adis_setup_buffer_and_trigger_with_attrs(&st->adis, indio_dev,
-								    adis16475_trigger_handler_with_fifo,
-								    &adis16475_buffer_ops,
-								    adis16475_fifo_attributes);
+		ret = devm_adis_setup_kfifo_buffer(&st->adis, indio_dev,
+						   adis16475_fifo_irq_thread,
+						   &adis16475_buffer_ops,
+						   adis16475_fifo_attributes);
 		if (ret)
 			return ret;
+
+		if (st->info->flags & ADIS16475_HAS_LEGACY_TRIGGER) {
+			ret = adis16475_register_legacy_trigger(st, indio_dev);
+			if (ret)
+				return ret;
+		}
 
 		/* Update overflow behavior to always overwrite the oldest sample. */
 		val = ADIS16575_OVERWRITE_OLDEST;
