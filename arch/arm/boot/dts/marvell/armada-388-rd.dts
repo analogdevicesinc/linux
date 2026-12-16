@@ -38,7 +38,7 @@
 				clock-frequency = <100000>;
 			};
 
-			sdhci@d8000 {
+			mmc@d8000 {
 				pinctrl-names = "default";
 				pinctrl-0 = <&sdhci_pins>;
 				broken-cd;
