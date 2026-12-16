@@ -404,6 +404,51 @@ static void uffd_wp_unpopulated_test(uffd_global_test_opts_t *gopts, uffd_test_a
 	uffd_test_pass();
 }
 
+/*
+ * A monitor resolves a MISSING fault on a uffd-wp marker with
+ * UFFDIO_ZEROPAGE.  If that fails with -EEXIST the fault is retried
+ * forever, so it must fill the page and keep the write protection.
+ */
+static void uffd_wp_marker_zeropage_test(uffd_global_test_opts_t *gopts,
+					 uffd_test_args_t *args)
+{
+	struct uffdio_zeropage zeropage = { 0 };
+	uint64_t value;
+	int pagemap_fd;
+
+	if (uffd_register(gopts->uffd, gopts->area_dst, gopts->page_size,
+			  true, true, false))
+		err("register failed");
+
+	pagemap_fd = pagemap_open();
+
+	wp_range(gopts->uffd, ptr_to_u64(gopts->area_dst), gopts->page_size, true);
+	value = pagemap_get_entry(pagemap_fd, gopts->area_dst);
+	pagemap_check_wp(value, true);
+
+	zeropage.range.start = ptr_to_u64(gopts->area_dst);
+	zeropage.range.len = gopts->page_size;
+	if (ioctl(gopts->uffd, UFFDIO_ZEROPAGE, &zeropage)) {
+		uffd_test_fail("UFFDIO_ZEROPAGE on a uffd-wp marker: %"PRId64,
+			       (int64_t)zeropage.zeropage);
+		goto out;
+	}
+
+	value = pagemap_get_entry(pagemap_fd, gopts->area_dst);
+	if (!(value & PM_UFFD_WP)) {
+		uffd_test_fail("uffd-wp bit lost");
+		goto out;
+	}
+	if (*(volatile char *)gopts->area_dst) {
+		uffd_test_fail("page is not zero");
+		goto out;
+	}
+
+	uffd_test_pass();
+out:
+	close(pagemap_fd);
+}
+
 struct wp_copy_args {
 	uffd_global_test_opts_t *gopts;
 	char *src;
@@ -2746,6 +2791,13 @@ uffd_test_case_t uffd_tests[] = {
 	{
 		.name = "wp-unpopulated",
 		.uffd_fn = uffd_wp_unpopulated_test,
+		.mem_targets = MEM_ANON,
+		.uffd_feature_required =
+		UFFD_FEATURE_PAGEFAULT_FLAG_WP | UFFD_FEATURE_WP_UNPOPULATED,
+	},
+	{
+		.name = "wp-marker-zeropage",
+		.uffd_fn = uffd_wp_marker_zeropage_test,
 		.mem_targets = MEM_ANON,
 		.uffd_feature_required =
 		UFFD_FEATURE_PAGEFAULT_FLAG_WP | UFFD_FEATURE_WP_UNPOPULATED,

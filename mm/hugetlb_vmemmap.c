@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * HugeTLB Vmemmap Optimization (HVO)
+ * Hugepage Vmemmap Optimization (HVO) for HugeTLB
  *
  * Copyright (c) 2020, ByteDance. All rights reserved.
  *
  *     Author: Muchun Song <songmuchun@bytedance.com>
  *
- * See Documentation/mm/vmemmap_dedup.rst
+ * See Documentation/mm/vmemmap-optimization.rst
  */
 #define pr_fmt(fmt)	"HugeTLB: " fmt
 

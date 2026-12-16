@@ -624,7 +624,7 @@ static int mfill_atomic_pte_zeropage(struct mfill_state *state)
 	struct vm_area_struct *dst_vma = state->vma;
 	unsigned long dst_addr = state->dst_addr;
 	pmd_t *dst_pmd = state->pmd;
-	pte_t _dst_pte, *dst_pte;
+	pte_t _dst_pte, *dst_pte, old_dst_pte;
 	spinlock_t *ptl;
 	int ret;
 
@@ -643,8 +643,14 @@ static int mfill_atomic_pte_zeropage(struct mfill_state *state)
 		goto out_unlock;
 	}
 	ret = -EEXIST;
-	if (!pte_none(ptep_get(dst_pte)))
-		goto out_unlock;
+	old_dst_pte = ptep_get(dst_pte);
+	/* A uffd-wp marker holds no data, only the protection: keep that */
+	if (unlikely(!pte_none(old_dst_pte))) {
+		if (pte_is_uffd_wp_marker(old_dst_pte))
+			_dst_pte = pte_mkuffd(_dst_pte);
+		else
+			goto out_unlock;
+	}
 	if (!vma_may_populate_pgtable(dst_vma)) {
 		ret = -EFAULT;
 		goto out_unlock;
@@ -2676,14 +2682,14 @@ static inline bool userfaultfd_huge_must_wait(struct userfaultfd_ctx *ctx,
 
 	/* Entry is still missing, wait for userspace to resolve the fault. */
 	if (huge_pte_none(pte))
-		return true;
+		return !(reason & (VM_UFFD_WP | VM_UFFD_RWP));
 	/* UFFD PTE markers require userspace to resolve the fault. */
 	if (pte_is_uffd_marker(pte))
 		return true;
 	/*
 	 * Concurrent migration may have replaced the present PTE with a
 	 * non-marker swap entry between fault delivery and this lockless
-	 * re-check. huge_pte_write() on a swap entry decodes random offset
+	 * re-check. huge_pte_uffd() on a swap entry decodes random offset
 	 * bits, so gate it on pte_present(). The migration completion path
 	 * will re-deliver the fault if it still needs userspace.
 	 */
@@ -2693,7 +2699,7 @@ static inline bool userfaultfd_huge_must_wait(struct userfaultfd_ctx *ctx,
 	 * If VMA has UFFD WP faults enabled and WP fault, wait for userspace to
 	 * resolve the fault.
 	 */
-	if (!huge_pte_write(pte) && (reason & VM_UFFD_WP))
+	if (huge_pte_uffd(pte) && (reason & VM_UFFD_WP))
 		return true;
 	/*
 	 * PTE is still RW-protected (protnone with uffd bit), wait for
@@ -2721,6 +2727,12 @@ static inline bool userfaultfd_huge_must_wait(struct userfaultfd_ctx *ctx,
  * userfault that has already been resolved, if userfaultfd_read_iter and
  * UFFDIO_COPY|ZEROPAGE are being run simultaneously on two different
  * threads.
+ *
+ * A pte_none() entry means wait, except for a WP or RWP fault: a pte_none()
+ * entry is not protected, so there is nothing for userspace to resolve, and
+ * the UFFDIO_WRITEPROTECT or UFFDIO_RWPROTECT unprotect which cleared it may
+ * already have been and gone without waking us.  Return false and the fault
+ * is retried.
  */
 static inline bool userfaultfd_must_wait(struct userfaultfd_ctx *ctx,
 					 struct vm_fault *vmf,
@@ -2751,7 +2763,7 @@ static inline bool userfaultfd_must_wait(struct userfaultfd_ctx *ctx,
 again:
 	_pmd = pmdp_get_lockless(pmd);
 	if (pmd_none(_pmd))
-		return true;
+		return !(reason & (VM_UFFD_WP | VM_UFFD_RWP));
 
 	/*
 	 * A race could arise which would result in a softleaf entry such as
@@ -2762,7 +2774,7 @@ again:
 		return false;
 
 	if (pmd_trans_huge(_pmd)) {
-		if (!pmd_write(_pmd) && (reason & VM_UFFD_WP))
+		if (pmd_uffd(_pmd) && (reason & VM_UFFD_WP))
 			return true;
 		if (pmd_protnone(_pmd) && pmd_uffd(_pmd) &&
 		    (reason & VM_UFFD_RWP))
@@ -2782,15 +2794,17 @@ again:
 
 	ret = true;
 	/* Entry is still missing, wait for userspace to resolve the fault. */
-	if (pte_none(ptent))
+	if (pte_none(ptent)) {
+		ret = !(reason & (VM_UFFD_WP | VM_UFFD_RWP));
 		goto out;
+	}
 	/* UFFD PTE markers require userspace to resolve the fault. */
 	if (pte_is_uffd_marker(ptent))
 		goto out;
 	/*
 	 * Concurrent swap-out / migration may have replaced the present PTE
 	 * with a non-marker swap entry between fault delivery and this
-	 * lockless re-check. pte_write() on a swap entry decodes random
+	 * lockless re-check. pte_uffd() on a swap entry decodes random
 	 * offset bits, so gate it on pte_present(). The page-in path will
 	 * re-deliver the fault if it still needs userspace.
 	 */
@@ -2802,7 +2816,7 @@ again:
 	 * If VMA has UFFD WP faults enabled and WP fault, wait for userspace to
 	 * resolve the fault.
 	 */
-	if (!pte_write(ptent) && (reason & VM_UFFD_WP))
+	if (pte_uffd(ptent) && (reason & VM_UFFD_WP))
 		goto out;
 	/*
 	 * PTE is still RW-protected (protnone with uffd bit), wait for

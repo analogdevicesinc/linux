@@ -4,7 +4,7 @@
  *
  * Author: Muchun Song <songmuchun@bytedance.com>
  *
- * See Documentation/mm/vmemmap_dedup.rst
+ * See Documentation/mm/vmemmap-optimization.rst
  */
 #include <linux/memblock.h>
 #include <linux/mmdebug.h>
@@ -22,7 +22,7 @@
 #include "mm_init.h"
 #include "sparse.h"
 
-/**
+/*
  * struct vmemmap_remap_walk - walk vmemmap page table
  *
  * @remap_pte:		called for each lowest-level entry (PTE).
@@ -114,6 +114,18 @@ static __ref struct page *vmemmap_shared_tail_page(unsigned int order, struct zo
 	return page;
 }
 
+/**
+ * section_vmemmap_optimization_disable - disable optimization for a section
+ * @start:	start address of the vmemmap range.
+ * @end:	end address of the vmemmap range.
+ *
+ * Clear the compound page order recorded for the section covering the range,
+ * so its vmemmap is populated normally instead of being remapped to the shared
+ * tail page.
+ *
+ * This is used by vmemmap population paths, that cannot support optimized
+ * sections. The range must cover exactly one section.
+ */
 void __meminit section_vmemmap_optimization_disable(unsigned long start,
 		unsigned long end)
 {
@@ -311,6 +323,12 @@ static int vmemmap_remap_range(unsigned long start, unsigned long end,
 	return 0;
 }
 
+/**
+ * vmemmap_free_page_list - free the vmemmap backing pages on a list
+ * @list:	list of pages to free.
+ *
+ * Free the vmemmap backing pages left on @list by vmemmap_optimize_folio().
+ */
 void vmemmap_free_page_list(struct list_head *list)
 {
 	struct page *page, *next;

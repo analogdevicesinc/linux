@@ -30,9 +30,19 @@ static inline bool vmemmap_optimizable_order(unsigned int order)
 }
 
 #ifdef CONFIG_VMEMMAP_OPTIMIZATION
-/* Defer safely batchable TLB flushes to the caller. */
+/**
+ * define VMEMMAP_DEFER_TLB_FLUSH - defer TLB flushes to the caller
+ *
+ * Defer safely batchable TLB flushes to the caller.
+ */
 #define VMEMMAP_DEFER_TLB_FLUSH			BIT(0)
 
+/**
+ * var vmemmap_remap_rwsem - serializes vmemmap remapping
+ *
+ * Protects vmemmap remapping and modifications to the &struct page
+ * contents of a frozen folio.
+ */
 extern struct rw_semaphore vmemmap_remap_rwsem;
 
 static inline unsigned int section_compound_order(const struct mem_section *section)
@@ -51,6 +61,16 @@ static inline void section_set_compound_order(struct mem_section *section,
 	section->compound_page_order = order;
 }
 
+/**
+ * section_set_compound_order_range - record compound order for sections
+ * @pfn:	start PFN of the range.
+ * @nr_pages:	number of pages in the range.
+ * @order:	compound page order to record, or %0 to clear it.
+ *
+ * Record @order in the section metadata for every section fully covered by
+ * [@pfn, @pfn + @nr_pages). The range must be aligned to section boundaries;
+ * partial sections are ignored.
+ */
 static inline void section_set_compound_order_range(unsigned long pfn,
 		unsigned long nr_pages, unsigned int order)
 {
@@ -124,9 +144,12 @@ static inline void vmemmap_remap_write_lock(void)
 static inline void vmemmap_remap_write_unlock(void)
 {
 }
-
 #endif /* CONFIG_VMEMMAP_OPTIMIZATION */
 
+/*
+ * Guard that holds vmemmap_remap_rwsem for write. Use guard(vmemmap_remap)()
+ * to serialize with vmemmap remapping.
+ */
 DEFINE_LOCK_GUARD_0(vmemmap_remap,
 		    vmemmap_remap_write_lock(), vmemmap_remap_write_unlock())
 
@@ -140,6 +163,12 @@ static inline bool vmemmap_optimizable_pfn(unsigned long pfn, unsigned int order
 	return (pfn & (nr_pages - 1)) >= VMEMMAP_OPTIMIZATION_NR_STRUCT_PAGES;
 }
 
+/**
+ * folio_test_vmemmap_optimized - test whether a folio's vmemmap is optimized
+ * @folio:	folio to test.
+ *
+ * Return: true if the vmemmap of @folio has been optimized, false otherwise.
+ */
 static inline bool folio_test_vmemmap_optimized(const struct folio *folio)
 {
 	const struct page *page = folio_page(folio, VMEMMAP_OPTIMIZATION_NR_STRUCT_PAGES);
