@@ -5401,6 +5401,12 @@ smb2_async_writev(struct cifs_io_subrequest *wdata)
 	}
 #endif
 
+	if (server->sign && !(flags & CIFS_TRANSFORM_REQ)) {
+		rc = cifs_copy_write_data(wdata, &rqst);
+		if (rc)
+			goto async_writev_out;
+	}
+
 	if (wdata->replay)
 		smb2_set_replay(server, &rqst);
 
@@ -5446,6 +5452,7 @@ smb2_async_writev(struct cifs_io_subrequest *wdata)
 	}
 
 async_writev_out:
+	bvecq_put(rqst.rq_buffer);
 	cifs_small_buf_release(req);
 out:
 	/* if the send error is retryable, let netfs know about it */
@@ -5989,6 +5996,14 @@ SMB2_set_info_init(struct cifs_tcon *tcon, struct TCP_Server_Info *server,
 	struct kvec *iov = rqst->rq_iov;
 	unsigned int i, total_len;
 	int rc;
+
+	/*
+	 * data[0] is copied into the request buffer, which holds
+	 * CIFSMaxBufSize bytes beyond the largest SMB2 header; the other
+	 * elements are sent from where they are.
+	 */
+	if (*size > CIFSMaxBufSize)
+		return -E2BIG;
 
 	rc = smb2_plain_req_init(SMB2_SET_INFO, tcon, server,
 				 (void **) &req, &total_len);

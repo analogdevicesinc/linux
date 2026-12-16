@@ -311,6 +311,17 @@ static int ipc_server_config_on_startup(struct ksmbd_startup_request *req)
 {
 	int ret;
 
+	if (!memchr(req->min_prot, '\0', sizeof(req->min_prot)) ||
+	    !memchr(req->max_prot, '\0', sizeof(req->max_prot)) ||
+	    !memchr(req->netbios_name, '\0', sizeof(req->netbios_name)) ||
+	    !memchr(req->work_group, '\0', sizeof(req->work_group)) ||
+	    !memchr(req->server_string, '\0', sizeof(req->server_string)))
+		return -EINVAL;
+
+	if (req->request_wq_mode != KSMBD_WQ_PERCPU &&
+	    req->request_wq_mode != KSMBD_WQ_UNBOUND)
+		return -EINVAL;
+
 	ksmbd_set_fd_limit(req->file_max);
 	server_conf.flags = req->flags;
 	server_conf.signing = req->signing;
@@ -385,6 +396,7 @@ out:
 			server_conf.max_protocol = ret;
 	}
 
+	WRITE_ONCE(server_conf.request_wq_mode, req->request_wq_mode);
 	if (server_conf.ipc_timeout)
 		schedule_delayed_work(&ipc_timer_work, server_conf.ipc_timeout);
 	return 0;
@@ -995,6 +1007,10 @@ static int __ipc_heartbeat(void)
 	}
 
 	mutex_lock(&startup_lock);
+	if (!ksmbd_server_running()) {
+		mutex_unlock(&startup_lock);
+		return 0;
+	}
 	WRITE_ONCE(server_conf.state, SERVER_STATE_RESETTING);
 	server_conf.ipc_last_active = 0;
 	ksmbd_tools_pid = 0;
@@ -1028,9 +1044,11 @@ void ksmbd_ipc_release(void)
 void ksmbd_ipc_soft_reset(void)
 {
 	mutex_lock(&startup_lock);
+	if (ksmbd_server_configurable())
+		WRITE_ONCE(server_conf.state, SERVER_STATE_RESETTING);
 	ksmbd_tools_pid = 0;
-	cancel_delayed_work_sync(&ipc_timer_work);
 	mutex_unlock(&startup_lock);
+	cancel_delayed_work_sync(&ipc_timer_work);
 }
 
 int ksmbd_ipc_init(void)

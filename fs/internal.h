@@ -136,6 +136,8 @@ extern int reconfigure_super(struct fs_context *);
 extern bool super_trylock_shared(struct super_block *sb);
 struct super_block *user_get_super(dev_t, bool excl);
 void put_super(struct super_block *sb);
+void iterate_supers_born(void (*f)(struct super_block *, void *), void *arg);
+int iterate_supers_sync(void (*f)(struct super_block *, void *), void *arg);
 extern bool mount_capable(struct fs_context *);
 
 /*
@@ -205,6 +207,7 @@ int do_fchownat(int dfd, const char __user *filename, uid_t user, gid_t group,
 int chown_common(const struct path *path, uid_t user, gid_t group);
 extern int vfs_open(const struct path *, struct file *);
 int vfs_open_consume(struct path *, struct file *);
+struct file *task_path_open(const struct path *path);
 
 /*
  * inode.c
@@ -234,6 +237,8 @@ extern void shrink_dcache_for_umount(struct super_block *);
 extern struct dentry *__d_lookup(const struct dentry *, const struct qstr *);
 extern struct dentry *__d_lookup_rcu(const struct dentry *parent,
 				const struct qstr *name, unsigned *seq);
+
+void d_detach_cursor(struct dentry *cursor);
 
 /*
  * pipe.c
@@ -368,3 +373,12 @@ void failfs_get_root(struct path *path);
 void __init failfs_init(void);
 bool failfs_mnt(const struct vfsmount *mnt);
 int failfs_current_chdir(void);
+
+/*
+ * fs/write_streams.c
+ */
+struct write_stream_pool;
+int write_stream_alloc_fd(struct write_stream_pool *pool, struct file *file);
+int write_stream_get_id(struct file *file,
+			const struct write_stream_pool *pool);
+int inode_set_write_stream(struct inode *inode, u16 id);

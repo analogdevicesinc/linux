@@ -237,6 +237,12 @@ struct signal_struct {
 	 * oom
 	 */
 	bool oom_flag_origin;
+	/*
+	 * Created with CLONE_VM | CLONE_VFORK and not exec'ed yet: the process
+	 * runs on an mm it has borrowed. Set before the process is visible,
+	 * cleared together with the mm switch in exec_mmap() under task_lock().
+	 */
+	bool vfork_child;
 	short oom_score_adj;		/* OOM kill score adjustment */
 	short oom_score_adj_min;	/* OOM kill score adjustment min value.
 					 * Only settable by CAP_SYS_RESOURCE. */
@@ -662,6 +668,11 @@ extern void flush_itimer_signals(void);
 
 extern bool current_is_single_threaded(void);
 
+static inline struct task_struct *next_thread(struct task_struct *p)
+{
+	return list_next_entry_circular_rcu(p, &p->signal->thread_head, thread_node);
+}
+
 /*
  * Without tasklist/siglock it is only rcu-safe if g can't exit/exec,
  * otherwise next_thread(t) will never reach g after list_del_rcu(g).
@@ -760,11 +771,6 @@ static inline struct task_struct *__next_thread(struct task_struct *p)
 					&p->thread_node,
 					struct task_struct,
 					thread_node);
-}
-
-static inline struct task_struct *next_thread(struct task_struct *p)
-{
-	return __next_thread(p) ?: p->group_leader;
 }
 
 static inline int thread_group_empty(struct task_struct *p)

@@ -16,6 +16,7 @@
 
 #include <linux/fs.h>
 #include <linux/filelock.h>
+#include <linux/cleanup.h>
 #include <linux/kernel.h>
 #include <linux/vfs.h>
 #include <linux/slab.h>
@@ -547,6 +548,7 @@ int CIFSTCon(const unsigned int xid, struct cifs_ses *ses, const char *tree,
 	TCONX_REQ *pSMB;
 	TCONX_RSP *pSMBr;
 	unsigned char *bcc_ptr;
+	char *native_fs;
 	int rc = 0;
 	int length, in_len;
 	__u16 bytes_left, count;
@@ -647,10 +649,11 @@ int CIFSTCon(const unsigned int xid, struct cifs_ses *ses, const char *tree,
 		strscpy(tcon->tree_name, tree, sizeof(tcon->tree_name));
 
 		/* mostly informational -- no need to fail on error here */
-		kfree(tcon->nativeFileSystem);
-		tcon->nativeFileSystem = cifs_strndup_from_utf16(bcc_ptr,
-						      bytes_left, is_unicode,
-						      ses->local_nls);
+		native_fs = cifs_strndup_from_utf16(bcc_ptr, bytes_left,
+						    is_unicode, ses->local_nls);
+		scoped_guard(spinlock, &cifs_tcp_ses_lock)
+			swap(tcon->nativeFileSystem, native_fs);
+		kfree(native_fs);
 
 		cifs_dbg(FYI, "nativeFileSystem=%s\n", tcon->nativeFileSystem);
 
@@ -2027,6 +2030,11 @@ cifs_async_writev(struct cifs_io_subrequest *wdata)
 	rqst.rq_iov = iov;
 	rqst.rq_nvec = 1;
 	rqst.rq_iter = wdata->subreq.io_iter;
+	if (tcon->ses->server->sign) {
+		rc = cifs_copy_write_data(wdata, &rqst);
+		if (rc)
+			goto async_writev_out;
+	}
 
 	cifs_dbg(FYI, "async write at %llu %zu bytes\n",
 		 wdata->subreq.start, wdata->subreq.len);
@@ -2053,6 +2061,7 @@ cifs_async_writev(struct cifs_io_subrequest *wdata)
 		cifs_stats_inc(&tcon->stats.cifs_stats.num_writes);
 
 async_writev_out:
+	bvecq_put(rqst.rq_buffer);
 	cifs_small_buf_release(req);
 out:
 	if (rc) {
@@ -3967,6 +3976,11 @@ setCifsAclRetry:
 	data_count = acllen;
 	data_offset = param_offset + param_count;
 	byte_count = 3 /* pad */  + param_count;
+
+	if (acllen > CIFSMaxBufSize + MAX_CIFS_HDR_SIZE - data_offset) {
+		cifs_buf_release(pSMB);
+		return -E2BIG;
+	}
 
 	pSMB->DataCount = cpu_to_le32(data_count);
 	pSMB->TotalDataCount = pSMB->DataCount;
