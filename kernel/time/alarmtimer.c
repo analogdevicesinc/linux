@@ -30,6 +30,7 @@
 #include <linux/time_namespace.h>
 
 #include "posix-timers.h"
+#include "timekeeping_internal.h"
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/alarmtimer.h>
@@ -104,6 +105,8 @@ static int alarmtimer_rtc_add_device(struct device *dev)
 
 	device_init_wakeup(&pdev->dev, true);
 	WRITE_ONCE(wakeup_ctl.rtc, rtc);
+	vdso_time_enable_alarmclock();
+
 	/* Hold a reference so it doesn't go away */
 	get_device(dev);
 	/* Store it for the PM notifier check */
