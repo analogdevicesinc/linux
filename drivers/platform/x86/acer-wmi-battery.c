@@ -45,7 +45,7 @@
 
 static bool force;
 module_param_unsafe(force, bool, 0);
-MODULE_PARM_DESC(force, "Enable health mode control without checking for supported devices\n");
+MODULE_PARM_DESC(force, "Enable health mode control without checking for supported devices");
 
 struct get_battery_health_control_status_input {
 	u8 battery_no;
@@ -342,12 +342,6 @@ static const struct dmi_system_id acer_wmi_battery_health_mode_table[] __initcon
 	{
 		.matches = {
 			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "Aspire A315-59"),
-		},
-	},
-	{
-		.matches = {
-			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
 			DMI_MATCH(DMI_PRODUCT_NAME, "Aspire A715-42G"),
 		},
 	},
@@ -378,7 +372,7 @@ static const struct dmi_system_id acer_wmi_battery_health_mode_table[] __initcon
 	{
 		.matches = {
 			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
-			DMI_MATCH(DMI_PRODUCT_NAME, "Nitro AN517-54"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "Predator PA08-I51"),
 		},
 	},
 	{
