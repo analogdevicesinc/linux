@@ -391,8 +391,8 @@ static int ntfs_non_resident_dealloc_clusters(struct ntfs_inode *ni)
 	int err = 0;
 
 	actx = ntfs_attr_get_search_ctx(ni, NULL);
-	if (!actx)
-		return -ENOMEM;
+	if (IS_ERR(actx))
+		return PTR_ERR(actx);
 	WARN_ON(actx->mrec->link_count != 0);
 
 	/**
@@ -730,6 +730,28 @@ static bool ntfs_non_resident_sizes_inconsistent(struct inode *vi,
 }
 
 /*
+ * A sparse attribute that is not compressed may have a compression unit of 0,
+ * the per-volume sparse unit, or the standard compression unit, which Windows
+ * stores in sparse attributes even when the data is not compressed.  Reject
+ * anything else before a compression block size is derived from it.
+ */
+static bool ntfs_sparse_compression_unit_invalid(struct inode *vi,
+						 const struct attr_record *a)
+{
+	struct ntfs_volume *vol = NTFS_I(vi)->vol;
+	u8 cu = a->data.non_resident.compression_unit;
+
+	if (!cu || cu == vol->sparse_compression_unit ||
+	    cu == STANDARD_COMPRESSION_UNIT)
+		return false;
+
+	ntfs_error(vi->i_sb,
+		   "Found non-standard compression unit (%u instead of 0, %d, or %d).  Cannot handle this.",
+		   cu, vol->sparse_compression_unit, STANDARD_COMPRESSION_UNIT);
+	return true;
+}
+
+/*
  * ntfs_read_locked_inode - read an inode from its device
  * @vi:		inode to read
  *
@@ -798,8 +820,9 @@ static int ntfs_read_locked_inode(struct inode *vi)
 	}
 
 	ctx = ntfs_attr_get_search_ctx(ni, m);
-	if (!ctx) {
-		err = -ENOMEM;
+	if (IS_ERR(ctx)) {
+		err = PTR_ERR(ctx);
+		ctx = NULL;
 		goto unm_err_out;
 	}
 
@@ -957,6 +980,15 @@ skip_attr_list_load:
 			goto unm_err_out;
 	} else if (err != -ENOENT) {
 		goto unm_err_out;
+	}
+
+	/* Classify $Extend children regardless of their data or index layout. */
+	if (ni->mft_no >= FILE_first_user) {
+		err = ntfs_is_extended_system_file(ctx);
+		if (err < 0)
+			goto unm_err_out;
+		if (err > 0)
+			NInoSetExtendSys(ni);
 	}
 
 	if (ni->flags & FILE_ATTR_REPARSE_POINT) {
@@ -1235,25 +1267,11 @@ view_index_meta:
 					goto unm_err_out;
 				}
 
-				/*
-				 * Windows stores the standard compression unit in
-				 * sparse attributes even when the data is not compressed.
-				 */
 				if (NInoSparse(ni) &&
-				    a->data.non_resident.compression_unit &&
-				    a->data.non_resident.compression_unit !=
-				     vol->sparse_compression_unit &&
-				    a->data.non_resident.compression_unit !=
-				     STANDARD_COMPRESSION_UNIT) {
-					ntfs_error(vi->i_sb,
-						   "Found non-standard compression unit (%u instead of 0, %d, or %d).  Cannot handle this.",
-						   a->data.non_resident.compression_unit,
-						   vol->sparse_compression_unit,
-						   STANDARD_COMPRESSION_UNIT);
+				    ntfs_sparse_compression_unit_invalid(vi, a)) {
 					err = -EOPNOTSUPP;
 					goto unm_err_out;
 				}
-
 
 				if (a->data.non_resident.compression_unit) {
 					ni->itype.compressed.block_size = 1U <<
@@ -1306,11 +1324,13 @@ no_data_attr_special_case:
 
 	/*
 	 * System files such as $Bitmap and $MFT are maintained by the driver
-	 * itself, and writing them from userspace corrupts the volume.
-	 * Always make them immutable regardless of the sys_immutable option.
-	 * Directories are skipped so the root and $Extend stay usable.
+	 * itself. Always make them immutable regardless of the sys_immutable
+	 * option. Protect $Extend and its system files too; modifying them
+	 * through the VFS can corrupt NTFS metadata.
 	 */
-	if (ni->mft_no < FILE_first_user && S_ISREG(vi->i_mode))
+	if (NInoExtendSys(ni) ||
+	    ni->mft_no == FILE_Extend ||
+	    (ni->mft_no < FILE_first_user && S_ISREG(vi->i_mode)))
 		vi->i_flags |= S_IMMUTABLE;
 
 	/*
@@ -1410,8 +1430,9 @@ static int ntfs_read_locked_attr_inode(struct inode *base_vi, struct inode *vi)
 		goto err_out;
 	}
 	ctx = ntfs_attr_get_search_ctx(base_ni, m);
-	if (!ctx) {
-		err = -ENOMEM;
+	if (IS_ERR(ctx)) {
+		err = PTR_ERR(ctx);
+		ctx = NULL;
 		goto unm_err_out;
 	}
 	/* Find the attribute. */
@@ -1544,6 +1565,11 @@ static int ntfs_read_locked_attr_inode(struct inode *base_vi, struct inode *vi)
 				err = -EOPNOTSUPP;
 				goto unm_err_out;
 			}
+			if (NInoSparse(ni) &&
+			    ntfs_sparse_compression_unit_invalid(vi, a)) {
+				err = -EOPNOTSUPP;
+				goto unm_err_out;
+			}
 			if (a->data.non_resident.compression_unit) {
 				ni->itype.compressed.block_size = 1U <<
 						(a->data.non_resident.compression_unit +
@@ -1599,12 +1625,13 @@ unm_err_out:
 		ntfs_attr_put_search_ctx(ctx);
 	unmap_mft_record(base_ni);
 err_out:
-	if (err != -ENOENT && err != -EINTR && err != -ERESTARTSYS)
+	if (err != -ENOENT && err != -EOPNOTSUPP && err != -EINTR &&
+	    err != -ERESTARTSYS)
 		ntfs_error(vol->sb,
 			"Failed with error code %i while reading attribute inode (mft_no 0x%llx, type 0x%x, name_len %i).  Marking corrupt inode and base inode 0x%llx as bad.  Run chkdsk.",
 			err, ni->mft_no, ni->type, ni->name_len,
 			base_ni->mft_no);
-	if (err != -ENOENT && err != -ENOMEM &&
+	if (err != -ENOENT && err != -EOPNOTSUPP && err != -ENOMEM &&
 	    err != -EINTR && err != -ERESTARTSYS)
 		NVolSetErrors(vol);
 	return err;
@@ -1675,8 +1702,9 @@ static int ntfs_read_locked_index_inode(struct inode *base_vi, struct inode *vi)
 		goto err_out;
 	}
 	ctx = ntfs_attr_get_search_ctx(base_ni, m);
-	if (!ctx) {
-		err = -ENOMEM;
+	if (IS_ERR(ctx)) {
+		err = PTR_ERR(ctx);
+		ctx = NULL;
 		goto unm_err_out;
 	}
 	/* Find the index root attribute. */
@@ -2067,8 +2095,9 @@ int ntfs_read_inode_mount(struct inode *vi)
 	vi->i_mapping->a_ops = &ntfs_mft_aops;
 
 	ctx = ntfs_attr_get_search_ctx(ni, m);
-	if (!ctx) {
-		err = -ENOMEM;
+	if (IS_ERR(ctx)) {
+		err = PTR_ERR(ctx);
+		ctx = NULL;
 		goto err_out;
 	}
 
@@ -2578,9 +2607,8 @@ int ntfs_show_options(struct seq_file *sf, struct dentry *root)
 /*
  * The caller must hold @vi's mapping invalidate lock.
  */
-static int __ntfs_extend_initialized_size(struct inode *vi,
-					  const loff_t offset,
-					  const loff_t new_size)
+int __ntfs_extend_initialized_size(struct inode *vi, const loff_t offset,
+				   const loff_t new_size)
 {
 	struct ntfs_inode *ni = NTFS_I(vi);
 	struct ntfs_inode *mrec_ni = ntfs_base_inode(ni);
@@ -2677,8 +2705,8 @@ static int ntfs_inode_sync_standard_information(struct inode *vi, struct mft_rec
 
 	/* Update the access times in the standard information attribute. */
 	ctx = ntfs_attr_get_search_ctx(ni, m);
-	if (unlikely(!ctx))
-		return -ENOMEM;
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 	err = ntfs_attr_lookup(AT_STANDARD_INFORMATION, NULL, 0,
 			CASE_SENSITIVE, 0, NULL, 0, ctx);
 	if (unlikely(err)) {
@@ -2778,8 +2806,8 @@ int ntfs_inode_sync_filename(struct ntfs_inode *ni)
 	ntfs_debug("Entering for inode %llu\n", ni->mft_no);
 
 	ctx = ntfs_attr_get_search_ctx(ni, NULL);
-	if (!ctx)
-		return -ENOMEM;
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	/* Collect the reparse tag, if any */
 	reparse_tag = cpu_to_le32(0);
@@ -2955,6 +2983,10 @@ int __ntfs_write_inode(struct inode *vi, int sync)
 		return 0;
 	}
 
+	/* Failed creations retain I_CREATING after discard_new_inode(). */
+	if (inode_state_read_once(vi) & I_CREATING)
+		return 0;
+
 	/* igrab prevents vi from being evicted while mrec_lock is hold. */
 	if (igrab(vi) != NULL)
 		need_iput = true;
@@ -2974,6 +3006,8 @@ int __ntfs_write_inode(struct inode *vi, int sync)
 		if (!err)
 			NInoClearRunlistDirty(ni);
 		up_write(&ni->runlist.lock);
+		if (err)
+			goto unm_err_out;
 	}
 
 	err = ntfs_inode_sync_standard_information(vi, m);
@@ -3265,8 +3299,9 @@ int ntfs_inode_add_attrlist(struct ntfs_inode *ni)
 
 	/* Form attribute list. */
 	ctx = ntfs_attr_get_search_ctx(ni, ni_mrec);
-	if (!ctx) {
-		err = -ENOMEM;
+	if (IS_ERR(ctx)) {
+		err = PTR_ERR(ctx);
+		ctx = NULL;
 		goto err_out;
 	}
 
@@ -3637,9 +3672,9 @@ int ntfs_inode_free_space(struct ntfs_inode *ni, int size)
 		return 0;
 
 	ctx = ntfs_attr_get_search_ctx(ni, NULL);
-	if (!ctx) {
+	if (IS_ERR(ctx)) {
 		ntfs_error(sb, "%s, Failed to get search context", __func__);
-		return -ENOMEM;
+		return PTR_ERR(ctx);
 	}
 
 	/*
@@ -3761,10 +3796,11 @@ s64 ntfs_inode_attr_pread(struct inode *vi, s64 pos, s64 count, u8 *buf)
 		u8 *attr;
 
 		ctx = ntfs_attr_get_search_ctx(base_ni, NULL);
-		if (!ctx) {
+		if (IS_ERR(ctx)) {
 			ntfs_error(vi->i_sb, "Failed to get attr search ctx");
-			err = -ENOMEM;
+			err = PTR_ERR(ctx);
 			mutex_unlock(&mrec_ni->mrec_lock);
+			ctx = NULL;
 			goto out;
 		}
 
@@ -4086,6 +4122,16 @@ s64 ntfs_inode_attr_pwrite(struct inode *vi, s64 pos, s64 count, u8 *buf, bool s
 
 	WARN_ON(!NInoAttr(ni));
 
+	/*
+	 * A zero-link attribute inode is evicted at the final iput(), even
+	 * if its base file has since been linked. Write its data before
+	 * eviction can discard the dirty pages. Also cover the interval after
+	 * unlink clears the base inode's link count but before attribute cleanup.
+	 */
+	if ((!vi->i_nlink || !VFS_I(base_ni)->i_nlink) &&
+	    !ntfs_inode_is_named_stream(ni))
+		sync = true;
+
 	if (ntfs_inode_is_named_stream(ni)) {
 		if (NInoEncrypted(ni))
 			return -EACCES;
@@ -4101,9 +4147,10 @@ s64 ntfs_inode_attr_pwrite(struct inode *vi, s64 pos, s64 count, u8 *buf, bool s
 	}
 
 	ctx = ntfs_attr_get_search_ctx(base_ni, NULL);
-	if (!ctx) {
+	if (IS_ERR(ctx)) {
 		ntfs_error(vi->i_sb, "Failed to get attr search ctx");
-		ret = -ENOMEM;
+		ret = PTR_ERR(ctx);
+		ctx = NULL;
 		goto out_unlock;
 	}
 
