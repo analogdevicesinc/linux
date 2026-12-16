@@ -6,6 +6,7 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/cleanup.h>
 #include <linux/dmi.h>
 #include <linux/kconfig.h>
 #include <linux/mfd/core.h>
@@ -271,14 +272,20 @@ static int ec_device_probe(struct platform_device *pdev)
 	 */
 	if (cros_ec_check_features(ec, EC_FEATURE_USB_PD) &&
 	    cros_ec_check_features(ec, EC_FEATURE_UCSI_PPM) &&
-	    !acpi_dev_found("GOOG0021") &&
-	    !of_find_compatible_node(NULL, NULL, "google,cros-ec-ucsi")) {
-		retval = mfd_add_hotplug_devices(ec->dev,
-						 cros_ec_ucsi_cells,
-						 ARRAY_SIZE(cros_ec_ucsi_cells));
+	    !acpi_dev_found("GOOG0021")) {
+		struct device_node *np __free(device_node) =
+			of_find_compatible_node(NULL, NULL, "google,cros-ec-ucsi");
 
-		if (retval)
-			dev_warn(ec->dev, "failed to add cros_ec_ucsi: %d\n", retval);
+		if (!np) {
+			retval = mfd_add_hotplug_devices(ec->dev,
+							 cros_ec_ucsi_cells,
+							 ARRAY_SIZE(cros_ec_ucsi_cells));
+
+			if (retval)
+				dev_warn(ec->dev,
+					 "failed to add cros_ec_ucsi: %d\n",
+					 retval);
+		}
 	}
 
 	/*
@@ -379,7 +386,7 @@ static void ec_device_remove(struct platform_device *pdev)
 }
 
 static const struct platform_device_id cros_ec_id[] = {
-	{ DRV_NAME, 0 },
+	{ .name = DRV_NAME },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(platform, cros_ec_id);

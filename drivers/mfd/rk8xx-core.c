@@ -203,7 +203,6 @@ static const struct rk808_reg_data rk816_pre_init_reg[] = {
 };
 
 static const struct rk808_reg_data rk817_pre_init_reg[] = {
-	{RK817_RTC_CTRL_REG, RTC_STOP, RTC_STOP},
 	/* Codec specific registers */
 	{ RK817_CODEC_DTOP_VUCTL, MASK_ALL, 0x03 },
 	{ RK817_CODEC_DTOP_VUCTIME, MASK_ALL, 0x00 },
