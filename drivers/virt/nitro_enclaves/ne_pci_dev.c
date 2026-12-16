@@ -347,6 +347,15 @@ static void ne_event_work_handler(struct work_struct *work)
 	 * is corresponding to.
 	 */
 	list_for_each_entry(ne_enclave, &ne_pci_dev->enclaves_list, enclave_list_entry) {
+		/*
+		 * An enclave that is not running gets no event, and one that is
+		 * being set up can hold its mutex for long, so pass over it
+		 * without waiting for the mutex. Its start queues this work
+		 * again.
+		 */
+		if (READ_ONCE(ne_enclave->state) != NE_STATE_RUNNING)
+			continue;
+
 		if (mutex_lock_killable(&ne_enclave->enclave_info_mutex))
 			break;
 
@@ -370,7 +379,7 @@ static void ne_event_work_handler(struct work_struct *work)
 
 		/* Notify enclave process that the enclave state changed. */
 		if (ne_enclave->state != cmd_reply.state) {
-			ne_enclave->state = cmd_reply.state;
+			WRITE_ONCE(ne_enclave->state, cmd_reply.state);
 
 			ne_enclave->has_event = true;
 
