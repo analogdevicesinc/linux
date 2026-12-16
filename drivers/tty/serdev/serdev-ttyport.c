@@ -111,23 +111,22 @@ static int ttyport_open(struct serdev_controller *ctrl)
 	if (!serport->tty_drv->ops->open || !serport->tty_drv->ops->close)
 		return -ENODEV;
 
-	mutex_lock(&serport->lock);
+	guard(mutex)(&serport->lock);
 
-	if (test_bit(SERPORT_ACTIVE, &serport->flags)) {
-		ret = -EALREADY;
-		goto err_flags_unlock;
-	}
+	if (test_bit(SERPORT_ACTIVE, &serport->flags))
+		return -EALREADY;
 
 	tty = tty_init_dev(serport->tty_drv, serport->tty_idx);
-	if (IS_ERR(tty)) {
-		ret = PTR_ERR(tty);
-		goto err_flags_unlock;
-	}
+	if (IS_ERR(tty))
+		return PTR_ERR(tty);
 	serport->tty = tty;
 
 	ret = tty_kopen_finish(tty);
-	if (ret)
-		goto err_release;
+	if (ret) {
+		tty_release_struct(tty, serport->tty_idx);
+		serport->tty = NULL;
+		return ret;
+	}
 
 	/* Bring the UART into a known 8 bits no parity hw fc state */
 	ktermios = tty->termios;
@@ -142,21 +141,10 @@ static int ttyport_open(struct serdev_controller *ctrl)
 	ktermios.c_cflag |= CLOCAL;
 	tty_set_termios(tty, &ktermios);
 
-	mutex_lock(&serport->receive_lock);
-	set_bit(SERPORT_ACTIVE, &serport->flags);
-	mutex_unlock(&serport->receive_lock);
-
-	mutex_unlock(&serport->lock);
+	scoped_guard(mutex, &serport->receive_lock)
+		set_bit(SERPORT_ACTIVE, &serport->flags);
 
 	return 0;
-
-err_release:
-	tty_release_struct(tty, serport->tty_idx);
-	serport->tty = NULL;
-err_flags_unlock:
-	mutex_unlock(&serport->lock);
-
-	return ret;
 }
 
 static bool ttyport_close(struct serdev_controller *ctrl)
