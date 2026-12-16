@@ -4176,9 +4176,9 @@ static void btintel_pcie_remove(struct pci_dev *pdev)
 	destroy_workqueue(data->dump_workqueue);
 	destroy_workqueue(data->workqueue);
 
-	btintel_pcie_free(data);
-
 	pci_clear_master(pdev);
+
+	btintel_pcie_free(data);
 
 	pci_set_drvdata(pdev, NULL);
 }
