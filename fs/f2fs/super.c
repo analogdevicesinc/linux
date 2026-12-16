@@ -1839,7 +1839,8 @@ static int f2fs_sanity_check_options(struct f2fs_sb_info *sbi, bool remount)
 		return -EINVAL;
 	}
 #endif
-	if (f2fs_lfs_mode(sbi) && !IS_F2FS_IPU_DISABLE(sbi)) {
+	if (f2fs_lfs_mode(sbi) &&
+	    (SM_I(sbi)->ipu_policy & ~BIT(F2FS_IPU_NOCACHE))) {
 		f2fs_warn(sbi, "LFS is not compatible with IPU");
 		return -EINVAL;
 	}
