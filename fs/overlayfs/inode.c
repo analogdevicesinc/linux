@@ -194,6 +194,18 @@ int ovl_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	generic_fill_statx_attr(inode, stat);
 
 	/*
+	 * Overlayfs files do not support RWF_ATOMIC, so do not report the
+	 * atomic write limits of the real file.
+	 */
+	if (stat->result_mask & STATX_WRITE_ATOMIC) {
+		stat->attributes &= ~STATX_ATTR_WRITE_ATOMIC;
+		stat->atomic_write_unit_min = 0;
+		stat->atomic_write_unit_max = 0;
+		stat->atomic_write_unit_max_opt = 0;
+		stat->atomic_write_segments_max = 0;
+	}
+
+	/*
 	 * For non-dir or same fs, we use st_ino of the copy up origin.
 	 * This guaranties constant st_dev/st_ino across copy up.
 	 * With xino feature and non-samefs, we use st_ino of the copy up
@@ -657,6 +669,14 @@ int ovl_fileattr_set(const struct mnt_idmap *idmap,
 	struct path upperpath;
 	unsigned int flags;
 	int err;
+
+	/*
+	 * Lookup refuses a directory that does not agree with the casefold
+	 * state of the mount. Only FS_IOC_SETFLAGS can ask for a change.
+	 */
+	if (S_ISDIR(inode->i_mode) && fa->flags_valid &&
+	    !!(fa->flags & FS_CASEFOLD_FL) != OVL_FS(inode->i_sb)->casefold)
+		return -EOPNOTSUPP;
 
 	err = ovl_copy_up(dentry);
 	if (!err) {
