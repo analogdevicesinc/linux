@@ -548,7 +548,9 @@ static int
 uvc_video_alloc_requests(struct uvc_video *video)
 {
 	struct uvc_request *ureq;
+	unsigned int nents;
 	unsigned int i;
+	int sg_ret;
 	int ret = -ENOMEM;
 
 	/*
@@ -583,10 +585,16 @@ uvc_video_alloc_requests(struct uvc_video *video)
 		ureq->last_buf = NULL;
 
 		list_add_tail(&ureq->req->list, &video->req_free);
-		/* req_size/PAGE_SIZE + 1 for overruns and + 1 for header */
-		sg_alloc_table(&ureq->sgt,
-			       DIV_ROUND_UP(video->req_size - UVCG_REQUEST_HEADER_LEN,
-					    PAGE_SIZE) + 2, GFP_KERNEL);
+		if (video->queue.use_sg && !video->max_payload_size) {
+			/* One entry for overruns and one for the header. */
+			nents = video->req_size - UVCG_REQUEST_HEADER_LEN;
+			nents = DIV_ROUND_UP(nents, PAGE_SIZE) + 2;
+			sg_ret = sg_alloc_table(&ureq->sgt, nents, GFP_KERNEL);
+			if (sg_ret) {
+				ret = sg_ret;
+				goto error;
+			}
+		}
 	}
 
 	return 0;
@@ -790,6 +798,9 @@ int uvcg_video_enable(struct uvc_video *video)
 	if (!video->ep->desc)
 		return -ENODEV;
 
+	if (!vb2_get_num_buffers(&video->queue.queue))
+		return -EINVAL;
+
 	/*
 	 * Safe to access request related fields without req_lock because
 	 * this is the only thread currently active, and no other
@@ -798,11 +809,18 @@ int uvcg_video_enable(struct uvc_video *video)
 	 */
 	video->is_enabled = true;
 
-	if ((ret = uvcg_queue_enable(&video->queue, 1)) < 0)
+	ret = uvc_video_alloc_requests(video);
+	if (ret < 0) {
+		video->is_enabled = false;
 		return ret;
+	}
 
-	if ((ret = uvc_video_alloc_requests(video)) < 0)
+	ret = uvcg_queue_enable(&video->queue, 1);
+	if (ret < 0) {
+		video->is_enabled = false;
+		uvc_video_free_requests(video);
 		return ret;
+	}
 
 	if (video->max_payload_size) {
 		video->encode = uvc_video_encode_bulk;
