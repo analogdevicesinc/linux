@@ -1621,7 +1621,7 @@ static int applespi_probe(struct spi_device *spi)
 	}
 
 	/* allocate driver data */
-	applespi = devm_kzalloc(&spi->dev, sizeof(*applespi), GFP_KERNEL);
+	applespi = devm_kzalloc_obj(&spi->dev, *applespi);
 	if (!applespi)
 		return -ENOMEM;
 
@@ -1819,6 +1819,7 @@ static void applespi_remove(struct spi_device *spi)
 	device_wakeup_disable(&spi->dev);
 
 	applespi_drain_reads(applespi);
+	disable_work_sync(&applespi->work);
 
 	debugfs_remove_recursive(applespi->debugfs_root);
 }

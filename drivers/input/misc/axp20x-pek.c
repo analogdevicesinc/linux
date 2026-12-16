@@ -306,8 +306,7 @@ static int axp20x_pek_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	axp20x_pek = devm_kzalloc(&pdev->dev, sizeof(struct axp20x_pek),
-				  GFP_KERNEL);
+	axp20x_pek = devm_kzalloc_obj(&pdev->dev, struct axp20x_pek);
 	if (!axp20x_pek)
 		return -ENOMEM;
 
@@ -330,6 +329,9 @@ static int axp20x_pek_suspend(struct device *dev)
 {
 	struct axp20x_pek *axp20x_pek = dev_get_drvdata(dev);
 
+	if (!axp20x_pek->input)
+		return 0;
+
 	/*
 	 * As nested threaded IRQs are not automatically disabled during
 	 * suspend, we must explicitly disable non-wakeup IRQs.
@@ -348,6 +350,9 @@ static int axp20x_pek_suspend(struct device *dev)
 static int axp20x_pek_resume(struct device *dev)
 {
 	struct axp20x_pek *axp20x_pek = dev_get_drvdata(dev);
+
+	if (!axp20x_pek->input)
+		return 0;
 
 	if (device_may_wakeup(dev)) {
 		disable_irq_wake(axp20x_pek->irq_dbf);
