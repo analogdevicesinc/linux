@@ -1330,7 +1330,7 @@ static struct miscdevice mshv_vtl_hvcall_dev = {
 static int mshv_vtl_low_open(struct inode *inodep, struct file *filp)
 {
 	pid_t pid = task_pid_vnr(current);
-	uid_t uid = current_uid().val;
+	uid_t uid = from_kuid(&init_user_ns, current_uid());
 	int ret = 0;
 
 	pr_debug("%s: Opening VTL low, task group %d, uid %d\n", __func__, pid, uid);
