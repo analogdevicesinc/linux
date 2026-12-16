@@ -699,8 +699,20 @@ static int ne_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	up_write(&ne_devs.lock);
 
+	rc = ne_cpu_pool_sysfs_init();
+	if (rc < 0) {
+		dev_err(&pdev->dev, "Error in cpu pool sysfs init [rc=%d]\n",
+			rc);
+
+		goto deregister_misc_dev;
+	}
+
 	return 0;
 
+deregister_misc_dev:
+	down_write(&ne_devs.lock);
+	ne_pci_dev_detach_enclaves(ne_pci_dev);
+	misc_deregister(ne_devs.ne_misc_dev);
 disable_ne_pci_dev:
 	ne_devs.ne_pci_dev = NULL;
 unlock_ne_devs:
@@ -730,6 +742,8 @@ free_ne_pci_dev:
 static void ne_pci_remove(struct pci_dev *pdev)
 {
 	struct ne_pci_dev *ne_pci_dev = pci_get_drvdata(pdev);
+
+	ne_cpu_pool_sysfs_exit();
 
 	down_write(&ne_devs.lock);
 
@@ -768,6 +782,8 @@ static void ne_pci_shutdown(struct pci_dev *pdev)
 
 	if (!ne_pci_dev)
 		return;
+
+	ne_cpu_pool_sysfs_exit();
 
 	down_write(&ne_devs.lock);
 
