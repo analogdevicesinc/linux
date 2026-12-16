@@ -13,10 +13,8 @@ mlx5_esw_rep_vnic_reporter_diagnose(struct devlink_health_reporter *reporter,
 {
 	struct mlx5_vport *vport = devlink_health_reporter_priv(reporter);
 
-	mlx5_reporter_vnic_diagnose_counters(vport->dev, fmsg, vport->vport,
-					     true);
-
-	return 0;
+	return mlx5_reporter_vnic_diagnose_counters(vport->dev, fmsg,
+						    vport->vport, true);
 }
 
 static const

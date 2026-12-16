@@ -277,14 +277,17 @@ static int recv_pkt(struct sk_buff *skb, struct net_device *dev,
 	if (!netif_running(dev))
 		goto drop;
 
-	if (dev->type != ARPHRD_6LOWPAN || !skb->len)
+	if (dev->type != ARPHRD_6LOWPAN)
 		goto drop;
-
-	skb_reset_network_header(skb);
 
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		goto drop;
+
+	if (!pskb_may_pull(skb, 1))
+		goto drop;
+
+	skb_reset_network_header(skb);
 
 	/* check that it's our buffer */
 	if (lowpan_is_ipv6(*skb_network_header(skb))) {
@@ -401,6 +404,10 @@ static int setup_header(struct sk_buff *skb, struct net_device *netdev,
 	struct lowpan_peer *peer;
 	u8 *daddr;
 	int err, status = 0;
+
+	if (skb_network_offset(skb) < 0 ||
+	    !pskb_may_pull(skb, skb_network_offset(skb) + sizeof(*hdr)))
+		return -EINVAL;
 
 	hdr = ipv6_hdr(skb);
 
@@ -1278,38 +1285,27 @@ static const struct file_operations lowpan_control_fops = {
 
 static void disconnect_devices(void)
 {
-	struct lowpan_btle_dev *entry, *tmp, *new_dev;
-	struct list_head devices;
+	struct lowpan_btle_dev *entry;
 
-	INIT_LIST_HEAD(&devices);
+	for (;;) {
+		spin_lock(&devices_lock);
+		entry = list_first_entry_or_null(&bt_6lowpan_devices,
+						 struct lowpan_btle_dev, list);
+		if (entry) {
+			entry->closing = true;
+			list_del_rcu(&entry->list);
+		}
+		spin_unlock(&devices_lock);
 
-	/* We make a separate list of devices because the unregister_netdev()
-	 * will call device_event() which will also want to modify the same
-	 * devices list.
-	 */
-
-	rcu_read_lock();
-
-	list_for_each_entry_rcu(entry, &bt_6lowpan_devices, list) {
-		new_dev = kmalloc_obj(*new_dev, GFP_ATOMIC);
-		if (!new_dev)
+		if (!entry)
 			break;
 
-		new_dev->netdev = entry->netdev;
-		new_dev->hdev = entry->hdev;
-		INIT_LIST_HEAD(&new_dev->list);
-
-		list_add_rcu(&new_dev->list, &devices);
-	}
-
-	rcu_read_unlock();
-
-	list_for_each_entry_safe(entry, tmp, &devices, list) {
+		synchronize_rcu();
+		cancel_delayed_work_sync(&entry->notify_peers);
 		ifdown(entry->netdev);
 		BT_DBG("Unregistering netdev %s %p",
 		       entry->netdev->name, entry->netdev);
 		unregister_dev(entry);
-		kfree(entry);
 	}
 }
 

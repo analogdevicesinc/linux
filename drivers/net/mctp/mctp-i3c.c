@@ -311,12 +311,15 @@ static int mctp_i3c_probe(struct i3c_device *i3c)
 static void mctp_i3c_remove_device(struct mctp_i3c_device *mi)
 __must_hold(&busdevs_lock)
 {
-	/* Ensure the tx thread isn't using the device */
-	mutex_lock(&mi->lock);
-
-	/* Counterpart of mctp_i3c_setup */
+	/* Counterpart of mctp_i3c_setup. Stop IBIs before taking mi->lock:
+	 * the IBI handler takes mi->lock in mctp_i3c_read(), and disabling
+	 * or freeing the IBI waits for a running handler to finish.
+	 */
 	i3c_device_disable_ibi(mi->i3c);
 	i3c_device_free_ibi(mi->i3c);
+
+	/* Ensure the tx thread isn't using the device */
+	mutex_lock(&mi->lock);
 
 	/* Counterpart of mctp_i3c_add_device */
 	i3cdev_set_drvdata(mi->i3c, NULL);
@@ -492,7 +495,8 @@ __must_hold(&busdevs_lock)
 	}
 
 	kfree_skb(mbus->tx_skb);
-	list_del(&mbus->list);
+	mbus->tx_skb = NULL;
+	list_del_init(&mbus->list);
 }
 
 static void mctp_i3c_ndo_uninit(struct net_device *ndev)
@@ -624,7 +628,7 @@ __must_hold(&busdevs_lock)
 	rc = mctp_register_netdev(ndev, NULL, MCTP_PHYS_BINDING_I3C);
 	if (rc < 0) {
 		dev_warn(&ndev->dev, "netdev register failed: %d\n", rc);
-		goto err_free_netdev;
+		goto err_free_uninit;
 	}
 	return mbus;
 
@@ -634,7 +638,6 @@ err_free_uninit:
 	 */
 	mctp_i3c_bus_free(mbus);
 
-err_free_netdev:
 	free_netdev(ndev);
 
 err:
