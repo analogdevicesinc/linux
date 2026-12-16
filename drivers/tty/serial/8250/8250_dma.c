@@ -44,7 +44,7 @@ static void __dma_rx_complete(struct uart_8250_port *p)
 	struct tty_port		*tty_port = &p->port.state->port;
 	struct dma_tx_state	state;
 	enum dma_status		dma_status;
-	int			count;
+	int			count, copied;
 
 	/*
 	 * New DMA Rx can be started during the completion handler before it
@@ -57,7 +57,8 @@ static void __dma_rx_complete(struct uart_8250_port *p)
 
 	count = dma->rx_size - state.residue;
 
-	tty_insert_flip_string(tty_port, dma->rx_buf, count);
+	copied = tty_insert_flip_string(tty_port, dma->rx_buf, count);
+	p->port.icount.buf_overrun += count - copied;
 	p->port.icount.rx += count;
 	dma->rx_running = 0;
 
