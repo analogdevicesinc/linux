@@ -18,6 +18,7 @@
 #include <drm/drm_modes.h>
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_property.h>
+#include <drm/display/drm_dp_mst_helper.h>
 #include <linux/hdmi.h>
 #include <linux/i2c.h>
 
@@ -9741,6 +9742,7 @@ dm_test_fs_edid_displayid(struct kunit *test, u8 min_vfreq, u8 max_vfreq)
 	ext[1] = 0x25;
 	ext[2] = 0x00;
 	ext[3] = 9;
+	ext[5] = -(ext[1] + ext[2] + ext[3] + ext[4]);
 	ext[10] = min_vfreq;
 	ext[11] = max_vfreq;
 
@@ -9932,6 +9934,131 @@ static void dm_test_fs_caps_dp_msa_not_allowed(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, ctx->aconnector->min_vfreq, 0);
 	KUNIT_EXPECT_EQ(test, ctx->aconnector->max_vfreq, 0);
 	KUNIT_EXPECT_FALSE(test, dm_test_fs_caps_capable(ctx));
+}
+
+struct dm_test_mst_vrr_aux {
+	struct drm_dp_mst_port port;
+	u8 port_count;
+	bool fail;
+	unsigned int calls;
+};
+
+static ssize_t dm_test_mst_vrr_transfer(struct drm_dp_aux *aux,
+					struct drm_dp_aux_msg *msg)
+{
+	struct drm_dp_mst_port *port = container_of(aux, struct drm_dp_mst_port, aux);
+	struct dm_test_mst_vrr_aux *mock =
+		container_of(port, struct dm_test_mst_vrr_aux, port);
+
+	mock->calls++;
+	if (mock->fail)
+		return -EIO;
+	if (msg->request != DP_AUX_NATIVE_READ)
+		return -EINVAL;
+	memset(msg->buffer, 0, msg->size);
+	if (msg->address == DP_DOWN_STREAM_PORT_COUNT && msg->size)
+		((u8 *)msg->buffer)[0] = mock->port_count;
+	msg->reply = DP_AUX_NATIVE_REPLY_ACK;
+	return msg->size;
+}
+
+static void dm_test_fs_caps_mst_leaf(struct kunit *test)
+{
+	struct dm_test_fs_caps_ctx *ctx =
+		dm_test_fs_caps_ctx_alloc(test, SIGNAL_TYPE_DISPLAY_PORT_MST);
+	const struct drm_edid *drm_edid = dm_test_fs_edid_displayid(test, 96, 240);
+	struct dm_test_mst_vrr_aux *mock;
+
+	mock = kunit_kzalloc(test, sizeof(*mock), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, mock);
+	mock->port.aux.drm_dev = ctx->drm;
+	mock->port.aux.dev = ctx->drm->dev;
+	mock->port.aux.transfer = dm_test_mst_vrr_transfer;
+	drm_dp_aux_init(&mock->port.aux);
+	ctx->aconnector->mst_output_port = &mock->port;
+
+	mock->port_count = DP_MSA_TIMING_PAR_IGNORED;
+	amdgpu_dm_update_freesync_caps(&ctx->aconnector->base, drm_edid, false);
+	KUNIT_EXPECT_TRUE(test, dm_test_fs_caps_capable(ctx));
+	KUNIT_EXPECT_EQ(test, ctx->aconnector->min_vfreq, 96);
+	KUNIT_EXPECT_EQ(test, ctx->aconnector->max_vfreq, 240);
+	KUNIT_EXPECT_EQ(test, (int)ctx->aconnector->as_type,
+			(int)ADAPTIVE_SYNC_TYPE_NONE);
+
+	/* Root-link caps must not make an unsupported MST leaf capable. */
+	ctx->link->dpcd_caps.allow_invalid_MSA_timing_param = true;
+	mock->port_count = 0;
+	amdgpu_dm_update_freesync_caps(&ctx->aconnector->base, drm_edid, false);
+	KUNIT_EXPECT_FALSE(test, dm_test_fs_caps_capable(ctx));
+
+	mock->fail = true;
+	amdgpu_dm_update_freesync_caps(&ctx->aconnector->base, drm_edid, false);
+	KUNIT_EXPECT_FALSE(test, dm_test_fs_caps_capable(ctx));
+}
+
+struct dm_test_fs_caps_non_mst_param {
+	const char *name;
+	enum signal_type signal;
+	bool pcon;
+	bool displayid_range;
+};
+
+static const struct dm_test_fs_caps_non_mst_param
+dm_test_fs_caps_non_mst_params[] = {
+	{ "dp_displayid_range", SIGNAL_TYPE_DISPLAY_PORT, false, true },
+	{ "dp_pcon", SIGNAL_TYPE_DISPLAY_PORT, true, false },
+	{ "hdmi_type_a", SIGNAL_TYPE_HDMI_TYPE_A, false, false },
+	{ "hdmi_frl", SIGNAL_TYPE_HDMI_FRL, false, false },
+};
+
+KUNIT_ARRAY_PARAM_DESC(dm_test_fs_caps_non_mst,
+		       dm_test_fs_caps_non_mst_params, name);
+
+/**
+ * dm_test_fs_caps_non_mst_unchanged - Ensure non-MST sinks do not query MST AUX
+ * @test: The KUnit test context
+ *
+ * Non-MST FreeSync detection uses its usual EDID and PCON inputs without
+ * issuing the MST-leaf downstream-port AUX query.
+ */
+static void dm_test_fs_caps_non_mst_unchanged(struct kunit *test)
+{
+	const struct dm_test_fs_caps_non_mst_param *param = test->param_value;
+	struct dm_test_fs_caps_ctx *ctx =
+		dm_test_fs_caps_ctx_alloc(test, param->signal);
+	const struct drm_edid *drm_edid = param->displayid_range ?
+		dm_test_fs_edid_displayid(test, 48, 144) :
+		dm_test_fs_edid_amd_vsdb(test, 1);
+	struct dm_test_mst_vrr_aux *mock;
+	struct dpcd_caps *caps = &ctx->link->dpcd_caps;
+	struct adaptive_sync_caps *adaptive_sync_caps =
+		&caps->adaptive_sync_caps;
+	enum adaptive_sync_type expected_type = ADAPTIVE_SYNC_TYPE_NONE;
+
+	mock = kunit_kzalloc(test, sizeof(*mock), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, mock);
+	mock->port.aux.drm_dev = ctx->drm;
+	mock->port.aux.dev = ctx->drm->dev;
+	mock->port.aux.transfer = dm_test_mst_vrr_transfer;
+	mock->fail = true;
+	drm_dp_aux_init(&mock->port.aux);
+	ctx->aconnector->mst_output_port = &mock->port;
+
+	caps->allow_invalid_MSA_timing_param = true;
+	if (param->pcon) {
+		adaptive_sync_caps->dp_adap_sync_caps.bits.ADAPTIVE_SYNC_SDP_SUPPORT = 1;
+		caps->dongle_type = DISPLAY_DONGLE_DP_HDMI_CONVERTER;
+		caps->branch_dev_id = DP_BRANCH_DEVICE_ID_0060AD;
+		expected_type = FREESYNC_TYPE_PCON_IN_WHITELIST;
+	}
+
+	amdgpu_dm_update_freesync_caps(&ctx->aconnector->base, drm_edid, false);
+
+	KUNIT_EXPECT_TRUE(test, dm_test_fs_caps_capable(ctx));
+	KUNIT_EXPECT_EQ(test, (int)ctx->aconnector->as_type,
+			(int)expected_type);
+	KUNIT_EXPECT_EQ(test, ctx->aconnector->pack_sdp_v1_3, param->pcon);
+	KUNIT_EXPECT_EQ(test, mock->calls, 0U);
 }
 
 /**
@@ -10670,6 +10797,9 @@ static struct kunit_case amdgpu_dm_connector_tests[] = {
 	KUNIT_CASE(dm_test_prune_removes_per_tile),
 	/* dm_validate_stream_and_context */
 	KUNIT_CASE(dm_test_validate_stream_null_stream),
+	KUNIT_CASE(dm_test_fs_caps_mst_leaf),
+	KUNIT_CASE_PARAM(dm_test_fs_caps_non_mst_unchanged,
+			dm_test_fs_caps_non_mst_gen_params),
 	KUNIT_CASE(dm_test_validate_stream_dc_ok_no_pipe),
 	/* amdgpu_dm_connector_to_encoder */
 	KUNIT_CASE(dm_test_to_encoder_no_encoder),

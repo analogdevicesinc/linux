@@ -1476,6 +1476,8 @@ static void dm_mst_test_add_mst_connector_inherits_props(struct kunit *test)
 	KUNIT_EXPECT_PTR_EQ(test, connector->colorspace_property,
 			    ctx.master->base.colorspace_property);
 	KUNIT_EXPECT_TRUE(test, dm_mst_test_has_prop(connector, connector->max_bpc_property));
+	KUNIT_EXPECT_TRUE(test,
+			  dm_mst_test_has_prop(connector, connector->vrr_capable_property));
 	KUNIT_EXPECT_TRUE(test, dm_mst_test_has_prop(connector, connector->colorspace_property));
 
 	dm_dp_mst_connector_destroy(connector);

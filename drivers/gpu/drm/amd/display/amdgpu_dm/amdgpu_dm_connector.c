@@ -3873,6 +3873,7 @@ void amdgpu_dm_update_freesync_caps(struct drm_connector *connector,
 	const struct edid *edid;
 	bool force_hdmi_vrr = false;
 	bool freesync_capable = false;
+	bool mst_ignore_msa = false;
 	enum adaptive_sync_type as_type = ADAPTIVE_SYNC_TYPE_NONE;
 
 	if (!connector->state) {
@@ -3883,6 +3884,11 @@ void amdgpu_dm_update_freesync_caps(struct drm_connector *connector,
 	sink = amdgpu_dm_connector->dc_sink ?
 		amdgpu_dm_connector->dc_sink :
 		amdgpu_dm_connector->dc_em_sink;
+
+	if (sink && sink->sink_signal == SIGNAL_TYPE_DISPLAY_PORT_MST) {
+		amdgpu_dm_connector->as_type = ADAPTIVE_SYNC_TYPE_NONE;
+		amdgpu_dm_connector->pack_sdp_v1_3 = false;
+	}
 
 	drm_edid_connector_update(connector, drm_edid);
 
@@ -3938,8 +3944,29 @@ void amdgpu_dm_update_freesync_caps(struct drm_connector *connector,
 		amdgpu_dm_connector->max_vfreq = connector->display_info.monitor_range.max_vfreq;
 	}
 
-	if (sink->sink_signal == SIGNAL_TYPE_DISPLAY_PORT ||
-	    sink->sink_signal == SIGNAL_TYPE_EDP) {
+	if (edid && sink->sink_signal == SIGNAL_TYPE_DISPLAY_PORT_MST &&
+	    amdgpu_dm_connector->mst_output_port) {
+		struct drm_dp_aux *aux = &amdgpu_dm_connector->mst_output_port->aux;
+		u8 port_count = 0;
+		int msa_ret;
+
+		/* Read IGNORE_MSA from the downstream MST receiver. */
+		msa_ret = drm_dp_dpcd_readb(aux, DP_DOWN_STREAM_PORT_COUNT, &port_count);
+		mst_ignore_msa = msa_ret == 1 &&
+			(port_count & DP_MSA_TIMING_PAR_IGNORED);
+		freesync_capable = mst_ignore_msa &&
+			amdgpu_dm_connector->min_vfreq > 0 &&
+			amdgpu_dm_connector->max_vfreq > amdgpu_dm_connector->min_vfreq &&
+			amdgpu_dm_connector->max_vfreq - amdgpu_dm_connector->min_vfreq > 10;
+
+		drm_info(connector->dev,
+			 "VRR: MST leaf %s port=%u msa_ret=%d ignore_msa=%d range=%d-%dHz capable=%d\n",
+			 connector->name, amdgpu_dm_connector->mst_output_port->port_num,
+			 msa_ret, mst_ignore_msa,
+			 amdgpu_dm_connector->min_vfreq, amdgpu_dm_connector->max_vfreq,
+			 freesync_capable);
+	} else if (sink->sink_signal == SIGNAL_TYPE_DISPLAY_PORT ||
+		   sink->sink_signal == SIGNAL_TYPE_EDP) {
 		if (amdgpu_dm_connector->dc_link &&
 		    amdgpu_dm_connector->dc_link->dpcd_caps.allow_invalid_MSA_timing_param &&
 		    amdgpu_dm_connector->max_vfreq - amdgpu_dm_connector->min_vfreq > 10)
@@ -4021,7 +4048,8 @@ void amdgpu_dm_update_freesync_caps(struct drm_connector *connector,
 		}
 	}
 
-	if (amdgpu_dm_connector->dc_link)
+	if (amdgpu_dm_connector->dc_link &&
+	    sink->sink_signal != SIGNAL_TYPE_DISPLAY_PORT_MST)
 		as_type = dm_get_adaptive_sync_support_type(amdgpu_dm_connector->dc_link);
 
 	if (has_vsdb && as_type == FREESYNC_TYPE_PCON_IN_WHITELIST) {

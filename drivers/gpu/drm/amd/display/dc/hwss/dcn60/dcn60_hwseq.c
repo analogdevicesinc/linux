@@ -52,11 +52,12 @@
 #define FN(reg_name, field_name) \
 	hws->shifts->field_name, hws->masks->field_name
 
-bool dcn60_set_rmcm_luts(struct set_input_transfer_func_params *params)
+bool dcn60_set_rmcm_luts(const struct set_rmcm_luts_params *params)
 {
 	struct dpp *dpp_base = params->dpp;
 	struct hubp *hubp = params->hubp;
-	const struct dc_plane_cm *cm = &params->plane_state->cm;
+	const struct dc_transfer_func *shaper_func = &params->cm->shaper_func;
+	const struct dc_3dlut_dma *cm_lut3d_dma = &params->cm->lut3d_dma;
 	struct rmcm *rmcm = params->rmcm;
 	int rmcm_inst;
 	union rmcm_lut_params m_lut_params = {0};
@@ -74,15 +75,15 @@ bool dcn60_set_rmcm_luts(struct set_input_transfer_func_params *params)
 	rmcm_inst = rmcm->inst;
 
 	/* Shaper */
-	lut_enable = cm->flags.bits.shaper_enable != 0;
+	lut_enable = params->shaper_enable;
 	if (lut_enable) {
 		memset(&m_lut_params, 0, sizeof(m_lut_params));
-		if (cm->shaper_func.type == TF_TYPE_HWPWL)
-			m_lut_params.pwl = &cm->shaper_func.pwl;
-		else if (cm->shaper_func.type == TF_TYPE_DISTRIBUTED_POINTS) {
+		if (shaper_func->type == TF_TYPE_HWPWL)
+			m_lut_params.pwl = &shaper_func->pwl;
+		else if (shaper_func->type == TF_TYPE_DISTRIBUTED_POINTS) {
 			ASSERT(false);
-			rval = cm_helper_translate_curve_to_hw_format(params->plane_state->ctx,
-					&cm->shaper_func,
+			rval = cm_helper_translate_curve_to_hw_format(dpp_base->ctx,
+					shaper_func,
 					&dpp_base->shaper_params,
 					true);
 			m_lut_params.pwl = rval ? &dpp_base->shaper_params : NULL;
@@ -106,13 +107,13 @@ bool dcn60_set_rmcm_luts(struct set_input_transfer_func_params *params)
 	*/
 
 	/* 3DLUT */
-	lut_enable = cm->flags.bits.lut3d_enable != 0;
-	if (lut_enable && cm->flags.bits.lut3d_dma_enable) {
+	lut_enable = params->lut3d_enable;
+	if (lut_enable && params->lut3d_dma_enable) {
 		/* Fast (DMA) Load Mode */
 		if (rmcm->funcs->program_lut_mode)
 			rmcm->funcs->program_lut_mode(rmcm, MCM_LUT_3DLUT, lut_enable, true,
-				cm->lut3d_dma.size,
-				cm->lut3d_dma.bias, cm->lut3d_dma.scale,
+				cm_lut3d_dma->size,
+				cm_lut3d_dma->bias, cm_lut3d_dma->scale,
 				rmcm_inst);
 
 		if (rmcm->funcs->program_lut_read_write_control)
@@ -123,13 +124,13 @@ bool dcn60_set_rmcm_luts(struct set_input_transfer_func_params *params)
 
 		/* HUBP */
 		if (hubp->funcs->hubp_program_3dlut_fl_config)
-			hubp->funcs->hubp_program_3dlut_fl_config(hubp, &cm->lut3d_dma);
+			hubp->funcs->hubp_program_3dlut_fl_config(hubp, cm_lut3d_dma);
 
 		if (hubp->funcs->hubp_program_3dlut_fl_crossbar)
-			hubp->funcs->hubp_program_3dlut_fl_crossbar(hubp, cm->lut3d_dma.format);
+			hubp->funcs->hubp_program_3dlut_fl_crossbar(hubp, cm_lut3d_dma->format);
 
 		if (hubp->funcs->hubp_program_3dlut_fl_addr)
-			hubp->funcs->hubp_program_3dlut_fl_addr(hubp, &cm->lut3d_dma.addr);
+			hubp->funcs->hubp_program_3dlut_fl_addr(hubp, &cm_lut3d_dma->addr);
 
 		if (hubp->funcs->hubp_enable_3dlut_fl) {
 			hubp->funcs->hubp_enable_3dlut_fl(hubp, true);
@@ -165,7 +166,7 @@ bool dcn60_set_rmcm_luts(struct set_input_transfer_func_params *params)
 	/* Connect to the MPCC only once the LUTs are loaded. Teardown is done by
 	 * disable_rmcm_luts, at plane teardown or when the plane switches back to MCM.
 	 */
-	dcn42_release_rmcm_from_mpcc(params->dc, params->mpcc_id, rmcm);
+	dcn42_release_rmcm_from_mpcc(params->rmcm_pool, params->rmcm_count, params->mpcc_id, rmcm);
 
 	if (rmcm->funcs->connect_mpcc)
 		rmcm->funcs->connect_mpcc(rmcm, rmcm_inst, params->mpcc_id);

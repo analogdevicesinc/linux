@@ -403,7 +403,7 @@ static bool dcn6_is_pstate_schedulable(
 }
 
 static bool dcn6_update_worksheet_for_pstate_admissibility(struct dml2_optimization_worksheet *worksheet,
-		struct dml2_pstate_meta *per_stream_pstate_meta,
+		struct dml2_stage_optimizer_fclk_ppt_temp_read_pstate_optimize_locals *l,
 		enum dml2_pstate_type pstate_type)
 {
 	const double vblank_ratio = 0.8;
@@ -425,6 +425,8 @@ static bool dcn6_update_worksheet_for_pstate_admissibility(struct dml2_optimizat
 	int max_vactive_det_fill_delay_us;
 	long reserved_vblank_time_ns;
 	bool unvalidated_changes = false;
+
+	struct dml2_pstate_meta *per_stream_pstate_meta = l->per_stream_pstate_meta;
 
 	const struct dml2_display_cfg *display_config = worksheet->orig_dispcfg;
 	/* Two possible locations to obtain the extra time required to pass admissibility
@@ -455,6 +457,8 @@ static bool dcn6_update_worksheet_for_pstate_admissibility(struct dml2_optimizat
 				ideal_disallow_time_us = smallest_allow_us / math_pow(2.0, (float)display_config->num_streams - 2) *
 					(1.0 / (2.0 - math_pow(2.0, (float)(2 - display_config->num_streams))));
 			}
+
+			ideal_disallow_time_us = math_min2(ideal_disallow_time_us, l->pstate_allow_delay_us / (double)display_config->num_streams);
 
 			extra_time_required_us = 0.0;
 			delta_max_det_fill_delay_us = 0.0;
@@ -597,6 +601,13 @@ static int dcn6_get_required_vactive_det_fill_delay_us(
 	}
 
 	return max_vactive_det_fill_delay_us;
+}
+
+static int dcn6_get_vstartup_lines(
+		const struct dml2_validation_result *validation_res,
+		int stream_idx)
+{
+	return validation_res->mode_support.cfg_support_info.stream_support_info[stream_idx].max_vstartup_lines;
 }
 
 static bool dcn6_all_timings_support_vactive(struct dml2_pmo_stage_optimizer *stage,
@@ -769,6 +780,7 @@ static void dcn6_build_pstate_meta_per_stream(const struct dml2_display_cfg *dis
 	/* scheduling params should be built based on the worst case for allow_time:disallow_time */
 
 	/* vactive */
+	stream_pstate_meta->method_vactive.vstartup_lines = dcn6_get_vstartup_lines(&worksheet->validation_result, stream_index);
 	stream_pstate_meta->method_vactive.vactive_latency_hiding_us =
 			(double)dcn6_get_vactive_latency_hiding(&worksheet->validation_result, stream_plane_mask);
 	if (stream_pstate_meta->method_vactive.vactive_latency_hiding_us < watermark_us) {
@@ -836,11 +848,12 @@ static void dcn6_build_pstate_meta_per_stream(const struct dml2_display_cfg *dis
 	if (stream_pstate_meta->method_vactive.max_vactive_det_fill_delay_us > 0.0) {
 		stream_pstate_meta->method_vactive.common.allow_start_otg_vline =
 				timing->v_blank_end + stream_pstate_meta->method_vactive.max_vactive_det_fill_delay_otg_vlines;
+
 		stream_pstate_meta->method_vactive.common.allow_end_otg_vline =
 				stream_pstate_meta->vblank_start +
 				stream_pstate_meta->nom_vtotal -
 				stream_descriptor->timing.v_active -
-				stream_descriptor->timing.vblank_nom -
+				stream_pstate_meta->method_vactive.vstartup_lines -
 				stream_pstate_meta->blackout_otg_vlines +
 				stream_pstate_meta->method_vactive.reserved_blank_required_vlines;
 	} else {
@@ -1782,7 +1795,8 @@ static bool dml2_pmo_dcn6_stage_optimizer_fclk_ppt_temp_read_pstate_optimize_nex
 
 		/* always update the worksheet with latest requirements */
 		if (dcn6_update_worksheet_for_pstate_admissibility(worksheet,
-				l->per_stream_pstate_meta, worksheet->fclk_ppt_temp_read_pstate.pstate_type_list[i])) {
+				l,
+				worksheet->fclk_ppt_temp_read_pstate.pstate_type_list[i])) {
 			modified = true;
 			DML_LOG_VERBOSE("fclk_ppt_temp_read pstate not admissible with current worksheet, adjusting the reserved vblank time\n");
 		}

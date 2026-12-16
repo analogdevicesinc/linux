@@ -716,7 +716,8 @@ dm_dp_add_mst_connector(struct drm_dp_mst_topology_mgr *mgr,
 
 	connector->vrr_capable_property = master->base.vrr_capable_property;
 	if (connector->vrr_capable_property)
-		drm_connector_attach_vrr_capable_property(connector);
+		drm_object_attach_property(&connector->base,
+					   connector->vrr_capable_property, 0);
 
 	drm_object_attach_property(
 		&connector->base,
@@ -796,7 +797,7 @@ void dm_handle_mst_sideband_msg_ready_event(
 	enum mst_msg_ready_type msg_rdy_type)
 {
 	uint8_t esi[DP_PSR_ERROR_STATUS - DP_SINK_COUNT_ESI] = { 0 };
-	uint8_t dret;
+	ssize_t dret;
 	bool new_irq_handled = false;
 	int dpcd_addr;
 	uint8_t dpcd_bytes_to_read;

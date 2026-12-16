@@ -2060,6 +2060,7 @@ static const struct hubbub_funcs hubbub60_funcs = {
 			hubbub60_reset_display_qos_profile,
 	},
 	.set_sdpif_port_control = hubbub60_set_sdpif_port_control,
+	.global_timer_enable = dcn10_hubbub_global_timer_enable,
 };
 
 void hubbub60_construct(struct dcn20_hubbub *hubbub2,

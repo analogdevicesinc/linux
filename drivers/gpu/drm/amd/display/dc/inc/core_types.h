@@ -72,8 +72,6 @@ struct resource_context;
 struct clk_bw_params;
 struct dc_mcache_params;
 
-#define MAX_RMCM_INST  2
-
 struct resource_funcs {
 	enum engine_id (*get_preferred_eng_id_dpia)(unsigned int dpia_index);
 	void (*destroy)(struct resource_pool **pool);
