@@ -7120,6 +7120,7 @@ S:	Supported
 T:	git https://git.kernel.org/pub/scm/linux/kernel/git/pcmoore/lsm.git
 F:	include/linux/cred.h
 F:	kernel/cred.c
+F:	kernel/cred_kunit.c
 F:	rust/kernel/cred.rs
 F:	Documentation/security/credentials.rst
 
@@ -10372,13 +10373,16 @@ M:	Paulo Alcantara <pc@manguebit.org>
 L:	netfs@lists.linux.dev
 L:	linux-fsdevel@vger.kernel.org
 S:	Supported
+F:	Documentation/core-api/bvecq.rst
 F:	Documentation/filesystems/caching/
 F:	Documentation/filesystems/netfs_library.rst
 F:	fs/netfs/
+F:	include/linux/bvecq.h
 F:	include/linux/fscache*.h
 F:	include/linux/netfs.h
 F:	include/trace/events/fscache.h
 F:	include/trace/events/netfs.h
+F:	lib/tests/kunit_bvecq.c
 
 FILESYSTEMS [STACKABLE]
 M:	Miklos Szeredi <miklos@szeredi.hu>
@@ -19215,6 +19219,36 @@ S:	Orphan
 W:	https://www.cspi.com/ethernet-products/support/downloads/
 F:	drivers/net/ethernet/myricom/myri10ge/
 
+NAMESPACES AND CONTAINERS:
+M:	Christian Brauner <brauner@kernel.org>
+R:	Pavel Tikhomirov <ptikhomirov@virtuozzo.com>
+R:	Alexander Mikhalitsyn <alexander@mihalicyn.com>
+L:	linux-kernel@vger.kernel.org
+L:	linux-fsdevel@vger.kernel.org
+S:	Maintained
+F:	fs/*namespace.c
+F:	fs/nsfs.c
+F:	fs/proc/namespaces.c
+F:	include/linux/*_namespace.h
+F:	include/linux/ns/
+F:	include/linux/ns_common.h
+F:	include/linux/nsfs.h
+F:	include/linux/nsproxy.h
+F:	include/linux/nstree.h
+F:	include/linux/proc_ns.h
+F:	include/uapi/linux/nsfs.h
+F:	ipc/namespace.c
+F:	kernel/*_namespace.c
+F:	kernel/nscommon.c
+F:	kernel/nsproxy.c
+F:	kernel/nstree.c
+F:	kernel/ucount.c
+F:	kernel/utsname.c
+F:	rust/kernel/pid_namespace.rs
+F:	tools/testing/selftests/filesystems/nsfs/
+F:	tools/testing/selftests/namespaces/
+F:	tools/testing/selftests/pid_namespace/
+
 NAND FLASH SUBSYSTEM
 M:	Miquel Raynal <miquel.raynal@bootlin.com>
 R:	Richard Weinberger <richard@nod.at>
@@ -19226,15 +19260,6 @@ C:	irc://irc.oftc.net/mtd
 T:	git git://git.kernel.org/pub/scm/linux/kernel/git/mtd/linux.git nand/next
 F:	drivers/mtd/nand/
 F:	include/linux/mtd/*nand*.h
-
-NAMESPACES:
-M:	Christian Brauner <christian@brauner.io>
-R:	Pavel Tikhomirov <ptikhomirov@virtuozzo.com>
-L:	linux-kernel@vger.kernel.org
-S:	Maintained
-F:	rust/kernel/pid_namespace.rs
-F:	kernel/pid_namespace.c
-F:	tools/testing/selftests/pid_namespace/
 
 NATIONAL INSTRUMENTS SERIAL DRIVER
 M:	Chaitanya Vadrevu <chaitanya.vadrevu@emerson.com>
@@ -20638,13 +20663,6 @@ F:	drivers/regulator/twl-regulator.c
 F:	drivers/regulator/twl6030-regulator.c
 F:	include/linux/platform_data/i2c-omap.h
 F:	include/linux/platform_data/ti-sysc.h
-
-OMFS FILESYSTEM
-M:	Bob Copeland <me@bobcopeland.com>
-L:	linux-karma-devel@lists.sourceforge.net
-S:	Maintained
-F:	Documentation/filesystems/omfs.rst
-F:	fs/omfs/
 
 OMNIVISION OG01A1B SENSOR DRIVER
 M:	Sakari Ailus <sakari.ailus@linux.intel.com>

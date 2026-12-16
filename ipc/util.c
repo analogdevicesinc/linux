@@ -332,18 +332,31 @@ int ipc_addid(struct ipc_ids *ids, struct kern_ipc_perm *new, int limit)
  * @ids: ipc identifier set
  * @ops: the actual creation routine to call
  * @params: its parameters
+ * @locked: whether the caller holds ids->rwsem as a writer already
  *
  * This routine is called by sys_msgget, sys_semget() and sys_shmget()
- * when the key is IPC_PRIVATE.
+ * when the key is IPC_PRIVATE, and by ipcget_public() when the key is not
+ * used yet.
+ *
+ * The object gets the caller's euid and egid as its owner and creator.
+ * Like a filesystem does for a new inode (fsuidgid_has_mapping()), only
+ * allow that if they are mapped in the user namespace that owns @ns.
  */
 static int ipcget_new(struct ipc_namespace *ns, struct ipc_ids *ids,
-		const struct ipc_ops *ops, struct ipc_params *params)
+		      const struct ipc_ops *ops, struct ipc_params *params,
+		      bool locked)
 {
 	int err;
 
-	down_write(&ids->rwsem);
+	if (!kuid_has_mapping(ns->user_ns, current_euid()) ||
+	    !kgid_has_mapping(ns->user_ns, current_egid()))
+		return -EOVERFLOW;
+
+	if (!locked)
+		down_write(&ids->rwsem);
 	err = ops->getnew(ns, params);
-	up_write(&ids->rwsem);
+	if (!locked)
+		up_write(&ids->rwsem);
 	return err;
 }
 
@@ -412,7 +425,7 @@ static int ipcget_public(struct ipc_namespace *ns, struct ipc_ids *ids,
 		if (!(flg & IPC_CREAT))
 			err = -ENOENT;
 		else
-			err = ops->getnew(ns, params);
+			err = ipcget_new(ns, ids, ops, params, true);
 	} else {
 		/* ipc object has been locked by ipc_findkey() */
 
@@ -671,22 +684,30 @@ int ipcget(struct ipc_namespace *ns, struct ipc_ids *ids,
 			const struct ipc_ops *ops, struct ipc_params *params)
 {
 	if (params->key == IPC_PRIVATE)
-		return ipcget_new(ns, ids, ops, params);
+		return ipcget_new(ns, ids, ops, params, false);
 	else
 		return ipcget_public(ns, ids, ops, params);
 }
 
 /**
  * ipc_update_perm - update the permissions of an ipc object
+ * @ns:  the ipc namespace of the object.
  * @in:  the permission given as input.
  * @out: the permission of the ipc to set.
+ *
+ * As with chown() on a filesystem, the new owner and group must be mapped
+ * in the user namespace that owns @ns.
  */
-int ipc_update_perm(struct ipc64_perm *in, struct kern_ipc_perm *out)
+int ipc_update_perm(struct ipc_namespace *ns, struct ipc64_perm *in,
+		    struct kern_ipc_perm *out)
 {
 	kuid_t uid = make_kuid(current_user_ns(), in->uid);
 	kgid_t gid = make_kgid(current_user_ns(), in->gid);
 	if (!uid_valid(uid) || !gid_valid(gid))
 		return -EINVAL;
+	if (!kuid_has_mapping(ns->user_ns, uid) ||
+	    !kgid_has_mapping(ns->user_ns, gid))
+		return -EOVERFLOW;
 
 	out->uid = uid;
 	out->gid = gid;
@@ -894,13 +915,11 @@ static const struct seq_operations sysvipc_proc_seqops = {
 	.show  = sysvipc_proc_show,
 };
 
+/* procfs opened the seq_file and allocated @iter */
 static int sysvipc_proc_open(struct inode *inode, struct file *file)
 {
-	struct ipc_proc_iter *iter;
-
-	iter = __seq_open_private(file, &sysvipc_proc_seqops, sizeof(*iter));
-	if (!iter)
-		return -ENOMEM;
+	struct seq_file *m = file->private_data;
+	struct ipc_proc_iter *iter = m->private;
 
 	iter->iface = pde_data(inode);
 	iter->ns    = get_ipc_ns(current->nsproxy->ipc_ns);
@@ -915,14 +934,14 @@ static int sysvipc_proc_release(struct inode *inode, struct file *file)
 	struct ipc_proc_iter *iter = seq->private;
 	put_ipc_ns(iter->ns);
 	put_pid_ns(iter->pid_ns);
-	return seq_release_private(inode, file);
+	return 0;
 }
 
 static const struct proc_ops sysvipc_proc_ops = {
 	.proc_flags	= PROC_ENTRY_PERMANENT,
+	.proc_seq_ops	= &sysvipc_proc_seqops,
+	.proc_state_size = sizeof(struct ipc_proc_iter),
 	.proc_open	= sysvipc_proc_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
 	.proc_release	= sysvipc_proc_release,
 };
 #endif /* CONFIG_PROC_FS */

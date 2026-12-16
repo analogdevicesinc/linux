@@ -293,8 +293,10 @@ ext2_readdir(struct file *file, struct dir_context *ctx)
 	bool need_revalidate = !inode_eq_iversion(inode, *(u64 *)file->private_data);
 	bool has_filetype;
 
-	if (pos > inode->i_size - EXT2_DIR_REC_LEN(1))
+	if (pos > inode->i_size - EXT2_DIR_REC_LEN(1)) {
+		ctx->eof = true;
 		return 0;
+	}
 
 	has_filetype =
 		EXT2_HAS_INCOMPAT_FEATURE(sb, EXT2_FEATURE_INCOMPAT_FILETYPE);
@@ -346,6 +348,7 @@ ext2_readdir(struct file *file, struct dir_context *ctx)
 		}
 		folio_release_kmap(folio, kaddr);
 	}
+	ctx->eof = true;
 	return 0;
 }
 
@@ -754,6 +757,7 @@ static loff_t ext2_dir_llseek(struct file *file, loff_t offset, int whence)
 }
 
 const struct file_operations ext2_dir_operations = {
+	.fop_flags	= FOP_DIR_EOF,
 	.open		= ext2_dir_open,
 	.release	= ext2_dir_release,
 	.llseek		= ext2_dir_llseek,
