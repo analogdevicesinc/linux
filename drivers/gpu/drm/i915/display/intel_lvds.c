@@ -438,6 +438,8 @@ static int intel_lvds_compute_config(struct intel_atomic_state *state,
 			return -EINVAL;
 	}
 
+	crtc_state->ssc = intel_panel_use_ssc(display);
+
 	if (lvds_encoder->a3_power == LVDS_A3_POWER_UP)
 		lvds_bpp = 8*3;
 	else

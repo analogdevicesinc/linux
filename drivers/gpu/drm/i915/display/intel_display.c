@@ -5598,6 +5598,7 @@ intel_pipe_config_compare(const struct intel_crtc_state *current_config,
 		PIPE_CONF_CHECK_I(hw.adjusted_mode.crtc_clock);
 	}
 	PIPE_CONF_CHECK_I(port_clock);
+	PIPE_CONF_CHECK_BOOL(ssc);
 
 	PIPE_CONF_CHECK_I(min_voltage_level);
 
