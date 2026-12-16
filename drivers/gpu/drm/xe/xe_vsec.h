@@ -9,6 +9,8 @@
 struct device;
 struct xe_device;
 
+#define XE_PMT_RECORD_MAX 3
+
 /**
  * enum xe_pmt_bmg_record - PMT records of BMG
  * @XE_PMT_BMG_PUNIT: PUNIT

@@ -33,6 +33,7 @@
 #include "xe_sysctrl_types.h"
 #include "xe_tile_types.h"
 #include "xe_validation.h"
+#include "xe_vsec.h"
 #include "xe_wedge_types.h"
 
 #if IS_ENABLED(CONFIG_DRM_XE_DEBUG)
@@ -513,6 +514,8 @@ struct xe_device {
 		u32 punit_guid_cache;
 		/** @pmt.survivability_mode: cache of survivability mode state */
 		bool survivability_mode;
+		/** @pmt.telem_guid: cache of the telemetry GUID of each PMT record */
+		u32 telem_guid[XE_PMT_RECORD_MAX];
 	} pmt;
 
 	/** @soc_remapper: SoC remapper object */

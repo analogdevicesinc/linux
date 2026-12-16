@@ -767,6 +767,16 @@ static int xe_pmt_get_telem_guid(struct xe_device *xe, u32 record, u32 *guid)
 		return -EINVAL;
 	}
 
+	static_assert(XE_PMT_BMG_OOBMSM_1 < XE_PMT_RECORD_MAX);
+	static_assert(XE_PMT_CRI_GFSP < XE_PMT_RECORD_MAX);
+
+	scoped_guard(mutex, &xe->pmt.lock) {
+		if (xe->pmt.telem_guid[record]) {
+			*guid = xe->pmt.telem_guid[record];
+			return 0;
+		}
+	}
+
 	if (!xe_pm_runtime_get_if_active(xe))
 		return -ENODATA;
 
@@ -787,6 +797,7 @@ static int xe_pmt_get_telem_guid(struct xe_device *xe, u32 record, u32 *guid)
 			if (FIELD_GET(GUID_CAP_TYPE, val) == TELEMETRY &&
 			    FIELD_GET(GUID_RECORD_ID, val) == record_id &&
 			    xe_guid_instance(xe, val) == instance) {
+				xe->pmt.telem_guid[record] = val;
 				*guid = val;
 				ret = 0;
 				break;
