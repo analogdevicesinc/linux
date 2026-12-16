@@ -413,8 +413,8 @@ static void ne_event_work_handler(struct work_struct *work)
 		}
 
 		/* Notify enclave process that the enclave state changed. */
-		if (ne_enclave->state != cmd_reply.state) {
-			WRITE_ONCE(ne_enclave->state, cmd_reply.state);
+		if (ne_enclave->state != cmd_reply.info.state) {
+			WRITE_ONCE(ne_enclave->state, cmd_reply.info.state);
 
 			ne_enclave->has_event = true;
 
