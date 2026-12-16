@@ -121,6 +121,8 @@ static long ne_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
  */
 static atomic64_t ne_enclave_seq = ATOMIC64_INIT(0);
 
+static int ne_add_memory_region_ioctl(struct ne_enclave *ne_enclave,
+				      struct ne_add_memory_region_args *args);
 static int ne_alloc_memory_ioctl(struct ne_enclave *ne_enclave,
 				 struct ne_alloc_memory_args *args);
 static const struct file_operations ne_fops = {
@@ -2204,6 +2206,39 @@ static long ne_enclave_do_ioctl(struct file *file, unsigned int cmd, unsigned lo
 		return 0;
 	}
 
+	case NE_EA_IOCTL(NE_ADD_MEMORY_REGION): {
+		struct ne_add_memory_region_args __user *uargs = (void __user *)arg;
+		unsigned int usize = _IOC_SIZE(cmd);
+		struct ne_add_memory_region_args args;
+		int rc;
+
+		if (usize < offsetofend(struct ne_add_memory_region_args, flags))
+			return -EINVAL;
+
+		rc = copy_struct_from_user(&args, sizeof(args), uargs, usize);
+		if (rc)
+			return rc;
+
+		rc = mutex_lock_killable(&ne_enclave->enclave_info_mutex);
+		if (rc)
+			return rc;
+
+		if (ne_enclave->state != NE_STATE_INIT) {
+			dev_err_ratelimited(ne_misc_dev.this_device,
+					    "Enclave is not in init state\n");
+
+			mutex_unlock(&ne_enclave->enclave_info_mutex);
+
+			return -NE_ERR_NOT_IN_INIT_STATE;
+		}
+
+		rc = ne_add_memory_region_ioctl(ne_enclave, &args);
+
+		mutex_unlock(&ne_enclave->enclave_info_mutex);
+
+		return rc;
+	}
+
 	case NE_EA_IOCTL(NE_ALLOC_MEMORY): {
 		struct ne_alloc_memory_args __user *uargs = (void __user *)arg;
 		unsigned int usize = _IOC_SIZE(cmd);
@@ -2255,6 +2290,33 @@ static long ne_enclave_ioctl(struct file *file, unsigned int cmd, unsigned long 
 	up_read(&ne_devs.lock);
 
 	return rc;
+}
+
+/**
+ * ne_enclave_remove_all_contig_regions() - Drop the enclave's references to the
+ *					    allocations it was given.
+ * @ne_enclave :	Private data associated with the current enclave.
+ *
+ * The last reference on an allocation's file frees its runs and gives back its
+ * %RLIMIT_MEMLOCK charge, so an allocation whose descriptor and mappings are
+ * already gone is freed here.
+ *
+ * Context: Process context. This function is called on an enclave that is on
+ *	    no list and has no file left.
+ */
+static void ne_enclave_remove_all_contig_regions(struct ne_enclave *ne_enclave)
+{
+	struct ne_contig_region *ne_contig_region = NULL;
+	struct ne_contig_region *tmp = NULL;
+
+	list_for_each_entry_safe(ne_contig_region, tmp,
+				 &ne_enclave->contig_regions_list, list) {
+		list_del(&ne_contig_region->list);
+
+		fput(ne_contig_region->file);
+
+		kfree(ne_contig_region);
+	}
 }
 
 /**
@@ -2396,6 +2458,7 @@ static int ne_enclave_free_slot(struct ne_pci_dev *ne_pci_dev,
  */
 static void ne_enclave_free(struct ne_enclave *ne_enclave)
 {
+	ne_enclave_remove_all_contig_regions(ne_enclave);
 	ne_enclave_remove_all_mem_region_entries(ne_enclave);
 	ne_enclave_remove_all_vcpu_id_entries(ne_enclave);
 
@@ -2618,6 +2681,7 @@ static int ne_create_vm_ioctl(struct ne_pci_dev *ne_pci_dev, u64 __user *slot_ui
 	ne_enclave->has_event = false;
 	mutex_init(&ne_enclave->enclave_info_mutex);
 	ne_enclave->max_mem_regions = cmd_reply.mem_regions;
+	INIT_LIST_HEAD(&ne_enclave->contig_regions_list);
 	INIT_LIST_HEAD(&ne_enclave->mem_regions_list);
 	ne_enclave->mm = current->mm;
 	ne_enclave->slot_uid = cmd_reply.slot_uid;
@@ -3192,48 +3256,39 @@ static int ne_contig_mmap_prepare(struct vm_area_desc *desc)
 }
 
 /**
+ * NE_WRITE_CHUNK_SIZE - The most a write copies from user space at a time.
+ */
+#define NE_WRITE_CHUNK_SIZE	(256 * 1024UL)
+
+/**
  * struct ne_write_ctx - Where the write walk has got to.
- * @iter:	Where the bytes come from.
- * @copied:	Bytes copied so far.
+ * @src:	The next byte to copy, in the kernel copy of the user data.
  */
 struct ne_write_ctx {
-	struct iov_iter	*iter;
-	size_t		copied;
+	const u8	*src;
 };
 
 /*
- * Copy one span of a run out of the iterator. Where the kernel has no highmem a
- * run is contiguous in the direct map, so a span goes in one call. Where it may
- * have some, page_address() is not enough on its own, so every page goes through
- * copy_page_from_iter(), which maps it for the copy.
+ * Copy one span of a run out of the kernel copy of the user data, a page at a
+ * time, since a run may sit in highmem.
  */
 static int ne_write_span(void *arg, struct page *page, u64 off, u64 len)
 {
 	struct ne_write_ctx *ctx = arg;
-	size_t n = 0;
+	u64 n = 0;
 
-	if (!IS_ENABLED(CONFIG_HIGHMEM)) {
-		n = copy_from_iter(page_address(page) + off, len, ctx->iter);
-	} else {
-		while (n < len) {
-			u64 pos = off + n;
-			size_t this;
+	while (n < len) {
+		u64 pos = off + n;
+		size_t this = min_t(size_t, len - n, PAGE_SIZE - (pos & ~PAGE_MASK));
 
-			this = min_t(size_t, len - n,
-				     PAGE_SIZE - (pos & ~PAGE_MASK));
-			this = copy_page_from_iter(page + (pos >> PAGE_SHIFT),
-						   pos & ~PAGE_MASK, this,
-						   ctx->iter);
-			if (!this)
-				break;
+		memcpy_to_page(page + (pos >> PAGE_SHIFT), pos & ~PAGE_MASK,
+			       ctx->src, this);
 
-			n += this;
-		}
+		ctx->src += this;
+		n += this;
 	}
 
-	ctx->copied += n;
-
-	return n < len ? -EFAULT : 0;
+	return 0;
 }
 
 /**
@@ -3249,15 +3304,27 @@ static int ne_write_span(void *arg, struct page *page, u64 off, u64 len)
  * refusal is -EFBIG, the same as generic_write_check_limits() gives for a write
  * beyond s_maxbytes. There is no RLIMIT_FSIZE in it, so no SIGXFSZ either.
  *
+ * Donating an allocation closes this path, and @lock is what makes the two
+ * orderly. It is taken here and in ne_add_memory_region_ioctl() and nowhere
+ * else; setting a mapping up and faulting one in both read only fields that
+ * never change, so nothing takes it under mmap_write_lock or in a fault.
+ *
+ * The bytes come from user space in chunks of %NE_WRITE_CHUNK_SIZE through a
+ * kernel buffer, and @lock covers only the copy out of that buffer, with the
+ * donation checked again for every chunk. A source that is slow to fault in
+ * therefore does not hold @lock, and ne_add_memory_region_ioctl(), which takes
+ * it under the enclave mutex, waits for one short copy at most.
+ *
  * Return: the number of bytes written, or a negative return value on failure.
  */
 static ssize_t ne_contig_write_iter(struct kiocb *iocb, struct iov_iter *from)
 {
 	struct ne_contig_mem *mem = iocb->ki_filp->private_data;
-	struct ne_write_ctx ctx = { .iter = from };
 	size_t count = iov_iter_count(from);
 	u64 pos = iocb->ki_pos;
-	int rc;
+	size_t done = 0;
+	void *bounce;
+	int rc = 0;
 
 	if (!count)
 		return 0;
@@ -3265,13 +3332,61 @@ static ssize_t ne_contig_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	if (pos >= mem->size || count > mem->size - pos)
 		return -EFBIG;
 
-	rc = ne_walk_allocs(mem, pos, count, NE_WRITE_SPAN_PAGES, ne_write_span,
-			    &ctx);
+	bounce = kvmalloc(min(count, NE_WRITE_CHUNK_SIZE), GFP_KERNEL);
+	if (!bounce)
+		return -ENOMEM;
 
-	if (ctx.copied) {
-		iocb->ki_pos = pos + ctx.copied;
+	while (done < count) {
+		size_t this = min(count - done, NE_WRITE_CHUNK_SIZE);
+		struct ne_write_ctx ctx = { .src = bounce };
+		size_t got, copied;
 
-		return ctx.copied;
+		got = copy_from_iter(bounce, this, from);
+		if (!got) {
+			rc = -EFAULT;
+
+			break;
+		}
+
+		rc = mutex_lock_killable(&mem->lock);
+		if (!rc) {
+			if (mem->donated)
+				rc = -EPERM;
+			else
+				rc = ne_walk_allocs(mem, pos + done, got,
+						    NE_WRITE_SPAN_PAGES,
+						    ne_write_span, &ctx);
+
+			mutex_unlock(&mem->lock);
+		}
+
+		/*
+		 * The walk can stop part way, on a fatal signal, after copying
+		 * some of the chunk, so count what it copied and hand the rest
+		 * back to the iterator.
+		 */
+		copied = ctx.src - (const u8 *)bounce;
+		done += copied;
+
+		if (rc) {
+			iov_iter_revert(from, got - copied);
+
+			break;
+		}
+
+		if (got < this) {
+			rc = -EFAULT;
+
+			break;
+		}
+	}
+
+	kvfree(bounce);
+
+	if (done) {
+		iocb->ki_pos = pos + done;
+
+		return done;
 	}
 
 	return rc;
@@ -3329,6 +3444,8 @@ static int ne_contig_release(struct inode *inode, struct file *file)
 	ne_contig_free_allocs(mem);
 
 	ne_contig_uncharge(mem);
+
+	mutex_destroy(&mem->lock);
 
 	kfree(mem);
 
@@ -3506,6 +3623,7 @@ static int ne_alloc_memory_ioctl(struct ne_enclave *ne_enclave,
 		return -ENOMEM;
 	}
 
+	mutex_init(&mem->lock);
 	mem->size = args->size;
 	mem->shared = args->flags == NE_MEMORY_SHARED;
 	mem->enclave_id = enclave_id;
@@ -3596,7 +3714,191 @@ err_free:
 	ne_contig_free_allocs(mem);
 err_uncharge:
 	ne_contig_uncharge(mem);
+	mutex_destroy(&mem->lock);
 	kfree(mem);
+
+	return rc;
+}
+
+/**
+ * ne_add_memory_region_ioctl() - Give the slot associated with the current
+ *				  enclave a whole allocation.
+ * @ne_enclave:	Private data associated with the current enclave.
+ * @args:	Descriptor for the allocation, and flags.
+ *
+ * Every run the allocation is made of becomes a memory region, except that runs
+ * which turn out to be physically adjacent are merged into one, so a request
+ * that took several runs takes up several of the enclave's regions or fewer.
+ * The runs are 2 MiB aligned and a multiple of 2 MiB long as they come out of
+ * NE_ALLOC_MEMORY, which is what the hypervisor asks of a region, and no
+ * virtual address is involved on this path at all.
+ *
+ * The reference on the file is what keeps the runs and their %RLIMIT_MEMLOCK
+ * charge alive for as long as the enclave has them, whatever user space does
+ * with the descriptor and its mappings afterwards.
+ *
+ * Context: Process context. This function is called with the ne_enclave mutex held.
+ * Return:
+ * * 0 on success.
+ * * Negative return value on failure.
+ */
+static int ne_add_memory_region_ioctl(struct ne_enclave *ne_enclave,
+				      struct ne_add_memory_region_args *args)
+{
+	struct ne_phys_contig_mem_regions phys_contig_mem_regions = {};
+	struct pci_dev *pdev = ne_devs.ne_pci_dev->pdev;
+	struct ne_contig_region *ne_contig_region = NULL;
+	struct ne_contig_region *held = NULL;
+	struct ne_contig_mem *mem = NULL;
+	unsigned long i = 0;
+	int rc = -EINVAL;
+
+	if (ne_enclave->mm != current->mm)
+		return -EIO;
+
+	if (args->flags) {
+		dev_err_ratelimited(ne_misc_dev.this_device,
+				    "Incorrect flag for memory region\n");
+
+		return -NE_ERR_INVALID_FLAG_VALUE;
+	}
+
+	CLASS(fd, f)(args->fd);
+
+	if (fd_empty(f))
+		return -EBADF;
+
+	if (fd_file(f)->f_op != &ne_contig_fops) {
+		dev_err_ratelimited(ne_misc_dev.this_device,
+				    "Not an enclave memory allocation\n");
+
+		return -EINVAL;
+	}
+
+	/*
+	 * Every file with these operations came from ne_contig_create_file(),
+	 * which hands the allocation to anon_inode_create_getfile() before there
+	 * is a descriptor to pass in here, so it is there to be read.
+	 */
+	mem = fd_file(f)->private_data;
+
+	if (mem->enclave_id != ne_enclave->id) {
+		dev_err_ratelimited(ne_misc_dev.this_device,
+				    "Allocation was made for another enclave\n");
+
+		return -EINVAL;
+	}
+
+	/*
+	 * The parent may map a shared allocation and keeps any mapping it has
+	 * for as long as the allocation lives. Memory a region is made of is
+	 * the enclave's alone.
+	 */
+	if (mem->shared) {
+		dev_err_ratelimited(ne_misc_dev.this_device,
+				    "The memory region allocation is shared\n");
+
+		return -EINVAL;
+	}
+
+	list_for_each_entry(held, &ne_enclave->contig_regions_list, list) {
+		if (held->file == fd_file(f)) {
+			dev_err_ratelimited(ne_misc_dev.this_device,
+					    "The memory region is already used\n");
+
+			return -NE_ERR_MEM_REGION_ALREADY_USED;
+		}
+	}
+
+	ne_contig_region = kzalloc_obj(*ne_contig_region);
+	if (!ne_contig_region)
+		return -ENOMEM;
+
+	/*
+	 * One entry per run is the worst case, since merging only ever reduces
+	 * the count. That is 4 MiB of entries for a 512 GiB allocation the
+	 * allocator had to satisfy in 2 MiB runs, so this uses kvmalloc like
+	 * the run array.
+	 */
+	phys_contig_mem_regions.regions = kvzalloc_objs(*phys_contig_mem_regions.regions,
+							mem->nr_allocs);
+	if (!phys_contig_mem_regions.regions) {
+		rc = -ENOMEM;
+
+		goto free_contig_region;
+	}
+
+	for (i = 0; i < mem->nr_allocs; i++) {
+		struct ne_contig_alloc *alloc = &mem->allocs[i];
+
+		rc = ne_merge_phys_contig_memory_regions(&phys_contig_mem_regions,
+							 page_to_phys(alloc->page),
+							 (u64)alloc->nr_pages << PAGE_SHIFT);
+		if (rc < 0)
+			goto free_regions;
+	}
+
+	if ((ne_enclave->nr_mem_regions + phys_contig_mem_regions.num) >
+	    ne_enclave->max_mem_regions) {
+		dev_err_ratelimited(ne_misc_dev.this_device,
+				    "Reached max memory regions %lld\n",
+				    ne_enclave->max_mem_regions);
+
+		rc = -NE_ERR_MEM_MAX_REGIONS;
+
+		goto free_regions;
+	}
+
+	/*
+	 * From here the allocation is the enclave's. A write takes the same lock
+	 * for every chunk it copies and checks the donation each time, so a
+	 * donation lands between two chunks and the rest of the write is
+	 * refused. Whether the whole image got there is the caller's to check: a
+	 * write cut short reports how far it got.
+	 */
+	scoped_guard(mutex, &mem->lock)
+		mem->donated = true;
+
+	ne_contig_region->file = get_file(fd_file(f));
+
+	list_add(&ne_contig_region->list, &ne_enclave->contig_regions_list);
+
+	for (i = 0; i < phys_contig_mem_regions.num; i++) {
+		struct ne_pci_dev_cmd_reply cmd_reply = {};
+		struct slot_add_mem_req slot_add_mem_req = {};
+
+		slot_add_mem_req.slot_uid = ne_enclave->slot_uid;
+		slot_add_mem_req.paddr = phys_contig_mem_regions.regions[i].start;
+		slot_add_mem_req.size = range_len(&phys_contig_mem_regions.regions[i]);
+
+		rc = ne_do_request(pdev, SLOT_ADD_MEM,
+				   &slot_add_mem_req, sizeof(slot_add_mem_req),
+				   &cmd_reply, sizeof(cmd_reply));
+		if (rc < 0) {
+			dev_err_ratelimited(ne_misc_dev.this_device,
+					    "Error in slot add mem [rc=%d]\n", rc);
+
+			kvfree(phys_contig_mem_regions.regions);
+
+			/*
+			 * Exit here without dropping the reference on the file
+			 * as memory regions may already been added.
+			 */
+			return rc;
+		}
+
+		ne_enclave->mem_size += slot_add_mem_req.size;
+		ne_enclave->nr_mem_regions++;
+	}
+
+	kvfree(phys_contig_mem_regions.regions);
+
+	return 0;
+
+free_regions:
+	kvfree(phys_contig_mem_regions.regions);
+free_contig_region:
+	kfree(ne_contig_region);
 
 	return rc;
 }
