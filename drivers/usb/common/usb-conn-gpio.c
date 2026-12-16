@@ -118,7 +118,8 @@ static void usb_conn_detect_cable(struct work_struct *work)
 		dev_dbg(info->dev, "vbus regulator is %s\n",
 			str_enabled_disabled(regulator_is_enabled(info->vbus)));
 
-	power_supply_changed(info->charger);
+	if (info->charger)
+		power_supply_changed(info->charger);
 }
 
 static void usb_conn_queue_dwork(struct usb_conn_info *info,
@@ -244,9 +245,11 @@ static int usb_conn_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(info->role_sw),
 				     "failed to get role switch\n");
 
-	ret = usb_conn_psy_register(info);
-	if (ret)
-		goto put_role_sw;
+	if (info->vbus_gpiod) {
+		ret = usb_conn_psy_register(info);
+		if (ret)
+			goto put_role_sw;
+	}
 
 	if (info->id_gpiod) {
 		info->id_irq = gpiod_to_irq(info->id_gpiod);
