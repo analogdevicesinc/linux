@@ -548,6 +548,12 @@ static ssize_t ima_read_policy(char *path)
 	rc = 0;
 
 	datap = data;
+
+	if (size && datap[size - 1] != '\n' && datap[size - 1] != '\0') {
+		vfree(data);
+		return -EINVAL;
+	}
+
 	while (size > 0 && (p = strsep(&datap, "\n"))) {
 		pr_debug("rule: %s\n", p);
 		rc = ima_parse_add_rule(p);
