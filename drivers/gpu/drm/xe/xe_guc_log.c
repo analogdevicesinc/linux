@@ -10,6 +10,7 @@
 #include <linux/zstd.h>
 #endif
 
+#include <linux/mmzone.h>
 #include <linux/string.h>
 #include <linux/utsname.h>
 #include <drm/drm_managed.h>
@@ -25,8 +26,6 @@
 #include "xe_map.h"
 #include "xe_mmio.h"
 #include "xe_module.h"
-
-#define GUC_LOG_CHUNK_SIZE			SZ_2M
 
 /* Magic keys define */
 #define GUC_LFD_DRIVER_KEY_STREAMING		0x8086AAAA474C5346
@@ -45,6 +44,13 @@
 
 #define GUC_LOG_BUFFER_STATE_HEADER_LENGTH	4096
 #define GUC_LOG_BUFFER_INIT_CONFIG		3
+
+/* Keep under PAGE_ALLOC_COSTLY_ORDER to improve reliability of guc log capture
+ * under memory fragmentation and near-OOM.
+ */
+#define GUC_LOG_CHUNK_SIZE			SZ_16K
+static_assert(GUC_LOG_CHUNK_SIZE >= GUC_LOG_BUFFER_STATE_HEADER_LENGTH);
+static_assert(GUC_LOG_CHUNK_SIZE < (PAGE_SIZE << PAGE_ALLOC_COSTLY_ORDER));
 
 struct guc_log_buffer_entry_list {
 	u32 offset;
@@ -117,11 +123,12 @@ log_to_xe(struct xe_guc_log *log)
 
 static struct xe_guc_log_snapshot *xe_guc_log_snapshot_alloc(struct xe_guc_log *log, bool atomic)
 {
+	gfp_t gfp = atomic ? GFP_ATOMIC : (GFP_KERNEL | __GFP_RETRY_MAYFAIL);
 	struct xe_guc_log_snapshot *snapshot;
 	size_t remain;
 	int i;
 
-	snapshot = kzalloc_obj(*snapshot, atomic ? GFP_ATOMIC : GFP_KERNEL);
+	snapshot = kzalloc_obj(*snapshot, gfp);
 	if (!snapshot)
 		return NULL;
 
@@ -134,7 +141,7 @@ static struct xe_guc_log_snapshot *xe_guc_log_snapshot_alloc(struct xe_guc_log *
 	snapshot->num_chunks = DIV_ROUND_UP(snapshot->size, GUC_LOG_CHUNK_SIZE);
 
 	snapshot->copy = kzalloc_objs(*snapshot->copy, snapshot->num_chunks,
-				      atomic ? GFP_ATOMIC : GFP_KERNEL);
+				      gfp);
 	if (!snapshot->copy)
 		goto fail_snap;
 
@@ -142,7 +149,7 @@ static struct xe_guc_log_snapshot *xe_guc_log_snapshot_alloc(struct xe_guc_log *
 	for (i = 0; i < snapshot->num_chunks; i++) {
 		size_t size = min(GUC_LOG_CHUNK_SIZE, remain);
 
-		snapshot->copy[i] = kmalloc(size, atomic ? GFP_ATOMIC : GFP_KERNEL);
+		snapshot->copy[i] = kmalloc(size, gfp);
 		if (!snapshot->copy[i])
 			goto fail_copy;
 		remain -= size;
