@@ -52,39 +52,8 @@ enum xe_pmt_sample {
 	XE_PMT_SAMPLE_COUNT,
 };
 
-/**
- * enum xe_pmt_bmg_record - PMT records of BMG
- * @XE_PMT_BMG_PUNIT: PUNIT
- * @XE_PMT_BMG_OOBMSM_0: first OOBMSM
- * @XE_PMT_BMG_OOBMSM_1: second OOBMSM
- *
- * The values match the Record-ID field of the PMT GUID.
- */
-enum xe_pmt_bmg_record {
-	XE_PMT_BMG_PUNIT,
-	XE_PMT_BMG_OOBMSM_0,
-	XE_PMT_BMG_OOBMSM_1,
-};
-
-/**
- * enum xe_pmt_cri_record - PMT records of CRI
- * @XE_PMT_CRI_PUNIT: PUNIT
- * @XE_PMT_CRI_OOBMSM: OOBMSM
- * @XE_PMT_CRI_GFSP: GFSP
- *
- * The values of XE_PMT_CRI_PUNIT and XE_PMT_CRI_OOBMSM match the Record-ID
- * field of the PMT GUID. The GUID of GFSP has the Record-ID of the OOBMSM,
- * with instance 1.
- */
-enum xe_pmt_cri_record {
-	XE_PMT_CRI_PUNIT,
-	XE_PMT_CRI_OOBMSM,
-	XE_PMT_CRI_GFSP,
-};
-
 void xe_vsec_init(struct xe_device *xe);
 void xe_vsec_remove(struct xe_device *xe);
-int xe_pmt_read(struct xe_device *xe, u32 record, u32 offset, u64 *data, u32 count);
 int xe_pmt_read_sample(struct xe_device *xe, enum xe_pmt_sample sample, u64 *val);
 
 #endif
