@@ -1832,6 +1832,9 @@ static int onenand_write_ops_nolock(struct mtd_info *mtd, loff_t to,
 
 	/* Loop until all data write */
 	while (1) {
+		/* Staging the next page advances oobwritten before we wait. */
+		size_t prev_oobwritten = oobwritten;
+
 		if (written < len) {
 			u_char *wbuf = (u_char *) buf;
 
@@ -1890,6 +1893,7 @@ static int onenand_write_ops_nolock(struct mtd_info *mtd, loff_t to,
 					__func__, ret);
 				break;
 			}
+			ops->oobretlen = prev_oobwritten;
 
 			if (written == len) {
 				/* Only check verify write turn on */
@@ -1940,6 +1944,7 @@ static int onenand_write_ops_nolock(struct mtd_info *mtd, loff_t to,
 			}
 
 			written += thislen;
+			ops->oobretlen = oobwritten;
 
 			if (written == len)
 				break;
@@ -1961,7 +1966,6 @@ static int onenand_write_ops_nolock(struct mtd_info *mtd, loff_t to,
 		onenand_invalidate_bufferram(mtd, 0, -1);
 
 	ops->retlen = written;
-	ops->oobretlen = oobwritten;
 
 	return ret;
 }
