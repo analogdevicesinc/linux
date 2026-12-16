@@ -178,7 +178,6 @@
 			reg = <0x6 0x00104000 0x40>;
 			num-cs = <16>;
 			reg-io-width = <4>;
-			reg-shift = <2>;
 			clocks = <&ahb_clk>;
 			interrupts = <GIC_SPI 13 IRQ_TYPE_LEVEL_HIGH>;
 			status = "disabled";
@@ -472,13 +471,15 @@
 			reg = <0x6 0 0x401000>,
 			      <0x6 0x10004000 0x7fc000>,
 			      <0x6 0x11010000 0xaf0000>;
-			reg-names = "cpu", "dev", "gcb";
+			reg-names = "cpu", "devices", "gcb";
 			interrupt-names = "xtr", "fdma", "ptp";
 			interrupts = <GIC_SPI 30 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 27 IRQ_TYPE_LEVEL_HIGH>;
 			resets = <&reset 0>;
 			reset-names = "switch";
+
+			status = "disabled";
 		};
 	};
 };

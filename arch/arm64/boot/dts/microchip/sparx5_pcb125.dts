@@ -55,7 +55,7 @@
 	};
 	spi@1 {
 		compatible = "spi-mux";
-		mux-controls = <&mux 0>;
+		mux-controls = <&mux>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 		reg = <1>; /* CS1 */
