@@ -973,8 +973,11 @@ hisi_acc_vf_stop_copy(struct hisi_acc_vf_core_device *hisi_acc_vdev, bool open)
 	}
 
 	ret = vf_qm_state_save(hisi_acc_vdev, migf);
-	if (ret)
+	if (ret) {
+		if (open)
+			fput(migf->filp);
 		return ERR_PTR(ret);
+	}
 
 	return open ? migf : NULL;
 }
