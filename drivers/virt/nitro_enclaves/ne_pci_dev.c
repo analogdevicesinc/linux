@@ -7,6 +7,7 @@
  * DOC: Nitro Enclaves (NE) PCI device driver.
  */
 
+#include <linux/bitops.h>
 #include <linux/cma.h>
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -27,6 +28,7 @@
 #include <linux/sysfs.h>
 #include <linux/types.h>
 #include <linux/wait.h>
+#include <linux/xarray.h>
 
 #include "ne_misc_dev.h"
 #include "ne_pci_dev.h"
@@ -561,6 +563,129 @@ static void ne_teardown_msix(struct pci_dev *pdev)
 }
 
 /**
+ * ne_mux_binding_rcu_free() - RCU callback freeing one enclave queue binding.
+ * @head:	RCU head of the binding to free.
+ *
+ * Context: Softirq or process context.
+ */
+static void ne_mux_binding_rcu_free(struct rcu_head *head)
+{
+	struct ne_mux_binding *binding = container_of(head,
+						      struct ne_mux_binding,
+						      rcu);
+
+	eventfd_ctx_put(binding->ctx);
+
+	kfree(binding);
+}
+
+void ne_mux_binding_free_rcu(struct ne_mux_binding *binding)
+{
+	call_rcu(&binding->rcu, ne_mux_binding_rcu_free);
+}
+
+/**
+ * ne_mux_scan() - Deliver the bits set in the bitmap of a pooled vector that it
+ *		   has a binding for.
+ * @mux_vec:	Multiplexer state of the pooled vector.
+ *
+ * A bit leaves the bitmap by the same atomic read-modify-write that decides to
+ * deliver it, so a bit this vector has no binding for stays set. It is left set
+ * on purpose: a queue can be kicked before user space has bound an eventfd to
+ * it, and a bit taken out of the bitmap on the strength of a binding that is not
+ * there yet is a kick nobody can ever be told about. The bit waits instead, and
+ * the bind of that queue takes it and delivers it.
+ *
+ * So a set bit is consumed at most once, and exactly once if a scan finds a
+ * binding for it or a bind for its index runs. A bit whose index is never bound
+ * is consumed never, and stays set until the page is reclaimed when the device
+ * unbinds. A bit whose bind is still coming looks the same to the driver, so it
+ * holds both.
+ *
+ * The bound only ever rises, so a scan reads every word a binding has reached
+ * into and not only the words the bindings of the moment need.
+ *
+ * Context: Interrupt context. Called with the RCU read-side held.
+ * Return:
+ * * true if the scan found no bit it could deliver, false if it found at least
+ *   one.
+ */
+static bool ne_mux_scan(struct ne_mux_vec *mux_vec)
+{
+	struct ne_pci_dev *ne_pci_dev = mux_vec->ne_pci_dev;
+	u32 bits_per_word = BITS_PER_TYPE(*mux_vec->bitmap);
+	u32 nr_words = READ_ONCE(mux_vec->max_bit) / bits_per_word + 1;
+	bool empty = true;
+	u32 i = 0;
+
+	for (i = 0; i < nr_words; i++) {
+		u64 word = READ_ONCE(mux_vec->bitmap[i]);
+
+		while (word) {
+			u32 bit = i * bits_per_word + __ffs64(word);
+			unsigned long notify_index = bit * ne_pci_dev->mux_nr_vecs +
+						     mux_vec->vec_rel;
+			struct ne_mux_binding *binding = NULL;
+
+			word &= word - 1;
+
+			binding = xa_load(&ne_pci_dev->notify_xa, notify_index);
+			if (!binding)
+				continue;
+
+			empty = false;
+
+			if (test_and_clear_bit(bit, (unsigned long *)mux_vec->bitmap))
+				eventfd_signal(binding->ctx);
+		}
+	}
+
+	return empty;
+}
+
+/**
+ * ne_mux_handler() - Interrupt handler for one pooled MSI-X vector.
+ * @irq:	Interrupt line the pooled vector is on.
+ * @data:	Multiplexer state of the pooled vector.
+ *
+ * Context: Interrupt context.
+ * Return:
+ * * IRQ_HANDLED on interrupt handled.
+ */
+static irqreturn_t ne_mux_handler(int irq, void *data)
+{
+	struct ne_mux_vec *mux_vec = data;
+	u32 pass = 0;
+
+	/*
+	 * xa_load() drops its own RCU read-side before it returns, so take one
+	 * here to keep a binding alive for as long as it is dereferenced.
+	 */
+	rcu_read_lock();
+
+	/*
+	 * The device sets a bit and then raises the interrupt, and one interrupt
+	 * can stand for several bits, so a scan can miss a bit set while it runs
+	 * or one past the bound it read. The device raises for every bit it sets
+	 * whatever the bitmap holds, so such a bit has an interrupt of its own
+	 * still to come and reaches its eventfd on that one. Scanning again,
+	 * reading the bound again, delivers it on this interrupt instead, so stop
+	 * on the first scan that delivers nothing. Stopping on an empty bitmap
+	 * instead would wait for a read a bit no bind is coming for never gives.
+	 * NE_MUX_MAX_PASSES caps the scans either way, so a device that goes on
+	 * setting bits cannot hold the handler.
+	 */
+	do {
+		if (ne_mux_scan(mux_vec))
+			break;
+	} while (++pass < NE_MUX_MAX_PASSES);
+
+	rcu_read_unlock();
+
+	return IRQ_HANDLED;
+}
+
+/**
  * ne_mux_teardown() - Take the interrupt multiplexer bitmaps back from the
  *		       device.
  * @pdev:	PCI device to take the multiplexer bitmaps back from.
@@ -570,6 +695,8 @@ static void ne_teardown_msix(struct pci_dev *pdev)
 static void ne_mux_teardown(struct pci_dev *pdev)
 {
 	struct ne_pci_dev *ne_pci_dev = pci_get_drvdata(pdev);
+	struct ne_mux_binding *binding = NULL;
+	unsigned long notify_index = 0;
 	u32 i = 0;
 
 	if (!ne_pci_dev->mux)
@@ -577,13 +704,40 @@ static void ne_mux_teardown(struct pci_dev *pdev)
 
 	iowrite32(NE_MUX_SHUTDOWN_ON, ne_pci_dev->iomem_base + NE_MUX_SHUTDOWN);
 
-	for (i = 0; i < ne_pci_dev->mux_nr_vecs; i++)
+	for (i = 0; i < ne_pci_dev->mux_nr_vecs; i++) {
+		if (!ne_pci_dev->mux[i].bitmap)
+			continue;
+
+		if (ne_pci_dev->mux[i].irq_requested)
+			free_irq(pci_irq_vector(pdev,
+						ne_pci_dev->mux_vec_base + i),
+				 &ne_pci_dev->mux[i]);
+
 		free_page((unsigned long)ne_pci_dev->mux[i].bitmap);
+	}
 
 	kfree(ne_pci_dev->mux);
 
 	ne_pci_dev->mux = NULL;
 	ne_pci_dev->mux_nr_vecs = 0;
+
+	xa_for_each(&ne_pci_dev->notify_xa, notify_index, binding) {
+		xa_erase(&ne_pci_dev->notify_xa, notify_index);
+
+		eventfd_ctx_put(binding->ctx);
+
+		kfree(binding);
+	}
+
+	/*
+	 * Freeing the handlers above quiesced the readers that hold no lock,
+	 * and the loop above freed every binding that outlived them. Wait for
+	 * the callbacks a replaced binding already queued, so that none of
+	 * them runs once the module text is gone.
+	 */
+	rcu_barrier();
+
+	xa_destroy(&ne_pci_dev->notify_xa);
 }
 
 /**
@@ -640,8 +794,11 @@ static int ne_mux_setup(struct pci_dev *pdev)
 	ne_pci_dev->mux_nr_vecs = nr_vecs;
 	ne_pci_dev->mux_vec_base = vec_base;
 
+	xa_init(&ne_pci_dev->notify_xa);
+
 	for (i = 0; i < nr_vecs; i++) {
 		u16 donate_err = 0;
+		int irq = 0;
 
 		ne_pci_dev->mux[i].bitmap = (u64 *)get_zeroed_page(GFP_KERNEL);
 		if (!ne_pci_dev->mux[i].bitmap) {
@@ -672,6 +829,26 @@ static int ne_mux_setup(struct pci_dev *pdev)
 
 			goto teardown_mux;
 		}
+
+		ne_pci_dev->mux[i].ne_pci_dev = ne_pci_dev;
+		ne_pci_dev->mux[i].vec_rel = i;
+
+		irq = pci_irq_vector(pdev, vec_base + i);
+		if (irq < 0) {
+			rc = irq;
+
+			goto teardown_mux;
+		}
+
+		rc = request_irq(irq, ne_mux_handler, 0, "enclave_mux",
+				 &ne_pci_dev->mux[i]);
+		if (rc < 0) {
+			dev_err(&pdev->dev, "Error in request irq mux [rc=%d]\n", rc);
+
+			goto teardown_mux;
+		}
+
+		ne_pci_dev->mux[i].irq_requested = true;
 	}
 
 	return 0;

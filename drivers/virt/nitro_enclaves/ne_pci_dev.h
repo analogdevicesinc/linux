@@ -9,14 +9,17 @@
 #include <linux/atomic.h>
 #include <linux/bits.h>
 #include <linux/build_bug.h>
+#include <linux/eventfd.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/pci_ids.h>
+#include <linux/rcupdate.h>
 #include <linux/rwsem.h>
 #include <linux/sched.h>
 #include <linux/stddef.h>
 #include <linux/wait.h>
+#include <linux/xarray.h>
 
 /**
  * DOC: Nitro Enclaves (NE) PCI device
@@ -202,6 +205,12 @@
  */
 static_assert(NE_MUX_MAX_BITS / BITS_PER_TYPE(u64) * sizeof(u64) <= PAGE_SIZE,
 	      "the bitmap of a pooled vector has to fit its donated page");
+
+/**
+ * NE_MUX_MAX_PASSES - Largest number of times the handler of a pooled vector
+ *		       scans its bitmap in one interrupt.
+ */
+#define NE_MUX_MAX_PASSES	(4)
 
 /**
  * enum ne_pci_dev_cmd_type - Device command types.
@@ -650,9 +659,35 @@ struct ne_slot_pool_run {
  * @bitmap:			Page-sized bitmap in which the device sets a bit
  *				for every enclave queue that signalled through
  *				this vector.
+ * @max_bit:			Highest bitmap bit an enclave queue has been
+ *				bound to, bounding the scan of @bitmap. It only
+ *				rises, so a scan reads the words of bindings that
+ *				are gone as well.
+ * @ne_pci_dev:			NE PCI device this vector belongs to.
+ * @vec_rel:			Index of this vector within the pool.
+ * @irq_requested:		Whether the interrupt handler of this vector is
+ *				installed, which is not implied by @bitmap: a
+ *				vector whose bitmap the device already owns may
+ *				have no handler yet.
  */
 struct ne_mux_vec {
 	u64			*bitmap;
+	u32			max_bit;
+	struct ne_pci_dev	*ne_pci_dev;
+	u32			vec_rel;
+	bool			irq_requested;
+};
+
+/**
+ * struct ne_mux_binding - Eventfd bound to one enclave queue.
+ * @ctx:			Eventfd signalled when the queue is kicked.
+ * @rcu:			Head used to free the binding after a grace
+ *				period, so that an interrupt handler which
+ *				already loaded it can still dereference it.
+ */
+struct ne_mux_binding {
+	struct eventfd_ctx	*ctx;
+	struct rcu_head		rcu;
 };
 
 /**
@@ -674,6 +709,8 @@ struct ne_mux_vec {
  *				capability, and with it the multiplexer and slot
  *				pool registers.
  * @iomem_base :		MMIO region of the PCI device.
+ * @notify_xa:			Enclave queue bindings, keyed by the notify index of
+ *				the queue.
  * @mux:			Per-pooled-vector interrupt multiplexer state.
  * @mux_nr_vecs:		Number of MSI-X vectors in the interrupt
  *				multiplexer pool.
@@ -708,6 +745,7 @@ struct ne_pci_dev {
 	struct workqueue_struct	*event_wq;
 	bool			has_vendor_cap;
 	void __iomem		*iomem_base;
+	struct xarray		notify_xa;
 	struct ne_mux_vec	*mux;
 	u32			mux_nr_vecs;
 	u32			mux_vec_base;
@@ -792,6 +830,15 @@ int ne_do_request(struct pci_dev *pdev, enum ne_pci_dev_cmd_type cmd_type,
 		  void *cmd_request, size_t cmd_request_size,
 		  struct ne_pci_dev_cmd_reply *cmd_reply,
 		  size_t cmd_reply_size);
+
+/**
+ * ne_mux_binding_free_rcu() - Free an enclave queue binding after a grace
+ *			       period.
+ * @binding:	Binding that has been removed from the queue bindings xarray.
+ *
+ * Context: Process context.
+ */
+void ne_mux_binding_free_rcu(struct ne_mux_binding *binding);
 
 /* Nitro Enclaves (NE) PCI device driver */
 extern struct pci_driver ne_pci_driver;
