@@ -412,11 +412,11 @@ struct ucsi_cable_property {
 	  UCSI_DECLARE_BITFIELD(UCSI_VERSION_3_0, (_offset_), (_size_))
 
 #define UCSI_DECLARE_BITFIELD(_ver_, _offset_, _size_)			\
-(struct ucsi_bitfield) {						\
+((struct ucsi_bitfield) {						\
 	.version = _ver_,						\
 	.offset = _offset_,						\
 	.size = _size_,							\
-}
+})
 
 struct ucsi_bitfield {
 	const u16 version;
