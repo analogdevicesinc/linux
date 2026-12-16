@@ -1007,7 +1007,7 @@ static void ma35_nand_remove(struct platform_device *pdev)
 
 static const struct of_device_id ma35_nand_of_match[] = {
 	{ .compatible = "nuvoton,ma35d1-nand-controller" },
-	{},
+	{ }
 };
 MODULE_DEVICE_TABLE(of, ma35_nand_of_match);
 

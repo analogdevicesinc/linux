@@ -541,6 +541,7 @@ static int get_oobinfo(struct mtd_info *mtd, struct nand_oobinfo *to)
 static int mtdchar_blkpg_ioctl(struct mtd_info *mtd,
 			       struct blkpg_ioctl_arg *arg)
 {
+	struct mtd_info *master = mtd_get_master(mtd);
 	struct blkpg_partition p;
 
 	if (!capable(CAP_SYS_ADMIN))
@@ -548,6 +549,10 @@ static int mtdchar_blkpg_ioctl(struct mtd_info *mtd,
 
 	if (copy_from_user(&p, arg->data, sizeof(p)))
 		return -EFAULT;
+
+	lockdep_assert_held(&master->master.chrdev_lock);
+	if (!master->master.partition_updates_allowed)
+		return -ENODEV;
 
 	switch (arg->op) {
 	case BLKPG_ADD_PARTITION:
@@ -750,7 +755,7 @@ mtdchar_read_ioctl(struct mtd_info *mtd, struct mtd_read_req __user *argp)
 	}
 
 	while (req.len > 0 || (!usr_data && req.ooblen > 0)) {
-		struct mtd_req_stats stats;
+		struct mtd_req_stats stats = {};
 		struct mtd_oob_ops ops = {
 			.mode = req.mode,
 			.len = min_t(size_t, req.len, datbuf_len),
