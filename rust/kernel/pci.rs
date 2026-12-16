@@ -7,7 +7,6 @@
 use crate::{
     bindings,
     bitfield,
-    container_of,
     device,
     device_id::{
         RawDeviceId,
@@ -105,8 +104,8 @@ unsafe impl<T: Driver> driver::RegistrationOps for Adapter<T> {
         unsafe {
             (*pdrv.get()).name = name.as_char_ptr();
             (*pdrv.get()).probe = Some(Self::probe_callback);
-            (*pdrv.get()).remove = Some(Self::remove_callback);
             (*pdrv.get()).id_table = T::ID_TABLE.as_ptr();
+            (*pdrv.get()).driver.support_driver_override = T::SUPPORT_DRIVER_OVERRIDE;
             (*pdrv.get()).driver_managed_dma = T::DRIVER_MANAGED_DMA.is_some();
             if T::HAS_ERROR_DETECTED || T::HAS_RESET_PREPARE || T::HAS_RESET_DONE {
                 (*pdrv.get()).err_handler = &Self::ERROR_HANDLERS;
@@ -154,34 +153,6 @@ impl<T: Driver> Adapter<T> {
             pdev.as_ref().set_drvdata(data)?;
             Ok(0)
         })
-    }
-
-    extern "C" fn remove_callback(pdev: *mut bindings::pci_dev) {
-        // SAFETY: The PCI bus only ever calls the remove callback with a valid pointer to a
-        // `struct pci_dev`.
-        //
-        // INVARIANT: `pdev` is valid for the duration of `remove_callback()`.
-        let pdev = unsafe { &*pdev.cast::<Device<device::CoreInternal<'_>>>() };
-
-        // SAFETY: `remove_callback` is only ever called after a successful call to
-        // `probe_callback`, hence it's guaranteed that `Device::set_drvdata()` has been called
-        // and stored a `Pin<KBox<T::Data<'_>>>`.
-        let data = unsafe { pdev.as_ref().drvdata_borrow::<T::Data<'_>>() };
-
-        T::unbind(pdev, data);
-
-        // SAFETY: The driver's unbind callback has returned, and no callbacks retain a borrow.
-        let data = unsafe { pdev.as_ref().drvdata_obtain::<T::Data<'_>>() };
-
-        // Drop the private data here, ahead of `driver::Registration::post_unbind_callback()`,
-        // which would otherwise drop it after `pci_device_remove()` returns. `drvdata_obtain()`
-        // has cleared the driver data pointer, so that callback finds nothing left to drop.
-        //
-        // This is a special case for VFIO-PCI: `vfio_pci_core_unregister_device()` must be
-        // called from `pci_device_remove()`. In general, private data must not rely on being
-        // dropped from the bus remove callback; any point after the driver's remove callback and
-        // before `devres_release_all()` in `device_unbind_cleanup()` is sufficient.
-        drop(data);
     }
 
     extern "C" fn reset_prepare_callback(pdev: *mut bindings::pci_dev) {
@@ -528,10 +499,22 @@ pub trait Driver {
     type IdInfo: 'static;
 
     /// The type of the driver's bus device private data.
+    ///
+    /// Device teardown should be performed in [`Drop`] or [`PinnedDrop`](pin_init::PinnedDrop)
+    /// for this type. The `'bound` lifetime allows the data to retain device resources and a
+    /// [`Device<device::Bound>`] reference for use during teardown.
     type Data<'bound>: Send + 'bound;
 
     /// The table of device ids supported by the driver.
     const ID_TABLE: IdTable<Self::IdInfo>;
+
+    /// Allow matching this driver through the `driver_override` sysfs attribute.
+    ///
+    /// An override can select this driver even if no static or dynamic ID matches the device.
+    /// In that case, [`Self::probe`] receives `None` for `id_info`.
+    ///
+    /// Drivers should only enable this when strictly necessary, for example for VFIO drivers.
+    const SUPPORT_DRIVER_OVERRIDE: bool = false;
 
     /// Set if the driver manages DMA ownership of its devices by itself, instead of using the
     /// default DMA domain. Construct with [`DriverManagedDma::new`].
@@ -545,20 +528,6 @@ pub trait Driver {
         dev: &'bound Device<device::Core<'_>>,
         id_info: Option<&'bound Self::IdInfo>,
     ) -> impl PinInit<Self::Data<'bound>, Error> + 'bound;
-
-    /// PCI driver unbind.
-    ///
-    /// Called when a [`Device`] is unbound from its bound [`Driver`]. Implementing this callback
-    /// is optional.
-    ///
-    /// This callback serves as a place for drivers to perform teardown operations that require a
-    /// `&Device<Core>` or `&Device<Bound>` reference. For instance, drivers may try to perform I/O
-    /// operations to gracefully tear down the device.
-    ///
-    /// Otherwise, release operations for driver resources should be performed in `Drop`.
-    fn unbind<'bound>(dev: &'bound Device<device::Core<'_>>, this: Pin<&Self::Data<'bound>>) {
-        let _ = (dev, this);
-    }
 
     /// Called before a PCI reset, with the device lock held.
     #[optional]
@@ -878,26 +847,6 @@ impl<Ctx: device::DeviceContext> AsRef<device::Device<Ctx>> for Device<Ctx> {
 
         // SAFETY: `dev` points to a valid `struct device`.
         unsafe { device::Device::from_raw(dev) }
-    }
-}
-
-impl<Ctx: device::DeviceContext> TryFrom<&device::Device<Ctx>> for &Device<Ctx> {
-    type Error = kernel::error::Error;
-
-    fn try_from(dev: &device::Device<Ctx>) -> Result<Self, Self::Error> {
-        // SAFETY: By the type invariant of `Device`, `dev.as_raw()` is a valid pointer to a
-        // `struct device`.
-        if !unsafe { bindings::dev_is_pci(dev.as_raw()) } {
-            return Err(EINVAL);
-        }
-
-        // SAFETY: We've just verified that the bus type of `dev` equals `bindings::pci_bus_type`,
-        // hence `dev` must be embedded in a valid `struct pci_dev` as guaranteed by the
-        // corresponding C code.
-        let pdev = unsafe { container_of!(dev.as_raw(), bindings::pci_dev, dev) };
-
-        // SAFETY: `pdev` is a valid pointer to a `struct pci_dev`.
-        Ok(unsafe { &*pdev.cast() })
     }
 }
 
