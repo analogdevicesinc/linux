@@ -74,6 +74,7 @@ static int uvc_buffer_prepare(struct vb2_buffer *vb)
 		return -ENODEV;
 
 	buf->state = UVC_BUF_STATE_QUEUED;
+	buf->transfer_error = false;
 	if (queue->use_sg) {
 		buf->sgt = vb2_dma_sg_plane_desc(vb, 0);
 		buf->sg = buf->sgt->sgl;
@@ -98,6 +99,9 @@ static void uvc_buffer_queue(struct vb2_buffer *vb)
 	unsigned long flags;
 
 	spin_lock_irqsave(&queue->irqlock, flags);
+	if (!++queue->frame_serial)
+		queue->frame_serial++;
+	buf->frame_serial = queue->frame_serial;
 
 	if (likely(!(queue->flags & UVC_QUEUE_DISCONNECTED))) {
 		list_add_tail(&buf->queue, &queue->irqqueue);
@@ -327,7 +331,8 @@ int uvcg_queue_enable(struct uvc_video_queue *queue, int enable)
 void uvcg_complete_buffer(struct uvc_video_queue *queue,
 					  struct uvc_buffer *buf)
 {
-	if (queue->flags & UVC_QUEUE_DROP_INCOMPLETE) {
+	if (buf->transfer_error ||
+	    (queue->flags & UVC_QUEUE_DROP_INCOMPLETE)) {
 		queue->flags &= ~UVC_QUEUE_DROP_INCOMPLETE;
 		buf->state = UVC_BUF_STATE_ERROR;
 		vb2_set_plane_payload(&buf->buf.vb2_buf, 0, 0);

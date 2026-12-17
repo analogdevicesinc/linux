@@ -27,7 +27,7 @@
 
 static int
 uvc_video_encode_header(struct uvc_video *video, struct uvc_buffer *buf,
-		u8 *data, int len)
+		u8 *data, int len, bool drop)
 {
 	struct uvc_device *uvc = container_of(video, struct uvc_device, video);
 	struct usb_composite_dev *cdev = uvc->func.config->cdev;
@@ -36,7 +36,7 @@ uvc_video_encode_header(struct uvc_video *video, struct uvc_buffer *buf,
 
 	data[1] = UVC_STREAM_EOH | video->fid;
 
-	if (video->queue.flags & UVC_QUEUE_DROP_INCOMPLETE)
+	if (drop)
 		data[1] |= UVC_STREAM_ERR;
 
 	if (video->queue.buf_used == 0 && ts.tv_sec) {
@@ -98,7 +98,9 @@ uvc_video_encode_bulk(struct usb_request *req, struct uvc_video *video,
 
 	/* Add a header at the beginning of the payload. */
 	if (video->payload_size == 0) {
-		ret = uvc_video_encode_header(video, buf, mem, len);
+		ret = uvc_video_encode_header(video, buf, mem, len,
+					      video->queue.flags &
+					      UVC_QUEUE_DROP_INCOMPLETE);
 		video->payload_size += ret;
 		mem += ret;
 		len -= ret;
@@ -141,13 +143,15 @@ uvc_video_encode_isoc_sg(struct usb_request *req, struct uvc_video *video,
 	unsigned int sg_left, part = 0;
 	unsigned int i;
 	int header_len;
+	bool drop = READ_ONCE(video->isoc_err_header_frame) ==
+		buf->frame_serial;
 
 	sg = ureq->sgt.sgl;
 	sg_init_table(sg, ureq->sgt.nents);
 
 	/* Init the header. */
 	header_len = uvc_video_encode_header(video, buf, ureq->header,
-					     buf->req_payload_size);
+					     buf->req_payload_size, drop);
 	sg_set_buf(sg, ureq->header, header_len);
 	len -= header_len;
 
@@ -186,8 +190,7 @@ uvc_video_encode_isoc_sg(struct usb_request *req, struct uvc_video *video,
 	req->length -= len;
 	video->queue.buf_used += req->length - header_len;
 
-	if (buf->bytesused == video->queue.buf_used || !buf->sg ||
-			video->queue.flags & UVC_QUEUE_DROP_INCOMPLETE) {
+	if (buf->bytesused == video->queue.buf_used || !buf->sg || drop) {
 		video->queue.buf_used = 0;
 		buf->state = UVC_BUF_STATE_DONE;
 		buf->offset = 0;
@@ -205,9 +208,11 @@ uvc_video_encode_isoc(struct usb_request *req, struct uvc_video *video,
 	struct uvc_request *ureq = req->context;
 	int len = buf->req_payload_size;
 	int ret;
+	bool drop = READ_ONCE(video->isoc_err_header_frame) ==
+		buf->frame_serial;
 
 	/* Add the header. */
-	ret = uvc_video_encode_header(video, buf, mem, len);
+	ret = uvc_video_encode_header(video, buf, mem, len, drop);
 	mem += ret;
 	len -= ret;
 
@@ -217,8 +222,7 @@ uvc_video_encode_isoc(struct usb_request *req, struct uvc_video *video,
 
 	req->length = buf->req_payload_size - len;
 
-	if (buf->bytesused == video->queue.buf_used ||
-			video->queue.flags & UVC_QUEUE_DROP_INCOMPLETE) {
+	if (buf->bytesused == video->queue.buf_used || drop) {
 		video->queue.buf_used = 0;
 		buf->state = UVC_BUF_STATE_DONE;
 		list_del(&buf->queue);
@@ -334,6 +338,8 @@ uvc_video_complete(struct usb_ep *ep, struct usb_request *req)
 	struct uvc_video *video = ureq->video;
 	struct uvc_video_queue *queue = &video->queue;
 	struct uvc_buffer *last_buf;
+	bool is_bulk = video->max_payload_size;
+	u32 frame_serial;
 	unsigned long flags;
 
 	spin_lock_irqsave(&video->req_lock, flags);
@@ -350,8 +356,31 @@ uvc_video_complete(struct usb_ep *ep, struct usb_request *req)
 		return;
 	}
 
+	frame_serial = ureq->frame_serial;
+	/*
+	 * Requests on one endpoint complete in queue order. A cancelled
+	 * buffer may have no final request, so reset at the next frame.
+	 */
+	if (!is_bulk && frame_serial && req->length) {
+		if (video->completed_frame_serial != frame_serial) {
+			video->completed_frame_serial = frame_serial;
+			video->isoc_frame_error = false;
+		}
+		if (req->status == -EXDEV) {
+			video->isoc_frame_error = true;
+			WRITE_ONCE(video->isoc_err_header_frame, frame_serial);
+		}
+	}
+
 	last_buf = ureq->last_buf;
 	ureq->last_buf = NULL;
+	ureq->frame_serial = 0;
+	if (!is_bulk && last_buf) {
+		last_buf->transfer_error = video->isoc_frame_error;
+		WRITE_ONCE(video->isoc_err_header_frame, 0);
+		video->isoc_frame_error = false;
+		video->completed_frame_serial = 0;
+	}
 	spin_unlock_irqrestore(&video->req_lock, flags);
 
 	switch (req->status) {
@@ -360,7 +389,7 @@ uvc_video_complete(struct usb_ep *ep, struct usb_request *req)
 
 	case -EXDEV:
 		uvcg_dbg(&video->uvc->func, "VS request missed xfer.\n");
-		if (req->length != 0)
+		if (is_bulk && req->length != 0)
 			queue->flags |= UVC_QUEUE_DROP_INCOMPLETE;
 		break;
 
@@ -422,6 +451,7 @@ static void uvcg_video_hw_submit(struct kthread_work *work)
 {
 	struct uvc_video *video = container_of(work, struct uvc_video, hw_submit);
 	bool is_bulk = video->max_payload_size;
+	struct uvc_request *ureq;
 	unsigned long flags;
 	struct usb_request *req;
 	int ret = 0;
@@ -453,6 +483,8 @@ static void uvcg_video_hw_submit(struct kthread_work *work)
 			req = list_first_entry(&video->req_free, struct usb_request,
 					       list);
 			req->length = 0;
+			ureq = req->context;
+			ureq->frame_serial = 0;
 		}
 		list_del(&req->list);
 
@@ -661,6 +693,9 @@ static void uvcg_video_pump(struct work_struct *work)
 
 		if (!is_bulk) {
 			unsigned int data_size;
+			struct uvc_request *ureq = req->context;
+
+			ureq->frame_serial = buf->frame_serial;
 
 			/*
 			 * A buffer can be queued before STREAMON, when the request
@@ -723,6 +758,9 @@ uvcg_video_disable(struct uvc_video *video)
 	INIT_LIST_HEAD(&inflight_bufs);
 	spin_lock_irqsave(&video->req_lock, flags);
 	video->is_enabled = false;
+	video->completed_frame_serial = 0;
+	video->isoc_frame_error = false;
+	WRITE_ONCE(video->isoc_err_header_frame, 0);
 
 	/*
 	 * Remove any in-flight buffers from the uvc_requests
