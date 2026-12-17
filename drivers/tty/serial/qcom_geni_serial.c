@@ -85,7 +85,11 @@
 #define UART_OVERSAMPLING		32
 #define STALE_TIMEOUT			16
 #define DEFAULT_BITS_PER_CHAR		10
+#ifdef CONFIG_SERIAL_QCOM_GENI_CONSOLE
+#define GENI_UART_CONS_PORTS		CONFIG_SERIAL_QCOM_GENI_UART_PORTS
+#else
 #define GENI_UART_CONS_PORTS		1
+#endif
 #define DEF_FIFO_DEPTH_WORDS		16
 #define DEF_TX_WM			2
 #define DEF_FIFO_WIDTH_BITS		32
@@ -177,12 +181,13 @@ static inline struct qcom_geni_serial_port *to_dev_port(struct uart_port *uport)
 	return container_of(uport, struct qcom_geni_serial_port, uport);
 }
 
-static struct qcom_geni_serial_port qcom_geni_console_port = {
-	.uport = {
-		.iotype = UPIO_MEM,
-		.ops = &qcom_geni_console_pops,
-		.flags = UPF_BOOT_AUTOCONF,
-		.line = 0,
+static struct qcom_geni_serial_port qcom_geni_console_ports[GENI_UART_CONS_PORTS] = {
+	[0 ... GENI_UART_CONS_PORTS - 1] = {
+		.uport = {
+			.iotype = UPIO_MEM,
+			.ops = &qcom_geni_console_pops,
+			.flags = UPF_BOOT_AUTOCONF,
+		},
 	},
 };
 
@@ -284,7 +289,7 @@ static struct qcom_geni_serial_port *get_port_from_line(int line, bool console, 
 		if (line < 0 || line >= nr_ports)
 			return ERR_PTR(-ENXIO);
 
-		port = &qcom_geni_console_port;
+		port = &qcom_geni_console_ports[line];
 	} else {
 		int max_alias_num = of_alias_get_highest_id("serial");
 
@@ -1617,7 +1622,7 @@ static int qcom_geni_console_setup(struct console *co, char *options)
 
 	uport = &port->uport;
 
-	if (unlikely(!uport->membase))
+	if (unlikely(uport->type == PORT_UNKNOWN))
 		return -ENXIO;
 
 	ret = pm_runtime_resume_and_get(uport->dev);
@@ -1906,6 +1911,10 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	/* Don't allow 2 drivers to access the same port */
 	if (uport->private_data)
 		return -ENODEV;
+
+	/* Console ports are indexed by their alias, unique in the DT */
+	if (data->console)
+		uport->line = line;
 
 	uport->dev = &pdev->dev;
 	port->dev_data = data;
