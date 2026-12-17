@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices Aurora eye scan reference design on ZCU102
+ *
+ * Two independent single lane Aurora 64B/66B links, A on SFP0 and B on
+ * SFP1 (GTH quad 230), connected to each other by an SFP+ cable. Each link
+ * has an AXI ADXCVR core in external link owner mode, for the eye scan,
+ * PRBS and loopback controls, and an AXI Aurora status core with a PRBS-31
+ * payload checker.
+ *
+ * hdl_project: <aurora_eyescan/zcu102>
+ * board_revision: <>
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+
+#include "zynqmp-zcu102-rev1.0.dts"
+#include <dt-bindings/clock/xlnx-zynqmp-clk.h>
+
+/*
+ * The user MGT Si570 (U56) feeds MGTREFCLK0 of quad 230 through the
+ * SI53340 buffer. Keep it at the 156.25 MHz the GTH QPLL is built for.
+ */
+&si570_2 {
+	clock-frequency = <156250000>;
+};
+
+/ {
+	model = "Analog Devices Aurora eye scan ZCU102 Rev1.0";
+
+	/* PL peripherals behind M_AXI_HPM0_LPD */
+	fpga_axi: fpga-axi@80000000 {
+		interrupt-parent = <&gic>;
+		compatible = "simple-bus";
+		#address-cells = <0x1>;
+		#size-cells = <0x1>;
+		ranges = <0x80000000 0x0 0x80000000 0x20000000>;
+
+		/*
+		 * The lane rate must match the LANE_RATE the HDL project was
+		 * built with: 6250000, 10312500 or 12500000 kHz.
+		 */
+		axi_aurora_a_xcvr: axi-adxcvr@84a60000 {
+			compatible = "adi,axi-adxcvr-1.0";
+			reg = <0x84a60000 0x10000>;
+
+			clocks = <&si570_2>, <&zynqmp_clk PL0_REF>;
+			clock-names = "conv", "s_axi_aclk";
+
+			label = "axi-adxcvr-aurora-a";
+			adi,external-link-owner;
+			adi,lane-rate-khz = <10312500>;
+			adi,rx-data-width = <32>;
+		};
+
+		axi_aurora_b_xcvr: axi-adxcvr@84a80000 {
+			compatible = "adi,axi-adxcvr-1.0";
+			reg = <0x84a80000 0x10000>;
+
+			clocks = <&si570_2>, <&zynqmp_clk PL0_REF>;
+			clock-names = "conv", "s_axi_aclk";
+
+			label = "axi-adxcvr-aurora-b";
+			adi,external-link-owner;
+			adi,lane-rate-khz = <10312500>;
+			adi,rx-data-width = <32>;
+		};
+
+		axi_aurora_a_status: aurora-status@84aa0000 {
+			compatible = "adi,axi-aurora-status-1.0";
+			reg = <0x84aa0000 0x1000>;
+			clocks = <&zynqmp_clk PL0_REF>;
+			label = "aurora-a";
+			adi,xcvr = <&axi_aurora_a_xcvr>;
+		};
+
+		axi_aurora_b_status: aurora-status@84ab0000 {
+			compatible = "adi,axi-aurora-status-1.0";
+			reg = <0x84ab0000 0x1000>;
+			clocks = <&zynqmp_clk PL0_REF>;
+			label = "aurora-b";
+			adi,xcvr = <&axi_aurora_b_xcvr>;
+		};
+	};
+
+	/*
+	 * Publish the transceiver attributes as IIO devices, so that eye scan
+	 * tools find them over the network by their axi-adxcvr label.
+	 */
+	axi-adxcvr-aurora-a {
+		compatible = "adi,iio-fake-platform-device";
+		adi,faked-dev = <&axi_aurora_a_xcvr>;
+		adi,attribute-names =
+			"eyescan_info", "eye_data", "eye_data_partial",
+			"eye_data_available", "enable", "prescale",
+			"prbs_select", "prbs_status", "prbs_counter_reset",
+			"prbs_error_counters", "prbs_error_inject",
+			"loopback", "reg_access";
+		label = "axi-adxcvr-aurora-a";
+	};
+
+	axi-adxcvr-aurora-b {
+		compatible = "adi,iio-fake-platform-device";
+		adi,faked-dev = <&axi_aurora_b_xcvr>;
+		adi,attribute-names =
+			"eyescan_info", "eye_data", "eye_data_partial",
+			"eye_data_available", "enable", "prescale",
+			"prbs_select", "prbs_status", "prbs_counter_reset",
+			"prbs_error_counters", "prbs_error_inject",
+			"loopback", "reg_access";
+		label = "axi-adxcvr-aurora-b";
+	};
+};
