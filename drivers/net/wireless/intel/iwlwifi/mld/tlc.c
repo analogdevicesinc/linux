@@ -844,6 +844,63 @@ iwl_mld_tlc_capa_from_link(struct iwl_mld *mld, struct ieee80211_vif *vif,
 	return 0;
 }
 
+#ifdef CONFIG_IWLWIFI_DEBUGFS
+/* build the command we'd configure TLC with, but don't send it */
+int iwl_mld_build_tlc_cmd_for_link_sta(struct iwl_mld *mld,
+				       struct ieee80211_link_sta *link_sta,
+				       enum iwl_tlc_mng_cfg_mode max_mode,
+				       struct iwl_tlc_config_cmd *cmd)
+{
+	struct iwl_mld_sta *mld_sta = iwl_mld_sta_from_mac80211(link_sta->sta);
+	struct ieee80211_vif *vif = mld_sta->vif;
+	struct ieee80211_chanctx_conf *chan_ctx;
+	struct iwl_mld_tlc_sta_capa capa = {};
+	struct ieee80211_bss_conf *link_conf;
+	int ret;
+
+	lockdep_assert_wiphy(mld->wiphy);
+
+	link_conf = link_conf_dereference_protected(vif, link_sta->link_id);
+
+	ret = iwl_mld_tlc_capa_from_link(mld, vif, link_conf,
+					 link_sta, &chan_ctx, &capa);
+	if (ret)
+		return ret;
+
+	iwl_mld_tlc_capa_from_link_sta(mld, chan_ctx, link_sta, &capa);
+
+	/*
+	 * Drop the capabilities above the requested mode, so that the command
+	 * is built for that mode with the MCS bitmaps that belong to it. The
+	 * resulting mode can still be lower, e.g. no HT on 6 GHz, the caller
+	 * has to check cmd->mode for that.
+	 */
+	switch (max_mode) {
+	case IWL_TLC_MNG_MODE_NON_HT:
+		capa.ht_cap = NULL;
+		fallthrough;
+	case IWL_TLC_MNG_MODE_HT:
+		capa.vht_cap = NULL;
+		fallthrough;
+	case IWL_TLC_MNG_MODE_VHT:
+		capa.he_cap = NULL;
+		fallthrough;
+	case IWL_TLC_MNG_MODE_HE:
+		capa.eht_cap = NULL;
+		fallthrough;
+	case IWL_TLC_MNG_MODE_EHT:
+		capa.uhr_cap = NULL;
+		fallthrough;
+	case IWL_TLC_MNG_MODE_UHR:
+		break;
+	}
+
+	iwl_mld_build_tlc_cmd(mld, vif, mld_sta, &capa, 0, 0, cmd);
+
+	return 0;
+}
+#endif /* CONFIG_IWLWIFI_DEBUGFS */
+
 void iwl_mld_config_tlc_link(struct iwl_mld *mld,
 			     struct ieee80211_vif *vif,
 			     struct ieee80211_bss_conf *link_conf,
