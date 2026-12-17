@@ -871,10 +871,11 @@ static void max310x_delayed_stop_tx(struct uart_port *port)
 	/*
 	 * Data still queued for transmission defers the hold: a refill is
 	 * coming and the envelope is not over. Stopped output does not
-	 * count - it drains nowhere, and the envelope must end.
+	 * count - it drains nowhere, and the envelope must end. A pending
+	 * XON/XOFF character is sent even then.
 	 */
-	if (!kfifo_is_empty(&port->state->port.xmit_fifo) &&
-	    !uart_tx_stopped(port))
+	if (port->x_char || (!kfifo_is_empty(&port->state->port.xmit_fifo) &&
+			     !uart_tx_stopped(port)))
 		return;
 
 	/*
@@ -895,6 +896,15 @@ static void max310x_delayed_stop_tx(struct uart_port *port)
 	guard(spinlock_irqsave)(&one->port.lock);
 	if (one->cancel_tx_delay_tmr ||
 	    READ_ONCE(one->tx_state) != MAX310X_TX_SEND)
+		return;
+
+	/*
+	 * Data or an XON/XOFF character queued while TXFIFOLVL was read:
+	 * start_tx() saw SEND and only rescheduled tx_work, so arming the
+	 * hold now would drop RTS under it.
+	 */
+	if (port->x_char || (!kfifo_is_empty(&port->state->port.xmit_fifo) &&
+			     !uart_tx_stopped(port)))
 		return;
 
 	if (!hrtimer_active(&one->tx_delay_tmr)) {
