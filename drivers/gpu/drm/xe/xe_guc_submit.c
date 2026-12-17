@@ -3985,9 +3985,12 @@ xe_guc_exec_queue_snapshot_capture(struct xe_exec_queue *q)
 	snapshot->schedule_state = atomic_read(&q->guc->state);
 	snapshot->exec_queue_flags = q->flags;
 
-	snapshot->parallel_execution = xe_exec_queue_is_parallel(q);
-	if (snapshot->parallel_execution)
-		guc_exec_queue_wq_snapshot_capture(q, snapshot);
+	if (xe_exec_queue_is_parallel(q)) {
+		guard(spinlock)(&q->lrc_lookup_lock);
+		snapshot->parallel_execution = !!q->lrc[0];
+		if (snapshot->parallel_execution)
+			guc_exec_queue_wq_snapshot_capture(q, snapshot);
+	}
 
 	if (xe_exec_queue_is_multi_queue(q)) {
 		snapshot->multi_queue.valid = true;
