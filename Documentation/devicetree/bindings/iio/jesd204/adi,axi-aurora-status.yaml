@@ -17,12 +17,26 @@ description: |
   transceivers of the link are reached through an AXI ADXCVR core in
   external link owner mode, see adi,axi-adxcvr.yaml.
 
+  On Versal GTM, which has no such core, the AXI4-Lite register window of
+  the GTM quad (gt_quad_base) can be given as a second region. The driver
+  then reports the PRBS checker counters, loopback and adaptation codes of
+  each lane.
+
 properties:
   compatible:
     const: adi,axi-aurora-status-1.0
 
   reg:
-    maxItems: 1
+    minItems: 1
+    items:
+      - description: AXI Aurora status core registers
+      - description: AXI4-Lite register window of the GT quad
+
+  reg-names:
+    minItems: 1
+    items:
+      - const: status
+      - const: gt-quad
 
   clocks:
     maxItems: 1
@@ -30,6 +44,11 @@ properties:
 
   label:
     description: Name of the link, such as aurora-a.
+
+  adi,gt-type:
+    $ref: /schemas/types.yaml#/definitions/string
+    enum: [gtm]
+    description: Transceiver type of the gt-quad window.
 
   adi,xcvr:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -42,6 +61,21 @@ required:
   - reg
   - clocks
 
+allOf:
+  - if:
+      properties:
+        reg:
+          minItems: 2
+      required:
+        - reg
+    then:
+      required:
+        - reg-names
+        - adi,gt-type
+    else:
+      properties:
+        adi,gt-type: false
+
 additionalProperties: false
 
 examples:
@@ -52,5 +86,16 @@ examples:
         clocks = <&pl_clk0>;
         label = "aurora-a";
         adi,xcvr = <&axi_aurora_a_xcvr>;
+    };
+
+  - |
+    /* Versal GTM link, quad registers behind gt_quad_base AXI4-Lite */
+    aurora-status@a4d00000 {
+        compatible = "adi,axi-aurora-status-1.0";
+        reg = <0xa4d00000 0x1000>, <0xa4c00000 0x40000>;
+        reg-names = "status", "gt-quad";
+        clocks = <&pl_clk0>;
+        label = "aurora-a";
+        adi,gt-type = "gtm";
     };
 ...
