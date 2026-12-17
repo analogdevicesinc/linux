@@ -202,15 +202,13 @@ static int power_supply_check_supplies_by_name(struct power_supply *psy)
 	if (nval <= 0)
 		return 0;
 
-	psy->supplied_from = devm_kmalloc_array(&psy->dev, nval,
-						sizeof(*psy->supplied_from),
-						GFP_KERNEL);
+	psy->supplied_from = devm_kmalloc_objs(&psy->dev, *psy->supplied_from,
+					       nval);
 	if (!psy->supplied_from)
 		return -ENOMEM;
 
 	ret = device_property_read_string_array(parent, "supplied-from",
-						(const char **)psy->supplied_from,
-						nval);
+						psy->supplied_from, nval);
 	if (ret < 0)
 		return ret;
 
@@ -224,6 +222,7 @@ static int __power_supply_populate_supplied_from(struct power_supply *epsy,
 {
 	struct power_supply *psy = data;
 	struct fwnode_handle *np;
+	const char *name;
 	int i = 0;
 
 	do {
@@ -232,9 +231,15 @@ static int __power_supply_populate_supplied_from(struct power_supply *epsy,
 			break;
 
 		if (np == epsy->dev.fwnode) {
+			name = devm_kstrdup_const(&psy->dev, epsy->desc->name,
+						  GFP_KERNEL);
+			if (!name) {
+				fwnode_handle_put(np);
+				return -ENOMEM;
+			}
 			dev_dbg(&psy->dev, "%s: Found supply : %s\n",
 				psy->desc->name, epsy->desc->name);
-			psy->supplied_from[i-1] = (char *)epsy->desc->name;
+			psy->supplied_from[i - 1] = name;
 			psy->num_supplies++;
 			fwnode_handle_put(np);
 			break;
@@ -320,9 +325,8 @@ static int power_supply_check_supplies(struct power_supply *psy)
 		return power_supply_check_supplies_by_name(psy);
 
 	/* All supplies found, allocate char * array for filling */
-	psy->supplied_from = devm_kcalloc(&psy->dev,
-					  cnt, sizeof(*psy->supplied_from),
-					  GFP_KERNEL);
+	psy->supplied_from = devm_kzalloc_objs(&psy->dev, *psy->supplied_from,
+					       cnt);
 	if (!psy->supplied_from)
 		return -ENOMEM;
 
@@ -765,7 +769,7 @@ int power_supply_get_battery_info(struct power_supply *psy,
 		goto out_put_node;
 	}
 
-	info = devm_kzalloc(&psy->dev, sizeof(*info), GFP_KERNEL);
+	info = devm_kzalloc_obj(&psy->dev, *info);
 	if (!info) {
 		err = -ENOMEM;
 		goto out_put_node;
@@ -921,7 +925,7 @@ int power_supply_get_battery_info(struct power_supply *psy,
 		info->ocv_table_size[index] = tab_len;
 
 		info->ocv_table[index] = table =
-			devm_kcalloc(&psy->dev, tab_len, sizeof(*table), GFP_KERNEL);
+			devm_kzalloc_objs(&psy->dev, *table, tab_len);
 		if (!info->ocv_table[index]) {
 			power_supply_put_battery_info(psy, info);
 			err = -ENOMEM;
@@ -959,10 +963,9 @@ int power_supply_get_battery_info(struct power_supply *psy,
 	}
 
 	info->resist_table_size = proplen / 2;
-	info->resist_table = resist_table = devm_kcalloc(&psy->dev,
-							 info->resist_table_size,
-							 sizeof(*resist_table),
-							 GFP_KERNEL);
+	info->resist_table = resist_table = devm_kzalloc_objs(&psy->dev,
+							      *resist_table,
+							      info->resist_table_size);
 	if (!info->resist_table) {
 		power_supply_put_battery_info(psy, info);
 		err = -ENOMEM;
@@ -1662,6 +1665,7 @@ static void power_supply_dev_release(struct device *dev)
 	struct power_supply *psy = to_power_supply(dev);
 
 	dev_dbg(dev, "%s\n", __func__);
+	lockdep_unregister_key(&psy->epc_key);
 	kfree(psy);
 }
 
@@ -1765,6 +1769,7 @@ __power_supply_register(struct device *parent,
 	if (!psy)
 		return ERR_PTR(-ENOMEM);
 
+	lockdep_register_key(&psy->epc_key);
 	dev = &psy->dev;
 
 	device_initialize(dev);
@@ -1809,7 +1814,7 @@ __power_supply_register(struct device *parent,
 	}
 
 	spin_lock_init(&psy->changed_lock);
-	init_rwsem(&psy->epc_sem);
+	__init_rwsem(&psy->epc_sem, "&psy->epc_sem", &psy->epc_key);
 	init_rwsem(&psy->extensions_sem);
 	INIT_LIST_HEAD(&psy->extensions);
 

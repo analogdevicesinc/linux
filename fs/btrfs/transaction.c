@@ -305,7 +305,7 @@ loop:
 	/* The file system has been taken offline. No new transactions. */
 	if (unlikely(BTRFS_FS_ERROR(fs_info))) {
 		spin_unlock(&fs_info->trans_lock);
-		return -EROFS;
+		return btrfs_is_shutdown(fs_info) ? -EIO : -EROFS;
 	}
 
 	cur_trans = fs_info->running_transaction;
@@ -360,7 +360,7 @@ loop:
 		btrfs_lockdep_release(fs_info, btrfs_trans_num_extwriters);
 		btrfs_lockdep_release(fs_info, btrfs_trans_num_writers);
 		kfree(cur_trans);
-		return -EROFS;
+		return btrfs_is_shutdown(fs_info) ? -EIO : -EROFS;
 	}
 
 	cur_trans->fs_info = fs_info;
@@ -653,7 +653,7 @@ start_transaction(struct btrfs_root *root, unsigned int num_items,
 	ASSERT(has_single_bit_set(type));
 
 	if (unlikely(BTRFS_FS_ERROR(fs_info)))
-		return ERR_PTR(-EROFS);
+		return ERR_PTR(btrfs_is_shutdown(fs_info) ? -EIO : -EROFS);
 
 	if (current->journal_info) {
 		WARN_ON(type & TRANS_EXTWRITERS_MASK);
@@ -725,6 +725,8 @@ start_transaction(struct btrfs_root *root, unsigned int num_items,
 			if (ret)
 				goto reserve_fail;
 			ret = btrfs_delayed_refs_rsv_refill(fs_info, flush);
+			if (ret == -EAGAIN)
+				ret = 0;
 		}
 
 		if (ret)
@@ -1153,7 +1155,7 @@ static int __btrfs_end_transaction(struct btrfs_trans_handle *trans,
 		if (TRANS_ABORTED(trans))
 			ret = trans->aborted;
 		else
-			ret = -EROFS;
+			ret = btrfs_is_shutdown(info) ? -EIO : -EROFS;
 	}
 
 	kmem_cache_free(btrfs_trans_handle_cachep, trans);
@@ -2124,12 +2126,7 @@ static void cleanup_transaction(struct btrfs_trans_handle *trans, int err)
 
 	spin_unlock(&fs_info->trans_lock);
 
-	btrfs_cleanup_one_transaction(trans->transaction);
-
-	spin_lock(&fs_info->trans_lock);
-	if (cur_trans == fs_info->running_transaction)
-		fs_info->running_transaction = NULL;
-	spin_unlock(&fs_info->trans_lock);
+	btrfs_cleanup_one_transaction(cur_trans);
 
 	if (trans->type & TRANS_SB_INTWRITER_MASK)
 		sb_end_intwrite(fs_info->sb);
@@ -2373,7 +2370,7 @@ int btrfs_commit_transaction(struct btrfs_trans_handle *trans)
 		 */
 		if (unlikely(BTRFS_FS_ERROR(fs_info))) {
 			spin_unlock(&fs_info->trans_lock);
-			ret = -EROFS;
+			ret = btrfs_is_shutdown(fs_info) ? -EIO : -EROFS;
 			goto lockdep_release;
 		}
 	}
@@ -2641,6 +2638,10 @@ int btrfs_commit_transaction(struct btrfs_trans_handle *trans)
 		btrfs_clear_space_info_full(fs_info);
 
 	btrfs_set_last_trans_committed(fs_info, cur_trans->transid);
+
+	spin_lock(&fs_info->trans_lock);
+	list_del_init(&cur_trans->list);
+	spin_unlock(&fs_info->trans_lock);
 	/*
 	 * We needn't acquire the lock here because there is no other task
 	 * which can change it.
@@ -2649,10 +2650,6 @@ int btrfs_commit_transaction(struct btrfs_trans_handle *trans)
 	trace_btrfs_transaction_commit(trans);
 	wake_up(&cur_trans->commit_wait);
 	btrfs_trans_state_lockdep_release(fs_info, BTRFS_LOCKDEP_TRANS_COMPLETED);
-
-	spin_lock(&fs_info->trans_lock);
-	list_del_init(&cur_trans->list);
-	spin_unlock(&fs_info->trans_lock);
 
 	btrfs_put_transaction(cur_trans);
 	btrfs_put_transaction(cur_trans);
