@@ -134,7 +134,7 @@ static struct sg_table *xe_dma_buf_map(struct dma_buf_attachment *attach,
 	struct xe_bo *bo = gem_to_xe_bo(obj);
 	struct drm_exec *exec = XE_VALIDATION_UNSUPPORTED;
 	struct sg_table *sgt;
-	int r = 0;
+	int r;
 
 	if (xe_bo_is_purged(bo))
 		return ERR_PTR(-ENOENT);
@@ -142,15 +142,13 @@ static struct sg_table *xe_dma_buf_map(struct dma_buf_attachment *attach,
 	if (!attach->peer2peer && !xe_bo_can_migrate(bo, XE_PL_TT))
 		return ERR_PTR(-EOPNOTSUPP);
 
-	if (!xe_bo_is_pinned(bo)) {
-		if (!attach->peer2peer)
-			r = xe_bo_migrate_tt_sticky(bo, XE_BO_STICKY_TT_DMABUF,
-						    NULL, exec);
-		else
-			r = xe_bo_validate(bo, NULL, false, exec);
-		if (r)
-			return ERR_PTR(r);
-	}
+	if (!attach->peer2peer)
+		r = xe_bo_migrate_tt_sticky(bo, XE_BO_STICKY_TT_DMABUF,
+					    NULL, exec);
+	else
+		r = xe_bo_validate(bo, NULL, false, exec);
+	if (r)
+		return ERR_PTR(r);
 
 	switch (bo->ttm.resource->mem_type) {
 	case XE_PL_TT:
