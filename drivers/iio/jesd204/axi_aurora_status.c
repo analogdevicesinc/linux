@@ -40,6 +40,7 @@
 #define AXI_AURORA_REG_SYNTH			0x10
 #define   AXI_AURORA_SYNTH_NUM_LANES		GENMASK(7, 0)
 #define   AXI_AURORA_SYNTH_GT_PRBS		BIT(9)
+#define   AXI_AURORA_SYNTH_GT_RECOVERY		BIT(10)
 #define AXI_AURORA_REG_STATUS			0x40
 #define   AXI_AURORA_STATUS_CHANNEL_UP		BIT(0)
 #define   AXI_AURORA_STATUS_GT_PLL_LOCK		BIT(1)
@@ -54,6 +55,7 @@
 #define AXI_AURORA_REG_PAYLOAD_ERRORS		0x54
 #define AXI_AURORA_REG_PAYLOAD_WORDS_LO		0x58
 #define AXI_AURORA_REG_PAYLOAD_WORDS_HI		0x5c
+#define AXI_AURORA_REG_GT_RECOVERIES		0x60
 #define AXI_AURORA_REG_CONTROL			0x80
 #define   AXI_AURORA_CONTROL_PAYLOAD_EN		BIT(4)
 #define   AXI_AURORA_CONTROL_GT_PRBS_SEL	GENMASK(15, 12)
@@ -632,6 +634,8 @@ static IIO_DEVICE_ATTR(hard_errors, 0444, axi_aurora_counter_show, NULL,
 		       AXI_AURORA_REG_HARD_ERRORS);
 static IIO_DEVICE_ATTR(link_drops, 0444, axi_aurora_counter_show, NULL,
 		       AXI_AURORA_REG_LINK_DROPS);
+static IIO_DEVICE_ATTR(gt_recoveries, 0444, axi_aurora_counter_show, NULL,
+		       AXI_AURORA_REG_GT_RECOVERIES);
 static IIO_DEVICE_ATTR(payload_errors, 0444, axi_aurora_counter_show, NULL,
 		       AXI_AURORA_REG_PAYLOAD_ERRORS);
 static IIO_DEVICE_ATTR(payload_words, 0444, axi_aurora_payload_words_show,
@@ -734,6 +738,7 @@ static struct attribute *axi_aurora_attrs[] = {
 	&iio_dev_attr_soft_errors.dev_attr.attr,
 	&iio_dev_attr_hard_errors.dev_attr.attr,
 	&iio_dev_attr_link_drops.dev_attr.attr,
+	&iio_dev_attr_gt_recoveries.dev_attr.attr,
 	&iio_dev_attr_payload_errors.dev_attr.attr,
 	&iio_dev_attr_payload_words.dev_attr.attr,
 	&iio_dev_attr_payload_locked.dev_attr.attr,
@@ -790,6 +795,12 @@ static umode_t axi_aurora_attr_is_visible(struct kobject *kobj,
 	u64 address;
 
 	if (attr == &iio_dev_attr_xcvr_label.dev_attr.attr && !st->xcvr_label)
+		return 0;
+
+	/* pma_init pulses of the core's GT reset recovery, if built in */
+	if (attr == &iio_dev_attr_gt_recoveries.dev_attr.attr &&
+	    !(axi_aurora_read(st, AXI_AURORA_REG_SYNTH) &
+	      AXI_AURORA_SYNTH_GT_RECOVERY))
 		return 0;
 
 	/*
