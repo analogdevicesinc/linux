@@ -25,27 +25,27 @@
 #include <linux/delay.h>
 
 /* Register offsets */
-#define SC59X_TMU_CTL				0x00
-#define SC59X_TMU_TEMP				0x04
-#define SC59X_TMU_AVG				0x08
+#define SC59X_TMU_CTL			0x00
+#define SC59X_TMU_TEMP			0x04
+#define SC59X_TMU_AVG			0x08
 #define SC59X_TMU_FLT_LIM_HI		0x0c
 #define SC59X_TMU_ALRT_LIM_HI		0x10
 #define SC59X_TMU_FLT_LIM_LO		0x14
 #define SC59X_TMU_ALRT_LIM_LO		0x18
-#define SC59X_TMU_STATUS			0x1c
+#define SC59X_TMU_STATUS		0x1c
 /* no 0x20 register in map */
-#define SC59X_TMU_GAIN				0x24
-#define SC59X_TMU_IMSK				0x28
-#define SC59X_TMU_OFFSET			0x2c
+#define SC59X_TMU_GAIN			0x24
+#define SC59X_TMU_IMSK			0x28
+#define SC59X_TMU_OFFSET		0x2c
 /* no 0x30 register in map */
-#define SC59X_TMU_CNV_BLANK			0x34
-#define SC59X_TMU_REFR_CNTR			0x38
+#define SC59X_TMU_CNV_BLANK		0x34
+#define SC59X_TMU_REFR_CNTR		0x38
 
 /* Register bit definitions */
 #define SC59X_TMU_CTL_TMEN_FORCE	BIT(13)
 #define SC59X_TMU_CTL_SCLKDIV		GENMASK(11, 4)
-#define SC59X_TMU_CTL_TMEN			BIT(3)
-#define SC59X_TMU_CTL_TMPU			BIT(0)
+#define SC59X_TMU_CTL_TMEN		BIT(3)
+#define SC59X_TMU_CTL_TMPU		BIT(0)
 
 #define SC59X_TMU_AVG_ENABLE		BIT(0)
 
@@ -56,18 +56,18 @@
 #define SC59X_TMU_IMSK_ALRTHI		BIT(1)
 
 /* TMU supports an alert trip and a fault trip with programmable limits */
-#define SC59X_THERMAL_TRIPS			2
-#define SC59X_ALERT_TRIP			0
-#define SC59X_FAULT_TRIP			1
+#define SC59X_THERMAL_TRIPS		2
+#define SC59X_ALERT_TRIP		0
+#define SC59X_FAULT_TRIP		1
 
 /* delay in milliseconds when polling for passive cooling */
-#define SC59X_PASSIVE_DELAY			1000
+#define SC59X_PASSIVE_DELAY		1000
 
 /* Minimum value for triggers */
-#define SC59X_LIM_HI_MIN			60
+#define SC59X_LIM_HI_MIN		60
 
 /* Default temperature value (27 Celsius) */
-#define SC59X_DEFAULT_TEMP          0xd80
+#define SC59X_DEFAULT_TEMP		0xd80
 
 struct sc59x_thermal_data {
 	void __iomem *ioaddr;
@@ -77,7 +77,7 @@ struct sc59x_thermal_data {
 };
 
 static int sc59x_change_mode(struct thermal_zone_device *tzdev,
-	enum thermal_device_mode mode)
+			     enum thermal_device_mode mode)
 {
 	//if (mode == THERMAL_DEVICE_ENABLED)
 	//...todo
@@ -95,12 +95,12 @@ static int sc59x_get_temp(struct thermal_zone_device *tzdev, int *temp)
 	/* data is 9.7 fixed point representing temperature in celsius
 	 * linux expects integer millicelsius
 	 */
-	tmu_temp = (int16_t) readl(data->ioaddr + SC59X_TMU_TEMP);
+	tmu_temp = (int16_t)readl(data->ioaddr + SC59X_TMU_TEMP);
 
 	/* Check if value was read too soon after thermal event interrupt was cleared */
 	while (tmu_temp == SC59X_DEFAULT_TEMP) {
 		msleep_interruptible(50);
-		tmu_temp = (int16_t) readl(data->ioaddr + SC59X_TMU_TEMP);
+		tmu_temp = (int16_t)readl(data->ioaddr + SC59X_TMU_TEMP);
 	}
 
 	*temp = (tmu_temp * 1000) / 0x80;
@@ -131,7 +131,7 @@ static int sc59x_get_trip_temp(struct thermal_zone_device *tzdev, int trip, int 
 	 * limits are capped at >= 60C according to the reference manual, so they're
 	 * never negative
 	 */
-	if (tmu_temp & (1<<8))
+	if (tmu_temp & (1 << 8))
 		tmu_temp |= 0xFFFFFE00;
 
 	/* temp limits are integer celsius */
@@ -146,7 +146,7 @@ static int sc59x_get_crit_temp(struct thermal_zone_device *tzdev, int *temp)
 }
 
 static int sc59x_set_trip_temp(struct thermal_zone_device *tzdev,
-	const struct thermal_trip *thermal_trip, int temp)
+			       const struct thermal_trip *thermal_trip, int temp)
 {
 	struct sc59x_thermal_data *data = thermal_zone_device_priv(tzdev);
 	int trip = THERMAL_TRIP_PRIV_TO_INT(thermal_trip->priv);
@@ -191,7 +191,7 @@ static irqreturn_t sc59x_thermal_irq_alert_thread(int irq, void *irqdata)
 	u32 imask;
 	int trip_temp;
 	int tmu_temp;
-	u32 recoveryCount = 0;
+	u32 recovery_count = 0;
 
 	sc59x_get_trip_temp(data->tzdev, SC59X_ALERT_TRIP, &trip_temp);
 	sc59x_get_temp(data->tzdev, &tmu_temp);
@@ -201,14 +201,14 @@ static irqreturn_t sc59x_thermal_irq_alert_thread(int irq, void *irqdata)
 	 * so that we don't get spammed with interrupts while the temperature
 	 * recovers
 	 */
-	while (recoveryCount < 10) {
+	while (recoveryc_count < 10) {
 		msleep_interruptible(1000);
 		sc59x_get_temp(data->tzdev, &tmu_temp);
 		if (tmu_temp < trip_temp) {
-			recoveryCount++;
+			recovery_count++;
 		} else {
 			thermal_zone_device_update(data->tzdev, THERMAL_EVENT_UNSPECIFIED);
-			recoveryCount = 0;
+			recovery_count = 0;
 		}
 	}
 
@@ -245,7 +245,7 @@ static irqreturn_t sc59x_thermal_irq_fault_thread(int irq, void *irqdata)
 	u32 imask;
 	int trip_temp;
 	int tmu_temp;
-	u32 recoveryCount = 0;
+	u32 recovery_count = 0;
 
 	sc59x_get_trip_temp(data->tzdev, SC59X_FAULT_TRIP, &trip_temp);
 	sc59x_get_temp(data->tzdev, &tmu_temp);
@@ -255,14 +255,14 @@ static irqreturn_t sc59x_thermal_irq_fault_thread(int irq, void *irqdata)
 	 * so that we don't get spammed with interrupts while the temperature
 	 * recovers
 	 */
-	while (recoveryCount < 10) {
+	while (recovery_count < 10) {
 		msleep_interruptible(1000);
 		sc59x_get_temp(data->tzdev, &tmu_temp);
 		if (tmu_temp < trip_temp) {
-			recoveryCount++;
+			recovery_count++;
 		} else {
 			thermal_zone_device_update(data->tzdev, THERMAL_EVENT_UNSPECIFIED);
-			recoveryCount = 0;
+			recovery_count = 0;
 		}
 	}
 
@@ -334,7 +334,8 @@ static int sc59x_thermal_probe(struct platform_device *pdev)
 	}
 
 	ret = devm_request_threaded_irq(dev, irq, sc59x_thermal_irq_fault,
-			sc59x_thermal_irq_fault_thread, 0, "sc59x_thermal_fault", data);
+					sc59x_thermal_irq_fault_thread, 0,
+					"sc59x_thermal_fault", data);
 	if (ret < 0) {
 		dev_err(dev, "Failed to request IRQ: %d\n", ret);
 		return ret;
@@ -347,7 +348,8 @@ static int sc59x_thermal_probe(struct platform_device *pdev)
 	}
 
 	ret = devm_request_threaded_irq(dev, irq, sc59x_thermal_irq_alert,
-			sc59x_thermal_irq_alert_thread, 0, "sc59x_thermal_alert", data);
+					sc59x_thermal_irq_alert_thread, 0,
+					"sc59x_thermal_alert", data);
 	if (ret < 0) {
 		dev_err(dev, "Failed to request IRQ: %d\n", ret);
 		return ret;
@@ -385,9 +387,12 @@ static int sc59x_thermal_probe(struct platform_device *pdev)
 	trips[SC59X_ALERT_TRIP].temperature = alert * 1000;
 	trips[SC59X_FAULT_TRIP].temperature = fault * 1000;
 
-	data->tzdev = thermal_zone_device_register_with_trips("sc59x_thermal_zone",
-		trips, SC59X_THERMAL_TRIPS, data,
-		&sc59x_tmu_ops, NULL, SC59X_PASSIVE_DELAY, 0);
+	data->tzdev =
+		thermal_zone_device_register_with_trips("sc59x_thermal_zone", trips,
+							SC59X_THERMAL_TRIPS,
+							data & sc59x_tmu_ops,
+							NULL,
+							SC59X_PASSIVE_DELAY, 0);
 	if (IS_ERR(data->tzdev)) {
 		dev_err(dev, "Failed to register thermal zone device: %ld\n", PTR_ERR(data->tzdev));
 		return PTR_ERR(data->tzdev);
