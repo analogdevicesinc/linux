@@ -18,3 +18,22 @@ Description:
 
 		Any value from 0 to 7 is accepted; 3, 5 and 7 are reserved by
 		the transceiver.
+
+What:		/sys/bus/platform/drivers/axi_adxcvr_drv/*/eyescan_info
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Eye scan geometry and link parameters, on one line:
+
+		x<H>,y<V> CDRDW: <w> LPM: <l> NL: <n> LR: <r> XT: <t> EXT: <e> VR: <v>
+
+		H and V are the horizontal and vertical eye scan sizes, w the
+		CDR data width, l is 1 with the LPM equalizer, n the number of
+		lanes and r the lane rate in kHz. t is the transceiver type as
+		encoded by the HDL core (2 GTXE2, 5 GTHE3, 8 GTHE4, 9 GTYE4).
+		e is 1 when another core owns the link (external link owner
+		mode). v is the ES_VOFFSET_RANGE setting (0 to 3) programmed
+		for the scan, which sets the vertical offset step in mV for
+		the transceiver type. The XT, EXT and VR fields were added
+		last; parsers must accept the line with or without them.
