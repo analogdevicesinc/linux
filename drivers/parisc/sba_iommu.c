@@ -28,6 +28,7 @@
 #include <linux/dma-map-ops.h>
 #include <linux/scatterlist.h>
 #include <linux/iommu-helper.h>
+#include <linux/log2.h>
 /*
  * The semantics of 64 register access on 32bit systems can't be guaranteed
  * by the C standard, we hope the _lo_hi() macros defining readq and writeq
@@ -357,20 +358,40 @@ sba_search_bitmap(struct ioc *ioc, struct device *dev,
 #endif
 
 	if (bits_wanted > (BITS_PER_LONG/2)) {
-		/* Search word at a time - no mask needed */
-		for(; res_ptr < res_end; ++res_ptr) {
+		/*
+		 * Search a word at a time - no mask needed.
+		 * A request for more than BITS_PER_LONG entries takes
+		 * several whole words, aligned to the next power of two
+		 * so that sba_mark_invalid() can purge it with one PCOM.
+		 */
+		unsigned long nwords = DIV_ROUND_UP(bits_wanted, BITS_PER_LONG);
+		unsigned long align = roundup_pow_of_two(nwords);
+		unsigned long idx, i;
+
+		idx = res_ptr - (unsigned long *)ioc->res_map;
+		res_ptr = (unsigned long *)ioc->res_map + ALIGN(idx, align);
+		for (; res_ptr + nwords <= res_end; res_ptr += align) {
 			tpide = ptr_to_pide(ioc, res_ptr, 0);
 			ret = iommu_is_span_boundary(tpide, bits_wanted,
 						     shift,
 						     boundary_size);
-			if ((*res_ptr == 0) && !ret) {
-				*res_ptr = RESMAP_MASK(bits_wanted);
-				pide = tpide;
-				break;
-			}
+			if (ret)
+				continue;
+			for (i = 0; i < nwords; i++)
+				if (res_ptr[i])
+					break;
+			if (i < nwords)
+				continue;
+
+			for (i = 0; i < nwords - 1; i++)
+				res_ptr[i] = ~0UL;
+			res_ptr[i] = RESMAP_MASK(bits_wanted -
+						 i * BITS_PER_LONG);
+			pide = tpide;
+			break;
 		}
 		/* point to the next word on next pass */
-		res_ptr++;
+		res_ptr += nwords;
 		ioc->res_bitshift = 0;
 	} else {
 		/*
@@ -498,18 +519,24 @@ sba_free_range(struct ioc *ioc, dma_addr_t iova, size_t size)
 	unsigned long *res_ptr = (unsigned long *) &((ioc)->res_map[ridx & ~RESMAP_IDX_MASK]);
 
 	int bits_not_wanted = size >> IOVP_SHIFT;
+	unsigned long m;
 
-	/* 3-bits "bit" address plus 2 (or 3) bits for "byte" == bit in word */
-	unsigned long m = RESMAP_MASK(bits_not_wanted) >> (pide & (BITS_PER_LONG - 1));
-
-	DBG_RES("%s( ,%x,%x) %x/%lx %x %p %lx\n",
+	DBG_RES("%s( ,%x,%x) %x %x %p %lx\n",
 		__func__, (uint) iova, size,
-		bits_not_wanted, m, pide, res_ptr, *res_ptr);
+		bits_not_wanted, pide, res_ptr, *res_ptr);
 
 #ifdef SBA_COLLECT_STATS
 	ioc->used_pages -= bits_not_wanted;
 #endif
 
+	/* ranges of more than BITS_PER_LONG entries start word-aligned */
+	while (bits_not_wanted > BITS_PER_LONG) {
+		*res_ptr++ = 0UL;
+		bits_not_wanted -= BITS_PER_LONG;
+	}
+
+	/* 3-bits "bit" address plus 2 (or 3) bits for "byte" == bit in word */
+	m = RESMAP_MASK(bits_not_wanted) >> (pide & (BITS_PER_LONG - 1));
 	*res_ptr &= ~m;
 }
 
