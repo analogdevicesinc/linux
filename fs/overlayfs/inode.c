@@ -23,8 +23,14 @@ int ovl_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 {
 	int err;
 	struct ovl_fs *ofs = OVL_FS(dentry->d_sb);
+	struct user_namespace *fs_userns = i_user_ns(d_inode(dentry));
 	bool full_copy_up = false;
 	struct dentry *upperdentry;
+
+	if (!ovl_creds_has_mapping(dentry->d_sb, attr->ia_valid,
+				   from_vfsuid(idmap, fs_userns, attr->ia_vfsuid),
+				   from_vfsgid(idmap, fs_userns, attr->ia_vfsgid)))
+		return -EOVERFLOW;
 
 	err = setattr_prepare(idmap, dentry, attr);
 	if (err)
