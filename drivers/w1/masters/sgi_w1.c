@@ -6,6 +6,7 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -27,10 +28,12 @@ struct sgi_w1_device {
 static u8 sgi_w1_wait(u32 __iomem *mcr)
 {
 	u32 mcr_val;
+	int ret;
 
-	do {
-		mcr_val = readl(mcr);
-	} while (!(mcr_val & MCR_DONE));
+	ret = readl_poll_timeout_atomic(mcr, mcr_val, mcr_val & MCR_DONE,
+					0, 10 * USEC_PER_MSEC);
+	if (ret)
+		return 1;
 
 	return (mcr_val & MCR_RD_DATA) ? 1 : 0;
 }
