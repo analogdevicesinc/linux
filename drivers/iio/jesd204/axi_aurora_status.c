@@ -95,10 +95,11 @@
 /* Highest channel register used, for the window size check */
 #define GTM_WINDOW_MIN				GTM_ADDR(GTM_RX_APT_CFG56 + 1, 3)
 /*
- * Bits per RX cycle count, used for the BER. This assumes the 64-bit RX
- * interface of an Aurora 64B/66B link; not yet verified on hardware.
+ * Bits per RX cycle count, used for the BER. Measured on a VPK180 with an
+ * Aurora 64B/66B link (64-bit RX interface): RX_CYCLECNT advances by the
+ * lane rate / 80 per second, not by the lane rate / 64.
  */
-#define GTM_RX_BITS_PER_CYCLE			64
+#define GTM_RX_BITS_PER_CYCLE			80
 /*
  * After a GT reset the GTM reset controller rewrites the attribute space
  * (AMD AR 000036642). Stay off the quad registers for this long after the

@@ -121,9 +121,10 @@ Description:
 		Versal GTM only. State of the PRBS checker of lane Y: locked
 		(0 or 1), bit errors and RX cycles counted since the last
 		counter reset (64-bit decimal), and the bit error ratio, as
-		errors / (cycles * 64) in the form 1.234e-09. The 64 bits per
-		RX cycle assume the 64-bit RX interface of the Aurora link and
-		are not yet verified on hardware.
+		errors / (cycles * 80) in the form 1.234e-09. With the 64-bit
+		RX interface of an Aurora 64B/66B link, the RX cycle counter
+		advances by the lane rate / 80 per second (measured on a
+		VPK180), so each cycle stands for 80 bits.
 
 What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_eq_codes
 Date:		December 2026
