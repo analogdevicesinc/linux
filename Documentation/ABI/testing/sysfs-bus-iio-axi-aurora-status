@@ -38,6 +38,17 @@ Description:
 		falling edges of channel up, and payload words that failed
 		the PRBS-31 check.
 
+What:		/sys/bus/iio/devices/iio:deviceX/gt_recoveries
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Unsigned 32-bit counter, wrapping, since the last clear, of
+		the GT resets (pma_init pulses) the HDL core gave by itself:
+		when the transceiver PLL lock stayed low, and, with the GT
+		PRBS controls, when the GT PRBS pattern went back to 0. Only
+		present when the HDL core has the GT reset recovery.
+
 What:		/sys/bus/iio/devices/iio:deviceX/payload_words
 Date:		December 2026
 KernelVersion:	6.12
@@ -91,9 +102,10 @@ Description:
 		while the fabric loopback pins are in control.
 
 		Like all laneY_gt_* attributes, it fails with -EAGAIN until the
-		RX reset has been done for 4 seconds without a link drop, as
-		the GTM rewrites its attributes after a reset (AMD AR
-		000036642). Writing a loopback mode restarts that wait.
+		RX reset has been done for 4 seconds without a link drop or a
+		GT reset of the HDL core (see gt_recoveries), as the GTM
+		rewrites its attributes after a reset (AMD AR 000036642).
+		Writing a loopback mode restarts that wait.
 
 What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_select
 What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_counter_reset
@@ -108,7 +120,9 @@ Description:
 		these controls for the whole quad, so the attribute of any lane
 		acts on all lanes. They fail with -EOPNOTSUPP when the HDL core
 		does not drive the GT PRBS pins. Running a PRBS pattern stops
-		the Aurora traffic, so the link goes down.
+		the Aurora traffic, so the link goes down. When gt_recoveries
+		is present, the HDL core resets the GT when the pattern goes
+		back to 0, which brings the link back.
 
 What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_locked
 What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_errors

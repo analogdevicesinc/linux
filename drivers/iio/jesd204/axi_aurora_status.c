@@ -122,9 +122,11 @@ struct axi_aurora_status {
 	const char *xcvr_label;
 	unsigned int gt_lanes;
 	bool gt_prbs_ctrl;
+	bool gt_recovery;
 	bool gt_settling;
 	unsigned long gt_settle_start;
 	u32 gt_link_drops;
+	u32 gt_recoveries;
 	bool gt_dmon_on[GTM_MAX_LANES];
 };
 
@@ -282,20 +284,29 @@ static void axi_aurora_gt_settle_restart(struct axi_aurora_status *st)
 
 /*
  * Must be called with the lock held. Returns -EAGAIN until the RX reset has
- * been done for GTM_SETTLE_TIME, with no link drop in between.
+ * been done for GTM_SETTLE_TIME, with no link drop and no GT reset of the
+ * HDL core (GT reset recovery, end of a GT PRBS test) in between. Such a
+ * reset may come while the link is down and be too short to be seen in the
+ * RX reset done status, so its counter is checked as well.
  */
 static int axi_aurora_gt_ready(struct axi_aurora_status *st)
 {
 	u32 status = axi_aurora_read(st, AXI_AURORA_REG_STATUS);
 	u32 drops = axi_aurora_read(st, AXI_AURORA_REG_LINK_DROPS);
+	u32 recoveries = 0;
+
+	if (st->gt_recovery)
+		recoveries = axi_aurora_read(st, AXI_AURORA_REG_GT_RECOVERIES);
 
 	if (!(status & AXI_AURORA_STATUS_RX_RESET_DONE)) {
 		st->gt_settling = false;
 		return -EAGAIN;
 	}
 
-	if (!st->gt_settling || drops != st->gt_link_drops) {
+	if (!st->gt_settling || drops != st->gt_link_drops ||
+	    recoveries != st->gt_recoveries) {
 		st->gt_link_drops = drops;
+		st->gt_recoveries = recoveries;
 		axi_aurora_gt_settle_restart(st);
 		return -EAGAIN;
 	}
@@ -889,6 +900,7 @@ static int axi_aurora_gt_init(struct platform_device *pdev,
 	st->gt_lanes = min_t(unsigned int, GTM_MAX_LANES,
 			     FIELD_GET(AXI_AURORA_SYNTH_NUM_LANES, synth));
 	st->gt_prbs_ctrl = !!(synth & AXI_AURORA_SYNTH_GT_PRBS);
+	st->gt_recovery = !!(synth & AXI_AURORA_SYNTH_GT_RECOVERY);
 
 	return 0;
 }
