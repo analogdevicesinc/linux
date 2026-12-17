@@ -485,13 +485,11 @@ bool aes_gcm_dec_final_vaes_avx2(const struct aes_gcm_key *key,
 void aes_gcm_enc_final_vaes_avx512(const struct aes_gcm_key *key,
 				   const u8 nonce[12],
 				   const struct polyval_elem *ghash_acc,
-				   u64 total_aadlen, u64 total_datalen,
-				   u8 *authtag);
+				   u64 ad_len, u64 data_len, u8 *authtag);
 bool aes_gcm_dec_final_vaes_avx512(const struct aes_gcm_key *key,
 				   const u8 nonce[12],
 				   const struct polyval_elem *ghash_acc,
-				   u64 total_aadlen, u64 total_datalen,
-				   const u8 *authtag);
+				   u64 ad_len, u64 data_len, const u8 *authtag);
 
 /*
  * En/decrypt and GHASH @len bytes inside an active FPU section.  @len must be
