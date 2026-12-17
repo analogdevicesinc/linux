@@ -275,6 +275,7 @@ iwl_mld_link_from_mac80211(struct ieee80211_bss_conf *bss_conf)
 void iwl_mld_cleanup_vif(void *data, u8 *mac, struct ieee80211_vif *vif);
 int iwl_mld_mac_fw_action(struct iwl_mld *mld, struct ieee80211_vif *vif,
 			  u32 action);
+void iwl_mld_init_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 int iwl_mld_add_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 int iwl_mld_add_nan_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 int iwl_mld_update_nan_mac(struct iwl_mld *mld,

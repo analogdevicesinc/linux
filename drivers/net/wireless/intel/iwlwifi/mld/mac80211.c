@@ -683,26 +683,30 @@ int iwl_mld_mac80211_add_interface(struct ieee80211_hw *hw,
 
 	lockdep_assert_wiphy(mld->wiphy);
 
-	/* Construct mld_vif, add it to fw, and map its ID to ieee80211_vif */
-	ret = iwl_mld_add_vif(mld, vif);
-	if (ret)
-		return ret;
+	iwl_mld_init_vif(mld, vif);
 
 	if (vif->type == NL80211_IFTYPE_NAN_DATA) {
 		struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
 		struct iwl_mld_int_sta *sta = &mld_vif->nan.mcast_data_sta;
 
-		if (WARN_ON(!mld->nan_device_vif)) {
-			ret = -EINVAL;
-			goto err;
-		}
+		if (WARN_ON(!mld->nan_device_vif))
+			return -EINVAL;
+
+		/* NAN_DATA is not known to FW, only update the NAN MAC */
+		ret = iwl_mld_update_nan_mac(mld, vif);
+		if (ret)
+			return ret;
 
 		ret = iwl_mld_add_nan_mcast_data_sta(mld, vif->addr, sta);
 		if (ret)
-			goto err;
+			iwl_mld_update_nan_mac(mld, NULL);
 
-		return 0;
+		return ret;
 	}
+
+	ret = iwl_mld_add_vif(mld, vif);
+	if (ret)
+		return ret;
 
 	/*
 	 * Add the default link, but not if this is an MLD vif as that implies
@@ -746,10 +750,7 @@ int iwl_mld_mac80211_add_interface(struct ieee80211_hw *hw,
 	return 0;
 
 err:
-	if (vif->type == NL80211_IFTYPE_NAN_DATA)
-		iwl_mld_update_nan_mac(mld, NULL);
-	else
-		iwl_mld_rm_vif(mld, vif);
+	iwl_mld_rm_vif(mld, vif);
 	return ret;
 }
 
