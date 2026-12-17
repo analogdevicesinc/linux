@@ -1932,11 +1932,13 @@ static int iwl_mld_move_sta_state_up(struct iwl_mld *mld,
 				return ret;
 		}
 
-		/* MFP is set by default before the station is authorized.
-		 * Clear it here in case it's not used.
+		/*
+		 * update the station:
+		 *  - if MFP isn't enabled need to drop it
+		 *  - UHR 2x LDPC needs to be resent after MAC update
+		 *    (UHR requires encryption so the order is fine)
 		 */
-		if (!sta->mfp)
-			ret = iwl_mld_update_all_link_stations(mld, sta);
+		ret = iwl_mld_update_all_link_stations(mld, sta);
 
 		/* We can use wide bandwidth now, not only 20 MHz */
 		iwl_mld_config_tlc(mld, vif, sta);
