@@ -1,9 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * ADI AXI-ADXCVR Module
  *
- * Copyright 2016-2018 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2018-2026 Analog Devices Inc.
  *
  * https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
  */
@@ -33,6 +32,7 @@
 #define ADXCVR_OUTCLK_SEL(x)		(((x) & 0x7) << 0)
 
 #define ADXCVR_REG_SYNTH		0x24
+#define ADXCVR_SYNTH_LINK_OWNER_EXT	BIT(21)
 
 #define ADXCVR_REG_DRP_SEL(x)		(0x0040 + (x))
 
@@ -59,6 +59,9 @@
 #define ADXCVR_REG_REG_PRBS_STATUS	0x0184
 #define ADXCVR_PRBS_ERR(x)		((x) & BIT(8))
 #define ADXCVR_PRBS_LOCKED(x)		((x) & BIT(0))
+
+#define ADXCVR_REG_LOOPBACK		0x0188
+#define ADXCVR_LOOPBACK(x)		((x) & 0x7)
 
 struct adxcvr_state {
 	struct device		*dev;
@@ -87,7 +90,9 @@ struct adxcvr_state {
 
 	bool			cpll_enable;
 	bool			lpm_enable;
+	u32			rx_data_width;
 	bool			ref_is_div40;
+	bool			ext_owner;
 
 	unsigned int		num_lanes;
 	unsigned int		addr;
