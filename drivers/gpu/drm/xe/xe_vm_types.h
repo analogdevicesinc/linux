@@ -520,6 +520,8 @@ enum xe_vma_op_flags {
 	XE_VMA_OP_PREV_COMMITTED	= BIT(1),
 	/** @XE_VMA_OP_NEXT_COMMITTED: Next VMA operation committed */
 	XE_VMA_OP_NEXT_COMMITTED	= BIT(2),
+	/** @XE_VMA_OP_PREFETCH_STICKY_TT: Prefetch set sticky TT bit */
+	XE_VMA_OP_PREFETCH_STICKY_TT	= BIT(3),
 };
 
 /** enum xe_vma_subop - VMA sub-operation */

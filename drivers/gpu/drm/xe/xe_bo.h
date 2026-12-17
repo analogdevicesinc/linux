@@ -436,6 +436,7 @@ uint64_t vram_region_gpu_offset(struct ttm_resource *res);
 bool xe_bo_can_migrate(struct xe_bo *bo, u32 mem_type);
 
 #define XE_BO_STICKY_TT_DMABUF		BIT(0)
+#define XE_BO_STICKY_TT_PREFETCH	BIT(1)
 
 int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *ctc,
 		  struct drm_exec *exec);
