@@ -248,9 +248,6 @@ const char *iwl_drv_get_fwname_pre(struct iwl_trans *trans, char *buf)
 	case IWL_CFG_MAC_TYPE_SC3:
 		mac = "sc3";
 		break;
-	case IWL_CFG_MAC_TYPE_BR:
-		mac = "br";
-		break;
 	case IWL_CFG_MAC_TYPE_DR:
 		mac = "dr";
 		break;
