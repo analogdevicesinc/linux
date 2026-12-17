@@ -545,8 +545,8 @@ iwl_mld_init_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 	iwl_mld_init_internal_sta(&mld_vif->aux_sta);
 }
 
-static int iwl_mld_update_nan_mac(struct iwl_mld *mld,
-				  struct ieee80211_vif *ndi_being_added)
+int iwl_mld_update_nan_mac(struct iwl_mld *mld,
+			   struct ieee80211_vif *ndi_being_added)
 {
 	struct ieee80211_vif *vif = mld->nan_device_vif;
 	struct iwl_mld_vif *mld_vif;
@@ -622,10 +622,8 @@ void iwl_mld_rm_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 
 	lockdep_assert_wiphy(mld->wiphy);
 
-	if (vif->type == NL80211_IFTYPE_NAN_DATA) {
-		iwl_mld_update_nan_mac(mld, NULL);
+	if (WARN_ON(vif->type == NL80211_IFTYPE_NAN_DATA))
 		return;
-	}
 
 	if (!iwl_mld_vif_fw_id_valid(mld_vif))
 		return;

@@ -277,6 +277,8 @@ int iwl_mld_mac_fw_action(struct iwl_mld *mld, struct ieee80211_vif *vif,
 			  u32 action);
 int iwl_mld_add_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 int iwl_mld_add_nan_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
+int iwl_mld_update_nan_mac(struct iwl_mld *mld,
+			   struct ieee80211_vif *ndi_being_added);
 void iwl_mld_rm_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 void iwl_mld_set_vif_associated(struct iwl_mld *mld,
 				struct ieee80211_vif *vif);
