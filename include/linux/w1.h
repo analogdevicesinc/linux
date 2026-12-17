@@ -145,7 +145,7 @@ struct w1_bus_master {
 
 	void		(*write_byte)(void *, u8);
 
-	u8		(*read_block)(void *, u8 *, int);
+	int		(*read_block)(void *data, u8 *buf, int len);
 
 	void		(*write_block)(void *, const u8 *, int);
 
@@ -305,7 +305,7 @@ int w1_reset_bus(struct w1_master *);
 u8 w1_calc_crc8(u8 *, int);
 void w1_write_block(struct w1_master *, const u8 *, int);
 void w1_touch_block(struct w1_master *, u8 *, int);
-u8 w1_read_block(struct w1_master *, u8 *, int);
+int w1_read_block(struct w1_master *dev, u8 *buf, int len);
 int w1_reset_select_slave(struct w1_slave *sl);
 int w1_reset_resume_command(struct w1_master *);
 void w1_next_pullup(struct w1_master *, int);

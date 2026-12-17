@@ -921,7 +921,7 @@ static void ds9490r_write_block(void *data, const u8 *buf, int len)
 	kfree(tbuf);
 }
 
-static u8 ds9490r_read_block(void *data, u8 *buf, int len)
+static int ds9490r_read_block(void *data, u8 *buf, int len)
 {
 	struct ds_device *dev = data;
 	int err;
