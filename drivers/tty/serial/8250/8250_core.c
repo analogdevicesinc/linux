@@ -108,6 +108,7 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
  * no more IRQs will be seen.
  */
 static void serial_do_unlink(struct irq_info *i, struct uart_8250_port *up)
+	__must_hold(&hash_mutex)
 {
 	lockdep_assert_held(&hash_mutex);
 
@@ -136,6 +137,7 @@ static void serial_do_unlink(struct irq_info *i, struct uart_8250_port *up)
  * - allocate a new one, add it to the hashtable and return it.
  */
 static struct irq_info *serial_get_or_create_irq_info(const struct uart_8250_port *up)
+	__must_hold(&hash_mutex)
 {
 	struct irq_info *i;
 
