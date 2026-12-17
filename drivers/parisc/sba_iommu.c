@@ -1651,6 +1651,16 @@ printk("sba_hw_init(): mem_boot 0x%x 0x%x 0x%x 0x%x\n", PAGE0->mem_boot.hpa,
 				rope_cfg = ioc_hpa + IOC_ROPE0_CFG + j;
 				cfg_val = READ_REG(rope_cfg);
 				cfg_val &= ~IOC_ROPE_AO;
+
+				/*
+				 * Clear undocumented bit 2. Firmware sets it
+				 * on every rope but rope 0. With it set, a
+				 * card behind the Quicksilver (AGP) bridge
+				 * cannot DMA: a Radeon's CP never fetches its
+				 * ring. Mercury ropes work either way. HP-UX
+				 * 11.11 clears it for every graphics rope.
+				 */
+				cfg_val &= ~IOC_ROPE_BIT2;
 				WRITE_REG(cfg_val, rope_cfg);
 			}
 
