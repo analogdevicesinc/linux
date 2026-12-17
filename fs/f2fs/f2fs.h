@@ -1638,12 +1638,11 @@ static inline void f2fs_clear_bit(unsigned int nr, char *addr);
  * Layout of f2fs folio->private:
  *
  * Layout A: lowest bit should be 1
- * | bit0 = 1 | bit1 | bit2 | ... | bit MAX | private data .... |
+ * | bit0 = 1 | bit1 | bit2 | ... | bit MAX-1 |
  * bit 0	F2FS_FOLIO_PRIVATE_NOT_POINTER
  * bit 1	F2FS_FOLIO_PRIVATE_ONGOING_MIGRATION
  * bit 2	F2FS_FOLIO_PRIVATE_REF_RESOURCE
  * bit 3	F2FS_FOLIO_PRIVATE_ATOMIC_WRITE
- * bit 4-	f2fs private data
  *
  * Layout B: lowest bit should be 0
  * folio->private is a wrapped pointer.
