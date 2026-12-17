@@ -19,6 +19,15 @@
 / {
 	model = "Analog Devices Aurora link test VPK180 Rev.A";
 
+	/*
+	 * Only 4 GiB of DDR is populated: 2 GiB at 0 and 2 GiB at
+	 * 0x8_0000_0000. Address bit 32 is not decoded, so the larger
+	 * range of the base tree aliases onto low memory.
+	 */
+	memory@0 {
+		reg = <0x0 0x0 0x0 0x80000000>, <0x8 0x0 0x0 0x80000000>;
+	};
+
 	chosen {
 		bootargs = "console=ttyAMA0 earlycon=pl011,mmio32,0xFF000000,115200n8 clk_ignore_unused root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait";
 		stdout-path = "serial0:115200";
