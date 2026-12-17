@@ -103,6 +103,13 @@ static int tegra210_amx_startup(struct snd_pcm_substream *substream,
 	unsigned int val;
 	int err;
 
+	/*
+	 * The AMX may already be active if another stream is running and in
+	 * this case there is no need to reset it again.
+	 */
+	if (snd_soc_dai_active(dai))
+		return 0;
+
 	/* Ensure if AMX is disabled */
 	err = regmap_read_poll_timeout(amx->regmap, TEGRA210_AMX_STATUS, val,
 				       !(val & 0x1), 10, 10000);
