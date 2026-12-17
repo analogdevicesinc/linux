@@ -1160,6 +1160,7 @@ out_error:
 }
 
 static const struct file_operations sdebug_error_fops = {
+	.owner	= THIS_MODULE,
 	.open	= sdebug_error_open,
 	.read	= seq_read,
 	.write	= sdebug_error_write,
@@ -1252,6 +1253,7 @@ out_free_buf:
 }
 
 static const struct file_operations sdebug_corrupt_fops = {
+	.owner		= THIS_MODULE,
 	.write		= sdebug_corrupt_write,
 };
 
@@ -1285,6 +1287,7 @@ static ssize_t sdebug_target_reset_fail_write(struct file *file,
 }
 
 static const struct file_operations sdebug_target_reset_fail_fops = {
+	.owner	= THIS_MODULE,
 	.open	= sdebug_target_reset_fail_open,
 	.read	= seq_read,
 	.write	= sdebug_target_reset_fail_write,
