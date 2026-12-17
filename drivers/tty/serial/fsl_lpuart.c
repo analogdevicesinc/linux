@@ -18,6 +18,7 @@
 #include <linux/iopoll.h>
 #include <linux/irq.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_dma.h>
 #include <linux/pinctrl/consumer.h>
@@ -2505,6 +2506,9 @@ static const struct uart_ops lpuart32_pops = {
 
 static struct lpuart_port *lpuart_ports[UART_NR];
 
+/* Held across uart_add/remove_one_port(); console callbacks must not take it. */
+static DEFINE_MUTEX(lpuart_ports_lock);
+
 #ifdef CONFIG_SERIAL_FSL_LPUART_CONSOLE
 static void lpuart_console_putchar(struct uart_port *port, unsigned char ch)
 {
@@ -2959,17 +2963,12 @@ static int lpuart_probe(struct platform_device *pdev)
 		return ret;
 	sport->port.uartclk = lpuart_get_baud_clk_rate(sport);
 
-	lpuart_ports[sport->port.line] = sport;
-
 	platform_set_drvdata(pdev, &sport->port);
 
-	if (lpuart_is_32(sport)) {
-		lpuart_reg.cons = LPUART32_CONSOLE;
+	if (lpuart_is_32(sport))
 		handler = lpuart32_int;
-	} else {
-		lpuart_reg.cons = LPUART_CONSOLE;
+	else
 		handler = lpuart_int;
-	}
 
 	pm_runtime_use_autosuspend(&pdev->dev);
 	pm_runtime_set_autosuspend_delay(&pdev->dev, UART_AUTOSUSPEND_TIMEOUT);
@@ -2985,7 +2984,20 @@ static int lpuart_probe(struct platform_device *pdev)
 	if (ret)
 		goto failed_get_rs485;
 
-	ret = uart_add_one_port(&lpuart_reg, &sport->port);
+	scoped_guard(mutex, &lpuart_ports_lock) {
+		if (lpuart_ports[sport->port.line]) {
+			ret = -EBUSY;
+		} else {
+			if (lpuart_is_32(sport))
+				lpuart_reg.cons = LPUART32_CONSOLE;
+			else
+				lpuart_reg.cons = LPUART_CONSOLE;
+			lpuart_ports[sport->port.line] = sport;
+			ret = uart_add_one_port(&lpuart_reg, &sport->port);
+			if (ret)
+				lpuart_ports[sport->port.line] = NULL;
+		}
+	}
 	if (ret)
 		goto failed_attach_port;
 
@@ -2997,7 +3009,10 @@ static int lpuart_probe(struct platform_device *pdev)
 	return 0;
 
 failed_irq_request:
-	uart_remove_one_port(&lpuart_reg, &sport->port);
+	scoped_guard(mutex, &lpuart_ports_lock) {
+		uart_remove_one_port(&lpuart_reg, &sport->port);
+		lpuart_ports[sport->port.line] = NULL;
+	}
 failed_attach_port:
 failed_get_rs485:
 failed_reset:
@@ -3011,7 +3026,10 @@ static void lpuart_remove(struct platform_device *pdev)
 {
 	struct lpuart_port *sport = platform_get_drvdata(pdev);
 
-	uart_remove_one_port(&lpuart_reg, &sport->port);
+	scoped_guard(mutex, &lpuart_ports_lock) {
+		uart_remove_one_port(&lpuart_reg, &sport->port);
+		lpuart_ports[sport->port.line] = NULL;
+	}
 
 	lpuart_disable_clks(sport);
 
