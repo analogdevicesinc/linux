@@ -616,6 +616,7 @@ static void _iwl_mld_config_tlc_link(struct iwl_mld *mld,
 {
 	struct iwl_mld_sta *mld_sta = iwl_mld_sta_from_mac80211(link_sta->sta);
 	struct ieee80211_supported_band *sband;
+	struct cfg80211_chan_def *chandef;
 	unsigned long rates_bitmap;
 	enum nl80211_band band;
 	int i;
@@ -630,7 +631,8 @@ static void _iwl_mld_config_tlc_link(struct iwl_mld *mld,
 	if (WARN_ON(!chan_ctx))
 		return;
 
-	band = chan_ctx->def.chan->band;
+	chandef = &iwl_mld_phy_from_mac80211(chan_ctx)->chandef;
+	band = chandef->chan->band;
 	sband = mld->hw->wiphy->bands[band];
 
 	/* Before we have information about a station, configure the A-MSDU RC
