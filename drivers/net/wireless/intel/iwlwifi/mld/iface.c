@@ -621,6 +621,13 @@ void iwl_mld_rm_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 	if (WARN_ON(vif->type == NL80211_IFTYPE_NAN_DATA))
 		return;
 
+	wiphy_work_cancel(mld->wiphy, &mld_vif->emlsr.unblock_tpt_wk);
+	wiphy_delayed_work_cancel(mld->wiphy, &mld_vif->emlsr.check_tpt_wk);
+	wiphy_delayed_work_cancel(mld->wiphy, &mld_vif->emlsr.prevent_done_wk);
+	wiphy_delayed_work_cancel(mld->wiphy,
+				  &mld_vif->emlsr.tmp_non_bss_done_wk);
+	wiphy_delayed_work_cancel(mld->wiphy, &mld_vif->mlo_scan_start_wk);
+
 	if (!iwl_mld_vif_fw_id_valid(mld_vif))
 		return;
 

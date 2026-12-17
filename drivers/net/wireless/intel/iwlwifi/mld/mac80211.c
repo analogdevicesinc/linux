@@ -583,67 +583,6 @@ void iwl_mld_restart_cleanup(struct iwl_mld *mld)
 }
 
 static
-int iwl_mld_mac80211_start(struct ieee80211_hw *hw)
-{
-	struct iwl_mld *mld = IWL_MAC80211_GET_MLD(hw);
-	bool in_d3 = false;
-	int ret = 0;
-
-	lockdep_assert_wiphy(mld->wiphy);
-
-#ifdef CONFIG_PM_SLEEP
-	/* Unless the host goes into hibernate the FW always stays on and
-	 * the d3_resume flow is used. When wowlan is configured, mac80211
-	 * would call it's resume callback and the wowlan_resume flow
-	 * would be used.
-	 */
-
-	in_d3 = mld->fw_status.in_d3;
-	if (in_d3) {
-		/* mac80211 already cleaned up the state, no need for cleanup */
-		ret = iwl_mld_no_wowlan_resume(mld);
-		if (ret) {
-			iwl_mld_stop_fw(mld);
-			/* We're not really restarting in the sense of
-			 * in_hw_restart even if we got an error during
-			 * this. We'll just start again below and have
-			 * nothing to recover, mac80211 will do anyway.
-			 */
-			mld->fw_status.in_hw_restart = false;
-		}
-	}
-#endif /* CONFIG_PM_SLEEP */
-
-	if (mld->fw_status.in_hw_restart) {
-		iwl_mld_stop_fw(mld);
-		iwl_mld_restart_cleanup(mld);
-	}
-
-	if (!in_d3 || ret) {
-		ret = iwl_mld_start_fw(mld);
-		if (ret)
-			goto error;
-	}
-
-	mld->scan.last_start_time_jiffies = jiffies;
-
-	iwl_dbg_tlv_time_point(&mld->fwrt, IWL_FW_INI_TIME_POINT_POST_INIT,
-			       NULL);
-	iwl_dbg_tlv_time_point(&mld->fwrt, IWL_FW_INI_TIME_POINT_PERIODIC,
-			       NULL);
-
-	return 0;
-
-error:
-	/* If we failed to restart the hw, there is nothing useful
-	 * we can do but indicate we are no longer in restart.
-	 */
-	mld->fw_status.in_hw_restart = false;
-
-	return ret;
-}
-
-static
 void iwl_mld_mac80211_stop(struct ieee80211_hw *hw, bool suspend)
 {
 	struct iwl_mld *mld = IWL_MAC80211_GET_MLD(hw);
@@ -758,6 +697,7 @@ static
 void iwl_mld_mac80211_remove_interface(struct ieee80211_hw *hw,
 				       struct ieee80211_vif *vif)
 {
+	struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
 	struct iwl_mld *mld = IWL_MAC80211_GET_MLD(hw);
 
 	lockdep_assert_wiphy(mld->wiphy);
@@ -779,7 +719,6 @@ void iwl_mld_mac80211_remove_interface(struct ieee80211_hw *hw,
 	} else if (vif->type != NL80211_IFTYPE_NAN_DATA) {
 		iwl_mld_remove_link(mld, &vif->bss_conf);
 	} else {
-		struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
 		struct iwl_mld_int_sta *sta = &mld_vif->nan.mcast_data_sta;
 
 		if (sta->sta_id != IWL_INVALID_STA)
@@ -787,8 +726,8 @@ void iwl_mld_mac80211_remove_interface(struct ieee80211_hw *hw,
 	}
 
 #ifdef CONFIG_IWLWIFI_DEBUGFS
-	debugfs_remove(iwl_mld_vif_from_mac80211(vif)->dbgfs_slink);
-	iwl_mld_vif_from_mac80211(vif)->dbgfs_slink = NULL;
+	debugfs_remove(mld_vif->dbgfs_slink);
+	mld_vif->dbgfs_slink = NULL;
 #endif
 
 	if (vif->type == NL80211_IFTYPE_NAN_DATA)
@@ -2415,6 +2354,120 @@ static int iwl_mld_mac80211_set_key(struct ieee80211_hw *hw,
 		ret = -EINVAL;
 		break;
 	}
+
+	return ret;
+}
+
+static void iwl_mld_restart_failed_key_iter(struct ieee80211_hw *hw,
+					    struct ieee80211_vif *vif,
+					    struct ieee80211_sta *sta,
+					    struct ieee80211_key_conf *key,
+					    void *data)
+{
+	/* The keys are no longer in the FW, this only frees the host state */
+	iwl_mld_set_key_remove(IWL_MAC80211_GET_MLD(hw), vif, sta, key);
+}
+
+static void iwl_mld_restart_failed_vif_iter(void *data, u8 *mac,
+					    struct ieee80211_vif *vif)
+{
+	struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
+	struct iwl_mld *mld = data;
+
+	if (vif->type == NL80211_IFTYPE_NAN) {
+		struct iwl_mld_nan_link *nan_link;
+
+		for_each_mld_nan_valid_link(mld_vif, nan_link)
+			iwl_mld_nan_link_remove(mld, nan_link, nan_link->fw_id);
+	} else if (vif->type != NL80211_IFTYPE_NAN_DATA) {
+		struct iwl_mld_link *mld_link;
+
+		for_each_mld_vif_valid_link(mld_vif, mld_link) {
+			struct ieee80211_bss_conf *link_conf =
+				link_conf_dereference_protected(vif, link_id);
+
+			if (WARN_ON(!link_conf))
+				continue;
+
+			iwl_mld_remove_link(mld, link_conf);
+		}
+	}
+
+	iwl_mld_mac80211_remove_interface(mld->hw, vif);
+}
+
+/* mac80211 drops its objects without telling us when the restart fails */
+static void iwl_mld_restart_failed_cleanup(struct iwl_mld *mld)
+{
+	struct ieee80211_sta *sta;
+
+	ieee80211_iter_keys(mld->hw, NULL, iwl_mld_restart_failed_key_iter,
+			    NULL);
+	for_each_station(sta, mld->hw)
+		iwl_mld_remove_sta(mld, sta);
+	ieee80211_iterate_interfaces(mld->hw, IEEE80211_IFACE_ITER_ACTIVE,
+				     iwl_mld_restart_failed_vif_iter, mld);
+}
+
+static
+int iwl_mld_mac80211_start(struct ieee80211_hw *hw)
+{
+	struct iwl_mld *mld = IWL_MAC80211_GET_MLD(hw);
+	bool in_d3 = false;
+	int ret = 0;
+
+	lockdep_assert_wiphy(mld->wiphy);
+
+#ifdef CONFIG_PM_SLEEP
+	/* Unless the host goes into hibernate the FW always stays on and
+	 * the d3_resume flow is used. When wowlan is configured, mac80211
+	 * would call it's resume callback and the wowlan_resume flow
+	 * would be used.
+	 */
+
+	in_d3 = mld->fw_status.in_d3;
+	if (in_d3) {
+		/* mac80211 already cleaned up the state, no need for cleanup */
+		ret = iwl_mld_no_wowlan_resume(mld);
+		if (ret) {
+			iwl_mld_stop_fw(mld);
+			/* We're not really restarting in the sense of
+			 * in_hw_restart even if we got an error during
+			 * this. We'll just start again below and have
+			 * nothing to recover, mac80211 will do anyway.
+			 */
+			mld->fw_status.in_hw_restart = false;
+		}
+	}
+#endif /* CONFIG_PM_SLEEP */
+
+	if (mld->fw_status.in_hw_restart) {
+		iwl_mld_stop_fw(mld);
+		iwl_mld_restart_cleanup(mld);
+	}
+
+	if (!in_d3 || ret) {
+		ret = iwl_mld_start_fw(mld);
+		if (ret)
+			goto error;
+	}
+
+	mld->scan.last_start_time_jiffies = jiffies;
+
+	iwl_dbg_tlv_time_point(&mld->fwrt, IWL_FW_INI_TIME_POINT_POST_INIT,
+			       NULL);
+	iwl_dbg_tlv_time_point(&mld->fwrt, IWL_FW_INI_TIME_POINT_PERIODIC,
+			       NULL);
+
+	return 0;
+
+error:
+	/* If we failed to restart the hw, there is nothing useful
+	 * we can do but indicate we are no longer in restart.
+	 */
+	if (mld->fw_status.in_hw_restart)
+		iwl_mld_restart_failed_cleanup(mld);
+	mld->fw_status.in_hw_restart = false;
 
 	return ret;
 }

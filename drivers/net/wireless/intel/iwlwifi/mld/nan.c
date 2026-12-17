@@ -615,9 +615,9 @@ static int iwl_mld_nan_link_set_active(struct iwl_mld *mld,
 	return 0;
 }
 
-static void iwl_mld_nan_link_remove(struct iwl_mld *mld,
-				    struct iwl_mld_nan_link *nan_link,
-				    u32 link_id)
+void iwl_mld_nan_link_remove(struct iwl_mld *mld,
+			     struct iwl_mld_nan_link *nan_link,
+			     u32 link_id)
 {
 	struct iwl_link_config_cmd cmd = {
 		.link_id = cpu_to_le32(link_id),
