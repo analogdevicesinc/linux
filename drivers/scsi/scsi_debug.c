@@ -1257,12 +1257,9 @@ static const struct file_operations sdebug_corrupt_fops = {
 
 static int sdebug_target_reset_fail_show(struct seq_file *m, void *p)
 {
-	struct scsi_target *starget = (struct scsi_target *)m->private;
-	struct sdebug_target_info *targetip =
-		(struct sdebug_target_info *)starget->hostdata;
+	struct sdebug_target_info *targetip = m->private;
 
-	if (targetip)
-		seq_printf(m, "%c\n", targetip->reset_fail ? 'Y' : 'N');
+	seq_printf(m, "%c\n", READ_ONCE(targetip->reset_fail) ? 'Y' : 'N');
 
 	return 0;
 }
@@ -1275,17 +1272,16 @@ static int sdebug_target_reset_fail_open(struct inode *inode, struct file *file)
 static ssize_t sdebug_target_reset_fail_write(struct file *file,
 		const char __user *ubuf, size_t count, loff_t *ppos)
 {
+	struct sdebug_target_info *targetip = file->f_inode->i_private;
+	bool val;
 	int ret;
-	struct scsi_target *starget =
-		(struct scsi_target *)file->f_inode->i_private;
-	struct sdebug_target_info *targetip =
-		(struct sdebug_target_info *)starget->hostdata;
 
-	if (targetip) {
-		ret = kstrtobool_from_user(ubuf, count, &targetip->reset_fail);
-		return ret < 0 ? ret : count;
-	}
-	return -ENODEV;
+	ret = kstrtobool_from_user(ubuf, count, &val);
+	if (ret < 0)
+		return ret;
+
+	WRITE_ONCE(targetip->reset_fail, val);
+	return count;
 }
 
 static const struct file_operations sdebug_target_reset_fail_fops = {
@@ -1308,8 +1304,8 @@ static int sdebug_target_alloc(struct scsi_target *starget)
 	targetip->debugfs_entry = debugfs_create_dir(dev_name(&starget->dev),
 				sdebug_debugfs_root);
 
-	debugfs_create_file("fail_reset", 0600, targetip->debugfs_entry, starget,
-				&sdebug_target_reset_fail_fops);
+	debugfs_create_file("fail_reset", 0600, targetip->debugfs_entry,
+			    targetip, &sdebug_target_reset_fail_fops);
 
 	starget->hostdata = targetip;
 
@@ -7362,7 +7358,7 @@ static int sdebug_fail_target_reset(struct scsi_cmnd *cmnd)
 		(struct sdebug_target_info *)starget->hostdata;
 
 	if (targetip)
-		return targetip->reset_fail;
+		return READ_ONCE(targetip->reset_fail);
 
 	return 0;
 }
