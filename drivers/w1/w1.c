@@ -1266,11 +1266,19 @@ err_out_exit_init:
 
 static void __exit w1_fini(void)
 {
-	struct w1_master *dev, *n;
+	struct w1_master *dev;
 
 	/* Set netlink removal messages and some cleanup */
-	list_for_each_entry_safe(dev, n, &w1_masters, w1_master_entry)
+	mutex_lock(&w1_mlock);
+	while (!list_empty(&w1_masters)) {
+		dev = list_first_entry(&w1_masters, struct w1_master,
+				       w1_master_entry);
+		list_del(&dev->w1_master_entry);
+		mutex_unlock(&w1_mlock);
 		__w1_remove_master_device(dev);
+		mutex_lock(&w1_mlock);
+	}
+	mutex_unlock(&w1_mlock);
 
 	w1_fini_netlink();
 
