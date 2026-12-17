@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright 2026 Analog Devices Inc.
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/jesd204/adi,axi-aurora-status.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Analog Devices AXI Aurora link status core
+
+maintainers:
+  - Travis F. Collins <travis.collins@analog.com>
+
+description: |
+  The AXI Aurora status HDL core reports the state of an AMD Aurora 64B/66B
+  link: channel and lane up, PLL and clock lock, soft and hard errors, link
+  drops, and the error count of an optional PRBS-31 payload checker. The
+  transceivers of the link are reached through an AXI ADXCVR core in
+  external link owner mode, see adi,axi-adxcvr.yaml.
+
+properties:
+  compatible:
+    const: adi,axi-aurora-status-1.0
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+    description: AXI interface clock, kept enabled by the driver.
+
+  label:
+    description: Name of the link, such as aurora-a.
+
+  adi,xcvr:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The AXI ADXCVR core of the link transceivers. Its label is reported
+      to user space so that tools can pair the two devices.
+
+required:
+  - compatible
+  - reg
+  - clocks
+
+additionalProperties: false
+
+examples:
+  - |
+    aurora-status@84aa0000 {
+        compatible = "adi,axi-aurora-status-1.0";
+        reg = <0x84aa0000 0x1000>;
+        clocks = <&pl_clk0>;
+        label = "aurora-a";
+        adi,xcvr = <&axi_aurora_a_xcvr>;
+    };
+...
