@@ -461,22 +461,19 @@ void aes_gcm_dec_update_vaes_avx512(u8 *dst, const u8 *src, size_t len,
 				    const struct aes_gcm_key *key);
 
 void aes_gcm_enc_final_aesni(const struct aes_gcm_key *key, const u8 nonce[12],
-			     const struct polyval_elem *ghash_acc,
-			     u64 total_aadlen, u64 total_datalen, u8 *authtag);
+			     const struct polyval_elem *ghash_acc, u64 ad_len,
+			     u64 data_len, u8 *authtag);
 bool aes_gcm_dec_final_aesni(const struct aes_gcm_key *key, const u8 nonce[12],
-			     const struct polyval_elem *ghash_acc,
-			     u64 total_aadlen, u64 total_datalen,
-			     const u8 *authtag);
+			     const struct polyval_elem *ghash_acc, u64 ad_len,
+			     u64 data_len, const u8 *authtag);
 void aes_gcm_enc_final_aesni_avx(const struct aes_gcm_key *key,
 				 const u8 nonce[12],
 				 const struct polyval_elem *ghash_acc,
-				 u64 total_aadlen, u64 total_datalen,
-				 u8 *authtag);
+				 u64 ad_len, u64 data_len, u8 *authtag);
 bool aes_gcm_dec_final_aesni_avx(const struct aes_gcm_key *key,
 				 const u8 nonce[12],
 				 const struct polyval_elem *ghash_acc,
-				 u64 total_aadlen, u64 total_datalen,
-				 const u8 *authtag);
+				 u64 ad_len, u64 data_len, const u8 *authtag);
 void aes_gcm_enc_final_vaes_avx2(const struct aes_gcm_key *key,
 				 const u8 nonce[12],
 				 const struct polyval_elem *ghash_acc,
