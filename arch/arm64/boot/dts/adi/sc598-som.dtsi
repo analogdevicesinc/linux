@@ -23,6 +23,14 @@
 		clock-output-names = "audio_clk";
 	};
 
+	hadc_vref: regulator-hadc-vref {
+		compatible = "regulator-fixed";
+		regulator-name = "hadc-vref";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
 	memory@90000000 {
 		device_type = "memory";
 		reg = <0x90000000 0x0e000000>;
@@ -144,6 +152,10 @@
 	adi,trip-alert = <60>;
 	adi,trip-fault = <85>;
 	/* adi,average; */
+};
+
+&hadc {
+	vref-supply = <&hadc_vref>;
 };
 
 &uart0 {
