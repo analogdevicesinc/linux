@@ -15,6 +15,7 @@
 #include "xe_configfs.h"
 #include "xe_device.h"
 #include "xe_late_bind_fw.h"
+#include "xe_module.h"
 #include "xe_pcode.h"
 #include "xe_pcode_api.h"
 #include "xe_pm.h"
@@ -270,8 +271,12 @@ static void xe_late_bind_work(struct work_struct *work)
 	/* TODO: Compare the running OCODE version at probe when available. */
 	if (lbfw->type == INTEL_LB_TYPE_OCODE && !late_bind->force_ocode_load &&
 	    xe_sysctrl_is_oobmsm_fw_ready(xe)) {
-		drm_dbg(&xe->drm, "%s firmware already loaded, skipping\n",
-			fw_id_to_name[lbfw->id]);
+		if (xe_modparam.ocode_firmware_path && *xe_modparam.ocode_firmware_path)
+			drm_notice(&xe->drm, "Ocode firmware override %s skipped: Ocode already running\n",
+				   lbfw->blob_path);
+		else
+			drm_dbg(&xe->drm, "%s firmware already loaded, skipping\n",
+				fw_id_to_name[lbfw->id]);
 		goto out;
 	}
 
@@ -344,6 +349,7 @@ static int __xe_late_bind_fw_init(struct xe_late_bind *late_bind, u32 fw_id)
 	struct pci_dev *pdev = to_pci_dev(xe->drm.dev);
 	struct xe_late_bind_fw *lb_fw;
 	const struct firmware *fw;
+	const char *ocode_path = xe_modparam.ocode_firmware_path;
 	u32 num_fans;
 	u16 sdk_ver = 0;
 	int ret;
@@ -377,8 +383,15 @@ static int __xe_late_bind_fw_init(struct xe_late_bind *late_bind, u32 fw_id)
 			return 0;
 		}
 
-		snprintf(lb_fw->blob_path, sizeof(lb_fw->blob_path),
-			 "xe/cri_ocode_%u.bin", sdk_ver);
+		if (ocode_path && *ocode_path) {
+			ret = strscpy(lb_fw->blob_path, ocode_path,
+				      sizeof(lb_fw->blob_path));
+			if (ret < 0)
+				return -ENAMETOOLONG;
+		} else {
+			snprintf(lb_fw->blob_path, sizeof(lb_fw->blob_path),
+				 "xe/cri_ocode_%u.bin", sdk_ver);
+		}
 	} else {
 		snprintf(lb_fw->blob_path, sizeof(lb_fw->blob_path),
 			 "xe/%s_8086_%04x_%04x_%04x.bin",
@@ -389,8 +402,12 @@ static int __xe_late_bind_fw_init(struct xe_late_bind *late_bind, u32 fw_id)
 	drm_dbg(&xe->drm, "Request late binding firmware %s\n", lb_fw->blob_path);
 	ret = firmware_request_nowarn(&fw, lb_fw->blob_path, xe->drm.dev);
 	if (ret) {
-		drm_dbg(&xe->drm, "%s late binding fw not available for current device",
-			fw_id_to_name[lb_fw->id]);
+		if (lb_fw->type == INTEL_LB_TYPE_OCODE && ocode_path && *ocode_path)
+			drm_err(&xe->drm, "Failed to load Ocode firmware override %s: %pe\n",
+				lb_fw->blob_path, ERR_PTR(ret));
+		else
+			drm_dbg(&xe->drm, "%s late binding fw not available for current device",
+				fw_id_to_name[lb_fw->id]);
 		return 0;
 	}
 
