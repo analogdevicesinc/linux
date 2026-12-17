@@ -40,16 +40,16 @@
  * but for now we only export the 8 that are "built in" and do
  * not require the external multiplexer
  */
-#define ADI_HADC_DATA(n)	(0x10 + ((n)*4))
+#define ADI_HADC_DATA(n)	(0x10 + ((n) * 4))
 
 #define CTL_ENLS		BIT(13)
-#define CTL_DOUTOREOCB	BIT(12)
-#define CTL_FIXEDCNV	GENMASK(11, 8)
-#define CTL_FIXED_SHIFT	8
+#define CTL_DOUTOREOCB		BIT(12)
+#define CTL_FIXEDCNV		GENMASK(11, 8)
+#define CTL_FIXED_SHIFT		8
 #define CTL_CONT		BIT(7)
 #define CTL_FDIV		GENMASK(6, 3)
-#define CTL_DIV_SHIFT	3
-#define CTL_STARTCNV	BIT(2)
+#define CTL_DIV_SHIFT		3
+#define CTL_STARTCNV		BIT(2)
 #define CTL_PD			BIT(1)
 #define CTL_NRST		BIT(0)
 
@@ -59,9 +59,9 @@
 #define IMSK_SEQ		BIT(16)
 #define IMSK_CHAN		GENMASK(15, 0)
 
-#define STAT_TMU_BUSY	BIT(20)
-#define STAT_CHAN_INT	GENMASK(19, 4)
-#define STAT_CHAN_SHIFT	4
+#define STAT_TMU_BUSY		BIT(20)
+#define STAT_CHAN_INT		GENMASK(19, 4)
+#define STAT_CHAN_SHIFT		4
 #define STAT_SEQ		BIT(3)
 #define STAT_RDYW1C		BIT(2)
 #define STAT_RDY		BIT(0)
@@ -171,7 +171,7 @@ static void hadc_set_conversion_mode(struct adi_hadc *hadc, int cont)
 }
 
 static int adi_hadc_update_scan_mode(struct iio_dev *idev,
-	const unsigned long *mask)
+				     const unsigned long *mask)
 {
 	struct adi_hadc *hadc = iio_priv(idev);
 	int bit;
@@ -195,7 +195,7 @@ static u16 adi_hadc_calibrate(struct adi_hadc *hadc, int channel, u32 raw)
 }
 
 static int adi_hadc_read_channel(struct adi_hadc *hadc,
-	 const struct iio_chan_spec *chan, int *val)
+				 const struct iio_chan_spec *chan, int *val)
 {
 	int ch = BIT(chan->channel);
 	u32 original_mask;
@@ -215,7 +215,7 @@ static int adi_hadc_read_channel(struct adi_hadc *hadc,
 	 **/
 	if (!hadc->continuous) {
 		if (readl_poll_timeout(hadc->base + ADI_HADC_STAT, regval,
-			regval & STAT_RDY, 0, HADC_CONVERSION_TIMEOUT)) {
+				       regval & STAT_RDY, 0, HADC_CONVERSION_TIMEOUT)) {
 			dev_err(hadc->dev, "timeout waiting for HADC to be ready\n");
 			return -ETIMEDOUT;
 		}
@@ -227,7 +227,7 @@ static int adi_hadc_read_channel(struct adi_hadc *hadc,
 
 	/* Wait until channel is complete */
 	if (readl_poll_timeout(hadc->base + ADI_HADC_STAT, regval,
-		regval & (ch << STAT_CHAN_SHIFT), 0, HADC_CONVERSION_TIMEOUT)) {
+			       regval & (ch << STAT_CHAN_SHIFT), 0, HADC_CONVERSION_TIMEOUT)) {
 		dev_err(hadc->dev, "timeout waiting for conversion to finish\n");
 		return -ETIMEDOUT;
 	}
@@ -384,7 +384,7 @@ static int adi_hadc_probe(struct platform_device *pdev)
 	}
 
 	ret = devm_request_threaded_irq(dev, irq, adi_hadc_handler,
-		NULL, 0, "adi-hadc", indio_dev);
+					NULL, 0, "adi-hadc", indio_dev);
 	if (ret) {
 		dev_err(dev, "Could not create IRQ handler\n");
 		return ret;
