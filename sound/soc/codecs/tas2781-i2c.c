@@ -123,6 +123,7 @@ static const struct i2c_device_id tasdevice_id[] = {
 	{ .name = "tas5828", .driver_data = TAS5828 },
 	{ .name = "tas5830", .driver_data = TAS5830 },
 	{ .name = "tas5832", .driver_data = TAS5832 },
+	{ .name = "tas8501", .driver_data = TAS8501 },
 	{ }
 };
 
@@ -148,6 +149,7 @@ static const struct of_device_id tasdevice_of_match[] = {
 	{ .compatible = "ti,tas5828", .data = &tasdevice_id[TAS5828] },
 	{ .compatible = "ti,tas5830", .data = &tasdevice_id[TAS5830] },
 	{ .compatible = "ti,tas5832", .data = &tasdevice_id[TAS5832] },
+	{ .compatible = "ti,tas8501", .data = &tasdevice_id[TAS8501] },
 	{},
 };
 MODULE_DEVICE_TABLE(of, tasdevice_of_match);
@@ -489,10 +491,12 @@ static int tas2781_calib_start_put(struct snd_kcontrol *kcontrol,
 	int j = 0;
 
 	guard(mutex)(&priv->codec_lock);
-	if (priv->chip_id != TAS2781 || bytes_ext->max != dat[0] ||
-		dat[1] != 'r') {
-		dev_err(priv->dev, "%s: package fmt or chipid incorrect\n",
-			__func__);
+	if (priv->chip_id != TAS2781 && priv->chip_id != TAS8501) {
+		dev_err(priv->dev, "%s: incorrect chipid\n", __func__);
+		return 0;
+	}
+	if (bytes_ext->max != dat[0] || dat[1] != 'r') {
+		dev_err(priv->dev, "%s: incorrect package fmt\n", __func__);
 		return 0;
 	}
 	j += 2;
@@ -664,6 +668,7 @@ static int tasdev_calib_stop_put(struct snd_kcontrol *kcontrol,
 		tas2573_calib_stop_put(priv);
 		break;
 	case TAS2781:
+	case TAS8501:
 		tas2781_calib_stop_put(priv);
 		break;
 	default:
@@ -772,7 +777,7 @@ static int tasdev_tf_data_get(struct snd_kcontrol *kcontrol,
 	unsigned char *dst = ucontrol->value.bytes.data;
 	unsigned int reg = TAS2781_RUNTIME_RE_REG_TF;
 
-	if (tas_priv->chip_id == TAS2781) {
+	if (tas_priv->chip_id == TAS2781 || tas_priv->chip_id == TAS8501) {
 		struct tasdevice_fw *tas_fmw = tas_priv->fmw;
 		struct fct_param_address *p = &(tas_fmw->fct_par_addr);
 
@@ -799,7 +804,7 @@ static int tasdev_re_data_get(struct snd_kcontrol *kcontrol,
 	unsigned char *dst = ucontrol->value.bytes.data;
 	unsigned int reg = TAS2781_RUNTIME_RE_REG;
 
-	if (tas_priv->chip_id == TAS2781) {
+	if (tas_priv->chip_id == TAS2781 || tas_priv->chip_id == TAS8501) {
 		struct tasdevice_fw *tas_fmw = tas_priv->fmw;
 		struct fct_param_address *p = &(tas_fmw->fct_par_addr);
 
@@ -1270,6 +1275,7 @@ static int tasdevice_create_control(struct tasdevice_priv *tas_priv)
 	case TAS2573:
 	case TAS2574:
 	case TAS2781:
+	case TAS8501:
 	prof_ctrls = devm_kzalloc_objs(tas_priv->dev, prof_ctrls[0],
 				       nr_controls);
 	if (!prof_ctrls) {
@@ -1739,7 +1745,8 @@ static int tasdevice_create_cali_ctrls(struct tasdevice_priv *priv)
 		cali_ctrls = (struct snd_kcontrol_new *)tas2573_cali_controls;
 		nctrls = ARRAY_SIZE(tas2573_cali_controls);
 		break;
-	case TAS2781: {
+	case TAS2781:
+	case TAS8501: {
 		struct fct_param_address *t = &(fmw->fct_par_addr);
 
 		rc = snd_soc_add_component_controls(priv->codec,
@@ -1791,6 +1798,7 @@ static int tasdevice_create_cali_ctrls(struct tasdevice_priv *priv)
 		nctrls = 3;
 		break;
 	case TAS2781:
+	case TAS8501:
 		nctrls = 2;
 		break;
 	default:
@@ -1860,6 +1868,7 @@ static int tasdevice_create_cali_ctrls(struct tasdevice_priv *priv)
 		i++;
 		break;
 	case TAS2781:
+	case TAS8501:
 		rc = create_tas2781_cali_start_ktrl(priv, &cali_ctrls[i]);
 		if (rc != 0)
 			return rc;
@@ -2072,7 +2081,7 @@ static void tasdevice_fw_ready(const struct firmware *fmw,
 
 	/* There is no calibration required for TAS58XX. */
 	if (tas_priv->chip_id == TAS2563 || tas_priv->chip_id == TAS2573 ||
-		tas_priv->chip_id == TAS2781) {
+		tas_priv->chip_id == TAS2781 || tas_priv->chip_id == TAS8501) {
 		ret = tasdevice_create_cali_ctrls(tas_priv);
 		if (ret) {
 			dev_err(tas_priv->dev, "cali controls error\n");
@@ -2137,6 +2146,7 @@ out:
 		case TAS5828:
 		case TAS5830:
 		case TAS5832:
+		case TAS8501:
 			/* If DSP FW fail, DSP kcontrol won't be created. */
 			tasdevice_dsp_remove(tas_priv);
 		}
@@ -2309,6 +2319,7 @@ static int tasdevice_codec_probe(struct snd_soc_component *codec)
 		tas_priv->dvc_tlv_table = tas2x20_dvc_table;
 		break;
 	case TAS2781:
+	case TAS8501:
 		p = (struct snd_kcontrol_new *)tas2781_snd_controls;
 		size = ARRAY_SIZE(tas2781_snd_controls);
 		break;
