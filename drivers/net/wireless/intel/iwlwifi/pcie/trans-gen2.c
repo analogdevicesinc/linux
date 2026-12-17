@@ -337,6 +337,9 @@ static void iwl_pcie_get_rf_name(struct iwl_trans *trans)
 		else
 			pos = scnprintf(buf, buflen, "PE");
 		break;
+	case CSR_HW_RFID_TYPE(CSR_HW_RF_ID_TYPE_EG):
+		pos = scnprintf(buf, buflen, "EG");
+		break;
 	default:
 		return;
 	}

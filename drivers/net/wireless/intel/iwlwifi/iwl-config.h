@@ -481,6 +481,7 @@ struct iwl_rf_cfg {
 #define IWL_CFG_MAC_TYPE_BZ_W		0x4B
 #define IWL_CFG_MAC_TYPE_BR		0x4C
 #define IWL_CFG_MAC_TYPE_DR		0x4D
+#define IWL_CFG_MAC_TYPE_SC3		0x51
 
 #define IWL_CFG_RF_TYPE_JF2		0x105
 #define IWL_CFG_RF_TYPE_JF1		0x108
@@ -490,6 +491,7 @@ struct iwl_rf_cfg {
 #define IWL_CFG_RF_TYPE_FM		0x112
 #define IWL_CFG_RF_TYPE_WH		0x113
 #define IWL_CFG_RF_TYPE_PE		0x114
+#define IWL_CFG_RF_TYPE_EG		0x115
 
 #define IWL_CFG_RF_ID_TH		0x1
 #define IWL_CFG_RF_ID_TH1		0x1
@@ -694,6 +696,7 @@ extern const char iwl_killer_bn1850i_name[];
 extern const char iwl_bn201_name[];
 extern const char iwl_bn203_name[];
 extern const char iwl_be223_name[];
+extern const char iwl_bn211_name[];
 extern const char iwl_ax221_name[];
 #if IS_ENABLED(CONFIG_IWLDVM)
 extern const struct iwl_rf_cfg iwl5300_agn_cfg;
@@ -754,6 +757,7 @@ extern const struct iwl_rf_cfg iwl_rf_fm_160mhz;
 extern const struct iwl_rf_cfg iwl_rf_wh_non_eht;
 extern const struct iwl_rf_cfg iwl_rf_pe;
 #define iwl_rf_pe_no_uhr iwl_rf_fm
+#define iwl_rf_eg iwl_rf_pe
 #endif /* CONFIG_IWLMLD */
 
 #endif /* __IWL_CONFIG_H__ */
