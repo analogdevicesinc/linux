@@ -1746,7 +1746,9 @@ M:	Travis F. Collins <travis.collins@analog.com>
 L:	linux-iio@vger.kernel.org
 S:	Supported
 W:	https://ez.analog.com/linux-software-drivers
+F:	Documentation/ABI/testing/sysfs-bus-iio-axi-aurora-status
 F:	Documentation/devicetree/bindings/iio/jesd204/adi,axi-aurora-status.yaml
+F:	drivers/iio/jesd204/axi_aurora_status.c
 
 ANALOG DEVICES INC AXI DAC DRIVER
 M:	Nuno Sa <nuno.sa@analog.com>

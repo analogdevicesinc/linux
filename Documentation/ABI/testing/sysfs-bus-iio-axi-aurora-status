@@ -1,0 +1,79 @@
+What:		/sys/bus/iio/devices/iio:deviceX/channel_up
+What:		/sys/bus/iio/devices/iio:deviceX/gt_pll_lock
+What:		/sys/bus/iio/devices/iio:deviceX/mmcm_locked
+What:		/sys/bus/iio/devices/iio:deviceX/payload_locked
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Live state of the Aurora 64B/66B link, as 0 or 1: the channel
+		is up, the transceiver PLL is locked, the user clock MMCM is
+		locked, and the PRBS-31 payload checker is locked to the
+		received data.
+
+What:		/sys/bus/iio/devices/iio:deviceX/lane_up_mask
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Lanes that are up, as a decimal bit mask with bit N for lane N.
+
+What:		/sys/bus/iio/devices/iio:deviceX/num_lanes
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Number of lanes of the Aurora link.
+
+What:		/sys/bus/iio/devices/iio:deviceX/soft_errors
+What:		/sys/bus/iio/devices/iio:deviceX/hard_errors
+What:		/sys/bus/iio/devices/iio:deviceX/link_drops
+What:		/sys/bus/iio/devices/iio:deviceX/payload_errors
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Unsigned 32-bit counters, wrapping, since the last clear:
+		user clock cycles with a soft error, hard error assertions,
+		falling edges of channel up, and payload words that failed
+		the PRBS-31 check.
+
+What:		/sys/bus/iio/devices/iio:deviceX/payload_words
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Unsigned 64-bit count of payload words checked since the last
+		clear.
+
+What:		/sys/bus/iio/devices/iio:deviceX/payload_enable
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Write 1 to send the PRBS-31 payload over the link, 0 to stop
+		it. Reads back the current setting.
+
+What:		/sys/bus/iio/devices/iio:deviceX/clear_counters
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Write 1 to clear all error, link drop and payload counters.
+
+What:		/sys/bus/iio/devices/iio:deviceX/inject_payload_error
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Write 1 to corrupt one transmitted payload word, so that the
+		checker at the far end counts one error.
+
+What:		/sys/bus/iio/devices/iio:deviceX/xcvr_label
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Label of the AXI ADXCVR device of the link transceivers, as
+		named by the adi,xcvr device tree property. Only present when
+		that property is set.

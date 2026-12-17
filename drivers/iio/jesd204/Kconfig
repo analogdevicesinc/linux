@@ -52,3 +52,17 @@ config ADI_IIO_FAKEDEV
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called adi-iio-fakedev.
+
+config AXI_AURORA_STATUS
+	tristate "Analog Devices AXI Aurora link status driver"
+	depends on HAS_IOMEM
+	help
+	  Say yes here to build support for the Analog Devices AXI Aurora
+	  status HDL core. It reports the state of an AMD Aurora 64B/66B
+	  link (channel and lane up, lock, error and link drop counters,
+	  and the errors of a PRBS-31 payload checker) as IIO device
+	  attributes. The link transceivers themselves are handled by the
+	  AXI ADXCVR driver.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called axi_aurora_status.
