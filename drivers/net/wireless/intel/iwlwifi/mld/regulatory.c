@@ -15,8 +15,11 @@
 static ssize_t iwl_mld_get_lari_config_cmd_size(u8 cmd_ver)
 {
 	switch (cmd_ver) {
-	case 15:
+	case 16:
 		return sizeof(struct iwl_lari_config_change_cmd);
+	case 15:
+		return offsetof(struct iwl_lari_config_change_cmd,
+				config_override_mask);
 	case 14:
 		return offsetof(struct iwl_lari_config_change_cmd,
 				oem_supported_dsm_bitmap);
@@ -328,9 +331,7 @@ static __le32 iwl_mld_get_lari_config_bitmap(struct iwl_fw_runtime *fwrt)
 void iwl_mld_configure_lari(struct iwl_mld *mld)
 {
 	struct iwl_fw_runtime *fwrt = &mld->fwrt;
-	struct iwl_lari_config_change_cmd cmd = {
-		.config_bitmap = iwl_mld_get_lari_config_bitmap(fwrt),
-	};
+	struct iwl_lari_config_change_cmd cmd = {};
 	u8 cmd_ver = iwl_fw_lookup_cmd_ver(mld->fw,
 					   WIDE_ID(REGULATORY_AND_NVM_GROUP,
 						   LARI_CONFIG_CHANGE), 0);
@@ -340,6 +341,14 @@ void iwl_mld_configure_lari(struct iwl_mld *mld)
 
 	if (cmd_len < 0)
 		return;
+
+	if (cmd_ver >= 16) {
+		ret = iwl_bios_get_dsm(fwrt, DSM_FUNC_DISABLE_SRD, &value);
+		if (!ret)
+			cmd.oem_config_dsm1_bitmap = value;
+	} else {
+		cmd.config_bitmap = iwl_mld_get_lari_config_bitmap(fwrt);
+	}
 
 	ret = iwl_bios_get_dsm(fwrt, DSM_FUNC_11AX_ENABLEMENT, &value);
 	if (!ret)
@@ -416,9 +425,16 @@ void iwl_mld_configure_lari(struct iwl_mld *mld)
 	cmd.bios_hdr.table_source = fwrt->dsm_source;
 	cmd.bios_hdr.table_revision = fwrt->dsm_revision;
 
+	if (cmd_ver >= 16)
+		IWL_DEBUG_RADIO(mld,
+				"sending LARI_CONFIG_CHANGE, oem_config_dsm1_bitmap=0x%x\n",
+				cmd.oem_config_dsm1_bitmap);
+	else
+		IWL_DEBUG_RADIO(mld,
+				"sending LARI_CONFIG_CHANGE, config_bitmap=0x%x\n",
+				le32_to_cpu(cmd.config_bitmap));
 	IWL_DEBUG_RADIO(mld,
-			"sending LARI_CONFIG_CHANGE, config_bitmap=0x%x, oem_11ax_allow_bitmap=0x%x\n",
-			le32_to_cpu(cmd.config_bitmap),
+			"sending LARI_CONFIG_CHANGE, oem_11ax_allow_bitmap=0x%x\n",
 			le32_to_cpu(cmd.oem_11ax_allow_bitmap));
 	IWL_DEBUG_RADIO(mld,
 			"sending LARI_CONFIG_CHANGE, oem_unii4_allow_bitmap=0x%x, chan_state_active_bitmap=0x%x\n",

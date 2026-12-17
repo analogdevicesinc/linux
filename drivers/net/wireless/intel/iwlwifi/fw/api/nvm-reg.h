@@ -687,7 +687,10 @@ struct iwl_lari_config_change_cmd_v8 {
 /**
  * struct iwl_lari_config_change_cmd - change LARI configuration
  * @config_bitmap: Bitmap of the config commands. Each bit will trigger a
- *	different predefined FW config operation.
+ *	different predefined FW config operation. Up to version 15.
+ * @oem_config_dsm1_bitmap: Bitmap of ETSI SRD channels state. Since
+ *	version 16. 0: active, 1: passive, 2: disabled.
+ * @reserved1: reserved
  * @oem_uhb_allow_bitmap: Bitmap of UHB enabled MCC sets.
  * @oem_11ax_allow_bitmap: Bitmap of 11ax allowed MCCs. There are two bits
  *	per country, one to indicate whether to override and the other to
@@ -726,9 +729,18 @@ struct iwl_lari_config_change_cmd_v8 {
  * @reserved: reserved
  * @oem_supported_dsm_bitmap: DSM function 0 bitmap describing supported
  *	DSM function indices
+ * @config_override_mask: host overrides of BIOS values. Currently not used.
+ * @config_override_bitmap: values of the host overrides. Currently not used.
  */
 struct iwl_lari_config_change_cmd {
-	__le32 config_bitmap;
+	union {
+		__le32 config_bitmap;
+		/* since version 16 */
+		struct {
+			u8 oem_config_dsm1_bitmap;
+			u8 reserved1[3];
+		} __packed;
+	};
 	__le32 oem_uhb_allow_bitmap;
 	__le32 oem_11ax_allow_bitmap;
 	__le32 oem_unii4_allow_bitmap;
@@ -751,11 +763,15 @@ struct iwl_lari_config_change_cmd {
 	__le32 reserved[10];
 	/* since version 15 */
 	__le32 oem_supported_dsm_bitmap;
+	/* All the below are since version 16 */
+	__le32 config_override_mask;
+	__le32 config_override_bitmap;
 } __packed;
 /* LARI_CHANGE_CONF_CMD_S_VER_12
  * LARI_CHANGE_CONF_CMD_S_VER_13
  * LARI_CHANGE_CONF_CMD_S_VER_14
  * LARI_CHANGE_CONF_CMD_S_VER_15
+ * LARI_CHANGE_CONF_CMD_S_VER_16
  */
 
 /* Activate UNII-1 (5.2GHz) for World Wide */
