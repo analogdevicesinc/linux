@@ -317,6 +317,7 @@ static const struct iwl_hcmd_names iwl_mld_phy_names[] = {
 static const struct iwl_hcmd_names iwl_mld_statistics_names[] = {
 	HCMD_NAME(STATISTICS_OPER_NOTIF),
 	HCMD_NAME(STATISTICS_OPER_PART1_NOTIF),
+	HCMD_NAME(STATISTICS_OPER_PART3_NOTIF),
 };
 
 /* Please keep this array *SORTED* by hex value.

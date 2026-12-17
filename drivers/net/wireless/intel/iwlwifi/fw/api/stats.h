@@ -533,6 +533,31 @@ struct iwl_stats_ntfy_part1_per_link {
 } __packed; /* STATISTICS_FW_NTFY_OPERATIONAL_PART1_PER_LINK_API_S_VER_1 */
 
 /**
+ * struct iwl_stats_ntfy_part3_per_link - part3 per link statistics
+ *
+ * @one_and_above_missed_beacons: streaks of at least 1 missed beacon
+ * @three_and_above_missed_beacons: streaks of at least 3 missed beacons
+ * @five_and_above_missed_beacons: streaks of at least 5 missed beacons
+ * @seven_and_above_missed_beacons: streaks of at least 7 missed beacons
+ * @ten_and_above_missed_beacons: streaks of at least 10 missed beacons
+ * @twenty_and_above_missed_beacons: streaks of at least 20 missed beacons
+ * @total_missed_beacons: how many of the @expected_beacons were missed
+ * @expected_beacons: the TBTTs at which the firmware listened for a beacon
+ * @sleep_duration_usec: firmware sleep duration, in usec
+ */
+struct iwl_stats_ntfy_part3_per_link {
+	u8 one_and_above_missed_beacons;
+	u8 three_and_above_missed_beacons;
+	u8 five_and_above_missed_beacons;
+	u8 seven_and_above_missed_beacons;
+	u8 ten_and_above_missed_beacons;
+	u8 twenty_and_above_missed_beacons;
+	u8 total_missed_beacons;
+	u8 expected_beacons;
+	__le32 sleep_duration_usec;
+} __packed; /* STATISTICS_FW_NTFY_OPERATIONAL_PART3_PER_LINK_API_S_VER_4 */
+
+/**
  * struct iwl_stats_ntfy_per_mac - per MAC statistics
  *
  * @beacon_filter_average_energy: Average energy [-dBm] of the 2
@@ -754,6 +779,17 @@ struct iwl_system_statistics_part1_notif_oper {
 	struct iwl_stats_ntfy_part1_per_link per_link[IWL_FW_MAX_LINKS];
 	__le32 per_phy_crc_error_stats[IWL_STATS_MAX_PHY_OPERATIONAL];
 } __packed; /* STATISTICS_FW_NTFY_OPERATIONAL_PART1_API_S_VER_4 */
+
+/**
+ * struct iwl_system_statistics_part3_notif_oper - part3 stats notification
+ *
+ * @time_stamp: time when the notification is sent from firmware
+ * @per_link: per link statistics &struct iwl_stats_ntfy_part3_per_link
+ */
+struct iwl_system_statistics_part3_notif_oper {
+	__le32 time_stamp;
+	struct iwl_stats_ntfy_part3_per_link per_link[IWL_FW_MAX_LINKS];
+} __packed; /* STATISTICS_FW_NTFY_OPERATIONAL_PART3_API_S_VER_6 */
 
 /**
  * struct iwl_system_statistics_end_notif - statistics end notification
