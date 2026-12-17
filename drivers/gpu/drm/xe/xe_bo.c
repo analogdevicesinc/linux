@@ -4120,13 +4120,16 @@ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *tctx
 	xe_bo_assert_held(bo);
 	tctx = tctx ? tctx : &ctx;
 
+	if (bo->ttm.type != ttm_bo_type_sg && !xe_bo_can_migrate(bo, mem_type))
+		return -EINVAL;
+
 	if (bo->ttm.resource->mem_type == mem_type)
 		return 0;
 
 	if (xe_bo_is_pinned(bo))
 		return -EBUSY;
 
-	if (!xe_bo_can_migrate(bo, mem_type))
+	if (bo->ttm.type == ttm_bo_type_sg)
 		return -EINVAL;
 
 	xe_place_from_ttm_type(mem_type, &requested);
