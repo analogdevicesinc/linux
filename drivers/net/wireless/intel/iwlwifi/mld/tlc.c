@@ -533,33 +533,45 @@ iwl_mld_fill_supp_rates(struct iwl_mld *mld,
 	}
 }
 
+static void iwl_mld_build_tlc_cmd(struct iwl_mld *mld,
+				  struct ieee80211_vif *vif,
+				  struct iwl_mld_sta *mld_sta,
+				  struct iwl_mld_tlc_sta_capa *capa,
+				  u32 fw_sta_mask, u32 phy_id,
+				  struct iwl_tlc_config_cmd *cmd)
+{
+	cmd->sta_mask = cpu_to_le32(fw_sta_mask);
+	cmd->phy_id = cpu_to_le32(phy_id);
+
+	/* For AP mode, use 20 MHz until the STA is authorized */
+	cmd->max_ch_width = mld_sta->sta_state > IEEE80211_STA_ASSOC ?
+		iwl_mld_fw_bw_from_sta_bw(capa->bandwidth) :
+		IWL_TLC_MNG_CH_WIDTH_20MHZ;
+	cmd->chains = iwl_mld_get_fw_chains(mld);
+	cmd->sgi_ch_width_supp = iwl_mld_get_fw_sgi(capa);
+	cmd->max_mpdu_len = cpu_to_le16(capa->max_amsdu_len);
+
+	iwl_mld_fill_supp_rates(mld, vif, capa, cmd);
+
+	cmd->flags = iwl_mld_get_tlc_cmd_flags(mld, vif, capa, cmd->mode,
+					       cmd->max_ch_width);
+}
+
 static void iwl_mld_send_tlc_cmd(struct iwl_mld *mld,
 				 struct ieee80211_vif *vif,
 				 struct iwl_mld_sta *mld_sta,
 				 int fw_sta_mask, int phy_id,
 				 struct iwl_mld_tlc_sta_capa *capa)
 {
-	struct iwl_tlc_config_cmd cmd = {
-		/* For AP mode, use 20 MHz until the STA is authorized */
-		.max_ch_width = mld_sta->sta_state > IEEE80211_STA_ASSOC ?
-			iwl_mld_fw_bw_from_sta_bw(capa->bandwidth) :
-			IWL_TLC_MNG_CH_WIDTH_20MHZ,
-		.chains = iwl_mld_get_fw_chains(mld),
-		.sgi_ch_width_supp = iwl_mld_get_fw_sgi(capa),
-		.max_mpdu_len = cpu_to_le16(capa->max_amsdu_len),
-	};
+	struct iwl_tlc_config_cmd cmd = {};
 	u32 cmd_id = WIDE_ID(DATA_PATH_GROUP, TLC_MNG_CONFIG_CMD);
 	u8 cmd_ver = iwl_fw_lookup_cmd_ver(mld->fw, cmd_id, 0);
 	void *cmd_ptr;
 	u8 cmd_size;
 	int ret;
 
-	cmd.sta_mask = cpu_to_le32(fw_sta_mask);
-	cmd.phy_id = cpu_to_le32(phy_id);
-
-	iwl_mld_fill_supp_rates(mld, vif, capa, &cmd);
-	cmd.flags = iwl_mld_get_tlc_cmd_flags(mld, vif, capa, cmd.mode,
-					      cmd.max_ch_width);
+	iwl_mld_build_tlc_cmd(mld, vif, mld_sta, capa,
+			      fw_sta_mask, phy_id, &cmd);
 
 	if (cmd_ver == 6) {
 		cmd_ptr = &cmd;
@@ -607,42 +619,18 @@ int iwl_mld_send_tlc_dhc(struct iwl_mld *mld, u8 sta_id, u32 type, u32 data)
 	return ret;
 }
 
-static void _iwl_mld_config_tlc_link(struct iwl_mld *mld,
-				     struct ieee80211_vif *vif,
-				     struct ieee80211_chanctx_conf *chan_ctx,
-				     u32 fw_sta_mask,
-				     struct ieee80211_link_sta *link_sta,
-				     struct iwl_mld_tlc_sta_capa *capa)
+static void
+iwl_mld_tlc_capa_from_link_sta(struct iwl_mld *mld,
+			       struct ieee80211_chanctx_conf *chan_ctx,
+			       struct ieee80211_link_sta *link_sta,
+			       struct iwl_mld_tlc_sta_capa *capa)
 {
-	struct iwl_mld_sta *mld_sta = iwl_mld_sta_from_mac80211(link_sta->sta);
-	struct ieee80211_supported_band *sband;
-	struct cfg80211_chan_def *chandef;
+	struct cfg80211_chan_def *chandef =
+		&iwl_mld_phy_from_mac80211(chan_ctx)->chandef;
+	struct ieee80211_supported_band *sband =
+		mld->hw->wiphy->bands[chandef->chan->band];
 	unsigned long rates_bitmap;
-	enum nl80211_band band;
 	int i;
-
-	/*
-	 * Note: Due to NAN, the chan_ctx here might not be the same as the
-	 * vif->links[link_sta->link_id] one (which is NULL in NAN), so some
-	 * care is needed in this function (and the 'capa' exists to make it
-	 * less error-prone, the other functions need not worry about it.)
-	 */
-
-	if (WARN_ON(!chan_ctx))
-		return;
-
-	chandef = &iwl_mld_phy_from_mac80211(chan_ctx)->chandef;
-	band = chandef->chan->band;
-	sband = mld->hw->wiphy->bands[band];
-
-	/* Before we have information about a station, configure the A-MSDU RC
-	 * limit such that iwlmd and mac80211 would not be allowed to build
-	 * A-MSDUs.
-	 */
-	if (mld_sta->sta_state < IEEE80211_STA_ASSOC) {
-		link_sta->agg.max_rc_amsdu_len = 1;
-		ieee80211_sta_recalc_aggregates(link_sta->sta);
-	}
 
 	/* non HT rates */
 	rates_bitmap = link_sta->supp_rates[sband->band];
@@ -655,6 +643,37 @@ static void _iwl_mld_config_tlc_link(struct iwl_mld *mld,
 	capa->he_cap = &link_sta->he_cap;
 	capa->eht_cap = &link_sta->eht_cap;
 	capa->uhr_cap = &link_sta->uhr_cap;
+}
+
+static void _iwl_mld_config_tlc_link(struct iwl_mld *mld,
+				     struct ieee80211_vif *vif,
+				     struct ieee80211_chanctx_conf *chan_ctx,
+				     u32 fw_sta_mask,
+				     struct ieee80211_link_sta *link_sta,
+				     struct iwl_mld_tlc_sta_capa *capa)
+{
+	struct iwl_mld_sta *mld_sta = iwl_mld_sta_from_mac80211(link_sta->sta);
+
+	/*
+	 * Note: Due to NAN, the chan_ctx here might not be the same as the
+	 * vif->links[link_sta->link_id] one (which is NULL in NAN), so some
+	 * care is needed in this function (and the 'capa' exists to make it
+	 * less error-prone, the other functions need not worry about it.)
+	 */
+
+	if (WARN_ON(!chan_ctx))
+		return;
+
+	/* Before we have information about a station, configure the A-MSDU RC
+	 * limit such that iwlmd and mac80211 would not be allowed to build
+	 * A-MSDUs.
+	 */
+	if (mld_sta->sta_state < IEEE80211_STA_ASSOC) {
+		link_sta->agg.max_rc_amsdu_len = 1;
+		ieee80211_sta_recalc_aggregates(link_sta->sta);
+	}
+
+	iwl_mld_tlc_capa_from_link_sta(mld, chan_ctx, link_sta, capa);
 
 	iwl_mld_send_tlc_cmd(mld, vif, mld_sta, fw_sta_mask,
 			     iwl_mld_phy_from_mac80211(chan_ctx)->fw_id,
@@ -787,18 +806,52 @@ static void iwl_mld_config_tlc_nan(struct iwl_mld *mld,
 	}
 }
 
+static int
+iwl_mld_tlc_capa_from_link(struct iwl_mld *mld, struct ieee80211_vif *vif,
+			   struct ieee80211_bss_conf *link_conf,
+			   struct ieee80211_link_sta *link_sta,
+			   struct ieee80211_chanctx_conf **chan_ctx,
+			   struct iwl_mld_tlc_sta_capa *capa)
+{
+	struct ieee80211_supported_band *sband;
+	struct cfg80211_chan_def *chandef;
+	struct iwl_mld_link *mld_link;
+	enum nl80211_band band;
+
+	if (!link_conf)
+		return -EINVAL;
+
+	mld_link = iwl_mld_link_from_mac80211(link_conf);
+	if (!mld_link)
+		return -EINVAL;
+
+	*chan_ctx = rcu_dereference_wiphy(mld->wiphy, mld_link->chan_ctx);
+	if (!*chan_ctx)
+		return -EINVAL;
+
+	chandef = &iwl_mld_phy_from_mac80211(*chan_ctx)->chandef;
+	band = chandef->chan->band;
+	sband = mld->hw->wiphy->bands[band];
+
+	capa->smps_mode = link_sta->smps_mode;
+	capa->rx_nss = link_sta->rx_nss;
+	capa->bandwidth = ieee80211_chan_width_to_rx_bw(chandef->width);
+	capa->bandwidth = min(capa->bandwidth, link_sta->bandwidth);
+	capa->own_he_cap = ieee80211_get_he_iftype_cap_vif(sband, vif);
+	capa->own_eht_cap = ieee80211_get_eht_iftype_cap_vif(sband, vif);
+	capa->own_uhr_cap = ieee80211_get_uhr_iftype_cap_vif(sband, vif);
+
+	return 0;
+}
+
 void iwl_mld_config_tlc_link(struct iwl_mld *mld,
 			     struct ieee80211_vif *vif,
 			     struct ieee80211_bss_conf *link_conf,
 			     struct ieee80211_link_sta *link_sta)
 {
-	struct iwl_mld_link *mld_link = iwl_mld_link_from_mac80211(link_conf);
 	int fw_sta_id = iwl_mld_fw_sta_id_from_link_sta(mld, link_sta);
 	struct ieee80211_chanctx_conf *chan_ctx;
-	struct ieee80211_supported_band *sband;
 	struct iwl_mld_tlc_sta_capa capa = {};
-	struct cfg80211_chan_def *chandef;
-	enum nl80211_band band;
 
 	if (fw_sta_id < 0)
 		return;
@@ -811,24 +864,10 @@ void iwl_mld_config_tlc_link(struct iwl_mld *mld,
 		return;
 	}
 
-	if (WARN_ON_ONCE(!mld_link))
+	if (WARN_ON_ONCE(iwl_mld_tlc_capa_from_link(mld, vif, link_conf,
+						    link_sta, &chan_ctx,
+						    &capa)))
 		return;
-
-	chan_ctx = rcu_dereference_wiphy(mld->wiphy, mld_link->chan_ctx);
-	if (WARN_ON_ONCE(!chan_ctx))
-		return;
-
-	chandef = &iwl_mld_phy_from_mac80211(chan_ctx)->chandef;
-	band = chandef->chan->band;
-	sband = mld->hw->wiphy->bands[band];
-
-	capa.smps_mode = link_sta->smps_mode;
-	capa.rx_nss = link_sta->rx_nss;
-	capa.bandwidth = ieee80211_chan_width_to_rx_bw(chandef->width);
-	capa.bandwidth = min(capa.bandwidth, link_sta->bandwidth);
-	capa.own_he_cap = ieee80211_get_he_iftype_cap_vif(sband, vif);
-	capa.own_eht_cap = ieee80211_get_eht_iftype_cap_vif(sband, vif);
-	capa.own_uhr_cap = ieee80211_get_uhr_iftype_cap_vif(sband, vif);
 
 	_iwl_mld_config_tlc_link(mld, vif, chan_ctx, BIT(fw_sta_id),
 				 link_sta, &capa);
