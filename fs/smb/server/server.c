@@ -42,6 +42,7 @@ struct server_ctrl_struct {
 };
 
 static DEFINE_MUTEX(ctrl_lock);
+static struct workqueue_struct *ksmbd_ctrl_wq;
 /* Protects the strings in server_conf.conf[] */
 DEFINE_MUTEX(server_conf_lock);
 
@@ -680,7 +681,7 @@ static int __queue_ctrl_work(int type)
 	__module_get(THIS_MODULE);
 	ctrl->type = type;
 	INIT_WORK(&ctrl->ctrl_work, server_ctrl_handle_work);
-	queue_work(system_long_wq, &ctrl->ctrl_work);
+	queue_work(ksmbd_ctrl_wq, &ctrl->ctrl_work);
 	return 0;
 }
 
@@ -800,6 +801,8 @@ static int ksmbd_server_shutdown(void)
 
 	class_unregister(&ksmbd_control_class);
 	ksmbd_ipc_release();
+	/* Run the control work queued before the heartbeat was cancelled. */
+	destroy_workqueue(ksmbd_ctrl_wq);
 	ksmbd_conn_transport_destroy();
 	/*
 	 * ksmbd_conn_transport_destroy() calls delete_proc_clients() and destroys
@@ -871,15 +874,23 @@ static int __init ksmbd_server_init(void)
 	if (ret)
 		goto err_workqueue_destroy;
 
+	ksmbd_ctrl_wq = alloc_ordered_workqueue("ksmbd-ctrl", 0);
+	if (!ksmbd_ctrl_wq) {
+		ret = -ENOMEM;
+		goto err_conn_wq_destroy;
+	}
+
 	ret = ksmbd_ipc_init();
 	if (ret)
-		goto err_conn_wq_destroy;
+		goto err_ctrl_wq_destroy;
 
 	if (create_proc_files())
 		pr_warn("Unable to create files procfs entry\n");
 
 	return 0;
 
+err_ctrl_wq_destroy:
+	destroy_workqueue(ksmbd_ctrl_wq);
 err_conn_wq_destroy:
 	ksmbd_conn_wq_destroy();
 err_workqueue_destroy:

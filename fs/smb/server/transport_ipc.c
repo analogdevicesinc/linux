@@ -1053,8 +1053,9 @@ void ksmbd_ipc_release(void)
 	struct ipc_msg_table_entry *entry;
 	int bkt;
 
-	cancel_delayed_work_sync(&ipc_timer_work);
+	/* A startup request can arm the heartbeat until the family is gone. */
 	genl_unregister_family(&ksmbd_genl_family);
+	cancel_delayed_work_sync(&ipc_timer_work);
 
 	/* No response can arrive any more; fail the pending requests. */
 	guard(rwsem_write)(&ipc_msg_table_lock);
