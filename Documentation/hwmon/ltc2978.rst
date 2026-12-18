@@ -21,6 +21,22 @@ Supported chips:
 
     Datasheet: https://www.analog.com/en/products/lt7171
 
+  * Analog Devices LT83220
+
+    Prefix: 'lt83220'
+
+    Addresses scanned: -
+
+    Datasheet: https://www.analog.com/en/products/lt83220
+
+  * Analog Devices LT83230
+
+    Prefix: 'lt83230'
+
+    Addresses scanned: -
+
+    Datasheet: https://www.analog.com/en/products/lt83230
+
   * Linear Technology LTC2972
 
     Prefix: 'ltc2972'
@@ -233,6 +249,10 @@ Description
 
 - LT7170 and LT7171 are 20 A, 16 V, single- or dual-phase Silent Switcher
 - step-down regulators with Digital Power System Management.
+- LT83230 is a 30 A, 16 V, single- or dual-phase Silent Switcher 3.5 step-down
+- regulator with Digital Power System Management.
+- LT83220 is TODO: fill in current rating and description once the datasheet
+- is available.
 - LTC2974 and LTC2975 are quad digital power supply managers.
 - LTC2978 is an octal power supply monitor.
 - LTC2977 is a pin compatible replacement for LTC2978.
@@ -310,7 +330,7 @@ in1_reset_history	Reset input voltage history.
 
 in[N]_label		"vout[1-8]".
 
-      			- LT7170, LT7171: N=2
+      			- LT7170, LT7171, LT83220, LT83230: N=2
 			- LTC2972: N=2-3
 			- LTC2974, LTC2975: N=2-5
 			- LTC2977, LTC2979, LTC2980, LTM2987: N=2-9
@@ -349,7 +369,8 @@ in[N]_reset_history	Reset output voltage history.
 
 temp[N]_input		Measured temperature.
 
-      			- On LT7170 and LT7171, temp1 reports the chip temperature.
+      			- On LT7170, LT7171, LT83220 and LT83230, temp1 reports
+			  the chip temperature.
 			- On LTC2972, temp[1-2] report external temperatures,
 			  and temp 3 reports the chip temperature.
 			- On LTC2974 and LTC2975, temp[1-4] report external
@@ -443,7 +464,7 @@ curr1_reset_history	Reset input current history.
 
 curr[N]_label		"iout[1-4]".
 
-      			- LT7170, LT7171: N=1
+      			- LT7170, LT7171, LT83220, LT83230: N=1
 			- LTC2972: N-1-2
 			- LTC2974, LTC2975: N=1-4
 			- LTC2977, LTC2979, LTC2980, LTM2987: not supported
