@@ -422,6 +422,13 @@ static const struct snd_soc_component_driver sof_probes_component = {
 	.legacy_dai_naming = 1,
 };
 
+static void sof_probes_remove_debugfs(struct sof_probes_priv *priv)
+{
+	debugfs_remove(priv->dfs_points_available);
+	debugfs_remove(priv->dfs_points);
+	debugfs_remove(priv->dfs_points_remove);
+}
+
 static int sof_probes_client_probe(struct auxiliary_device *auxdev,
 				   const struct auxiliary_device_id *id)
 {
@@ -500,15 +507,15 @@ static int sof_probes_client_probe(struct auxiliary_device *auxdev,
 						      dfsroot, cdev,
 						      &sof_probes_points_remove_fops);
 
-	/* create read-write probes_points debugfs entry */
-	priv->dfs_points = debugfs_create_file("probe_points_available", 0644, dfsroot,
-					       cdev, &sof_probes_available_points_fops);
+	/* create read-only probe_points_available debugfs entry */
+	priv->dfs_points_available = debugfs_create_file("probe_points_available", 0444,
+							 dfsroot, cdev,
+							 &sof_probes_available_points_fops);
 
 	links = devm_kzalloc_objs(dev, *links, SOF_PROBES_NUM_DAI_LINKS);
 	cpus = devm_kzalloc_objs(dev, *cpus, SOF_PROBES_NUM_DAI_LINKS);
 	if (!links || !cpus) {
-		debugfs_remove(priv->dfs_points);
-		debugfs_remove(priv->dfs_points_remove);
+		sof_probes_remove_debugfs(priv);
 		return -ENOMEM;
 	}
 
@@ -536,8 +543,7 @@ static int sof_probes_client_probe(struct auxiliary_device *auxdev,
 
 	ret = devm_snd_soc_register_card(dev, card);
 	if (ret < 0) {
-		debugfs_remove(priv->dfs_points);
-		debugfs_remove(priv->dfs_points_remove);
+		sof_probes_remove_debugfs(priv);
 		dev_err(dev, "Probes card register failed %d\n", ret);
 		return ret;
 	}
@@ -569,8 +575,7 @@ static void sof_probes_client_remove(struct auxiliary_device *auxdev)
 		return;
 
 	pm_runtime_disable(&auxdev->dev);
-	debugfs_remove(priv->dfs_points);
-	debugfs_remove(priv->dfs_points_remove);
+	sof_probes_remove_debugfs(priv);
 }
 
 static const struct auxiliary_device_id sof_probes_client_id_table[] = {
