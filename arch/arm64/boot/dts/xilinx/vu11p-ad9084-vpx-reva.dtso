@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices AD9084 on the ADSY1100 VU11P, rev A
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
 /dts-v1/;
 /plugin/;
 
@@ -14,7 +19,7 @@
 #endif
 
 #ifndef ASYNM_A_B_MODE
-#define ASYNM_A_B_MODE		1
+#define ASYNM_A_B_MODE		0
 #endif
 
 #ifndef HSCI_ENABLE
@@ -473,7 +478,7 @@
 			jesd204-top-device = <0>; /* This is the TOP device */
 			jesd204-ignore-errors;
 
-#ifdef ASYNM_A_B_MODE
+#if ASYNM_A_B_MODE
 			jesd204-link-ids = <DEFRAMER_LINK_A0_TX DEFRAMER_LINK_B0_TX FRAMER_LINK_A0_RX FRAMER_LINK_B0_RX>;
 
 			jesd204-inputs =
@@ -484,7 +489,7 @@
 
 			adi,side-b-use-separate-tpl-en;
 #else
-			jesd204-link-ids = <DEFRAMER_LINK_A0_TX FRAMER_LINK_A0_RX>;
+			jesd204-link-ids = <DEFRAMER_LINK_A0_TX DEFRAMER_LINK_B0_TX FRAMER_LINK_A0_RX FRAMER_LINK_B0_RX>;
 
 			jesd204-inputs =
 				<&axi_ad9084_core_rx 0 FRAMER_LINK_A0_RX>,
@@ -551,7 +556,7 @@
 	};
 #endif
 
-#ifdef ASYNM_A_B_MODE
+#if ASYNM_A_B_MODE
 	rx_dma_b: dma@88060000 {
 		compatible = "adi,axi-dmac-1.00.a";
 		reg = <0x0 0x88060000 0x0 0x10000>;
