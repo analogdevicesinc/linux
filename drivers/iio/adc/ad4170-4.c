@@ -2515,7 +2515,7 @@ static int ad4170_clock_select(struct iio_dev *indio_dev)
 
 static int ad4170_parse_firmware(struct iio_dev *indio_dev)
 {
-	unsigned int vbias_pins[AD4170_MAX_ANALOG_PINS];
+	unsigned int vbias_pins[AD4170_NUM_ANALOG_PINS];
 	struct ad4170_state *st = iio_priv(indio_dev);
 	unsigned int num_vbias_pins, vbias_mask = 0;
 	struct device *dev = &st->spi->dev;
@@ -2554,7 +2554,7 @@ static int ad4170_parse_firmware(struct iio_dev *indio_dev)
 
 	ret = device_property_count_u32(dev, "adi,vbias-pins");
 	if (ret > 0) {
-		if (ret > AD4170_MAX_ANALOG_PINS)
+		if (ret > ARRAY_SIZE(vbias_pins))
 			return dev_err_probe(dev, -EINVAL,
 					     "Too many vbias pins %u\n", ret);
 
