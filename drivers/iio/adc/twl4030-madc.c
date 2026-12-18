@@ -154,7 +154,6 @@ enum sample_type {
  * struct twl4030_madc_data - a container for madc info
  * @dev:		Pointer to device structure for madc
  * @lock:		Mutex protecting this data structure
- * @usb3v1:		Pointer to bias regulator for madc
  * @requests:		Array of request struct corresponding to SW1, SW2 and RT
  * @use_second_irq:	IRQ selection (main or co-processor)
  * @imr:		Interrupt mask register of MADC
@@ -163,7 +162,6 @@ enum sample_type {
 struct twl4030_madc_data {
 	struct device *dev;
 	struct mutex lock;
-	struct regulator *usb3v1;
 	struct twl4030_madc_request requests[TWL4030_MADC_NUM_METHODS];
 	bool use_second_irq;
 	u8 imr;
@@ -861,13 +859,7 @@ static int twl4030_madc_probe(struct platform_device *pdev)
 	}
 
 	/* Enable 3v1 bias regulator for MADC[3:6] */
-	madc->usb3v1 = devm_regulator_get(madc->dev, "vusb3v1");
-	if (IS_ERR(madc->usb3v1)) {
-		ret = -ENODEV;
-		goto err_i2c;
-	}
-
-	ret = regulator_enable(madc->usb3v1);
+	ret = devm_regulator_get_enable(madc->dev, "vusb3v1");
 	if (ret) {
 		dev_err(madc->dev, "could not enable 3v1 bias regulator\n");
 		goto err_i2c;
@@ -876,13 +868,11 @@ static int twl4030_madc_probe(struct platform_device *pdev)
 	ret = iio_device_register(iio_dev);
 	if (ret) {
 		dev_err(&pdev->dev, "could not register iio device\n");
-		goto err_usb3v1;
+		goto err_i2c;
 	}
 
 	return 0;
 
-err_usb3v1:
-	regulator_disable(madc->usb3v1);
 err_i2c:
 	twl4030_madc_set_current_generator(madc, 0, 0);
 err_current_generator:
@@ -899,8 +889,6 @@ static void twl4030_madc_remove(struct platform_device *pdev)
 
 	twl4030_madc_set_current_generator(madc, 0, 0);
 	twl4030_madc_set_power(madc, 0);
-
-	regulator_disable(madc->usb3v1);
 }
 
 static const struct of_device_id twl_madc_of_match[] = {
