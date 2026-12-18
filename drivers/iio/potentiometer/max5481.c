@@ -28,22 +28,24 @@
 
 #define MAX5481_MAX_POS    1023
 
-enum max5481_variant {
-	max5481,
-	max5482,
-	max5483,
-	max5484,
-};
-
 struct max5481_cfg {
 	int kohms;
 };
 
-static const struct max5481_cfg max5481_cfg[] = {
-	[max5481] = { .kohms =  10, },
-	[max5482] = { .kohms =  50, },
-	[max5483] = { .kohms =  10, },
-	[max5484] = { .kohms =  50, },
+static const struct max5481_cfg max5481_cfg = {
+	.kohms = 10,
+};
+
+static const struct max5481_cfg max5482_cfg = {
+	.kohms = 50,
+};
+
+static const struct max5481_cfg max5483_cfg = {
+	.kohms = 10,
+};
+
+static const struct max5481_cfg max5484_cfg = {
+	.kohms = 50,
 };
 
 struct max5481_data {
@@ -126,10 +128,10 @@ static const struct iio_info max5481_info = {
 };
 
 static const struct of_device_id max5481_match[] = {
-	{ .compatible = "maxim,max5481", .data = &max5481_cfg[max5481] },
-	{ .compatible = "maxim,max5482", .data = &max5481_cfg[max5482] },
-	{ .compatible = "maxim,max5483", .data = &max5481_cfg[max5483] },
-	{ .compatible = "maxim,max5484", .data = &max5481_cfg[max5484] },
+	{ .compatible = "maxim,max5481", .data = &max5481_cfg },
+	{ .compatible = "maxim,max5482", .data = &max5482_cfg },
+	{ .compatible = "maxim,max5483", .data = &max5483_cfg },
+	{ .compatible = "maxim,max5484", .data = &max5484_cfg },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, max5481_match);
@@ -160,7 +162,7 @@ static int max5481_probe(struct spi_device *spi)
 
 	data->cfg = device_get_match_data(&spi->dev);
 	if (!data->cfg)
-		data->cfg = &max5481_cfg[id->driver_data];
+		data->cfg = (const struct max5481_cfg *)id->driver_data;
 
 	indio_dev->name = id->name;
 	indio_dev->modes = INDIO_DIRECT_MODE;
@@ -183,10 +185,10 @@ static int max5481_probe(struct spi_device *spi)
 }
 
 static const struct spi_device_id max5481_id_table[] = {
-	{ .name = "max5481", .driver_data = max5481 },
-	{ .name = "max5482", .driver_data = max5482 },
-	{ .name = "max5483", .driver_data = max5483 },
-	{ .name = "max5484", .driver_data = max5484 },
+	{ .name = "max5481", .driver_data = (kernel_ulong_t)&max5481_cfg },
+	{ .name = "max5482", .driver_data = (kernel_ulong_t)&max5482_cfg },
+	{ .name = "max5483", .driver_data = (kernel_ulong_t)&max5483_cfg },
+	{ .name = "max5484", .driver_data = (kernel_ulong_t)&max5484_cfg },
 	{ }
 };
 MODULE_DEVICE_TABLE(spi, max5481_id_table);
