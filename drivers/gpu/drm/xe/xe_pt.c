@@ -2629,7 +2629,12 @@ static void unbind_op_commit(struct xe_vm *vm, struct xe_vma *vma,
 
 	xe_assert(vm->xe, !xe_vma_is_cpu_addr_mirror(vma));
 
-	vma_add_fences(vma, fences, fence_count, usage);
+	/*
+	 * Nothing was unbound from the BO of a VMA that isn't bound on any of
+	 * these tiles, and unbind_op_prepare() reserved no fence slots for it.
+	 */
+	if (was_present)
+		vma_add_fences(vma, fences, fence_count, usage);
 
 	vma->tile_present &= ~tile_mask;
 	if (!vma->tile_present) {
