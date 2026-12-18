@@ -34,6 +34,8 @@
 #define IPC_MSG_HASH_BITS	3
 static DEFINE_HASHTABLE(ipc_msg_table, IPC_MSG_HASH_BITS);
 static DECLARE_RWSEM(ipc_msg_table_lock);
+/* Set under ipc_msg_table_lock once the netlink family is unregistered */
+static bool ipc_msg_stopped;
 static DEFINE_MUTEX(startup_lock);
 
 static DEFINE_IDA(ipc_ida);
@@ -619,6 +621,15 @@ static void *ipc_msg_send_request(struct ksmbd_ipc_msg *msg, unsigned int handle
 	init_waitqueue_head(&entry.wait);
 
 	down_write(&ipc_msg_table_lock);
+	if (ipc_msg_stopped) {
+		up_write(&ipc_msg_table_lock);
+		/* The daemon still has to free the pipe; no reply can arrive. */
+		if (msg->type == KSMBD_EVENT_RPC_REQUEST &&
+		    (((struct ksmbd_rpc_command *)msg->payload)->flags &
+		     KSMBD_RPC_CLOSE_METHOD))
+			ipc_msg_send(msg);
+		return NULL;
+	}
 	entry.handle = handle;
 	hash_add(ipc_msg_table, &entry.ipc_table_hlist, entry.handle);
 	up_write(&ipc_msg_table_lock);
@@ -630,7 +641,8 @@ static void *ipc_msg_send_request(struct ksmbd_ipc_msg *msg, unsigned int handle
 	}
 
 	ret = wait_event_interruptible_timeout(entry.wait,
-					       entry.response != NULL,
+					       entry.response ||
+					       READ_ONCE(ipc_msg_stopped),
 					       IPC_WAIT_TIMEOUT);
 
 	down_write(&ipc_msg_table_lock);
@@ -1038,8 +1050,17 @@ void ksmbd_rpc_id_free(int handle)
 
 void ksmbd_ipc_release(void)
 {
+	struct ipc_msg_table_entry *entry;
+	int bkt;
+
 	cancel_delayed_work_sync(&ipc_timer_work);
 	genl_unregister_family(&ksmbd_genl_family);
+
+	/* No response can arrive any more; fail the pending requests. */
+	guard(rwsem_write)(&ipc_msg_table_lock);
+	WRITE_ONCE(ipc_msg_stopped, true);
+	hash_for_each(ipc_msg_table, bkt, entry, ipc_table_hlist)
+		wake_up_interruptible(&entry->wait);
 }
 
 void ksmbd_ipc_soft_reset(void)
