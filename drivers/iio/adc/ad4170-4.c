@@ -856,7 +856,6 @@ static int ad4170_set_filter_type(struct iio_dev *indio_dev,
 	struct ad4170_chan_info *chan_info = &st->chan_infos[chan->address];
 	struct ad4170_setup *setup = &chan_info->setup;
 	unsigned int filter_type_conf;
-	int ret;
 
 	switch (val) {
 	case AD4170_SINC5_AVG:
@@ -872,6 +871,11 @@ static int ad4170_set_filter_type(struct iio_dev *indio_dev,
 		return -EINVAL;
 	}
 
+	IIO_DEV_ACQUIRE_DIRECT_MODE(indio_dev, claim);
+	if (IIO_DEV_ACQUIRE_FAILED(claim))
+		return -EBUSY;
+
+	guard(mutex)(&st->lock);
 	/*
 	 * The filters provide the same ODR for a given filter_fs value but
 	 * there are different minimum and maximum filter_fs limits for each
@@ -880,28 +884,20 @@ static int ad4170_set_filter_type(struct iio_dev *indio_dev,
 	 * filter_fs value affects the ODR (sampling_frequency), changing the
 	 * filter may lead to a change in the sampling frequency.
 	 */
-	scoped_guard(mutex, &st->lock) {
-		if (!iio_device_claim_direct(indio_dev))
-			return -EBUSY;
+	if (val == AD4170_SINC5_AVG || val == AD4170_SINC3)
+		setup->filter_fs = clamp(setup->filter_fs,
+					 AD4170_SINC3_MIN_FS,
+					 AD4170_SINC3_MAX_FS);
+	else
+		setup->filter_fs = clamp(setup->filter_fs,
+					 AD4170_SINC5_MIN_FS,
+					 AD4170_SINC5_MAX_FS);
 
-		if (val == AD4170_SINC5_AVG || val == AD4170_SINC3)
-			setup->filter_fs = clamp(setup->filter_fs,
-						 AD4170_SINC3_MIN_FS,
-						 AD4170_SINC3_MAX_FS);
-		else
-			setup->filter_fs = clamp(setup->filter_fs,
-						 AD4170_SINC5_MIN_FS,
-						 AD4170_SINC5_MAX_FS);
+	setup->filter &= ~AD4170_FILTER_FILTER_TYPE_MSK;
+	setup->filter |= FIELD_PREP(AD4170_FILTER_FILTER_TYPE_MSK,
+				    filter_type_conf);
 
-		setup->filter &= ~AD4170_FILTER_FILTER_TYPE_MSK;
-		setup->filter |= FIELD_PREP(AD4170_FILTER_FILTER_TYPE_MSK,
-					    filter_type_conf);
-
-		ret = ad4170_write_channel_setup(st, chan->address, false);
-		iio_device_release_direct(indio_dev);
-	}
-
-	return ret;
+	return ad4170_write_channel_setup(st, chan->address, false);
 }
 
 static int ad4170_get_filter_type(struct iio_dev *indio_dev,
@@ -1280,17 +1276,19 @@ static int ad4170_read_raw(struct iio_dev *indio_dev,
 	struct ad4170_setup *setup = &chan_info->setup;
 	enum ad4170_filter_type f_type;
 	unsigned int pga, fs_idx;
-	int ret;
 
-	guard(mutex)(&st->lock);
-	switch (info) {
-	case IIO_CHAN_INFO_RAW:
-		if (!iio_device_claim_direct(indio_dev))
+	if (info == IIO_CHAN_INFO_RAW) {
+		IIO_DEV_ACQUIRE_DIRECT_MODE(indio_dev, claim);
+		if (IIO_DEV_ACQUIRE_FAILED(claim))
 			return -EBUSY;
 
-		ret = ad4170_read_sample(indio_dev, chan, val);
-		iio_device_release_direct(indio_dev);
-		return ret;
+		guard(mutex)(&st->lock);
+		return ad4170_read_sample(indio_dev, chan, val);
+	}
+
+	guard(mutex)(&st->lock);
+
+	switch (info) {
 	case IIO_CHAN_INFO_SCALE:
 		pga = FIELD_GET(AD4170_AFE_PGA_GAIN_MSK, setup->afe);
 		switch (chan->type) {
