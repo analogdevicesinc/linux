@@ -598,6 +598,8 @@ static int fsl_asoc_card_spdif_init(struct device_node *codec_np[],
 		return -EINVAL;
 	}
 
+	priv->exclude_format = priv->pdata->exclude_format;
+
 	priv->dai_link[0].playback_only = true;
 	priv->dai_link[0].capture_only = true;
 
@@ -853,6 +855,7 @@ static const struct fsl_asoc_card_pdata fsl_asoc_wm8904_pdata = {
 static const struct fsl_asoc_card_pdata fsl_asoc_spdif_pdata = {
 	.codec_dai_name = "spdif",
 	.dai_fmt        = DAI_FMT_BASE,
+	.exclude_format = SNDRV_PCM_FMTBIT_S20_3LE,
 	.probe_init     = fsl_asoc_card_spdif_init,
 };
 
