@@ -803,6 +803,8 @@ static int ksmbd_server_shutdown(void)
 	ksmbd_ipc_release();
 	/* Run the control work queued before the heartbeat was cancelled. */
 	destroy_workqueue(ksmbd_ctrl_wq);
+	/* That work can have changed the state; nothing else can any more. */
+	WRITE_ONCE(server_conf.state, SERVER_STATE_SHUTTING_DOWN);
 	ksmbd_conn_transport_destroy();
 	/*
 	 * ksmbd_conn_transport_destroy() calls delete_proc_clients() and destroys
