@@ -1933,8 +1933,23 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 				    unsigned int *exc_curs, int num_exc_pins,
 				    bool ac_excited)
 {
+	struct device *dev = &st->spi->dev;
 	unsigned int exc_cur_pair, i, j;
 	int ret;
+
+	if (ac_excited) {
+		if ((num_exc_pins != 2 && num_exc_pins != 4) ||
+		    num_exc_pins > st->chip->num_current_src)
+			return dev_err_probe(dev, -EINVAL,
+					     "Invalid excitation pin count for current chopping: %d\n",
+					     num_exc_pins);
+
+		/* Chopped excitation currents are swapped in pairs of equal value. */
+		for (i = 0; i < num_exc_pins; i += 2)
+			if (!exc_curs[i] || exc_curs[i] != exc_curs[i + 1])
+				return dev_err_probe(dev, -EINVAL,
+						     "Chopped excitation currents must be equal and nonzero\n");
+	}
 
 	for (i = 0; i < num_exc_pins; i++) {
 		unsigned int exc_cur = exc_curs[i];
@@ -1946,7 +1961,7 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 				break;
 
 		if (j == st->chip->num_current_src)
-			return dev_err_probe(&st->spi->dev, -EINVAL,
+			return dev_err_probe(dev, -EINVAL,
 					     "Too many excitation current sources\n");
 
 		current_src |= FIELD_PREP(AD4170_CURRENT_SRC_I_OUT_PIN_MSK, pin);
@@ -1961,11 +1976,6 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 	if (!ac_excited)
 		return 0;
 
-	if (num_exc_pins < 2)
-		return dev_err_probe(&st->spi->dev, -EINVAL,
-			"Current chopping requested but only one pin provided: %u\n",
-			exc_pins[0]);
-
 	/*
 	 * Two use cases to handle here:
 	 * - 2 pairs of excitation currents;
@@ -1974,7 +1984,7 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 	if (num_exc_pins == 4) {
 		for (i = 0; i < AD4170_NUM_CURRENT_SRC; i++)
 			if (st->cur_src_pins[i] != exc_pins[i])
-				return dev_err_probe(&st->spi->dev, -EINVAL,
+				return dev_err_probe(dev, -EINVAL,
 						     "Unable to use 4 exc pins\n");
 	} else {
 		/*
@@ -1989,7 +1999,7 @@ static int ad4170_setup_current_src(struct ad4170_state *st,
 
 		if (st->cur_src_pins[i] != exc_pins[0] ||
 		    st->cur_src_pins[i + 1] != exc_pins[1])
-			return dev_err_probe(&st->spi->dev, -EINVAL,
+			return dev_err_probe(dev, -EINVAL,
 					     "Failed to setup current chopping\n");
 
 		st->cur_src_pins[i] = exc_pins[0];
