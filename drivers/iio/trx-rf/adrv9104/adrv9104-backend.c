@@ -447,6 +447,11 @@ static int adrv9104_backend_rx_core_clk(struct adrv9104_chan *chan, u64 *core_hz
  * Check I and Q together. The caller just changed something (eg: interface delays), so first wait
  * for the stale status to go away and for the PN monitor to get back in sync (a few samples, well
  * within one update). Then clear both channels, look at the data and read both.
+ *
+ * \note: In theory we woulk use the standard backend API iio_backend_chan_status() for this. The
+ * issue is that it checks a channel per call wich would double the sleep time on the RX sweep.
+ * That and the lack of upstream users to propose something like iio_backend_chan_group_status()
+ * makes it cleaner to just implement the check here.
  */
 static int adrv9104_backend_ssi_rx_check(struct adrv9104_chan *chan,
 					 unsigned int status[ADRV9104_BACK_N_CHANS])

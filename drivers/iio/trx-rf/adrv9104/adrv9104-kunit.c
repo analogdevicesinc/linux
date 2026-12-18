@@ -5,8 +5,9 @@
  * The single round-trip test loads the profile firmware exactly the way probe()
  * does (adrv9104_profile_load()), serialises it back to compact JSON and
  * compares against the (normalised) source. It is meant to be run after an SDK
- * bump: drop the newly generated profile at /lib/firmware/adrv9104_profile.json
- * (or bake it in via CONFIG_EXTRA_FIRMWARE for kunit_tool) and run the test.
+ * bump: drop the newly generated profile at
+ * /lib/firmware/adrv9104/adrv9104_profile.json (or bake it in via CONFIG_EXTRA_FIRMWARE
+ * for kunit_tool) and run the test.
  *
  *   - load fails ("unknown key '<X>'..." in dmesg) -> the SDK added/renamed a
  *     field; add a schema entry for <X>.

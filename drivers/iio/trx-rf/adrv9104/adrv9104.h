@@ -22,6 +22,7 @@ struct iio_dev;
 #include "adrv9104-linux.h"
 
 #include "device_profile_bundle_t.h"
+#include "device_profile_init_cals_t.h"
 #include "device_profile_ssi_t.h"
 
 enum {
@@ -151,6 +152,8 @@ struct adrv9104_chan {
 	LoId_e lo;
 	ssiType_e ssi_type;
 	adi_adrv910x_SsiTestModeData_e ssi_test_mode;
+	/* Init calibrations asked for at init (also re-run on LO retune) */
+	initCalibrations_e init_cals;
 	bool enabled;
 	u8 idx;
 };
@@ -164,7 +167,6 @@ struct adrv9104_rx {
 struct adrv9104_tx {
 	struct adrv9104_chan channel;
 	bool dac_boost_en;
-	bool txnb;
 	u8 tx_ref_clock;
 };
 

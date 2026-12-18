@@ -18,7 +18,6 @@
 #include <linux/kstrtox.h>
 #include <linux/lockdep.h>
 #include <linux/minmax.h>
-#include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/spi/spi.h>
@@ -72,14 +71,15 @@ enum {
 
 int __adrv9104_dev_err(struct adrv9104_rf_phy *phy, const char *function, int line)
 {
+	int err = phy->phy_dev.common.error.errCode;
+
 	dev_err(phy->dev, "%s, %d: failed with \"%s\" (%d)\n", function, line,
 		phy->phy_dev.common.error.errormessage[0] != '\0' ?
-		phy->phy_dev.common.error.errormessage : "",
-		phy->phy_dev.common.error.errCode);
+		phy->phy_dev.common.error.errormessage : "", err);
 
 	adi_common_ErrorClear(&phy->phy_dev.common);
 
-	switch (phy->phy_dev.common.error.errCode) {
+	switch (err) {
 	case ADI_COMMON_ERR_INV_PARAM:
 	case ADI_COMMON_ERR_NULL_PARAM:
 		return -EINVAL;
@@ -264,7 +264,7 @@ static int adrv9104_hardware_gain_set(struct adrv9104_rf_phy *phy,
 	}
 
 	gain = val * 1000 + val2 / 1000;
-	clamp(gain, 0, ADRV9104_RX_MAX_GAIN_mdB);
+	gain = clamp(gain, 0, ADRV9104_RX_MAX_GAIN_mdB);
 	idx = DIV_ROUND_CLOSEST(gain, ADRV9104_RX_GAIN_STEP_mDB) + ADI_ADRV910X_RX_GAIN_INDEX_MIN;
 
 	return adrv9104_api_call(phy, adi_adrv910x_Rx_Gain_Set, chan->number, idx);
@@ -376,11 +376,9 @@ static int adrv9104_carrier_freq_set(struct adrv9104_rf_phy *phy,
 		if (ret)
 			return ret;
 
-		/* Run on RX/TX */
-		init_cals.chanInitCalMask[__chan->idx] = INIT_LO_RETUNE;
+		/* Only re-run what was asked for at init */
+		init_cals.chanInitCalMask[chan->idx] = INIT_LO_RETUNE & chan->init_cals;
 	} else {
-		/* Only run on RX */
-		initCalibrations_e rx_cals = INIT_LO_RETUNE & ~INIT_CAL_TX_ALL;
 		struct adrv9104_rx *rx;
 
 		adrv9104_for_each_enabled_rx(phy, rx) {
@@ -391,7 +389,8 @@ static int adrv9104_carrier_freq_set(struct adrv9104_rf_phy *phy,
 			if (ret)
 				return ret;
 
-			init_cals.chanInitCalMask[rx->channel.idx] |= rx_cals;
+			init_cals.chanInitCalMask[rx->channel.idx] |= INIT_LO_RETUNE &
+								  rx->channel.init_cals;
 		}
 	}
 
@@ -490,7 +489,7 @@ static int adrv9104_hardware_gain_get(struct adrv9104_rf_phy *phy,
 	if (ret)
 		return ret;
 
-	clamp(index, ADI_ADRV910X_RX_GAIN_INDEX_MIN, ADI_ADRV910X_RX_GAIN_INDEX_MAX);
+	index = clamp(index, ADI_ADRV910X_RX_GAIN_INDEX_MIN, ADI_ADRV910X_RX_GAIN_INDEX_MAX);
 	temp = (index - ADI_ADRV910X_RX_GAIN_INDEX_MIN) * ADRV9104_RX_GAIN_STEP_mDB;
 
 	*val = temp / 1000;
@@ -516,7 +515,7 @@ static int adrv9104_phy_read_sample_rate(struct adrv9104_rf_phy *phy,
 static int adrv9104_carrier_freq_get(struct adrv9104_rf_phy *phy,
 				     const struct iio_chan_spec *iio_chan, int *val, int *val2)
 {
-	struct adi_adrv910x_Carrier carrier = {};
+	struct adi_adrv910x_Carrier carrier = { };
 	struct adrv9104_chan *chan;
 	int ret;
 
@@ -530,6 +529,10 @@ static int adrv9104_carrier_freq_get(struct adrv9104_rf_phy *phy,
 		return ret;
 
 	iio_val_s64_decompose(carrier.carrierFrequency_Hz, val, val2);
+
+	dev_info(phy->dev, "Get carrier freq for %s%d: %llu Hz, IF=%u Hz\n",
+		chan->port == ADI_TX ? "TX" : "RX", chan->idx + 1,
+		carrier.carrierFrequency_Hz, carrier.intermediateFrequency_Hz);
 
 	return IIO_VAL_INT_64;
 }
@@ -609,6 +612,8 @@ enum {
 	ADRV9104_EXT_TRACK_RX_QEC_FIC,
 	ADRV9104_EXT_TRACK_RX_GAIN_CTL_DETECT,
 	ADRV9104_EXT_TRACK_RX_RSSI,
+	ADRV9104_EXT_TRACK_TX_QEC,
+	ADRV9104_EXT_TRACK_TX_LOL,
 	ADRV9104_EXT_TRACK_MAX,
 	ADRV9104_EXT_RSSI,
 	ADRV9104_EXT_RF_BANDWIDTH,
@@ -655,7 +660,39 @@ static const u32 adrv9104_track_cal_masks[ADRV9104_EXT_TRACK_MAX] = {
 	[ADRV9104_EXT_TRACK_RX_QEC_FIC] = TRACKING_CAL_RX_QEC_FIC,
 	[ADRV9104_EXT_TRACK_RX_GAIN_CTL_DETECT] = TRACKING_CAL_RX_GAIN_CONTROL_DETECTORS,
 	[ADRV9104_EXT_TRACK_RX_RSSI] = TRACKING_CAL_RX_RSSI,
+	[ADRV9104_EXT_TRACK_TX_QEC] = TRACKING_CAL_TX_QEC,
+	[ADRV9104_EXT_TRACK_TX_LOL] = TRACKING_CAL_TX_LO_LEAKAGE,
 };
+
+/*
+ * The firmware silently ignores tracking calibrations the profile does not allow, so check it
+ * here and let userspace know. Note that for the WB channel (RX1/TX1) the allowed mask is all ones
+ * as long as the port is enabled, so it is not much more than an enable check in there.
+ */
+static bool adrv9104_track_cal_allowed(const struct adrv9104_rf_phy *phy,
+				       const struct adrv9104_chan *chan, u32 mask)
+{
+	if (chan->port == ADI_RX) {
+		/*
+		 * The firmware accepts RX QEC WB poly tracking for narrowband (<= 2MHz, see the
+		 * reference manual) use cases but never runs it (as stated in the SDK errata).
+		 */
+		if (mask & TRACKING_CAL_RX_QEC_WBPOLY &&
+		    phy->profile.rxConfig[chan->idx].primaryBw_Hz <= 2 * MEGA)
+			return false;
+
+		return mask & phy->profile.rxAllowedTrackingCalMask[chan->idx];
+	}
+
+	/*
+	 * TX tracking calibrations need the loopback path, which the reference manual only
+	 * supports in TDD. The firmware still accepts them in FDD, so be conservative and refuse.
+	 */
+	if (phy->profile.sysConfig.duplexMode == FDD)
+		return false;
+
+	return mask & phy->profile.txAllowedTrackingCalMask[chan->idx];
+}
 
 static ssize_t adrv9104_track_cals_get(struct adrv9104_rf_phy *phy,
 				       const struct iio_chan_spec *iio_chan, u32 mask, char *buf)
@@ -711,6 +748,9 @@ static ssize_t adrv9104_track_cals_set(struct adrv9104_rf_phy *phy,
 	ret = kstrtobool(buf, &enable);
 	if (ret)
 		return ret;
+
+	if (enable && !adrv9104_track_cal_allowed(phy, chan, mask))
+		return -EOPNOTSUPP;
 
 	ret = adrv9104_api_call(phy, adi_adrv910x_cals_Tracking_Get, &track_calls);
 	if (ret)
@@ -838,99 +878,8 @@ static int adrv9104_set_ensm_mode(struct iio_dev *indio_dev,
 	return adrv9104_channel_to_state(phy, chan, mode + 1);
 }
 
-static const char * const adrv9104_agc_modes[] = {
-	"spi", "pin", "automatic"
-};
-
-static int adrv9104_get_agc_mode(struct iio_dev *indio_dev,
-				 const struct iio_chan_spec *iio_chan)
-{
-	struct adrv9104_rf_phy *phy = iio_priv(indio_dev);
-	enum adi_adrv910x_RxGainControlMode agc_mode;
-	struct adrv9104_chan *chan;
-	int ret;
-
-	guard(mutex)(&phy->lock);
-
-	chan = adrv9104_get_rf_chan_from_iio(phy, iio_chan);
-	if (IS_ERR(chan))
-		return PTR_ERR(chan);
-
-	ret = adrv9104_api_call(phy, adi_adrv910x_Rx_GainControl_Mode_Get, chan->number,
-				&agc_mode);
-
-	return ret ?: agc_mode;
-}
-
-static int adrv9104_set_agc_mode(struct iio_dev *indio_dev,
-				 const struct iio_chan_spec *iio_chan, u32 mode)
-{
-	struct adrv9104_rf_phy *phy = iio_priv(indio_dev);
-	struct adrv9104_chan *chan;
-
-	guard(mutex)(&phy->lock);
-
-	chan = adrv9104_get_rf_chan_from_iio(phy, iio_chan);
-	if (IS_ERR(chan))
-		return PTR_ERR(chan);
-
-	/* To check: This needs to be adrv9104_calibrated_api_call()? */
-	return adrv9104_api_call(phy, adi_adrv910x_Rx_GainControl_Mode_Set, chan->number, mode);
-}
-
-static const char * const adrv9104_digital_gain_ctl_modes[] = {
-	"automatic", "spi"
-};
-
-static int adrv9104_get_digital_gain_ctl_mode(struct iio_dev *indio_dev,
-					      const struct iio_chan_spec *iio_chan)
-{
-	struct adi_adrv910x_RxInterfaceGainCtrl rx_digi_gain_ctrl = {};
-	struct adrv9104_rf_phy *phy = iio_priv(indio_dev);
-	adi_adrv910x_RxGainTableType_e dummy;
-	struct adrv9104_chan *chan;
-	int ret;
-
-	guard(mutex)(&phy->lock);
-
-	chan = adrv9104_get_rf_chan_from_iio(phy, iio_chan);
-	if (IS_ERR(chan))
-		return PTR_ERR(chan);
-
-	ret = adrv9104_api_call(phy, adi_adrv910x_Rx_InterfaceGain_Inspect, chan->number,
-				&rx_digi_gain_ctrl, &dummy);
-
-	return ret ?: rx_digi_gain_ctrl.controlMode;
-}
-
-static int adrv9104_set_digital_gain_ctl_mode(struct iio_dev *indio_dev,
-					      const struct iio_chan_spec *iio_chan, u32 mode)
-{
-	struct adi_adrv910x_RxInterfaceGainCtrl rx_digi_gain_ctrl = {};
-	struct adrv9104_rf_phy *phy = iio_priv(indio_dev);
-	adi_adrv910x_RxGainTableType_e dummy;
-	struct adrv9104_chan *chan;
-	int ret;
-
-	guard(mutex)(&phy->lock);
-
-	chan = adrv9104_get_rf_chan_from_iio(phy, iio_chan);
-	if (IS_ERR(chan))
-		return PTR_ERR(chan);
-
-	ret = adrv9104_api_call(phy, adi_adrv910x_Rx_InterfaceGain_Inspect, chan->number,
-				&rx_digi_gain_ctrl, &dummy);
-	if (ret)
-		return ret;
-
-	rx_digi_gain_ctrl.controlMode = mode;
-
-	return adrv9104_calibrated_api_call(phy, chan, adi_adrv910x_Rx_InterfaceGain_Configure,
-					    chan->number, &rx_digi_gain_ctrl);
-}
-
 static const char *const adrv9104_atten_control_mode[] = {
-	"bypass", "spi", "pin"
+	"bypass", "spi"
 };
 
 static int adrv9104_get_atten_control_mode(struct iio_dev *indio_dev,
@@ -984,20 +933,6 @@ static const struct iio_enum adrv9104_ensm_modes_available = {
 	.set = adrv9104_set_ensm_mode,
 };
 
-static const struct iio_enum adrv9104_agc_modes_available = {
-	.items = adrv9104_agc_modes,
-	.num_items = ARRAY_SIZE(adrv9104_agc_modes),
-	.get = adrv9104_get_agc_mode,
-	.set = adrv9104_set_agc_mode,
-};
-
-static const struct iio_enum adrv9104_digital_gain_ctl_modes_available = {
-	.items = adrv9104_digital_gain_ctl_modes,
-	.num_items = ARRAY_SIZE(adrv9104_digital_gain_ctl_modes),
-	.get = adrv9104_get_digital_gain_ctl_mode,
-	.set = adrv9104_set_digital_gain_ctl_mode,
-};
-
 static const struct iio_enum adrv9104_port_en_modes_available = {
 	.items = adrv9104_port_en_mode,
 	.num_items = ARRAY_SIZE(adrv9104_port_en_mode),
@@ -1015,18 +950,13 @@ static const struct iio_enum adrv9104_port_en_modes_available = {
 static const struct iio_chan_spec_ext_info adrv9104_phy_rx_ext_info[] = {
 	IIO_ENUM_AVAILABLE("ensm_mode", IIO_SEPARATE, &adrv9104_ensm_modes_available),
 	IIO_ENUM("ensm_mode", IIO_SEPARATE, &adrv9104_ensm_modes_available),
-	IIO_ENUM_AVAILABLE("gain_control_mode", IIO_SEPARATE, &adrv9104_agc_modes_available),
-	IIO_ENUM("gain_control_mode", IIO_SEPARATE, &adrv9104_agc_modes_available),
-	IIO_ENUM_AVAILABLE("digital_gain_control_mode", IIO_SEPARATE,
-			   &adrv9104_digital_gain_ctl_modes_available),
-	IIO_ENUM("digital_gain_control_mode", IIO_SEPARATE,
-		 &adrv9104_digital_gain_ctl_modes_available),
 	IIO_ENUM_AVAILABLE("port_en_mode", IIO_SEPARATE, &adrv9104_port_en_modes_available),
 	IIO_ENUM("port_en_mode", IIO_SEPARATE, &adrv9104_port_en_modes_available),
 	ADRV9104_EXT_INFO("rssi", ADRV9104_EXT_RSSI),
 	ADRV9104_EXT_INFO("bandwidth", ADRV9104_EXT_RF_BANDWIDTH),
 	ADRV9104_EXT_INFO("track_quadrature_err_wpoly_en", ADRV9104_EXT_TRACK_RX_QEC_WPOLY),
 	ADRV9104_EXT_INFO("track_rf_dc_en", ADRV9104_EXT_TRACK_RX_RFDC),
+	ADRV9104_EXT_INFO("track_baseband_dc_reject_en", ADRV9104_EXT_TRACK_RX_BBDC),
 	ADRV9104_EXT_INFO("track_quadrature_err_fic_en", ADRV9104_EXT_TRACK_RX_QEC_FIC),
 	ADRV9104_EXT_INFO("track_gain_ctl_detect_en", ADRV9104_EXT_TRACK_RX_GAIN_CTL_DETECT),
 	ADRV9104_EXT_INFO("track_rssi_en", ADRV9104_EXT_TRACK_RX_RSSI),
@@ -1036,12 +966,6 @@ static const struct iio_chan_spec_ext_info adrv9104_phy_rx_ext_info[] = {
 static const struct iio_chan_spec_ext_info adrv9104_phy_rx2_ext_info[] = {
 	IIO_ENUM_AVAILABLE("ensm_mode", IIO_SEPARATE, &adrv9104_ensm_modes_available),
 	IIO_ENUM("ensm_mode", IIO_SEPARATE, &adrv9104_ensm_modes_available),
-	IIO_ENUM_AVAILABLE("gain_control_mode", IIO_SEPARATE, &adrv9104_agc_modes_available),
-	IIO_ENUM("gain_control_mode", IIO_SEPARATE, &adrv9104_agc_modes_available),
-	IIO_ENUM_AVAILABLE("digital_gain_control_mode", IIO_SEPARATE,
-			   &adrv9104_digital_gain_ctl_modes_available),
-	IIO_ENUM("digital_gain_control_mode", IIO_SEPARATE,
-		 &adrv9104_digital_gain_ctl_modes_available),
 	IIO_ENUM_AVAILABLE("port_en_mode", IIO_SEPARATE, &adrv9104_port_en_modes_available),
 	IIO_ENUM("port_en_mode", IIO_SEPARATE, &adrv9104_port_en_modes_available),
 	ADRV9104_EXT_INFO("rssi", ADRV9104_EXT_RSSI),
@@ -1072,6 +996,8 @@ static const struct iio_chan_spec_ext_info adrv9104_phy_tx_ext_info[] = {
 	IIO_ENUM("atten_control_mode", IIO_SEPARATE,
 		 &adrv9104_atten_control_mode_available),
 	ADRV9104_EXT_INFO("bandwidth_hz", ADRV9104_EXT_RF_BANDWIDTH),
+	ADRV9104_EXT_INFO("track_quadrature_err_en", ADRV9104_EXT_TRACK_TX_QEC),
+	ADRV9104_EXT_INFO("track_lo_leakage_en", ADRV9104_EXT_TRACK_TX_LOL),
 	{ }
 };
 
@@ -1186,13 +1112,20 @@ static int adrv9104_load_firmware(struct adrv9104_rf_phy *phy, const char *fw_na
 				 ADI_ADRV910X_ARM_SINGLE_SPI_WRITE_MODE_STANDARD_BYTES_4, ADI_PS1);
 }
 
+static const char *adrv9104_ssi_types[SSI_TYPE_LVDS + 1] = {
+	[SSI_TYPE_DISABLE] = "DISABLED",
+	[SSI_TYPE_CMOS] = "CMOS",
+	[SSI_TYPE_LVDS] = "LVDS",
+};
+
 static int adrv9104_validate_rx_profile(struct adrv9104_rf_phy *phy, const struct adrv9104_rx *rx)
 {
 	const rxConfig_t *cfg = &phy->profile.rxConfig[rx->channel.idx];
 
 	if (rx->channel.ssi_type != cfg->rxSsiConfig.ssiType) {
-		dev_err(phy->dev, "RX%d: SSI type mismatch HDL=%d Profile=%d\n",
-			rx->channel.idx + 1, rx->channel.ssi_type, cfg->rxSsiConfig.ssiType);
+		dev_err(phy->dev, "RX%d: SSI type mismatch HDL=[%s] Profile=[%s]\n",
+			rx->channel.idx + 1, adrv9104_ssi_types[rx->channel.ssi_type],
+			adrv9104_ssi_types[cfg->rxSsiConfig.ssiType]);
 		return -EINVAL;
 	}
 
@@ -1218,8 +1151,9 @@ static int adrv9104_validate_tx_profile(struct adrv9104_rf_phy *phy, const struc
 	struct adrv9104_chan *rx;
 
 	if (tx->channel.ssi_type != cfg->txSsiConfig.ssiType) {
-		dev_err(phy->dev, "TX: SSI type mismatch HDL=%d Profile=%d\n",
-			tx->channel.ssi_type, cfg->txSsiConfig.ssiType);
+		dev_err(phy->dev, "TX: SSI type mismatch HDL=[%s] Profile=[%s]\n",
+			adrv9104_ssi_types[tx->channel.ssi_type],
+			adrv9104_ssi_types[cfg->txSsiConfig.ssiType]);
 		return -EINVAL;
 	}
 
@@ -1256,10 +1190,10 @@ static int adrv9104_validate_tx_profile(struct adrv9104_rf_phy *phy, const struc
 	    cfg->txSsiConfig.numLaneSel != rx_ssi->numLaneSel ||
 	    cfg->txSsiConfig.ddrEn != rx_ssi->ddrEn) {
 		dev_err(phy->dev,
-			"TX clock driven by RX%d and SSI mismatch (type/lanes/ddr) RX=%u/%u/%u TX=%u/%u/%u\n",
-			rx->idx + 1, rx_ssi->ssiType, rx_ssi->numLaneSel, rx_ssi->ddrEn,
-			cfg->txSsiConfig.ssiType, cfg->txSsiConfig.numLaneSel,
-			cfg->txSsiConfig.ddrEn);
+			"TX clock driven by RX%d and SSI mismatch (type/lanes/ddr) RX=%s/%u/%u TX=%s/%u/%u\n",
+			rx->idx + 1, adrv9104_ssi_types[rx_ssi->ssiType], rx_ssi->numLaneSel,
+			rx_ssi->ddrEn, adrv9104_ssi_types[cfg->txSsiConfig.ssiType],
+			cfg->txSsiConfig.numLaneSel, cfg->txSsiConfig.ddrEn);
 		return -EINVAL;
 	}
 
@@ -1271,6 +1205,7 @@ static int adrv9104_validate_profile(struct adrv9104_rf_phy *phy)
 	unsigned long chan_mask = phy->profile.chanConfig;
 	struct adrv9104_tx *tx = &phy->tx_channel;
 	struct adrv9104_rx *rx;
+	bool txnb;
 	int ret;
 
 	adrv9104_for_each_rx(phy, rx) {
@@ -1285,16 +1220,16 @@ static int adrv9104_validate_profile(struct adrv9104_rf_phy *phy)
 		rx->channel.rate = phy->profile.rxConfig[rx->channel.idx].rxOutputRate;
 		rx->channel.lo = phy->profile.rxConfig[rx->channel.idx].LoSelect;
 
-		dev_dbg(phy->dev, "RX%d enabled with rate %u\n", rx->channel.idx + 1,
-			rx->channel.rate);
+		dev_info(phy->dev, "RX%d enabled with rate %u, lo=%u\n", rx->channel.idx + 1,
+			rx->channel.rate, rx->channel.lo + 1);
 	}
 
 	if (!test_bit(ADRV9104_TX_BIT, &chan_mask) && !test_bit(ADRV9104_TXNB_BIT, &chan_mask))
 		return 0;
 
 	/* Let's just set the txnb flag as that matters for validating the TX profile */
-	tx->txnb = test_bit(ADRV9104_TXNB_BIT, &chan_mask);
-	if (tx->txnb) {
+	txnb = test_bit(ADRV9104_TXNB_BIT, &chan_mask);
+	if (txnb) {
 		/*
 		 * Then let's pretend we have idx 1 for TX as that seems the logic the driver API
 		 * follows.
@@ -1314,7 +1249,8 @@ static int adrv9104_validate_profile(struct adrv9104_rf_phy *phy)
 	tx->channel.rate = phy->profile.txConfig[tx->channel.idx].txInputRate;
 	tx->channel.lo = phy->profile.txConfig[tx->channel.idx].LoSelect;
 
-	dev_dbg(phy->dev, "TX (narrowband=%d) enabled with rate %u\n", tx->txnb, tx->channel.rate);
+	dev_info(phy->dev, "TX (narrowband=%d) enabled with rate %u, lo=%u\n", txnb,
+		tx->channel.rate, tx->channel.lo + 1);
 
 	return 0;
 }
@@ -1382,6 +1318,19 @@ static int adrv9104_digital_init(struct adrv9104_rf_phy *phy)
 					ARRAY_SIZE(adrv9104_tx_atten_table));
 		if (ret)
 			return ret;
+
+		/*
+		 * Orx gain table is used for tx calibrations. So just load on the channel where
+		 * the tx is enabled.
+		 */
+		ret = adrv9104_api_call(phy, adi_adrv910x_Rx_GainTable_Write, ADI_ORX,
+					phy->tx_channel.channel.number,
+					ADRV9104_ORX_GAIN_TABLE_MAX_GAIN_INDEX,
+					adrv9104_orx_gain_table,
+					ARRAY_SIZE(adrv9104_orx_gain_table),
+					ADI_ADRV910X_RX_GAIN_CORRECTION_TABLE);
+		if (ret)
+			return ret;
 	}
 
 	ret = adrv9104_api_call(phy, adi_adrv910x_arm_Start, ADI_PS1);
@@ -1441,57 +1390,60 @@ static int adrv9104_tx_set_dac_full_scale(struct adrv9104_rf_phy *phy)
 	return adrv9104_api_call(phy, adi_adrv910x_Tx_OutputPowerBoost_Set, true);
 }
 
-static const u32 adrv9002_init_cals_mask[16][2] = {
-	/* Not a valid case. At least one channel should be enabled */
-	[0] = { 0, 0 },
-	/* txnb:0 rx2:0 tx1:0 rx1:1 */
-	[1] = { 0x1bc400, 0 },
-	/* txnb:0 rx2:0 tx1:1 rx1:0 */
-	[2] = { 0x1bc5f7, 0 },
-	/* txnb:0 rx2:0 tx1:1 rx1:1 */
-	[3] = { 0x1bc5f7, 0 },
-	/* txnb:0 rx2:1 tx1:0 rx1:0 */
-	[4] = { 0, 0x1ac400 },
-	/* txnb:0 rx2:1 tx1:0 rx1:1 */
-	[5] = { 0x1bc400, 0x1ac400 },
-	/* txnb:0 rx2:1 tx1:1 rx1:0 */
-	[6] = { 0x1bc5f7, 0x1ac400 },
-	/* txnb:0 rx2:1 tx1:1 rx1:1 */
-	[7] = { 0x1bc5f7, 0x1ac400 },
-	/* txnb:1 rx2:0 tx1:0 rx1:0 */
-	[8] = { 0, 0x1ac5f7 },
-	/* txnb:1 rx2:0 tx1:0 rx1:1 */
-	[9] = { 0x1bc400, 0x1ac5f7 },
-	/* txnb:1 rx2:0 tx1:1 rx1:0 */
-	[10] = { 0x1bc5f7, 0x1ac5f7  },
-	/* txnb:1 rx2:0 tx1:1 rx1:1 */
-	[11] = { 0x1bc5f7, 0x1ac5f7  },
-	/* txnb:1 rx2:1 tx1:0 rx1:0 */
-	[12] = { 0, 0x1ac5f7 },
-	/* txnb:1 rx2:1 tx1:0 rx1:1 */
-	[13] = { 0x1bc400, 0x1ac5f7 },
-	/* txnb:1 rx2:1 tx1:1 rx1:0 */
-	[14] = { 0x1bc5f7, 0x1ac5f7  },
-	/* txnb:1 rx2:1 tx1:1 rx1:1 */
-	[15] = { 0x1bc5f7, 0x1ac5f7  },
-};
+/*
+ * Init calibrations, as described in the reference manual. Left out on purpose:
+ *  - RX HP ADC RC: reserved, run automatically during analog initialization;
+ *  - RX HP ADC DAC: disabled by default as the uncalibrated performance is sufficient;
+ *  - RX/TX DCC: only meaningful for an external LO/VCO (LO divisor of 1 or 2);
+ *  - RX LP ADC and RX ILB LO delay: reserved/not used;
+ *  - RX DMR path delay: only needed for the DMR and P25 monitor modes.
+ *
+ * Note the reference manual states the RX gain path delay calibration should only be performed
+ * on a single channel. Not clear if that means RX1 or RX2 only so, for now, it runs on both.
+ */
+#define ADRV9104_INIT_CALS_RX		(INIT_CAL_RX_TIA_CUTOFF | INIT_CAL_RX_QEC_TCAL |	\
+					 INIT_CAL_RX_QEC_FIC | INIT_CAL_RX_RF_DC_OFFSET |	\
+					 INIT_CAL_RX_GAIN_PATH_DELAY)
+/*
+ * HP ADC flash is RX1 only (reference manual) and so is the TIA group delay (SDK 0.13.0
+ * errata).
+ */
+#define ADRV9104_INIT_CALS_RX1		(ADRV9104_INIT_CALS_RX | INIT_CAL_RX_HPADC_FLASH |	\
+					 INIT_CAL_RX_GROUP_DELAY)
+#define ADRV9104_INIT_CALS_TX		(INIT_CAL_TX_QEC | INIT_CAL_TX_LO_LEAKAGE |	\
+					 INIT_CAL_TX_LB_PD | INIT_CAL_TX_BBAF |		\
+					 INIT_CAL_TX_BBAF_GD | INIT_CAL_TX_ATTEN_DELAY |	\
+					 INIT_CAL_TX_DAC | INIT_CAL_TX_PATH_DELAY)
+
+static initCalibrations_e adrv9104_init_cals_get(const struct adrv9104_rf_phy *phy,
+						 const struct adrv9104_chan *chan)
+{
+	/* idx is also the init calibration slot: 0 for RX1/TX1 and 1 for RX2/TXNB */
+	u32 rx_cals = chan->idx ? ADRV9104_INIT_CALS_RX : ADRV9104_INIT_CALS_RX1;
+
+	/* The allowed masks are per type, so RX and TX bits are checked against their own */
+	rx_cals &= phy->profile.rxAllowedInitCalMask[chan->idx];
+	if (chan->port == ADI_RX)
+		return rx_cals;
+
+	/*
+	 * Also asking for the RX calibrations of the same slot is just conservative, as it's
+	 * not clear whether the TX ones (which observe through the RX path on internal
+	 * loopback) need them. The profile allowed mask is the ultimate decision maker.
+	 */
+	return rx_cals | (ADRV9104_INIT_CALS_TX & phy->profile.txAllowedInitCalMask[chan->idx]);
+}
 
 static int adrv9104_run_init_cals(struct adrv9104_rf_phy *phy)
 {
 	struct adrv9104_chan *chan;
 	initCals_t init_cals = {};
-	u32 pos = 0;
 	u8 errors;
 
-	/*
-	 * For the below to work we need to evaluate the possibility of putting txnb as channel
-	 * index 1.
-	 */
-	adrv9104_for_each_enabled_chan(phy, chan)
-		pos |= BIT(chan->idx * 2 + chan->port);
-
-	init_cals.chanInitCalMask[0] = adrv9002_init_cals_mask[pos][0];
-	init_cals.chanInitCalMask[1] = adrv9002_init_cals_mask[pos][1];
+	adrv9104_for_each_enabled_chan(phy, chan) {
+		chan->init_cals = adrv9104_init_cals_get(phy, chan);
+		init_cals.chanInitCalMask[chan->idx] |= chan->init_cals;
+	}
 
 	return adrv9104_api_call(phy, adi_adrv910x_cals_InitCals_Run, &init_cals, 60000, &errors);
 }
@@ -1587,6 +1539,7 @@ static void adrv9104_cleanup(struct adrv9104_rf_phy *phy)
 		chan->enabled = false;
 		chan->lo = MAX_NUM_LOS;
 		chan->ssi_test_mode = ADI_ADRV910X_SSI_TESTMODE_DATA_NORMAL;
+		chan->init_cals = 0;
 		if (chan->port == ADI_RX)
 			adrv9104_chan_to_rx(chan)->ssi_loopback = false;
 	}
