@@ -1,0 +1,14 @@
+What:		/sys/bus/i2c/devices/.../fw_version
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	linux-kernel@vger.kernel.org
+Description:
+		Read-only. Reports the device and firmware revision of the
+		Analog Devices MAX17340 battery management IC as a single line,
+		for example::
+
+		  Device: 0x40 Rev: 0x01 FW_REV: 0x12 FW_SUB: 0x0A FW:1.2.1 (Quality:2)
+
+		The line contains the device ID and revision registers, the raw
+		firmware revision and sub-revision registers, and the decoded
+		firmware version (major.minor.patch) with its quality level.
