@@ -28,7 +28,8 @@
 
 #define REG_TCC		LOONGARCH_GPR_A6
 #define REG_ARENA	LOONGARCH_GPR_S6 /* For storing arena_vm_start */
-#define BPF_TAIL_CALL_CNT_PTR_STACK_OFF(stack) (round_up(stack, 16) - 80)
+/* tcc_ptr sits below $ra, $fp, $s0-$s5 and tcc, see the stack layout below */
+#define BPF_TAIL_CALL_CNT_PTR_FP_OFF	(-80)
 
 /* Memory size/value to protect private stack overflow/underflow */
 #define PRIV_STACK_GUARD_SZ	16
@@ -127,33 +128,31 @@ static void prepare_bpf_tail_call_cnt(struct jit_ctx *ctx, int *store_offset)
  *                            |        (optional)       |
  * current $sp -------------> +-------------------------+
  *                                        low
+ *
+ * The area from $ra down to the optional arena slot is allocated on its own
+ * and addressed with small offsets from $sp or $fp. The BPF stack below
+ * it can be up to MAX_BPF_STACK_JIT bytes plus the may_goto slots, which
+ * do not fit the 12-bit immediate of addi.d, ld.d and st.d.
  */
+static int jit_save_area_size(const struct jit_ctx *ctx)
+{
+	/* To store ra, fp, s0-s5, tcc and tcc_ptr */
+	int size = sizeof(long) * 10;
+
+	if (ctx->arena_vm_start)
+		size += sizeof(long);
+
+	return round_up(size, 16);
+}
+
 static void build_prologue(struct jit_ctx *ctx)
 {
-	int i, stack_adjust = 0, store_offset, bpf_stack_adjust;
+	int i, save_size, store_offset, bpf_stack_adjust;
 	const struct bpf_prog *prog = ctx->prog;
 	const bool is_main_prog = !bpf_is_subprog(prog);
 
 	bpf_stack_adjust = round_up(ctx->prog->aux->stack_depth, 16);
-
-	/* To store ra, fp, s0, s1, s2, s3, s4, s5 */
-	stack_adjust += sizeof(long) * 8;
-
-	/* To store tcc and tcc_ptr */
-	stack_adjust += sizeof(long) * 2;
-
-	if (ctx->arena_vm_start)
-		stack_adjust += sizeof(long);
-
-	stack_adjust = round_up(stack_adjust, 16);
-
-	/*
-	 * When a private stack is used the BPF stack lives in a per-CPU
-	 * allocation rather than on the kernel stack, so only the non-BPF
-	 * part is reserved here.
-	 */
-	if (!ctx->priv_sp_used)
-		stack_adjust += bpf_stack_adjust;
+	save_size = jit_save_area_size(ctx);
 
 	/*
 	 * Save the original return address to a temporary register to prevent
@@ -173,9 +172,9 @@ static void build_prologue(struct jit_ctx *ctx)
 	if (is_main_prog)
 		emit_insn(ctx, addid, REG_TCC, LOONGARCH_GPR_ZERO, 0);
 
-	emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP, -stack_adjust);
+	emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP, -save_size);
 
-	store_offset = stack_adjust - sizeof(long);
+	store_offset = save_size - sizeof(long);
 	emit_insn(ctx, std, LOONGARCH_GPR_RA, LOONGARCH_GPR_SP, store_offset);
 
 	store_offset -= sizeof(long);
@@ -206,20 +205,34 @@ static void build_prologue(struct jit_ctx *ctx)
 		emit_insn(ctx, std, REG_ARENA, LOONGARCH_GPR_SP, store_offset);
 	}
 
-	emit_insn(ctx, addid, LOONGARCH_GPR_FP, LOONGARCH_GPR_SP, stack_adjust);
+	emit_insn(ctx, addid, LOONGARCH_GPR_FP, LOONGARCH_GPR_SP, save_size);
+
+	ctx->stack_size = save_size;
 
 	if (ctx->priv_sp_used) {
-		/* Point the BPF frame pointer at the top of this CPU's private stack */
+		/*
+		 * Point the BPF frame pointer at the top of this CPU's private
+		 * stack. The BPF stack lives in that per-CPU allocation rather
+		 * than on the kernel stack, so nothing more is reserved here.
+		 */
 		void __percpu *priv_stack_ptr;
 
-		priv_stack_ptr = prog->aux->priv_stack_ptr + PRIV_STACK_GUARD_SZ;
+		priv_stack_ptr = prog->aux->priv_stack_ptr + PRIV_STACK_GUARD_SZ +
+				 bpf_stack_adjust;
 		emit_percpu_ptr(ctx, regmap[BPF_REG_FP], priv_stack_ptr);
-		emit_insn(ctx, addid, regmap[BPF_REG_FP], regmap[BPF_REG_FP], bpf_stack_adjust);
 	} else if (bpf_stack_adjust) {
-		emit_insn(ctx, addid, regmap[BPF_REG_FP], LOONGARCH_GPR_SP, bpf_stack_adjust);
+		/* The BPF stack starts right below the save area */
+		move_reg(ctx, regmap[BPF_REG_FP], LOONGARCH_GPR_SP);
+		if (is_signed_imm12(-bpf_stack_adjust)) {
+			emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP,
+				  -bpf_stack_adjust);
+		} else {
+			move_imm(ctx, LOONGARCH_GPR_T1, bpf_stack_adjust);
+			emit_insn(ctx, subd, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP,
+				  LOONGARCH_GPR_T1);
+		}
+		ctx->stack_size += bpf_stack_adjust;
 	}
-
-	ctx->stack_size = stack_adjust;
 
 	if (ctx->arena_vm_start)
 		move_imm(ctx, REG_ARENA, ctx->arena_vm_start);
@@ -227,10 +240,18 @@ static void build_prologue(struct jit_ctx *ctx)
 
 static void __build_epilogue(struct jit_ctx *ctx, bool is_tail_call)
 {
-	int stack_adjust = ctx->stack_size;
 	int load_offset;
+	int save_size = jit_save_area_size(ctx);
 
-	load_offset = stack_adjust - sizeof(long);
+	/*
+	 * Release the BPF stack, if it is on the kernel stack, by deriving
+	 * $sp from $fp: unlike its size, the offset of the save area from
+	 * $fp always fits an immediate.
+	 */
+	if (ctx->stack_size != save_size)
+		emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_FP, -save_size);
+
+	load_offset = save_size - sizeof(long);
 	emit_insn(ctx, ldd, LOONGARCH_GPR_RA, LOONGARCH_GPR_SP, load_offset);
 
 	load_offset -= sizeof(long);
@@ -266,7 +287,7 @@ static void __build_epilogue(struct jit_ctx *ctx, bool is_tail_call)
 		emit_insn(ctx, ldd, REG_ARENA, LOONGARCH_GPR_SP, load_offset);
 	}
 
-	emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP, stack_adjust);
+	emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP, save_size);
 
 	if (!is_tail_call) {
 		/* Set return value */
@@ -301,7 +322,6 @@ bool bpf_jit_supports_far_kfunc_call(void)
 static int emit_bpf_tail_call(struct jit_ctx *ctx, int insn)
 {
 	int off, jmp_offset;
-	int tcc_ptr_off = BPF_TAIL_CALL_CNT_PTR_STACK_OFF(ctx->stack_size);
 	u8 a1 = LOONGARCH_GPR_A1;
 	u8 a2 = LOONGARCH_GPR_A2;
 	u8 t1 = LOONGARCH_GPR_T1;
@@ -329,7 +349,7 @@ static int emit_bpf_tail_call(struct jit_ctx *ctx, int insn)
 	 * if ((*tcc_ptr)++ >= MAX_TAIL_CALL_CNT)
 	 *      goto out;
 	 */
-	emit_insn(ctx, ldd, REG_TCC, LOONGARCH_GPR_SP, tcc_ptr_off);
+	emit_insn(ctx, ldd, REG_TCC, LOONGARCH_GPR_FP, BPF_TAIL_CALL_CNT_PTR_FP_OFF);
 	emit_insn(ctx, ldd, t3, REG_TCC, 0);
 	emit_insn(ctx, addid, t2, LOONGARCH_GPR_ZERO, MAX_TAIL_CALL_CNT);
 	jmp_offset = ctx->image ? (ctx->offset[insn + 1] - ctx->idx) : 0;
@@ -719,7 +739,7 @@ static int build_insn(const struct bpf_insn *insn, struct jit_ctx *ctx, bool ext
 	u64 func_addr;
 	bool func_addr_fixed, sign_extend;
 	int i = insn - ctx->prog->insnsi;
-	int ret, jmp_offset, tcc_ptr_off;
+	int ret, jmp_offset;
 	const u8 code = insn->code;
 	const u8 cond = BPF_OP(code);
 	const u8 t1 = LOONGARCH_GPR_T1;
@@ -1252,8 +1272,8 @@ static int build_insn(const struct bpf_insn *insn, struct jit_ctx *ctx, bool ext
 			return ret;
 
 		if (insn->src_reg == BPF_PSEUDO_CALL) {
-			tcc_ptr_off = BPF_TAIL_CALL_CNT_PTR_STACK_OFF(ctx->stack_size);
-			emit_insn(ctx, ldd, REG_TCC, LOONGARCH_GPR_SP, tcc_ptr_off);
+			emit_insn(ctx, ldd, REG_TCC, LOONGARCH_GPR_FP,
+				  BPF_TAIL_CALL_CNT_PTR_FP_OFF);
 			move_addr(ctx, t1, func_addr);
 			emit_insn(ctx, jirl, LOONGARCH_GPR_RA, t1, 0);
 			break;
@@ -1290,8 +1310,8 @@ static int build_insn(const struct bpf_insn *insn, struct jit_ctx *ctx, bool ext
 
 	/* indirect call to a bpf subprog via the address in dst */
 	case BPF_JMP | BPF_CALL | BPF_X:
-		tcc_ptr_off = BPF_TAIL_CALL_CNT_PTR_STACK_OFF(ctx->stack_size);
-		emit_insn(ctx, ldd, REG_TCC, LOONGARCH_GPR_SP, tcc_ptr_off);
+		emit_insn(ctx, ldd, REG_TCC, LOONGARCH_GPR_FP,
+			  BPF_TAIL_CALL_CNT_PTR_FP_OFF);
 		emit_insn(ctx, jirl, LOONGARCH_GPR_RA, dst, 0);
 		break;
 
@@ -2635,6 +2655,11 @@ bool bpf_jit_supports_callx(void)
 }
 
 bool bpf_jit_supports_fsession(void)
+{
+	return true;
+}
+
+bool bpf_jit_supports_large_stack(void)
 {
 	return true;
 }
