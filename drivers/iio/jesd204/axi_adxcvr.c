@@ -1,9 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * ADI AXI-ADXCVR Module
  *
- * Copyright 2016-2018 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2016-2026 Analog Devices Inc.
  *
  * https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
  */
@@ -227,7 +226,7 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 
 	guard(mutex)(&st->mutex);
 
-	if (st->xcvr.encoding == ENC_66B64B) {
+	if (st->xcvr.encoding == ENC_66B64B && !st->ext_owner) {
 		rst = adxcvr_read(st, ADXCVR_REG_RESETN);
 		adxcvr_write(st, ADXCVR_REG_RESETN, 0);
 
@@ -255,7 +254,7 @@ static ssize_t adxcvr_prbs_select_store(struct device *dev,
 	adxcvr_bit_toggle_high(st, ADXCVR_REG_REG_PRBS_CNTRL,
 		ADXCVR_PRBS_CNT_RESET);
 
-	if (st->xcvr.encoding == ENC_66B64B)
+	if (st->xcvr.encoding == ENC_66B64B && !st->ext_owner)
 		adxcvr_write(st, ADXCVR_REG_RESETN, rst);
 
 	return count;
@@ -389,6 +388,76 @@ static ssize_t adxcvr_prbs_status_show(struct device *dev,
 }
 
 static DEVICE_ATTR(prbs_status, 0444, adxcvr_prbs_status_show, NULL);
+
+static ssize_t loopback_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct adxcvr_state *st = dev_get_drvdata(dev);
+	unsigned int val;
+
+	scoped_guard(mutex, &st->mutex)
+		val = adxcvr_read(st, ADXCVR_REG_LOOPBACK);
+
+	return sysfs_emit(buf, "%u\n", ADXCVR_LOOPBACK(val));
+}
+
+static ssize_t loopback_store(struct device *dev, struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct adxcvr_state *st = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	if (val > ADXCVR_LOOPBACK(~0U))
+		return -EINVAL;
+
+	guard(mutex)(&st->mutex);
+	adxcvr_write(st, ADXCVR_REG_LOOPBACK, val);
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(loopback);
+
+/*
+ * With an external link owner the GT is shared by both directions, so the
+ * PRBS generator and checker controls are all exposed, whatever TX_OR_RX_N.
+ */
+static struct attribute *adxcvr_ext_owner_attrs[] = {
+	&dev_attr_reg_access.attr,
+	&dev_attr_prbs_select.attr,
+	&dev_attr_prbs_counter_reset.attr,
+	&dev_attr_prbs_error_counters.attr,
+	&dev_attr_prbs_status.attr,
+	&dev_attr_prbs_error_inject.attr,
+	&dev_attr_loopback.attr,
+	NULL
+};
+
+static umode_t adxcvr_ext_owner_attr_visible(struct kobject *kobj,
+					     struct attribute *attr, int n)
+{
+	struct adxcvr_state *st = dev_get_drvdata(kobj_to_dev(kobj));
+
+	if (attr == &dev_attr_reg_access.attr)
+		return attr->mode;
+
+	if (attr == &dev_attr_loopback.attr)
+		return st->xcvr.version >= ADI_AXI_PCORE_VER(17, 6, 'a') ?
+			attr->mode : 0;
+
+	return st->xcvr.version >= ADI_AXI_PCORE_VER(17, 2, 'a') ?
+		attr->mode : 0;
+}
+
+static const struct attribute_group adxcvr_ext_owner_group = {
+	.attrs = adxcvr_ext_owner_attrs,
+	.is_visible = adxcvr_ext_owner_attr_visible,
+};
 
 static int adxcvr_status_error(struct device *dev)
 {
@@ -1014,6 +1083,81 @@ static void adxcvr_unregister_eyescan(void *st)
 	adxcvr_eyescan_unregister(st);
 }
 
+/*
+ * Another core, such as an Aurora 64B/66B link, owns the reset and clocking of
+ * the transceivers. Only monitor the link: never reset or retune the GT, and
+ * neither provide clocks nor take part in the JESD204 framework. The eye scan,
+ * PRBS and loopback controls remain available.
+ */
+static int adxcvr_ext_owner_probe(struct adxcvr_state *st)
+{
+	struct device *dev = st->dev;
+	unsigned int ctrl;
+	u32 lane_rate_khz;
+	int ret;
+
+	ret = device_property_read_u32(dev, "adi,lane-rate-khz", &lane_rate_khz);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "adi,lane-rate-khz is required with an external link owner\n");
+
+	st->lane_rate = lane_rate_khz;
+	st->lane_rate_div40_clk = ERR_PTR(-ENOENT);
+	st->lpm_enable = device_property_read_bool(dev, "adi,use-lpm-enable");
+
+	st->rx_data_width = 40;
+	device_property_read_u32(dev, "adi,rx-data-width", &st->rx_data_width);
+	switch (st->rx_data_width) {
+	case 16:
+	case 20:
+	case 32:
+	case 40:
+	case 64:
+	case 80:
+		break;
+	default:
+		return dev_err_probe(dev, -EINVAL, "invalid adi,rx-data-width %u\n",
+				     st->rx_data_width);
+	}
+
+	/* The reference clock belongs to the link owner, just keep it running */
+	st->conv_clk = devm_clk_get_optional_enabled(dev, "conv");
+	if (IS_ERR(st->conv_clk))
+		return dev_err_probe(dev, PTR_ERR(st->conv_clk),
+				     "failed to enable the conv clock\n");
+
+	/*
+	 * The eye scan engine selects its buffer format from the LPM bit, the
+	 * remaining CONTROL fields are left as they are.
+	 */
+	ctrl = adxcvr_read(st, ADXCVR_REG_CONTROL);
+	if (st->lpm_enable)
+		ctrl |= ADXCVR_LPM_DFE_N;
+	else
+		ctrl &= ~ADXCVR_LPM_DFE_N;
+	adxcvr_write(st, ADXCVR_REG_CONTROL, ctrl);
+
+	ret = adxcvr_eyescan_register(st);
+	if (ret)
+		return ret;
+
+	ret = devm_add_action_or_reset(dev, adxcvr_unregister_eyescan, st);
+	if (ret)
+		return ret;
+
+	ret = devm_device_add_group(dev, &adxcvr_ext_owner_group);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "AXI-ADXCVR-%s (%d.%.2d.%c) on %s, external link owner. Number of lanes: %d. Lane rate: %lu kHz.",
+		 st->tx_enable ? "TX" : "RX", ADI_AXI_PCORE_VER_MAJOR(st->xcvr.version),
+		 ADI_AXI_PCORE_VER_MINOR(st->xcvr.version),
+		 ADI_AXI_PCORE_VER_PATCH(st->xcvr.version),
+		 adxcvr_gt_names[st->xcvr.type], st->num_lanes, st->lane_rate);
+
+	return 0;
+}
+
 static void adxcvr_fsm_en_work(struct work_struct *work)
 {
 	struct adxcvr_state *st =
@@ -1041,65 +1185,18 @@ static int adxcvr_probe(struct platform_device *pdev)
 	struct device_node *np = pdev->dev.of_node;
 	struct adxcvr_state *st;
 	unsigned int synth_conf, xcvr_type;
+	struct clk *axi_clk;
 	int i, ret;
 
 	st = devm_kzalloc(&pdev->dev, sizeof(*st), GFP_KERNEL);
 	if (!st)
 		return -ENOMEM;
 
-	st->jdev = devm_jesd204_dev_register(&pdev->dev, &adxcvr_jesd204_data);
-	if (IS_ERR(st->jdev))
-		return PTR_ERR(st->jdev);
-
-	st->conv_clk = devm_clk_get_enabled(&pdev->dev, "conv");
-	if (IS_ERR(st->conv_clk))
-		return PTR_ERR(st->conv_clk);
-
-	/*
-	 * Otional CPLL/QPLL REFCLK from a difference source
-	 * which rate and state must be in sync with the conv clk
-	 */
-	st->conv2_clk = devm_clk_get_optional(&pdev->dev, "conv2");
-	if (IS_ERR(st->conv2_clk))
-		return PTR_ERR(st->conv2_clk);
-
-	st->lane_rate_div40_clk = devm_clk_get(&pdev->dev, "div40");
-	if (IS_ERR(st->lane_rate_div40_clk)) {
-		if (PTR_ERR(st->lane_rate_div40_clk) != -ENOENT)
-			return PTR_ERR(st->lane_rate_div40_clk);
-	}
-
-	if (clk_is_match(st->conv_clk, st->lane_rate_div40_clk)) {
-		/*
-		 * In this case we need to make sure that the reference clock
-		 * runs at lanerate / 40. No need to keep two references to the
-		 * same clock around.
-		 */
-		st->ref_is_div40 = true;
-		devm_clk_put(&pdev->dev, st->lane_rate_div40_clk);
-		st->lane_rate_div40_clk = ERR_PTR(-ENOENT);
-	}
-
-	if (st->conv2_clk) {
-		ret = clk_prepare_enable(st->conv2_clk);
-		if (ret)
-			return ret;
-
-		ret = devm_add_action_or_reset(&pdev->dev, adxcvr_clock_disable,
-					       st->conv2_clk);
-		if (ret)
-			return ret;
-	}
-
-	st->xcvr.dev = &pdev->dev;
-	st->xcvr.drp_ops = &adxcvr_drp_ops;
-	INIT_WORK(&st->work, adxcvr_work_func);
-	mutex_init(&st->mutex);
-
-	adxcvr_parse_dt(st, np);
-
-	if (st->sys_clk_sel > XCVR_QPLL)
-		return -EINVAL;
+	/* Optional AXI interface clock, kept enabled while bound */
+	axi_clk = devm_clk_get_optional_enabled(&pdev->dev, "s_axi_aclk");
+	if (IS_ERR(axi_clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(axi_clk),
+				     "failed to enable the s_axi_aclk clock\n");
 
 	st->regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(st->regs)) {
@@ -1108,6 +1205,11 @@ static int adxcvr_probe(struct platform_device *pdev)
 	}
 
 	st->dev = &pdev->dev;
+	st->xcvr.dev = &pdev->dev;
+	st->xcvr.drp_ops = &adxcvr_drp_ops;
+	INIT_WORK(&st->work, adxcvr_work_func);
+	mutex_init(&st->mutex);
+
 	st->xcvr.version = adxcvr_read(st, ADI_AXI_REG_VERSION);
 	if (ADI_AXI_PCORE_VER_MAJOR(st->xcvr.version) > 0x10)
 		adxcvr_get_info(st);
@@ -1161,6 +1263,63 @@ static int adxcvr_probe(struct platform_device *pdev)
 		if (((synth_conf >> 12) & 0x3) == 2)
 			st->xcvr.encoding = ENC_66B64B;
 	}
+
+	st->ext_owner = of_property_read_bool(np, "adi,external-link-owner");
+	if (st->xcvr.version >= ADI_AXI_PCORE_VER(17, 6, 'a') &&
+	    (synth_conf & ADXCVR_SYNTH_LINK_OWNER_EXT))
+		st->ext_owner = true;
+
+	if (st->ext_owner)
+		return adxcvr_ext_owner_probe(st);
+
+	st->jdev = devm_jesd204_dev_register(&pdev->dev, &adxcvr_jesd204_data);
+	if (IS_ERR(st->jdev))
+		return PTR_ERR(st->jdev);
+
+	st->conv_clk = devm_clk_get_enabled(&pdev->dev, "conv");
+	if (IS_ERR(st->conv_clk))
+		return PTR_ERR(st->conv_clk);
+
+	/*
+	 * Otional CPLL/QPLL REFCLK from a difference source
+	 * which rate and state must be in sync with the conv clk
+	 */
+	st->conv2_clk = devm_clk_get_optional(&pdev->dev, "conv2");
+	if (IS_ERR(st->conv2_clk))
+		return PTR_ERR(st->conv2_clk);
+
+	st->lane_rate_div40_clk = devm_clk_get(&pdev->dev, "div40");
+	if (IS_ERR(st->lane_rate_div40_clk)) {
+		if (PTR_ERR(st->lane_rate_div40_clk) != -ENOENT)
+			return PTR_ERR(st->lane_rate_div40_clk);
+	}
+
+	if (clk_is_match(st->conv_clk, st->lane_rate_div40_clk)) {
+		/*
+		 * In this case we need to make sure that the reference clock
+		 * runs at lanerate / 40. No need to keep two references to the
+		 * same clock around.
+		 */
+		st->ref_is_div40 = true;
+		devm_clk_put(&pdev->dev, st->lane_rate_div40_clk);
+		st->lane_rate_div40_clk = ERR_PTR(-ENOENT);
+	}
+
+	if (st->conv2_clk) {
+		ret = clk_prepare_enable(st->conv2_clk);
+		if (ret)
+			return ret;
+
+		ret = devm_add_action_or_reset(&pdev->dev, adxcvr_clock_disable,
+					       st->conv2_clk);
+		if (ret)
+			return ret;
+	}
+
+	adxcvr_parse_dt(st, np);
+
+	if (st->sys_clk_sel > XCVR_QPLL)
+		return -EINVAL;
 
 	adxcvr_write(st, ADXCVR_REG_RESETN, 0);
 

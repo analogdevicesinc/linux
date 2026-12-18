@@ -1,9 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * ADI AXI-ADXCVR Module
  *
- * Copyright 2018 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2018, 2026 Analog Devices Inc.
  *
  * https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
  */
@@ -74,6 +73,9 @@
 #define ES_HSIZE_HEX			1025
 
 #define ES_VSIZE			255
+
+/* ES_VOFFSET_RANGE programmed for every scan, reported in eyescan_info */
+#define ES_VOFFSET_RANGE		0
 
 #include "axi_adxcvr.h"
 

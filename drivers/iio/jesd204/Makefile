@@ -7,3 +7,4 @@ obj-$(CONFIG_AXI_FSRC_SEQUENCER) += axi_fsrc_sequencer.o
 obj-$(CONFIG_XILINX_TRANSCEIVER) += xilinx_transceiver.o
 obj-$(CONFIG_ALTERA_ARRIA10_JESD204_PHY) += altera_adxcvr.o
 obj-$(CONFIG_ADI_IIO_FAKEDEV) += adi-iio-fakedev.o
+obj-$(CONFIG_AXI_AURORA_STATUS) += axi_aurora_status.o

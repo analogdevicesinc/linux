@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices Aurora link test reference design on VPK180
+ *
+ * One four lane Aurora 64B/66B link on the QSFPDD3 cage (GTM quad 111),
+ * closed by a QSFP-DD loopback module, with a PRBS-31 payload checker and
+ * an AXI Aurora status core. The GTM has no statistical eye scan; the
+ * status driver reads the PRBS checker counters, loopback and adaptation
+ * codes of each lane from the AXI4-Lite window of the GT quad.
+ *
+ * hdl_project: <aurora_eyescan/vpk180>
+ * board_revision: <>
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+
+#include "versal-vpk180-revA.dts"
+
+/ {
+	model = "Analog Devices Aurora link test VPK180 Rev.A";
+
+	/*
+	 * Only 4 GiB of DDR is populated: 2 GiB at 0 and 2 GiB at
+	 * 0x8_0000_0000. Address bit 32 is not decoded, so the larger
+	 * range of the base tree aliases onto low memory.
+	 */
+	memory@0 {
+		reg = <0x0 0x0 0x0 0x80000000>, <0x8 0x0 0x0 0x80000000>;
+	};
+
+	chosen {
+		bootargs = "console=ttyAMA0 earlycon=pl011,mmio32,0xFF000000,115200n8 clk_ignore_unused root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait";
+		stdout-path = "serial0:115200";
+	};
+
+	/* PL peripherals behind M_AXI_FPD */
+	fpga_axi: fpga-axi@a4000000 {
+		interrupt-parent = <&gic>;
+		compatible = "simple-bus";
+		#address-cells = <0x1>;
+		#size-cells = <0x1>;
+		ranges = <0xa4000000 0x0 0xa4000000 0x0c000000>;
+
+		axi_aurora_status: aurora-status@a4d00000 {
+			compatible = "adi,axi-aurora-status-1.0";
+			reg = <0xa4d00000 0x1000>, <0xa4c00000 0x40000>;
+			reg-names = "status", "gt-quad";
+			clocks = <&versal_clk PMC_PL0_REF>;
+			label = "aurora-a";
+			adi,gt-type = "gtm";
+		};
+	};
+};
+
+&i2c0 {
+	/*
+	 * TCA6416A U233: QSFP-DD ModSelL lines, only needed to reach the
+	 * module management interface. The data path does not use them.
+	 */
+	qsfpdd_gpio: gpio@20 {
+		compatible = "ti,tca6416";
+		reg = <0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names = "QSFPDD1_MODSELL", "QSFPDD2_MODSELL",
+				  "QSFPDD3_MODSELL", "QSFPDD4_MODSELL",
+				  "", "", "", "",
+				  "", "", "", "", "", "", "", "";
+	};
+};

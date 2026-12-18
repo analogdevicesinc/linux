@@ -1,9 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * ADI AXI-ADXCVR Module
  *
- * Copyright 2018 Analog Devices Inc.
- *
- * Licensed under the GPL-2.
+ * Copyright 2018, 2026 Analog Devices Inc.
  *
  * https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
  */
@@ -103,7 +102,7 @@ static int adxcvr_eyescan_es(struct adxcvr_state *st, u32 lane)
 	adxcvr_eyescan_write(st, ADXCVR_REG_ES_CONTROL_1,
 			     ADXCVR_ES_PRESCALE(st->eye->prescale));
 	adxcvr_eyescan_write(st, ADXCVR_REG_ES_CONTROL_2,
-			     ADXCVR_ES_VOFFSET_RANGE(0) |
+			     ADXCVR_ES_VOFFSET_RANGE(ES_VOFFSET_RANGE) |
 			     ADXCVR_ES_VOFFSET_STEP(1) |
 			     ADXCVR_ES_VOFFSET_MAX(ES_VSIZE / 2) |
 			     ADXCVR_ES_VOFFSET_MIN(-1 * (ES_VSIZE / 2)));
@@ -346,9 +345,17 @@ static ssize_t adxcvr_eyescan_info_read(struct device *dev,
 	if (ret < 0)
 		return ret;
 
-	return sprintf(buf, "x%d,y%d CDRDW: %d LPM: %d NL: %d LR: %lu\n",
-		       hsize, ES_VSIZE, 40, st->lpm_enable,
-		       st->num_lanes, st->lane_rate);
+	/*
+	 * Keep the original fields first, so existing parsers still match.
+	 * XT is the XCVR_TYPE encoding, EXT is set with an external link owner
+	 * and VR is the ES vertical offset range used for the scan.
+	 */
+	return sysfs_emit(buf, "x%d,y%d CDRDW: %d LPM: %d NL: %d LR: %lu XT: %u EXT: %u VR: %u\n",
+			  hsize, ES_VSIZE, st->rx_data_width ?: 40,
+			  st->lpm_enable,
+			  st->num_lanes, st->lane_rate,
+			  (unsigned int)st->xcvr.type, st->ext_owner,
+			  ES_VOFFSET_RANGE);
 }
 
 static DEVICE_ATTR(eyescan_info, 0444, adxcvr_eyescan_info_read, NULL);
