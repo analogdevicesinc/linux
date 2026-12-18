@@ -2064,9 +2064,7 @@ again:
 		goto again;
 	}
 
-	module_put(THIS_MODULE);
-
-	return 0;
+	module_put_and_kthread_exit(0);
 }
 
 void ksmbd_launch_ksmbd_durable_scavenger(void)

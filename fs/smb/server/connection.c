@@ -889,8 +889,7 @@ recheck:
 	if (default_conn_ops.terminate_fn)
 		default_conn_ops.terminate_fn(conn);
 	t->ops->disconnect(t);
-	module_put(THIS_MODULE);
-	return 0;
+	module_put_and_kthread_exit(0);
 }
 
 void ksmbd_conn_init_server_callbacks(struct ksmbd_conn_ops *ops)
