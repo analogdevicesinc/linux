@@ -1966,8 +1966,6 @@ static int ksmbd_durable_scavenger(void *dummy)
 	bool found_fp_timeout;
 	unsigned long remaining_jiffies;
 
-	__module_get(THIS_MODULE);
-
 	set_freezable();
 again:
 	while (ksmbd_durable_scavenger_alive()) {
@@ -2080,6 +2078,12 @@ void ksmbd_launch_ksmbd_durable_scavenger(void)
 		return;
 	}
 
+	/* The scavenger drops this reference when it exits. */
+	if (!try_module_get(THIS_MODULE)) {
+		mutex_unlock(&durable_scavenger_lock);
+		return;
+	}
+
 	durable_scavenger_running = true;
 
 	server_conf.dh_task = kthread_run(ksmbd_durable_scavenger,
@@ -2089,6 +2093,7 @@ void ksmbd_launch_ksmbd_durable_scavenger(void)
 		       PTR_ERR(server_conf.dh_task));
 		server_conf.dh_task = NULL;
 		durable_scavenger_running = false;
+		module_put(THIS_MODULE);
 	}
 	mutex_unlock(&durable_scavenger_lock);
 }
@@ -2108,7 +2113,9 @@ void ksmbd_stop_durable_scavenger(void)
 	if (waitqueue_active(&dh_wq))
 		wake_up(&dh_wq);
 	mutex_unlock(&durable_scavenger_lock);
-	kthread_stop(server_conf.dh_task);
+	/* A scavenger that never ran has not dropped its reference. */
+	if (kthread_stop(server_conf.dh_task) == -EINTR)
+		module_put(THIS_MODULE);
 }
 
 /*
