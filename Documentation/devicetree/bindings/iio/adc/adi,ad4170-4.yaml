@@ -231,14 +231,14 @@ allOf:
       required:
         - interrupt-names
 
-  # If an external clock is set, the internal clock cannot go out and vice versa
-  - oneOf:
-      - required: [clocks]
-        properties:
-          '#clock-cells': false
-      - required: ['#clock-cells']
-        properties:
-          clocks: false
+  # An external clock input and the internal clock output share the same
+  # pin, so they cannot be used at the same time. Neither is needed when
+  # running from the internal oscillator.
+  - if:
+      required: [clocks]
+    then:
+      properties:
+        '#clock-cells': false
 
 required:
   - compatible
