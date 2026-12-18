@@ -49,10 +49,12 @@ def filter_symbols(symbols, arch, allow=None):
     """
     skip_archs = {'ARM', 'ARM64', 'M68K', 'RISCV', 'SUPERH', 'X86',
                   'X86_32', 'XTENSA'}
+    # Generic subsystems that share the CPU_ prefix with CPU selection
+    keep_cpu = {'CPU_FREQ', 'CPU_IDLE'}
     result = {
         s for s in symbols
         if s not in skip_archs
-        and not s.startswith('CPU_')
+        and (not s.startswith('CPU_') or s in keep_cpu)
         and (not s.startswith('ARCH_') or s == allow)
     }
 
