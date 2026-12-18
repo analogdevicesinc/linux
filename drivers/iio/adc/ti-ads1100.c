@@ -79,6 +79,7 @@ struct ads1100_data {
 	const struct ads1100_config *chip_info;
 	u8 config;
 	bool supports_data_rate;
+	bool vdd_enabled; /* Tracks if driver requested enable */
 };
 
 static const struct iio_chan_spec ads1100_channel = {
@@ -425,9 +426,13 @@ static int ads1100_setup(struct ads1100_data *data)
 	return 0;
 }
 
-static void ads1100_reg_disable(void *reg)
+static void ads1100_reg_disable(void *arg)
 {
-	regulator_disable(reg);
+	struct ads1100_data *data = arg;
+
+	/* Runtime suspend may have disabled vdd already */
+	if (data->vdd_enabled)
+		regulator_disable(data->reg_vdd);
 }
 
 static void ads1100_disable_continuous(void *data)
@@ -471,8 +476,9 @@ static int ads1100_probe(struct i2c_client *client)
 	if (ret < 0)
 		return dev_err_probe(dev, ret,
 				     "Failed to enable vdd regulator\n");
+	data->vdd_enabled = true;
 
-	ret = devm_add_action_or_reset(dev, ads1100_reg_disable, data->reg_vdd);
+	ret = devm_add_action_or_reset(dev, ads1100_reg_disable, data);
 	if (ret)
 		return ret;
 
@@ -508,6 +514,7 @@ static int ads1100_runtime_suspend(struct device *dev)
 
 	ads1100_set_config_bits(data, ADS1100_CFG_SC, ADS1100_SINGLESHOT);
 	regulator_disable(data->reg_vdd);
+	data->vdd_enabled = false;
 
 	return 0;
 }
@@ -522,6 +529,7 @@ static int ads1100_runtime_resume(struct device *dev)
 		dev_err(&data->client->dev, "Failed to enable Vdd\n");
 		return ret;
 	}
+	data->vdd_enabled = true;
 
 	/*
 	 * We'll always change the mode bit in the config register, so there is
