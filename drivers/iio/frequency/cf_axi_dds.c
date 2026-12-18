@@ -1180,6 +1180,7 @@ static const unsigned long ad9361_2x2_available_scan_masks[] = {
 	0x00,
 };
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static const unsigned long ad9009_4x2_available_scan_masks[] = {
 	0x0001, 0x0002, 0x0004, 0x0008, 0x0003, 0x000C, /* 1 & 2 chan */
 	0x0010, 0x0020, 0x0040, 0x0080, 0x0030, 0x00C0, /* 1 & 2 chan */
@@ -1194,12 +1195,14 @@ static const unsigned long ad9009_4x2_available_scan_masks[] = {
 	0xFFFF,						/* 16 chan */
 	0x00,
 };
+#endif
 
 static const unsigned long ad9361_available_scan_masks[] = {
 	0x01, 0x02, 0x04, 0x08, 0x03, 0x0C, 0x0F,
 	0x00,
 };
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static const unsigned long adrv9002_rx2tx2_available_scan_masks[] = {
 	0x01, 0x02, 0x04, 0x08, 0x03, 0x0C, 0x0F,
 	0x00,
@@ -1208,7 +1211,9 @@ static const unsigned long adrv9002_rx2tx2_available_scan_masks[] = {
 static const unsigned long adrv9002_available_scan_masks[] = {
 	0x01, 0x02, 0x03, 0x00
 };
+#endif
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_tbl[] = {
 	[ID_AD9122] = {
 		.name = "AD9122",
@@ -1393,6 +1398,7 @@ static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_tbl[] = {
 		.num_buf_channels = 2,
 	},
 };
+#endif
 
 static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_ad9361 = {
 	.name = "AD9361",
@@ -1416,6 +1422,7 @@ static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_ad9361 = {
 	.scan_masks = ad9361_available_scan_masks,
 };
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_ad9371 = {
 	.name = "AD9371",
 	.channel = {
@@ -1529,6 +1536,7 @@ static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_adrv9009_x4 = {
 	.num_buf_channels = 16,
 	.scan_masks = ad9009_4x2_available_scan_masks,
 };
+#endif
 
 static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_ad9364 = {
 	.name = "AD9364",
@@ -1573,6 +1581,7 @@ static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_ad9361x2 = {
 	.scan_masks = ad9361_2x2_available_scan_masks,
 };
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static struct cf_axi_dds_chip_info cf_axi_dds_chip_info_ad9936 = {
 	.name = "AD9963",
 	.channel = {
@@ -1635,6 +1644,7 @@ CF_AXI_DDS_ADRV9002_INFO(adrv9003, ADRV9003);
 CF_AXI_DDS_ADRV9002_INFO(adrv9004, ADRV9004);
 CF_AXI_DDS_ADRV9002_INFO(adrv9005, ADRV9005);
 CF_AXI_DDS_ADRV9002_INFO(adrv9006, ADRV9006);
+#endif
 
 static const struct iio_info cf_axi_dds_info = {
 	.read_raw = &cf_axi_dds_read_raw,
@@ -2005,12 +2015,15 @@ static int cf_axi_dds_setup_chip_info_tbl(struct cf_axi_dds_state *st,
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static const struct axidds_core_info ad9122_6_00_a_info = {
 	.version = ADI_AXI_PCORE_VER(9, 0, 'a'),
 	.rate = 1,
 	.data_format = ADI_DATA_FORMAT,
 	.issue_sync_en = 1,
 };
+
+#endif
 
 static const struct axidds_core_info ad9361_6_00_a_info = {
 	.version = ADI_AXI_PCORE_VER(9, 0, 'a'),
@@ -2037,6 +2050,7 @@ static const struct axidds_core_info ad9361x2_6_00_a_info = {
 	.issue_sync_en = 1,
 };
 
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 static const struct axidds_core_info ad9144_7_00_a_info = {
 	.version = ADI_AXI_PCORE_VER(9, 0, 'a'),
 	.rate = 1,
@@ -2197,13 +2211,10 @@ static const struct axidds_core_info adrv904x_1_00_a_info = {
 	.complex_modified = true,
 };
 
+#endif
+
 /* Match table for of_platform binding */
 static const struct of_device_id cf_axi_dds_of_match[] = {
-	{ .compatible = "adi,axi-ad9122-6.00.a", .data = &ad9122_6_00_a_info},
-	{ .compatible = "adi,axi-ad9136-1.0", .data = &ad9144_7_00_a_info },
-	{ .compatible = "adi,axi-ad9144-1.0", .data = &ad9144_7_00_a_info, },
-	{ .compatible = "adi,axi-ad9154-1.0", .data = &ad9144_7_00_a_info, },
-	{ .compatible = "adi,axi-ad9739a-8.00.b", .data = &ad9739a_8_00_b_info},
 	{
 	    .compatible = "adi,axi-ad9361x2-dds-6.00.a",
 	    .data = &ad9361x2_6_00_a_info,
@@ -2213,7 +2224,9 @@ static const struct of_device_id cf_axi_dds_of_match[] = {
 	}, {
 	    .compatible = "adi,axi-ad9364-dds-6.00.a",
 	    .data = &ad9364_6_00_a_info,
-	}, {
+	},
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
+	{
 	    .compatible = "adi,axi-ad9371-tx-1.0",
 	    .data = &ad9371_6_00_a_info,
 	}, {
@@ -2277,6 +2290,12 @@ static const struct of_device_id cf_axi_dds_of_match[] = {
 	    .compatible = "adi,axi-adrv904x-tx-1.0",
 	    .data = &adrv904x_1_00_a_info,
 	},
+	{ .compatible = "adi,axi-ad9122-6.00.a", .data = &ad9122_6_00_a_info},
+	{ .compatible = "adi,axi-ad9136-1.0", .data = &ad9144_7_00_a_info },
+	{ .compatible = "adi,axi-ad9144-1.0", .data = &ad9144_7_00_a_info, },
+	{ .compatible = "adi,axi-ad9154-1.0", .data = &ad9144_7_00_a_info, },
+	{ .compatible = "adi,axi-ad9739a-8.00.b", .data = &ad9739a_8_00_b_info},
+#endif
 	{ },
 };
 MODULE_DEVICE_TABLE(of, cf_axi_dds_of_match);
@@ -2462,7 +2481,13 @@ static int cf_axi_dds_probe(struct platform_device *pdev)
 
 			st->chip_info = &st->chip_info_generated;
 		} else {
+#if IS_ENABLED(CONFIG_CF_AXI_DDS_MULTICHIP)
 			st->chip_info = &cf_axi_dds_chip_info_tbl[conv->id];
+#else
+			dev_err(&pdev->dev,
+				"Multi-chip DDS support is not enabled\n");
+			return -ENODEV;
+#endif
 		}
 	}
 
