@@ -13,7 +13,6 @@
 #include <linux/errno.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
-#include <linux/property.h>
 #include <linux/spi/spi.h>
 #include <linux/types.h>
 
@@ -150,7 +149,6 @@ static int max5481_probe(struct spi_device *spi)
 {
 	struct iio_dev *indio_dev;
 	struct max5481_data *data;
-	const struct spi_device_id *id = spi_get_device_id(spi);
 	int ret;
 
 	indio_dev = devm_iio_device_alloc(&spi->dev, sizeof(*data));
@@ -165,9 +163,9 @@ static int max5481_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
-	data->cfg = device_get_match_data(&spi->dev);
+	data->cfg = spi_get_device_match_data(spi);
 	if (!data->cfg)
-		data->cfg = (const struct max5481_cfg *)id->driver_data;
+		return -ENODATA;
 
 	indio_dev->name = data->cfg->name;
 	indio_dev->modes = INDIO_DIRECT_MODE;
