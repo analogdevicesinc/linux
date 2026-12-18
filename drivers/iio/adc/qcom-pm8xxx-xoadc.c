@@ -388,7 +388,6 @@ struct pm8xxx_chan_info {
  * @dev: pointer to device
  * @map: regmap to access registers
  * @variant: XOADC variant characteristics
- * @vref: reference voltage regulator
  * characteristics of the channels, and sensible default settings
  * @nchans: number of channels, configured by the device tree
  * @chans: the channel information per-channel, configured by the device tree
@@ -402,7 +401,6 @@ struct pm8xxx_xoadc {
 	struct device *dev;
 	struct regmap *map;
 	const struct xoadc_variant *variant;
-	struct regulator *vref;
 	unsigned int nchans;
 	struct pm8xxx_chan_info *chans;
 	struct iio_chan_spec *iio_chans;
@@ -914,21 +912,16 @@ static int pm8xxx_xoadc_probe(struct platform_device *pdev)
 	adc->map = map;
 
 	/* Bring up regulator */
-	adc->vref = devm_regulator_get(dev, "xoadc-ref");
-	if (IS_ERR(adc->vref))
-		return dev_err_probe(dev, PTR_ERR(adc->vref),
-				     "failed to get XOADC VREF regulator\n");
-	ret = regulator_enable(adc->vref);
-	if (ret) {
-		dev_err(dev, "failed to enable XOADC VREF regulator\n");
-		return ret;
-	}
+	ret = devm_regulator_get_enable(dev, "xoadc-ref");
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to enable XOADC VREF regulator\n");
 
 	ret = devm_request_threaded_irq(dev, platform_get_irq(pdev, 0),
 			pm8xxx_eoc_irq, NULL, 0, variant->name, indio_dev);
 	if (ret) {
 		dev_err(dev, "unable to request IRQ\n");
-		goto out_disable_vref;
+		return ret;
 	}
 
 	indio_dev->name = variant->name;
@@ -939,7 +932,7 @@ static int pm8xxx_xoadc_probe(struct platform_device *pdev)
 
 	ret = iio_device_register(indio_dev);
 	if (ret)
-		goto out_disable_vref;
+		return ret;
 
 	ret = pm8xxx_calibrate_device(adc);
 	if (ret)
@@ -951,8 +944,6 @@ static int pm8xxx_xoadc_probe(struct platform_device *pdev)
 
 out_unreg_device:
 	iio_device_unregister(indio_dev);
-out_disable_vref:
-	regulator_disable(adc->vref);
 
 	return ret;
 }
@@ -960,11 +951,8 @@ out_disable_vref:
 static void pm8xxx_xoadc_remove(struct platform_device *pdev)
 {
 	struct iio_dev *indio_dev = platform_get_drvdata(pdev);
-	struct pm8xxx_xoadc *adc = iio_priv(indio_dev);
 
 	iio_device_unregister(indio_dev);
-
-	regulator_disable(adc->vref);
 }
 
 static const struct xoadc_variant pm8018_variant = {
