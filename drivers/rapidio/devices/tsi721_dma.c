@@ -832,11 +832,22 @@ struct dma_async_tx_descriptor *tsi721_prep_rio_sg(struct dma_chan *dchan,
 	struct rio_dma_ext *rext = tinfo;
 	enum dma_rtype rtype;
 	struct dma_async_tx_descriptor *txd = NULL;
+	struct scatterlist *sg;
+	unsigned int i;
 
 	if (!sgl || !sg_len) {
 		tsi_err(&dchan->dev->device, "DMAC%d No SG list",
 			bdma_chan->id);
 		return ERR_PTR(-EINVAL);
+	}
+
+	for_each_sg(sgl, sg, sg_len, i) {
+		if (sg_dma_len(sg) > TSI721_BDMA_MAX_BCOUNT) {
+			tsi_err(&dchan->dev->device,
+				"DMAC%d SG entry %d is too large",
+				bdma_chan->id, i);
+			return ERR_PTR(-EINVAL);
+		}
 	}
 
 	tsi_debug(DMA, &dchan->dev->device, "DMAC%d %s", bdma_chan->id,
