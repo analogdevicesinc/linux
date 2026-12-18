@@ -9,7 +9,9 @@
 
 #include <linux/iio/iio.h>
 #include <linux/iio/sysfs.h>
+#include <linux/cleanup.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/property.h>
 #include <linux/spi/spi.h>
 
@@ -42,6 +44,8 @@ static const struct max5481_cfg max5481_cfg[] = {
 
 struct max5481_data {
 	struct spi_device *spi;
+	/* Protects SPI transfer buffer msg */
+	struct mutex lock;
 	const struct max5481_cfg *cfg;
 	u8 msg[3] __aligned(IIO_DMA_MINALIGN);
 };
@@ -62,6 +66,8 @@ static const struct iio_chan_spec max5481_channels[] = {
 static int max5481_write_cmd(struct max5481_data *data, u8 cmd, u16 val)
 {
 	struct spi_device *spi = data->spi;
+
+	guard(mutex)(&data->lock);
 
 	data->msg[0] = cmd;
 
@@ -143,6 +149,10 @@ static int max5481_probe(struct spi_device *spi)
 	data = iio_priv(indio_dev);
 
 	data->spi = spi;
+
+	ret = devm_mutex_init(&spi->dev, &data->lock);
+	if (ret)
+		return ret;
 
 	data->cfg = device_get_match_data(&spi->dev);
 	if (!data->cfg)
