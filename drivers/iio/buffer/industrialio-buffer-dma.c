@@ -658,6 +658,9 @@ static int iio_dma_buffer_io(struct iio_buffer *buffer, size_t n,
 
 	if (queue->fileio.pos == block->bytes_used) {
 		queue->fileio.active_block = NULL;
+#ifdef CONFIG_IIO_DMA_BUF_MMAP_LEGACY
+		block->block.bytes_used = queue->fileio.pos;
+#endif
 		iio_dma_buffer_enqueue(queue, block);
 	}
 
