@@ -1885,6 +1885,7 @@ enum scx_wake_flags {
 	SCX_WAKE_FORK		= WF_FORK,
 	SCX_WAKE_TTWU		= WF_TTWU,
 	SCX_WAKE_SYNC		= WF_SYNC,
+	SCX_WAKE_CURRENT_CPU	= WF_CURRENT_CPU,
 };
 
 enum scx_enq_flags {
