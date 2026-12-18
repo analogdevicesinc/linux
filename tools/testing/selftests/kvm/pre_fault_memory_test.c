@@ -312,6 +312,8 @@ static void test_pre_fault_dirty_ring(void)
 	vm = vm_create(1);
 	vm_enable_dirty_ring(vm, TEST_RING_SIZE);
 	vcpu = vm_vcpu_add(vm, 0, NULL);
+	kvm_arch_vm_finalize_vcpus(vm);
+
 	gfns = vcpu_map_dirty_ring(vcpu);
 
 	/* A ring entry is a host page. */
