@@ -2,6 +2,7 @@
 subdir-y += actions
 subdir-y += adi
 subdir-y += airoha
+subdir-y += alif
 subdir-y += allwinner
 subdir-y += alphascale
 subdir-y += amazon

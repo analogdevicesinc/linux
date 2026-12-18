@@ -337,7 +337,7 @@ config ARCH_MMAP_RND_BITS_MAX
 
 config ARCH_MULTIPLATFORM
 	bool "Require kernel to be portable to multiple machines" if EXPERT
-	depends on MMU && !(ARCH_FOOTBRIDGE || ARCH_RPC || ARCH_SA1100)
+	depends on MMU && !(ARCH_FOOTBRIDGE || ARCH_RPC || ARCH_SA1100 || ARCH_ENSEMBLE)
 	default y
 	help
 	  In general, all Arm machines can be supported in a single
@@ -372,6 +372,8 @@ source "arch/arm/mach-axxia/Kconfig"
 source "arch/arm/mach-bcm/Kconfig"
 
 source "arch/arm/mach-berlin/Kconfig"
+
+source "arch/arm/mach-ensemble/Kconfig"
 
 source "arch/arm/mach-clps711x/Kconfig"
 
