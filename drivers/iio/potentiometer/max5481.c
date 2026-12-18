@@ -29,22 +29,27 @@
 #define MAX5481_MAX_POS    1023
 
 struct max5481_cfg {
+	const char *name;
 	int kohms;
 };
 
 static const struct max5481_cfg max5481_cfg = {
+	.name = "max5481",
 	.kohms = 10,
 };
 
 static const struct max5481_cfg max5482_cfg = {
+	.name = "max5482",
 	.kohms = 50,
 };
 
 static const struct max5481_cfg max5483_cfg = {
+	.name = "max5483",
 	.kohms = 10,
 };
 
 static const struct max5481_cfg max5484_cfg = {
+	.name = "max5484",
 	.kohms = 50,
 };
 
@@ -164,7 +169,7 @@ static int max5481_probe(struct spi_device *spi)
 	if (!data->cfg)
 		data->cfg = (const struct max5481_cfg *)id->driver_data;
 
-	indio_dev->name = id->name;
+	indio_dev->name = data->cfg->name;
 	indio_dev->modes = INDIO_DIRECT_MODE;
 
 	/* variant specific configuration */
