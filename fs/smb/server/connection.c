@@ -768,7 +768,6 @@ int ksmbd_conn_handler_loop(void *p)
 	int size;
 
 	mutex_init(&conn->srv_mutex);
-	__module_get(THIS_MODULE);
 
 	max_req = server_conf.max_inflight_req;
 	conn->last_active = jiffies;

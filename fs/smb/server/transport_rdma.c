@@ -306,9 +306,16 @@ static int smb_direct_new_connection(struct smb_direct_listener *listener,
 	struct task_struct *handler;
 	int ret;
 
+	/* The connection thread drops this reference when it exits. */
+	if (!try_module_get(THIS_MODULE)) {
+		smbdirect_socket_release(client_sc);
+		return -ENODEV;
+	}
+
 	t = alloc_transport(client_sc);
 	if (!t) {
 		smbdirect_socket_release(client_sc);
+		module_put(THIS_MODULE);
 		return -ENOMEM;
 	}
 
@@ -324,6 +331,7 @@ static int smb_direct_new_connection(struct smb_direct_listener *listener,
 	return 0;
 out_err:
 	free_transport(t);
+	module_put(THIS_MODULE);
 	return ret;
 }
 
