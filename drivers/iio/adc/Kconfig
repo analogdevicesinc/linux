@@ -153,8 +153,11 @@ config AD4170_4
 	  to digital converters (ADCs).
 
 	    - AD4170-4
+	    - AD4171-8
 	    - AD4190-4
+	    - AD4190-8
 	    - AD4195-4
+	    - AD4195-8
 
 	  To compile this driver as a module, choose M here: the module will be
 	  called ad4170-4.
