@@ -934,6 +934,7 @@ union bpf_iter_link_info {
  *		by *prog_fd*, and the stream is identified by the *stream_id*.
  *		The data is copied to a buffer pointed to by *stream_buf*, and
  *		filled less than or equal to *stream_buf_len* bytes.
+ *		The caller needs **CAP_PERFMON**.
  *
  *	Return
  *		Number of bytes read from the stream on success, or -1 if an
@@ -953,7 +954,7 @@ union bpf_iter_link_info {
  *	Description
  *		Open a file descriptor for one of the BPF streams associated
  *		with the program identified by *prog_fd*. The stream is selected
- *		by *stream_id*.
+ *		by *stream_id*. The caller needs **CAP_PERFMON**.
  *
  *		The returned file descriptor supports **read**\ (2) and
  *		**poll**\ (2). Reads block while the stream is empty unless
@@ -1356,12 +1357,6 @@ enum bpf_perf_event_type {
 
 /* The verifier internal test flag. Behavior is undefined */
 #define BPF_F_TEST_REG_INVARIANTS	(1U << 7)
-
-/*
- * Load and store through a number is an access to the arena of the program
- * at the low 32 bits of the number. It's for programs written in Rust.
- */
-#define BPF_F_ARENA_SCALAR	(1U << 8)
 
 /* link_create.kprobe_multi.flags used in LINK_CREATE command for
  * BPF_TRACE_KPROBE_MULTI attach type to create return probe.
