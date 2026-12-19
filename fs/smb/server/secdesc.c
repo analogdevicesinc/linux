@@ -522,9 +522,11 @@ int ksmbd_sd_decode(const u8 *buf, size_t len, struct ksmbd_sd **out)
 	}
 	kept += wire.len;
 	if (parsed.sacl.len) {
-		struct sd_in copy = { .len = parsed.sacl.len, .p = kept };
+		/* Clang 23 would bound parsed.sacl.p by parsed.owner.len. */
+		const struct sd_in *sacl = &parsed.sacl;
+		struct sd_in copy = { .len = sacl->len, .p = kept };
 
-		memcpy(kept, parsed.sacl.p, parsed.sacl.len);
+		memcpy(kept, sacl->p, sacl->len);
 		if (sd_check_acl(&copy)) {
 			sd->sacl = KSMBD_ACL_ABSENT;
 			sd->part_dropped = true;
