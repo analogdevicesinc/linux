@@ -875,7 +875,7 @@ static int ads1015_client_get_channels_config(struct i2c_client *client)
 		}
 
 		channel = pval;
-		if (channel >= ADS1015_CHANNELS) {
+		if (channel >= indio_dev->num_channels - 1) {
 			dev_err(dev, "invalid channel index %d on %pfw\n",
 				channel, node);
 			continue;
@@ -984,7 +984,7 @@ static int ads1015_probe(struct i2c_client *client)
 	 * Set default lower and upper threshold to min and max value
 	 * respectively.
 	 */
-	for (i = 0; i < ADS1015_CHANNELS; i++) {
+	for (i = 0; i < indio_dev->num_channels - 1; i++) {
 		int realbits = indio_dev->channels[i].scan_type.realbits;
 
 		data->thresh_data[i].low_thresh = -1 << (realbits - 1);
@@ -995,7 +995,7 @@ static int ads1015_probe(struct i2c_client *client)
 	ads1015_get_channels_config(client);
 
 	/* Channels without a label property fall back to the datasheet name */
-	for (i = 0; i < ADS1015_CHANNELS; i++) {
+	for (i = 0; i < indio_dev->num_channels - 1; i++) {
 		if (!data->channel_data[i].label)
 			data->channel_data[i].label =
 				indio_dev->channels[i].datasheet_name;
