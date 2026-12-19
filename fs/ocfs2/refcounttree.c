@@ -4943,7 +4943,8 @@ out_cl1:
 	ocfs2_inode_unlock(inode1, 1);
 	brelse(bh1);
 out_rw2:
-	ocfs2_rw_unlock(inode2, 1);
+	if (!same_inode)
+		ocfs2_rw_unlock(inode2, 1);
 out_i2:
 	ocfs2_rw_unlock(inode1, 1);
 out_i1:
