@@ -1112,10 +1112,15 @@ static struct ocfs2_quota_chunk *ocfs2_local_quota_add_chunk(
 	list_add_tail(&chunk->qc_chunk, &oinfo->dqi_chunk);
 	chunk->qc_headerbh = bh;
 	*offset = 0;
+	brelse(dbh);
 	return chunk;
 out_trans:
 	ocfs2_commit_trans(OCFS2_SB(sb), handle);
 out:
+	if (bh)
+		ocfs2_remove_from_cache(INODE_CACHE(lqinode), bh);
+	if (dbh)
+		ocfs2_remove_from_cache(INODE_CACHE(lqinode), dbh);
 	brelse(bh);
 	brelse(dbh);
 	kmem_cache_free(ocfs2_qf_chunk_cachep, chunk);
@@ -1135,7 +1140,7 @@ static struct ocfs2_quota_chunk *ocfs2_extend_local_quota_file(
 	struct ocfs2_local_disk_chunk *dchunk;
 	int epb = ol_quota_entries_per_block(sb);
 	unsigned int chunk_blocks;
-	struct buffer_head *bh;
+	struct buffer_head *bh = NULL;
 	u64 p_blkno;
 	int status;
 	handle_t *handle;
@@ -1178,7 +1183,6 @@ static struct ocfs2_quota_chunk *ocfs2_extend_local_quota_file(
 		mlog_errno(status);
 		goto out;
 	}
-	ocfs2_set_new_buffer_uptodate(INODE_CACHE(lqinode), bh);
 
 	/* Local quota info, chunk header and the new block we initialize */
 	handle = ocfs2_start_trans(OCFS2_SB(sb),
@@ -1189,6 +1193,8 @@ static struct ocfs2_quota_chunk *ocfs2_extend_local_quota_file(
 		mlog_errno(status);
 		goto out;
 	}
+	ocfs2_set_new_buffer_uptodate(INODE_CACHE(lqinode), bh);
+
 	/* Zero created block */
 	status = ocfs2_journal_access_dq(handle, INODE_CACHE(lqinode), bh,
 				 OCFS2_JOURNAL_ACCESS_CREATE);
@@ -1230,10 +1236,15 @@ static struct ocfs2_quota_chunk *ocfs2_extend_local_quota_file(
 		goto out;
 	}
 	*offset = chunk_blocks * epb;
+	brelse(bh);
 	return chunk;
 out_trans:
 	ocfs2_commit_trans(OCFS2_SB(sb), handle);
 out:
+	if (bh) {
+		ocfs2_remove_from_cache(INODE_CACHE(lqinode), bh);
+		brelse(bh);
+	}
 	return ERR_PTR(status);
 }
 
