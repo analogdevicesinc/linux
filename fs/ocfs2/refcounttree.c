@@ -4884,7 +4884,7 @@ int ocfs2_reflink_inodes_lock(struct inode *s_inode,
 		goto out_i1;
 	}
 	if (!same_inode) {
-		status = ocfs2_rw_lock(inode2, 1);
+		status = ocfs2_rw_lock_nested(inode2, 1, SINGLE_DEPTH_NESTING);
 		if (status) {
 			mlog_errno(status);
 			goto out_i2;
@@ -4903,8 +4903,7 @@ int ocfs2_reflink_inodes_lock(struct inode *s_inode,
 		mlog_errno(-ENOLCK);
 
 	/* lock id1 */
-	status = ocfs2_inode_lock_nested(inode1, &bh1, 1,
-					 OI_LS_REFLINK_TARGET);
+	status = ocfs2_inode_lock_nested(inode1, &bh1, 1, OI_LS_REMAP1);
 	if (status < 0) {
 		if (status != -ENOENT)
 			mlog_errno(status);
@@ -4913,8 +4912,7 @@ int ocfs2_reflink_inodes_lock(struct inode *s_inode,
 
 	/* lock id2 */
 	if (!same_inode) {
-		status = ocfs2_inode_lock_nested(inode2, &bh2, 1,
-						 OI_LS_REFLINK_TARGET);
+		status = ocfs2_inode_lock_nested(inode2, &bh2, 1, OI_LS_REMAP2);
 		if (status < 0) {
 			if (status != -ENOENT)
 				mlog_errno(status);
