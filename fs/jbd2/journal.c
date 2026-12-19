@@ -2053,6 +2053,10 @@ void jbd2_journal_update_sb_errno(journal_t *journal)
 	journal_superblock_t *sb = journal->j_superblock;
 	int errcode;
 
+	/* j_sb_buffer is NULL after journal_fail_superblock(); nothing to write */
+	if (!journal->j_sb_buffer)
+		return;
+
 	lock_buffer(journal->j_sb_buffer);
 	errcode = journal->j_errno;
 	if (errcode == -ESHUTDOWN)
@@ -2175,8 +2179,10 @@ int jbd2_journal_destroy(journal_t *journal)
 	 */
 	if (!is_journal_aborted(journal)) {
 		int ret = jbd2_check_fs_dev_write_error(journal);
-		if (ret)
+		if (ret) {
 			jbd2_journal_abort(journal, ret);
+			err = ret;
+		}
 	}
 
 	if (journal->j_sb_buffer) {
