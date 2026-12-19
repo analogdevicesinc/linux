@@ -3163,7 +3163,7 @@ out_err:
 			    !setup_in_progress) {
 				sess->last_active = jiffies;
 				sess->kerberos_expiry = 0;
-				sess->state = SMB2_SESSION_EXPIRED;
+				WRITE_ONCE(sess->state, SMB2_SESSION_EXPIRED);
 			}
 			/*
 			 * Keep the binding session reference until the response is
@@ -3584,7 +3584,7 @@ int smb2_session_logoff(struct ksmbd_work *work)
 
 	down_write(&conn->session_lock);
 	sess->kerberos_expiry = 0;
-	sess->state = SMB2_SESSION_EXPIRED;
+	WRITE_ONCE(sess->state, SMB2_SESSION_EXPIRED);
 	up_write(&conn->session_lock);
 
 	ksmbd_all_conn_set_status(sess, KSMBD_SESS_NEED_SETUP);
