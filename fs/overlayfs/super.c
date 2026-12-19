@@ -95,7 +95,10 @@ static int ovl_revalidate_real(struct dentry *d, unsigned int flags, bool weak)
 		struct inode *dir;
 		struct name_snapshot n;
 
-		/* Like the VFS, do not revalidate a root or disconnected dentry */
+		/*
+		 * Do not revalidate a disconnected dentry.  This lockless check
+		 * is safe because a false IS_ROOT() will never become true.
+		 */
 		if (IS_ROOT(d))
 			return 1;
 
