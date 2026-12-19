@@ -6709,6 +6709,7 @@ struct smb2_query_dir_private {
 
 	struct ksmbd_dir_info	*d_info;
 	int			info_level;
+	int			suffix_len;
 };
 
 static int process_query_dir_entries(struct smb2_query_dir_private *priv)
@@ -6966,8 +6967,15 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
 	if (ksmbd_share_veto_filename_len(priv->work->tcon->share_conf, name,
 					  namlen))
 		return true;
-	if (!match_pattern(name, namlen, priv->search_pattern))
+	if (priv->suffix_len) {
+		int len = priv->suffix_len;
+
+		if (namlen < len ||
+		    strncasecmp(name + (namlen - len), priv->search_pattern + 1, len))
+			return true;
+	} else if (!match_pattern(name, namlen, priv->search_pattern)) {
 		return true;
+	}
 
 	d_info->name		= name;
 	d_info->name_len	= namlen;
@@ -7155,6 +7163,9 @@ int smb2_query_dir(struct ksmbd_work *work)
 	query_dir_private.dir_fp		= dir_fp;
 	query_dir_private.d_info		= &d_info;
 	query_dir_private.info_level		= req->FileInformationClass;
+	/* A single leading '*' anchors the literal suffix at the end. */
+	if (srch_ptr[0] == '*' && !strpbrk(srch_ptr + 1, "*?"))
+		query_dir_private.suffix_len = strlen(srch_ptr + 1);
 	dir_fp->readdir_data.private		= &query_dir_private;
 	set_ctx_actor(&dir_fp->readdir_data.ctx, __query_dir);
 again:
