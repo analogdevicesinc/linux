@@ -86,6 +86,7 @@ struct ads1015_chip_data {
 	const int			*scale;
 	const int			scale_len;
 	bool				has_comparator;
+	bool				has_pga;
 };
 
 enum ads1015_channels {
@@ -123,6 +124,10 @@ static const int ads1015_scale[] = {	/* 12bit ADC */
 	2048, 11,
 	4096, 11,
 	6144, 11
+};
+
+static const int tla2021_scale[] = {	/* 12bit ADC, fixed gain */
+	2048, 11
 };
 
 static const int ads1115_scale[] = {	/* 16bit ADC */
@@ -355,6 +360,11 @@ static const struct iio_chan_spec ads1115_channels[] = {
 	IIO_CHAN_SOFT_TIMESTAMP(ADS1015_TIMESTAMP),
 };
 
+static const struct iio_chan_spec tla2021_channels[] = {
+	ADS1015_V_DIFF_CHAN(0, 1, ADS1015_AIN0_AIN1, 12, 4, NULL, 0),
+	IIO_CHAN_SOFT_TIMESTAMP(ADS1015_TIMESTAMP),
+};
+
 static const struct iio_chan_spec tla2024_channels[] = {
 	ADS1015_V_DIFF_CHAN(0, 1, ADS1015_AIN0_AIN1, 12, 4, NULL, 0),
 	ADS1015_V_DIFF_CHAN(0, 3, ADS1015_AIN0_AIN3, 12, 4, NULL, 0),
@@ -455,6 +465,9 @@ static int ads1015_set_scale(struct ads1015_data *data,
 	int i;
 	int fullscale = div_s64((scale * 1000000LL + uscale) <<
 				(chan->scan_type.realbits - 1), 1000000);
+
+	if (!data->chip->has_pga && fullscale != data->chip->scale[0])
+		return -EINVAL;
 
 	for (i = 0; i < ARRAY_SIZE(ads1015_fullscale_range); i++) {
 		if (ads1015_fullscale_range[i] == fullscale) {
@@ -883,7 +896,8 @@ static int ads1015_client_get_channels_config(struct i2c_client *client)
 
 		if (!fwnode_property_read_u32(node, "ti,gain", &pval)) {
 			pga = pval;
-			if (pga > 5) {
+			if (pga > 5 ||
+			    (!data->chip->has_pga && pga != ADS1015_DEFAULT_PGA)) {
 				dev_err(dev, "invalid gain on %pfw\n", node);
 				return -EINVAL;
 			}
@@ -1112,6 +1126,7 @@ static const struct ads1015_chip_data ads1015_data = {
 	.scale		= ads1015_scale,
 	.scale_len	= ARRAY_SIZE(ads1015_scale),
 	.has_comparator	= true,
+	.has_pga	= true,
 };
 
 static const struct ads1015_chip_data ads1115_data = {
@@ -1123,6 +1138,19 @@ static const struct ads1015_chip_data ads1115_data = {
 	.scale		= ads1115_scale,
 	.scale_len	= ARRAY_SIZE(ads1115_scale),
 	.has_comparator	= true,
+	.has_pga	= true,
+};
+
+static const struct ads1015_chip_data tla2021_data = {
+	.channels	= tla2021_channels,
+	.num_channels	= ARRAY_SIZE(tla2021_channels),
+	.info		= &tla2024_info,
+	.data_rate	= ads1015_data_rate,
+	.data_rate_len	= ARRAY_SIZE(ads1015_data_rate),
+	.scale		= tla2021_scale,
+	.scale_len	= ARRAY_SIZE(tla2021_scale),
+	.has_comparator	= false,
+	.has_pga	= false,
 };
 
 static const struct ads1015_chip_data tla2024_data = {
@@ -1134,11 +1162,13 @@ static const struct ads1015_chip_data tla2024_data = {
 	.scale		= ads1015_scale,
 	.scale_len	= ARRAY_SIZE(ads1015_scale),
 	.has_comparator	= false,
+	.has_pga	= true,
 };
 
 static const struct i2c_device_id ads1015_id[] = {
 	{ .name = "ads1015", .driver_data = (kernel_ulong_t)&ads1015_data },
 	{ .name = "ads1115", .driver_data = (kernel_ulong_t)&ads1115_data },
+	{ .name = "tla2021", .driver_data = (kernel_ulong_t)&tla2021_data },
 	{ .name = "tla2024", .driver_data = (kernel_ulong_t)&tla2024_data },
 	{ }
 };
@@ -1147,6 +1177,7 @@ MODULE_DEVICE_TABLE(i2c, ads1015_id);
 static const struct of_device_id ads1015_of_match[] = {
 	{ .compatible = "ti,ads1015", .data = &ads1015_data },
 	{ .compatible = "ti,ads1115", .data = &ads1115_data },
+	{ .compatible = "ti,tla2021", .data = &tla2021_data },
 	{ .compatible = "ti,tla2024", .data = &tla2024_data },
 	{ }
 };
