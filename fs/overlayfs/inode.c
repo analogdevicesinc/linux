@@ -578,6 +578,21 @@ int ovl_set_acl(const struct mnt_idmap *idmap, struct dentry *dentry,
 	if (!inode_owner_or_capable(idmap, inode))
 		return -EPERM;
 
+	if (acl) {
+		struct posix_acl_entry *pa, *pe;
+
+		FOREACH_ACL_ENTRY(pa, acl, pe) {
+			if (pa->e_tag == ACL_USER &&
+			    !ovl_creds_has_mapping(dentry->d_sb, ATTR_UID,
+						   pa->e_uid, INVALID_GID))
+				return -EOVERFLOW;
+			if (pa->e_tag == ACL_GROUP &&
+			    !ovl_creds_has_mapping(dentry->d_sb, ATTR_GID,
+						   INVALID_UID, pa->e_gid))
+				return -EOVERFLOW;
+		}
+	}
+
 	/*
 	 * Check if sgid bit needs to be cleared (actual setacl operation will
 	 * be done with mounter's capabilities and so that won't do it for us).
