@@ -76,6 +76,8 @@ patternProperties:
     description: AESOP Embedded Forum
   "^airoha,.*":
     description: Airoha
+  "^alif,.*":
+    description: Alif Semiconductor
   "^al,.*":
     description: Annapurna Labs
   "^alcatel,.*":
@@ -574,6 +576,8 @@ patternProperties:
     description: Flipkart Inc.
   "^focaltech,.*":
     description: FocalTech Systems Co.,Ltd
+  "^focuslcds,.*":
+    description: Focus LCDs
   "^forlinx,.*":
     description: Baoding Forlinx Embedded Technology Co., Ltd.
   "^foursemi,.*":
@@ -1612,6 +1616,8 @@ patternProperties:
     description: Shenzhen Tenda Technology Co., Ltd.
   "^terasic,.*":
     description: Terasic Inc.
+  "^tes,.*":
+    description: TES Electronic Solutions GmbH
   "^tesla,.*":
     description: Tesla, Inc.
   "^test,.*":

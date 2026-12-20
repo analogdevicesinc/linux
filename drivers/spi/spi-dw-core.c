@@ -326,9 +326,13 @@ void dw_spi_update_config(struct dw_spi *dws, struct spi_device *spi,
 	if (dw_spi_ip_is(dws, PSSI))
 		/* CTRLR0[ 9:8] Transfer Mode */
 		cr0 |= FIELD_PREP(DW_PSSI_CTRLR0_TMOD_MASK, cfg->tmode);
-	else
+	else {
 		/* CTRLR0[11:10] Transfer Mode */
 		cr0 |= FIELD_PREP(DW_HSSI_CTRLR0_TMOD_MASK, cfg->tmode);
+		/* CTRLR0[31] SPI_IS_MST bit */
+		if (spi_controller_is_target(dws->host))
+			cr0 &= ~DW_HSSI_CTRLR0_MST;
+	}
 
 	dw_writel(dws, DW_SPI_CTRLR0, cr0);
 
@@ -368,6 +372,9 @@ static void dw_spi_irq_setup(struct dw_spi *dws)
 	dw_writel(dws, DW_SPI_RXFTLR, level - 1);
 
 	dws->transfer_handler = dw_spi_transfer_handler;
+
+	/* Ensure the data above is visible for all CPUs */
+	smp_wmb();
 
 	imask = DW_SPI_INT_TXEI | DW_SPI_INT_TXOI |
 		DW_SPI_INT_RXUI | DW_SPI_INT_RXOI | DW_SPI_INT_RXFI;
@@ -906,7 +913,11 @@ int dw_spi_add_host(struct device *dev, struct dw_spi *dws)
 	if (!dws)
 		return -EINVAL;
 
-	host = spi_alloc_host(dev, 0);
+	if (device_property_read_bool(dev, "spi-slave"))
+		host = spi_alloc_target(dev, 0);
+	else
+		host = spi_alloc_host(dev, 0);
+
 	if (!host)
 		return -ENOMEM;
 

@@ -234,6 +234,15 @@ config COMMON_CLK_EP93XX
 	help
 	  This driver supports the SoC clocks on the Cirrus Logic ep93xx.
 
+config COMMON_CLK_ENSEMBLE
+	bool "Clock driver for Alif Ensemble SoCs"
+	depends on ARCH_ENSEMBLE || COMPILE_TEST
+	depends on OF && HAS_IOMEM
+	default ARCH_ENSEMBLE
+	help
+	  This driver provides the clocks found on Alif Semiconductor Ensemble
+	  SoCs.
+
 config COMMON_CLK_EYEQ
 	bool "Clock driver for the Mobileye EyeQ platform"
 	depends on MACH_EYEQ5 || MACH_EYEQ6H || COMPILE_TEST

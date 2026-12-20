@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/regulator/alif,ensemble-regulator.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Alif Semiconductor Ensemble SoC on-chip regulator
+
+maintainers:
+  - Aravind Krishnan M <aravind.krishnan@alifsemi.com>
+
+description: |
+  The voltage regulator present on the Ensemble SoC by Alif Semiconductor.
+  The regulator supports two voltage levels (3.3V and 1.8V) and is controlled
+  via a single register bit.
+
+properties:
+  compatible:
+    const: alif,ensemble-regulator
+
+  reg:
+    maxItems: 1
+    description:
+      Base address and size of the register region used to control the
+      regulator.
+
+  ensemble_flexio:
+    type: object
+    $ref: regulator.yaml#
+    unevaluatedProperties: false
+    description: |
+      The flexible I/O voltage regulator.
+
+    properties:
+      regulator-initial-mode:
+        description: |
+          Initial voltage setting of the regulator. The regulator supports two
+          modes, REGULATOR_MODE_NORMAL (3.3V) and REGULATOR_MODE_IDLE (1.8V).
+        enum: [2, 4]
+
+    required:
+      - regulator-initial-mode
+      - regulator-always-on
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    regulator@1a609000 {
+        compatible = "alif,ensemble-regulator";
+        reg = <0x1a609000 0x4>;
+
+        ensemble_flexio {
+            regulator-name = "ensemble_flexio";
+            regulator-min-microvolt = <1800000>;
+            regulator-max-microvolt = <3300000>;
+            regulator-initial-mode = <0x4>; /* REGULATOR_MODE_IDLE */
+            regulator-always-on;
+        };
+    };
+
+...

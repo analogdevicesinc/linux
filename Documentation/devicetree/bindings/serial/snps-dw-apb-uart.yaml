@@ -43,6 +43,10 @@ properties:
   compatible:
     oneOf:
       - items:
+          - enum:
+              - alif,ensemble-dw-uart
+          - const: snps,dw-apb-uart
+      - items:
           - const: renesas,r9a06g032-uart
           - const: renesas,rzn1-uart
           - const: snps,dw-apb-uart
