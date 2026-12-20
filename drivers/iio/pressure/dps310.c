@@ -90,6 +90,7 @@
 #define DPS310_INT_STS		0x0a
 #define  DPS310_INT_STS_TMP	BIT(1)
 #define  DPS310_INT_STS_PRS	BIT(0)
+#define DPS310_FIFO_STS		0x0b
 #define DPS310_RESET		0x0c
 #define  DPS310_FIFO_FLUSH	BIT(7)
 #define  DPS310_RESET_MAGIC	0x09
@@ -734,6 +735,8 @@ static bool dps310_is_volatile_reg(struct device *dev, unsigned int reg)
 	case DPS310_TMP_B2:
 	case DPS310_MEAS_CFG:
 	case DPS310_INT_STS:
+	case DPS310_FIFO_STS:
+	case DPS310_RESET:
 	case 0x32:	/* No documentation available on this register */
 		return true;
 	default:
