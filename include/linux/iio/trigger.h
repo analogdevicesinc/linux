@@ -139,6 +139,9 @@ int devm_iio_trigger_register(struct device *dev,
 /**
  * iio_trigger_unregister() - unregister a trigger from the core
  * @trig_info:	trigger to be unregistered
+ *
+ * This function does not check for NULL pointers.
+ * Callers must only pass successfully registered triggers.
  **/
 void iio_trigger_unregister(struct iio_trigger *trig_info);
 
