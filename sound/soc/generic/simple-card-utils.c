@@ -1155,10 +1155,13 @@ int graph_util_parse_dai(struct simple_util_priv *priv, struct device_node *ep,
 		dlc->dai_name = dai_name;
 		dlc->dai_args = dai_args;
 	} else {
+		int id = graph_get_dai_id(ep);
+
 		/* Get dai->name */
 		args.np		= node;
-		args.args[0]	= graph_get_dai_id(ep);
-		args.args_count	= (of_graph_get_endpoint_count(node) > 1);
+		args.args[0]	= id;
+		/* a non-zero port/endpoint number selects a DAI even if it is the only endpoint */
+		args.args_count	= (of_graph_get_endpoint_count(node) > 1) || id > 0;
 
 		ret = snd_soc_get_dlc(&args, &resolved_dlc);
 		if (ret < 0)
@@ -1180,7 +1183,8 @@ int graph_util_parse_dai(struct simple_util_priv *priv, struct device_node *ep,
 	}
 
 	if (is_single_link)
-		*is_single_link = of_graph_get_endpoint_count(node) == 1;
+		*is_single_link = of_graph_get_endpoint_count(node) == 1 &&
+				  !args.args_count;
 	ret = 0;
 err:
 	if (ret < 0)
