@@ -741,9 +741,13 @@ static void hideep_parse_and_report(struct hideep_ts *ts)
 	key_count = min(key_count, HIDEEP_KEY_MAX);
 	for (i = 0; i < key_count; i++) {
 		u8 key_data = keys[i * 2];
+		u8 key_idx = key_data & HIDEEP_KEY_IDX_MASK;
+
+		if (key_idx >= ts->key_num)
+			continue;
 
 		input_report_key(ts->input_dev,
-				 ts->key_codes[key_data & HIDEEP_KEY_IDX_MASK],
+				 ts->key_codes[key_idx],
 				 key_data & HIDEEP_KEY_PRESSED_MASK);
 	}
 
