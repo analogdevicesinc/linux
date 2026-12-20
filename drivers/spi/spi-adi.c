@@ -190,6 +190,7 @@
 #define SPI_STAT_FCS                0x00100000    /* Flow-Control Stall Indication */
 #define SPI_STAT_RFE                0x00400000    /* SPI_RFIFO Empty */
 #define SPI_STAT_TFF                0x00800000    /* SPI_TFIFO Full */
+#define SPI_STAT_ERR		    (SPI_STAT_ROE | SPI_STAT_TUE | SPI_STAT_TCE)
 /* SPI_ILAT */
 #define SPI_ILAT_RUWMI              0x00000002    /* Receive Urgent Water Mark Interrupt */
 #define SPI_ILAT_TUWMI              0x00000004    /* Transmit Urgent Water Mark Interrupt */
@@ -245,9 +246,9 @@ struct adi_spi_regs {
 struct adi_spi_controller;
 
 struct adi_spi_transfer_ops {
-	void (*write)(struct adi_spi_controller *controller, struct spi_transfer *xfer);
-	void (*read)(struct adi_spi_controller *controller, struct spi_transfer *xfer);
-	void (*duplex)(struct adi_spi_controller *controller, struct spi_transfer *xfer);
+	int (*write)(struct adi_spi_controller *controller, struct spi_transfer *xfer);
+	int (*read)(struct adi_spi_controller *controller, struct spi_transfer *xfer);
+	int (*duplex)(struct adi_spi_controller *controller, struct spi_transfer *xfer);
 };
 
 /* runtime info for spi controller */
@@ -303,118 +304,189 @@ static u32 hz_to_spi_clock(u32 sclk, u32 speed_hz)
 	return spi_clock;
 }
 
-static void adi_spi_u8_write(struct adi_spi_controller *drv,
+static int adi_spi_wait_fifo(struct adi_spi_controller *drv, u32 mask)
+{
+	u32 status;
+
+	while (true) {
+		status = ioread32(&drv->regs->status);
+
+		if (status & SPI_STAT_ERR)
+			return -EIO;
+
+		if (!(status & mask))
+			return 0;
+
+		cpu_relax();
+	}
+}
+
+static int adi_spi_u8_write(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_TFF);
+		if (ret)
+			return ret;
+
 		iowrite32(*(u8 *)(xfer->tx_buf + i), &drv->regs->tfifo);
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
+
 		ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u16_write(struct adi_spi_controller *drv,
+static int adi_spi_u16_write(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_TFF);
+		if (ret)
+			return ret;
+
 		iowrite32(*(u16 *)(xfer->tx_buf + 2*i), &drv->regs->tfifo);
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
+
 		ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u32_write(struct adi_spi_controller *drv,
+static int adi_spi_u32_write(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_TFF);
+		if (ret)
+			return ret;
+
 		iowrite32(*(u32 *)(xfer->tx_buf + 4*i), &drv->regs->tfifo);
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
+
 		ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u8_read(struct adi_spi_controller *drv,
+static int adi_spi_u8_read(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
 		*(u8 *)(xfer->rx_buf + i) = ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u16_read(struct adi_spi_controller *drv,
+static int adi_spi_u16_read(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
 		*(u16 *)(xfer->rx_buf + 2 * i) = ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u32_read(struct adi_spi_controller *drv,
+static int adi_spi_u32_read(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
 		*(u32 *)(xfer->rx_buf + 4 * i) = ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u8_duplex(struct adi_spi_controller *drv,
+static int adi_spi_u8_duplex(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
 		iowrite32(*(u8 *)(xfer->tx_buf + i), &drv->regs->tfifo);
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
 		*(u8 *)(xfer->rx_buf + i) = ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u16_duplex(struct adi_spi_controller *drv,
+static int adi_spi_u16_duplex(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
 		iowrite32(*(u16 *)(xfer->tx_buf + 2 * i), &drv->regs->tfifo);
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
 		*(u16 *)(xfer->rx_buf + 2 * i) = ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
-static void adi_spi_u32_duplex(struct adi_spi_controller *drv,
+static int adi_spi_u32_duplex(struct adi_spi_controller *drv,
 	struct spi_transfer *xfer)
 {
 	size_t i;
+	int ret;
 
 	for (i = 0; i < xfer->len; ++i) {
 		iowrite32(*(u32 *)(xfer->tx_buf + 4 * i), &drv->regs->tfifo);
-		while (ioread32(&drv->regs->status) & SPI_STAT_RFE)
-			cpu_relax();
+		ret = adi_spi_wait_fifo(drv, SPI_STAT_RFE);
+		if (ret)
+			return ret;
 		*(u32 *)(xfer->rx_buf + 4 * i) = ioread32(&drv->regs->rfifo);
 	}
+
+	return 0;
 }
 
 static const struct adi_spi_transfer_ops adi_spi_transfer_ops_u8 = {
@@ -439,24 +511,33 @@ static int adi_spi_pio_xfer(struct spi_controller *controller, struct spi_device
 	struct spi_transfer *xfer)
 {
 	struct adi_spi_controller *drv = spi_controller_get_devdata(controller);
+	bool spi_mode = spi_controller_is_target(controller);
+	int ret;
 
 	if (!xfer->rx_buf) {
 		iowrite32(SPI_RXCTL_REN, &drv->regs->rx_control);
-		iowrite32(SPI_TXCTL_TEN | SPI_TXCTL_TTI, &drv->regs->tx_control);
-		drv->ops->write(drv, xfer);
+		iowrite32(SPI_TXCTL_TEN | (spi_mode ? 0 :
+			  SPI_TXCTL_TTI), &drv->regs->tx_control);
+		ret = drv->ops->write(drv, xfer);
 	} else if (!xfer->tx_buf) {
 		iowrite32(0, &drv->regs->tx_control);
-		iowrite32(SPI_RXCTL_REN | SPI_RXCTL_RTI, &drv->regs->rx_control);
-		drv->ops->read(drv, xfer);
+		iowrite32(SPI_RXCTL_REN | (spi_mode ? 0 :
+			  SPI_RXCTL_RTI), &drv->regs->rx_control);
+		ret = drv->ops->read(drv, xfer);
 	} else {
 		iowrite32(SPI_RXCTL_REN, &drv->regs->rx_control);
-		iowrite32(SPI_TXCTL_TEN | SPI_TXCTL_TTI, &drv->regs->tx_control);
-		drv->ops->duplex(drv, xfer);
+		iowrite32(SPI_TXCTL_TEN | (spi_mode ? 0 :
+			  SPI_TXCTL_TTI), &drv->regs->tx_control);
+		ret = drv->ops->duplex(drv, xfer);
 	}
 
 	iowrite32(0, &drv->regs->tx_control);
 	iowrite32(0, &drv->regs->rx_control);
-	return 0;
+
+	if (ret)
+		iowrite32(SPI_STAT_ERR, &drv->regs->status);
+
+	return ret;
 }
 
 /*
@@ -508,6 +589,8 @@ static int adi_spi_dma_xfer(struct spi_controller *controller, struct spi_device
 	struct adi_spi_controller *drv = spi_controller_get_devdata(controller);
 	struct dma_async_tx_descriptor *tx_desc;
 	struct dma_async_tx_descriptor *rx_desc;
+	bool spi_mode = spi_controller_is_target(controller);
+	u32 num_words = xfer->len / (xfer->bits_per_word / 8);
 
 	if (xfer->tx_buf) {
 		tx_desc = dmaengine_prep_slave_sg(controller->dma_tx, xfer->tx_sg.sgl,
@@ -523,8 +606,14 @@ static int adi_spi_dma_xfer(struct spi_controller *controller, struct spi_device
 		}
 		drv->tx_cookie = dmaengine_submit(tx_desc);
 
-		iowrite32(SPI_TXCTL_TEN | SPI_TXCTL_TTI | SPI_TXCTL_TDR_NF,
-			&drv->regs->tx_control);
+		if (!spi_mode) {
+			iowrite32(num_words, &drv->regs->twc);
+			iowrite32(0, &drv->regs->twcr);
+		}
+
+		iowrite32(SPI_TXCTL_TEN | SPI_TXCTL_TDR_NF |
+			  (spi_mode ? 0 : (SPI_TXCTL_TTI | SPI_TXCTL_TWCEN)),
+			  &drv->regs->tx_control);
 		dma_async_issue_pending(controller->dma_tx);
 	}
 
@@ -539,8 +628,15 @@ static int adi_spi_dma_xfer(struct spi_controller *controller, struct spi_device
 		rx_desc->callback = adi_spi_rx_dma_isr;
 		rx_desc->callback_param = drv;
 		drv->rx_cookie = dmaengine_submit(rx_desc);
-		iowrite32(SPI_RXCTL_REN | SPI_RXCTL_RTI | SPI_RXCTL_RDR_NE,
-			&drv->regs->rx_control);
+
+		if (!spi_mode) {
+			iowrite32(num_words, &drv->regs->rwc);
+			iowrite32(0, &drv->regs->rwcr);
+		}
+
+		iowrite32(SPI_RXCTL_REN | SPI_RXCTL_RDR_NE |
+			  (spi_mode ? 0 : (SPI_RXCTL_RTI | SPI_RXCTL_RWCEN)),
+			  &drv->regs->rx_control);
 		dma_async_issue_pending(controller->dma_rx);
 	}
 
@@ -599,7 +695,10 @@ static int adi_spi_prepare_message(struct spi_controller *controller, struct spi
 
 	xfer = list_first_entry(&msg->transfers, struct spi_transfer, transfer_list);
 	words = DIV_ROUND_UP(xfer->bits_per_word, 8);
-	iowrite32(hz_to_spi_clock(drv->sclk_rate, xfer->speed_hz), &drv->regs->clock);
+
+	if (!spi_controller_is_target(controller))
+		iowrite32(hz_to_spi_clock(drv->sclk_rate, xfer->speed_hz),
+			  &drv->regs->clock);
 
 	switch (words) {
 	case 1:
@@ -618,6 +717,11 @@ static int adi_spi_prepare_message(struct spi_controller *controller, struct spi
 		dev_err(&controller->dev, "invalid word size in incoming message\n");
 		return -EINVAL;
 	}
+
+	if (chip->dma)
+		iowrite32(SPI_IMSK_SET_ROM, &drv->regs->emaskst);
+	else
+		iowrite32(SPI_STAT_ERR, &drv->regs->emaskcl);
 
 	cr = chip->control;
 	cr |= cr_width | SPI_CTL_EN;
@@ -648,6 +752,10 @@ static int adi_spi_prepare_message(struct spi_controller *controller, struct spi
 static int adi_spi_unprepare_message(struct spi_controller *controller, struct spi_message *msg)
 {
 	struct adi_spi_controller *drv = spi_controller_get_devdata(controller);
+	struct adi_spi_device *chip = spi_get_ctldata(msg->spi);
+
+	if (chip->dma)
+		iowrite32(SPI_IMSK_CLR_ROM, &drv->regs->emaskcl);
 
 	adi_spi_disable(drv);
 	return 0;
@@ -689,17 +797,22 @@ static int adi_spi_setup(struct spi_device *spi)
 	if (of_property_read_bool(np, "adi,open-drain-mode"))
 		chip->control |= SPI_CTL_ODM;
 
-	if (of_property_read_bool(np, "adi,psse"))
-		chip->control |= SPI_CTL_PSSE;
-
 	if (spi->mode & SPI_CPOL)
 		chip->control |= SPI_CTL_CPOL;
 	if (spi->mode & SPI_CPHA)
 		chip->control |= SPI_CTL_CPHA;
 	if (spi->mode & SPI_LSB_FIRST)
 		chip->control |= SPI_CTL_LSBF;
-	chip->control |= SPI_CTL_MSTR;
-	chip->control &= ~SPI_CTL_ASSEL;
+
+	if (!spi_controller_is_target(spi->controller)) {
+		chip->control |= SPI_CTL_MSTR;
+		chip->control &= ~SPI_CTL_ASSEL;
+
+		if (of_property_read_bool(np, "adi,psse"))
+			chip->control |= SPI_CTL_PSSE;
+	} else {
+		chip->control |= SPI_CTL_EMISO;
+	}
 
 	return 0;
 }
@@ -748,6 +861,7 @@ static int adi_spi_probe(struct platform_device *pdev)
 	struct resource *mem;
 	struct clk *sclk;
 	int ret, err_irq;
+	bool spi_mode;
 
 	sclk = devm_clk_get(dev, "spi");
 	if (IS_ERR(sclk)) {
@@ -755,11 +869,15 @@ static int adi_spi_probe(struct platform_device *pdev)
 		return PTR_ERR(sclk);
 	}
 
-	controller = devm_spi_alloc_host(dev, sizeof(*drv_data));
-	if (!controller) {
-		dev_err(dev, "can not alloc spi_controller\n");
+	spi_mode = of_property_read_bool(dev->of_node, "spi-slave");
+	if (spi_mode)
+		controller = devm_spi_alloc_target(dev, sizeof(*drv_data));
+	else
+		controller = devm_spi_alloc_host(dev, sizeof(*drv_data));
+
+	if (!controller)
 		return -ENOMEM;
-	}
+
 	platform_set_drvdata(pdev, controller);
 
 	/* the mode bits supported by this driver */
@@ -769,9 +887,13 @@ static int adi_spi_probe(struct platform_device *pdev)
 
 	controller->dev.of_node = dev->of_node;
 	controller->bus_num = -1;
-	controller->num_chipselect = 8;
-	controller->use_gpio_descriptors = true;
-	controller->set_cs = adi_spi_set_cs;
+
+	if (!spi_mode) {
+		controller->num_chipselect = 8;
+		controller->use_gpio_descriptors = true;
+		controller->set_cs = adi_spi_set_cs;
+	}
+
 	controller->cleanup = adi_spi_cleanup;
 	controller->setup = adi_spi_setup;
 	controller->prepare_message = adi_spi_prepare_message;
@@ -804,10 +926,13 @@ static int adi_spi_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	iowrite32(SPI_CTL_MSTR | SPI_CTL_CPHA, &drv_data->regs->control);
-	iowrite32(0x0000FE00, &drv_data->regs->ssel);
-	iowrite32(0x0, &drv_data->regs->delay);
-	iowrite32(SPI_IMSK_SET_ROM, &drv_data->regs->emaskst);
+	if (!spi_mode) {
+		iowrite32(SPI_CTL_MSTR | SPI_CTL_CPHA, &drv_data->regs->control);
+		iowrite32(0x0000FE00, &drv_data->regs->ssel);
+		iowrite32(0x0, &drv_data->regs->delay);
+	}
+
+	iowrite32(SPI_STAT_ERR, &drv_data->regs->emaskcl);
 
 	controller->dma_tx = dma_request_chan(dev, "tx");
 	if (IS_ERR(controller->dma_tx)) {
