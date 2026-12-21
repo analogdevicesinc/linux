@@ -210,6 +210,7 @@ config IIO_ALL_ADI_DRIVERS
 	imply AD74115
 	imply AD74413R
 	imply ADI_IIO_FAKEDEV
+	imply AXI_AURORA_STATUS
 	imply LTC2688
 	imply MAX11410
 	imply AD5110

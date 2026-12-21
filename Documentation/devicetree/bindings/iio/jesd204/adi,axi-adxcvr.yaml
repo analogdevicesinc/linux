@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright 2026 Analog Devices Inc.
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/jesd204/adi,axi-adxcvr.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Analog Devices AXI ADXCVR transceiver control core
+
+maintainers:
+  - Michael Hennerich <michael.hennerich@analog.com>
+
+description: |
+  The AXI ADXCVR HDL core gives software access to the AMD/Xilinx GTXE2,
+  GTHE3, GTHE4 and GTYE4 transceivers: DRP, PLL and lane rate setup, PRBS,
+  and the statistical eye scan. It is normally used with the JESD204 link
+  layer cores, where the driver configures the transceivers and provides
+  the lane rate clocks.
+
+  When another core owns the reset and clocking of the transceivers, such
+  as an Aurora 64B/66B core, the driver only monitors the link: it neither
+  resets nor retunes the transceivers, provides no clocks and does not
+  register with the JESD204 framework. The eye scan, PRBS and loopback
+  controls stay available. The driver enables this mode when the HDL core
+  reports an external link owner, or when adi,external-link-owner is set.
+
+  https://wiki.analog.com/resources/fpga/docs/axi_adxcvr
+
+properties:
+  compatible:
+    const: adi,axi-adxcvr-1.0
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    minItems: 1
+    maxItems: 4
+
+  clock-names:
+    minItems: 1
+    maxItems: 4
+    items:
+      enum:
+        - conv        # Transceiver reference clock
+        - conv2       # Second reference clock, kept at the conv rate
+        - div40       # Lane rate / 40 device clock, set by the driver
+        - s_axi_aclk  # AXI interface clock, kept enabled
+
+  "#address-cells":
+    const: 1
+
+  "#size-cells":
+    const: 0
+
+  "#clock-cells":
+    enum: [0, 1]
+
+  clock-output-names:
+    minItems: 1
+    maxItems: 3
+    description: |
+      Names of the lane rate clock, the out clock and the QPLL clock.
+
+  label:
+    description:
+      Name of the transceiver, for pairing it with other devices.
+
+  adi,sys-clk-select:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [0, 2, 3]
+    description: |
+      PLL that drives the transceivers, see include/dt-bindings/jesd204/adxcvr.h.
+      0: CPLL, 2: QPLL1, 3: QPLL (QPLL0).
+
+  adi,out-clk-select:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 2, 3, 4, 5]
+    description: |
+      Source of the transceiver out clock, see include/dt-bindings/jesd204/adxcvr.h.
+      1: OUTCLKPCS, 2: OUTCLKPMA, 3: REFCLK, 4: REFCLK/2, 5: PROGDIVCLK.
+
+  adi,use-lpm-enable:
+    type: boolean
+    description:
+      Use the low-power mode (LPM) equalizer instead of the DFE. With an
+      external link owner, it must match the equalizer that owner selects,
+      as the eye scan data format depends on it.
+
+  adi,use-cpll-enable:
+    type: boolean
+    deprecated: true
+    description: Legacy CPLL selection, use adi,sys-clk-select.
+
+  adi,vco-min-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Minimum CPLL VCO frequency.
+
+  adi,vco-max-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Maximum CPLL VCO frequency.
+
+  adi,vco0-min-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Minimum QPLL0 VCO frequency.
+
+  adi,vco0-max-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Maximum QPLL0 VCO frequency.
+
+  adi,vco1-min-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Minimum QPLL1 VCO frequency.
+
+  adi,vco1-max-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Maximum QPLL1 VCO frequency.
+
+  adi,jesd204-fsm-delayed-start-ms:
+    description: Delay before the driver starts the JESD204 state machine.
+
+  adi,external-link-owner:
+    type: boolean
+    description:
+      Another core owns the reset and clocking of the transceivers. Set it
+      for every such link; HDL cores from version 17.06.a also report it.
+
+  adi,lane-rate-khz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Lane rate set by the external link owner. Required in that mode, as
+      the driver then has no clock to derive it from.
+
+  adi,rx-data-width:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      RX_DATA_WIDTH the external link owner configured in the transceiver,
+      in bits. The eye scan reports it so that sample counts scale to bits.
+    enum: [16, 20, 32, 40, 64, 80]
+    default: 40
+
+  jesd204-device:
+    type: boolean
+    description: The transceiver takes part in a JESD204 topology.
+
+  "#jesd204-cells":
+    const: 2
+
+  jesd204-inputs:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    description: JESD204 devices that feed this one, see jesd204-device-props.yaml.
+
+required:
+  - compatible
+  - reg
+
+allOf:
+  - if:
+      required:
+        - adi,external-link-owner
+    then:
+      required:
+        - adi,lane-rate-khz
+    else:
+      required:
+        - clocks
+        - clock-names
+        - "#clock-cells"
+        - clock-output-names
+        - adi,sys-clk-select
+        - adi,out-clk-select
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/jesd204/adxcvr.h>
+
+    axi-adxcvr-rx@84a60000 {
+        compatible = "adi,axi-adxcvr-1.0";
+        reg = <0x84a60000 0x1000>;
+
+        clocks = <&si570_2>, <&si570_2>;
+        clock-names = "conv", "div40";
+
+        adi,sys-clk-select = <XCVR_QPLL>;
+        adi,out-clk-select = <XCVR_REFCLK>;
+        adi,use-lpm-enable;
+
+        #clock-cells = <1>;
+        clock-output-names = "adc_gt_clk", "rx_out_clk";
+    };
+
+  - |
+    /* Transceiver of an Aurora 64B/66B link */
+    axi-adxcvr@84a60000 {
+        compatible = "adi,axi-adxcvr-1.0";
+        reg = <0x84a60000 0x10000>;
+
+        clocks = <&si570_2>, <&pl_clk0>;
+        clock-names = "conv", "s_axi_aclk";
+
+        label = "axi-adxcvr-aurora-a";
+        adi,external-link-owner;
+        adi,lane-rate-khz = <10312500>;
+        adi,rx-data-width = <32>;
+    };
+...

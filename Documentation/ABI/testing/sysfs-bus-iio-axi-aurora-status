@@ -1,0 +1,152 @@
+What:		/sys/bus/iio/devices/iio:deviceX/channel_up
+What:		/sys/bus/iio/devices/iio:deviceX/gt_pll_lock
+What:		/sys/bus/iio/devices/iio:deviceX/mmcm_locked
+What:		/sys/bus/iio/devices/iio:deviceX/payload_locked
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Live state of the Aurora 64B/66B link, as 0 or 1: the channel
+		is up, the transceiver PLL is locked, the user clock MMCM is
+		locked, and the PRBS-31 payload checker is locked to the
+		received data.
+
+What:		/sys/bus/iio/devices/iio:deviceX/lane_up_mask
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Lanes that are up, as a decimal bit mask with bit N for lane N.
+
+What:		/sys/bus/iio/devices/iio:deviceX/num_lanes
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Number of lanes of the Aurora link.
+
+What:		/sys/bus/iio/devices/iio:deviceX/soft_errors
+What:		/sys/bus/iio/devices/iio:deviceX/hard_errors
+What:		/sys/bus/iio/devices/iio:deviceX/link_drops
+What:		/sys/bus/iio/devices/iio:deviceX/payload_errors
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Unsigned 32-bit counters, wrapping, since the last clear:
+		user clock cycles with a soft error, hard error assertions,
+		falling edges of channel up, and payload words that failed
+		the PRBS-31 check.
+
+What:		/sys/bus/iio/devices/iio:deviceX/gt_recoveries
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Unsigned 32-bit counter, wrapping, since the last clear, of
+		the GT resets (pma_init pulses) the HDL core gave by itself:
+		when the transceiver PLL lock stayed low, and, with the GT
+		PRBS controls, when the GT PRBS pattern went back to 0. Only
+		present when the HDL core has the GT reset recovery.
+
+What:		/sys/bus/iio/devices/iio:deviceX/payload_words
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Unsigned 64-bit count of payload words checked since the last
+		clear.
+
+What:		/sys/bus/iio/devices/iio:deviceX/payload_enable
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Write 1 to send the PRBS-31 payload over the link, 0 to stop
+		it. Reads back the current setting.
+
+What:		/sys/bus/iio/devices/iio:deviceX/clear_counters
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Write 1 to clear all error, link drop and payload counters.
+
+What:		/sys/bus/iio/devices/iio:deviceX/inject_payload_error
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Write 1 to corrupt one transmitted payload word, so that the
+		checker at the far end counts one error.
+
+What:		/sys/bus/iio/devices/iio:deviceX/xcvr_label
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Label of the AXI ADXCVR device of the link transceivers, as
+		named by the adi,xcvr device tree property. Only present when
+		that property is set.
+
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_loopback
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Versal GTM only, present when the device tree gives the GT quad
+		register window, for lanes 0 to 3. Loopback mode of lane Y, set
+		through the A_LOOPBACK attribute of the channel with
+		LOOPBACK_PIN_EN cleared: 0 normal, 1 near-end PCS, 2 near-end
+		PMA, 4 far-end PMA, 6 far-end PCS. Reads fail with -ENODATA
+		while the fabric loopback pins are in control.
+
+		Like all laneY_gt_* attributes, it fails with -EAGAIN until the
+		RX reset has been done for 4 seconds without a link drop or a
+		GT reset of the HDL core (see gt_recoveries), as the GTM
+		rewrites its attributes after a reset (AMD AR 000036642).
+		Writing a loopback mode restarts that wait.
+
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_select
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_counter_reset
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_error_inject
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Versal GTM only. PRBS generator and checker pattern (0 off, 7,
+		9, 15, 23 or 31 for PRBS7 to PRBS31), checker counter reset and
+		single error injection, for writes of 1. The HDL core drives
+		these controls for the whole quad, so the attribute of any lane
+		acts on all lanes. They fail with -EOPNOTSUPP when the HDL core
+		does not drive the GT PRBS pins. Running a PRBS pattern stops
+		the Aurora traffic, so the link goes down. When gt_recoveries
+		is present, the HDL core resets the GT when the pattern goes
+		back to 0, which brings the link back.
+
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_locked
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_errors
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_cycles
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_prbs_ber
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Versal GTM only. State of the PRBS checker of lane Y: locked
+		(0 or 1), bit errors and RX cycles counted since the last
+		counter reset (64-bit decimal), and the bit error ratio, as
+		errors / (cycles * 80) in the form 1.234e-09. With the 64-bit
+		RX interface of an Aurora 64B/66B link, the RX cycle counter
+		advances by the lane rate / 80 per second (measured on a
+		VPK180), so each cycle stands for 80 bits.
+
+What:		/sys/bus/iio/devices/iio:deviceX/laneY_gt_eq_codes
+Date:		December 2026
+KernelVersion:	6.12
+Contact:	Travis F. Collins <travis.collins@analog.com>
+Description:
+		Versal GTM only. The 21 receiver adaptation loop codes of lane
+		Y (digital monitor registers 0x0887 to 0x089B of AMD AM017), as
+		space separated 32-bit hex words. The first read after a GT
+		reset puts the digital monitor in use mode; the values need a
+		running DMONITORCLK.
