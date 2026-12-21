@@ -25,8 +25,6 @@
 #ifndef _INTEL_DISPLAY_H_
 #define _INTEL_DISPLAY_H_
 
-#include <drm/drm_util.h>
-
 #include "intel_display_reg_defs.h"
 #include "intel_display_limits.h"
 

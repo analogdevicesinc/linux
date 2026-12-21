@@ -1020,11 +1020,19 @@ static void skl_dpll0_update(struct intel_display *display,
 	val = intel_de_read(display, DPLL_CTRL1);
 
 	if (drm_WARN_ON(display->drm,
-			(val & (DPLL_CTRL1_HDMI_MODE(SKL_DPLL0) |
-				DPLL_CTRL1_SSC(SKL_DPLL0) |
-				DPLL_CTRL1_OVERRIDE(SKL_DPLL0))) !=
-			DPLL_CTRL1_OVERRIDE(SKL_DPLL0)))
+			val & (DPLL_CTRL1_HDMI_MODE(SKL_DPLL0) |
+			       DPLL_CTRL1_SSC(SKL_DPLL0))))
 		return;
+
+	/*
+	 * On most (all?) systems DPLL0 gets enabled without
+	 * DPLL_CTRL1_OVERRIDE being set during S3 resume.
+	 * Don't WARN about a DPLL_CTRL1_OVERRIDE mismatch.
+	 */
+	if ((val & DPLL_CTRL1_OVERRIDE(SKL_DPLL0)) == 0) {
+		drm_dbg_kms(display->drm, "DPLL0 override bit not set\n");
+		return;
+	}
 
 	switch (val & DPLL_CTRL1_LINK_RATE_MASK(SKL_DPLL0)) {
 	case DPLL_CTRL1_LINK_RATE(DPLL_CTRL1_LINK_RATE_810, SKL_DPLL0):
@@ -3014,7 +3022,7 @@ static int intel_cdclk_update_crtc_min_cdclk(struct intel_atomic_state *state,
 
 	cdclk_state->min_cdclk[crtc->pipe] = new_min_cdclk;
 
-	ret = intel_atomic_lock_global_state(&cdclk_state->base);
+	ret = intel_atomic_lock_global_state(state, &cdclk_state->base);
 	if (ret)
 		return ret;
 
@@ -3061,7 +3069,7 @@ static int intel_cdclk_update_crtc_min_voltage_level(struct intel_atomic_state *
 
 	cdclk_state->min_voltage_level[crtc->pipe] = new_min_voltage_level;
 
-	ret = intel_atomic_lock_global_state(&cdclk_state->base);
+	ret = intel_atomic_lock_global_state(state, &cdclk_state->base);
 	if (ret)
 		return ret;
 
@@ -3104,7 +3112,7 @@ int intel_cdclk_update_dbuf_bw_min_cdclk(struct intel_atomic_state *state,
 
 	cdclk_state->dbuf_bw_min_cdclk = new_min_cdclk;
 
-	ret = intel_atomic_lock_global_state(&cdclk_state->base);
+	ret = intel_atomic_lock_global_state(state, &cdclk_state->base);
 	if (ret)
 		return ret;
 
@@ -3195,7 +3203,7 @@ static int bxt_compute_min_voltage_level(struct intel_atomic_state *state)
 
 		cdclk_state->min_voltage_level[crtc->pipe] = min_voltage_level;
 
-		ret = intel_atomic_lock_global_state(&cdclk_state->base);
+		ret = intel_atomic_lock_global_state(state, &cdclk_state->base);
 		if (ret)
 			return ret;
 	}
@@ -3455,7 +3463,7 @@ static int intel_cdclk_modeset_checks(struct intel_atomic_state *state,
 	new_cdclk_state->active_pipes =
 		intel_calc_active_pipes(state, old_cdclk_state->active_pipes);
 
-	ret = intel_atomic_lock_global_state(&new_cdclk_state->base);
+	ret = intel_atomic_lock_global_state(state, &new_cdclk_state->base);
 	if (ret)
 		return ret;
 
@@ -3511,7 +3519,7 @@ int intel_cdclk_state_set_joined_mbus(struct intel_atomic_state *state, bool joi
 	cdclk_state->actual.joined_mbus = joined_mbus;
 	cdclk_state->logical.joined_mbus = joined_mbus;
 
-	return intel_atomic_lock_global_state(&cdclk_state->base);
+	return intel_atomic_lock_global_state(state, &cdclk_state->base);
 }
 
 int intel_cdclk_init(struct intel_display *display)
@@ -3565,12 +3573,12 @@ static int intel_modeset_calc_cdclk(struct intel_atomic_state *state)
 		 * Also serialize commits across all crtcs
 		 * if the actual hw needs to be poked.
 		 */
-		ret = intel_atomic_serialize_global_state(&new_cdclk_state->base);
+		ret = intel_atomic_serialize_global_state(state, &new_cdclk_state->base);
 		if (ret)
 			return ret;
 	} else if (intel_cdclk_changed(&old_cdclk_state->logical,
 				       &new_cdclk_state->logical)) {
-		ret = intel_atomic_lock_global_state(&new_cdclk_state->base);
+		ret = intel_atomic_lock_global_state(state, &new_cdclk_state->base);
 		if (ret)
 			return ret;
 	} else {
@@ -3674,7 +3682,7 @@ int intel_cdclk_atomic_check(struct intel_atomic_state *state)
 
 	if (new_cdclk_state &&
 	    old_cdclk_state->force_min_cdclk != new_cdclk_state->force_min_cdclk) {
-		ret = intel_atomic_lock_global_state(&new_cdclk_state->base);
+		ret = intel_atomic_lock_global_state(state, &new_cdclk_state->base);
 		if (ret)
 			return ret;
 

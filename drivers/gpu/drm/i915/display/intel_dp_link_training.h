@@ -6,9 +6,7 @@
 #ifndef __INTEL_DP_LINK_TRAINING_H__
 #define __INTEL_DP_LINK_TRAINING_H__
 
-#include <drm/display/drm_dp_helper.h>
-
-#include "intel_dp_link_caps.h"
+#include <drm/display/drm_dp.h>
 
 struct intel_atomic_state;
 struct intel_connector;

@@ -1151,6 +1151,9 @@ struct intel_crtc_state {
 	 * work correctly, we need to track this at runtime.*/
 	bool sdvo_tv_clock;
 
+	/* Use spread spectrum clock (SSC)? */
+	bool ssc;
+
 	/*
 	 * crtc bandwidth limit, don't increase pipe bpp or clock if not really
 	 * required. This is set in the 2nd loop of calling encoder's

@@ -14,7 +14,7 @@
 #include <drm/intel/display_parent_interface.h>
 
 #include "intel_display.h"
-#include "intel_display_core.h"
+#include "intel_display_power.h"
 #include "intel_display_device.h"
 #include "intel_display_driver.h"
 #include "intel_display_irq.h"
@@ -271,6 +271,7 @@ void xe_display_pm_suspend_late(struct xe_device *xe)
 		return;
 
 	intel_display_driver_pm_suspend_late(display, s2idle);
+	intel_display_driver_mmio_suspend_late(display);
 }
 
 void xe_display_pm_resume_early(struct xe_device *xe)
@@ -280,6 +281,7 @@ void xe_display_pm_resume_early(struct xe_device *xe)
 	if (!xe->info.probe_display)
 		return;
 
+	intel_display_driver_mmio_resume_early(display);
 	intel_display_driver_pm_resume_early(display);
 }
 
@@ -379,6 +381,7 @@ void xe_display_pm_runtime_suspend_late(struct xe_device *xe)
 	}
 
 	intel_display_driver_pm_runtime_suspend_late(display);
+	intel_display_driver_mmio_suspend_late(display);
 }
 
 /* before irq resume */
@@ -392,6 +395,7 @@ void xe_display_pm_runtime_resume_early(struct xe_device *xe)
 	if (xe->d3cold.allowed)
 		return;
 
+	intel_display_driver_mmio_resume_early(display);
 	intel_display_driver_pm_runtime_resume_early(display);
 }
 

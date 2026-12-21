@@ -284,9 +284,9 @@ bool intel_de_unclaimed_mmio_detected(struct intel_display *display)
 		return false;
 
 	if (display->mmio.funcs->check_for_unclaimed_mmio_needs_lock) {
-		spin_lock_irq(&display->mmio.lock);
+		raw_spin_lock_irq(&display->mmio.lock);
 		ret = display->mmio.funcs->check_for_unclaimed_mmio(display);
-		spin_unlock_irq(&display->mmio.lock);
+		raw_spin_unlock_irq(&display->mmio.lock);
 	} else {
 		ret = display->mmio.funcs->check_for_unclaimed_mmio(display);
 	}
@@ -341,7 +341,7 @@ __mmio_lock_pre(struct intel_display *display, unsigned long *irqflags,
 		const unsigned int mmio_flags)
 {
 	if (mmio_flags & __MMIO_LOCK)
-		spin_lock_irqsave(&display->mmio.lock, *irqflags);
+		raw_spin_lock_irqsave(&display->mmio.lock, *irqflags);
 }
 
 static __always_inline void
@@ -349,7 +349,7 @@ __mmio_lock_post(struct intel_display *display, unsigned long irqflags,
 		 const unsigned int mmio_flags)
 {
 	if (mmio_flags & __MMIO_LOCK)
-		spin_unlock_irqrestore(&display->mmio.lock, irqflags);
+		raw_spin_unlock_irqrestore(&display->mmio.lock, irqflags);
 }
 
 static __always_inline bool
@@ -594,46 +594,35 @@ static const struct intel_mmio_funcs ptl_mmio_funcs = {
 	.write = ptl_mmio_write,
 };
 
-static bool driver_is_i915(void)
-{
-#ifdef I915
-	return true;
-#else
-	return false;
-#endif
-}
-
 void intel_de_init(struct intel_display *display)
 {
 	display->mmio.regs = intel_parent_mmio_regs(display);
 
-	spin_lock_init(&display->mmio.lock);
+	raw_spin_lock_init(&display->mmio.lock);
 
 	/*
-	 * TODO: enable unclaimed register detection
-	 * (ideally without the lock) for xe and get
-	 * rid of driver_is_i915().
+	 * TODO: On BMG FPGA_DBG_RM_NOCLAIM is stuck on
+	 * while PG1 is disabled. Thus unclaimed register
+	 * detection will give false positives while DC5/6
+	 * is possible. For now disable it altogether.
 	 */
-	if (driver_is_i915()) {
-		if (DISPLAY_VER(display) >= 12)
-			display->mmio.funcs = &tgl_mmio_funcs;
-		else if (DISPLAY_VER(display) >= 9 ||
-			 display->platform.broadwell || display->platform.haswell)
-			display->mmio.funcs = &hsw_mmio_funcs;
-		else if (display->platform.valleyview || display->platform.cherryview)
-			display->mmio.funcs = &vlv_mmio_funcs;
-		else if (DISPLAY_VER(display) >= 6)
-			display->mmio.funcs = &snb_mmio_funcs;
-		else
-			display->mmio.funcs = &i9xx_mmio_funcs;
-	} else {
-		if (DISPLAY_VER(display) >= 30)
-			display->mmio.funcs = &ptl_mmio_funcs;
-		else if (DISPLAY_VER(display) >= 20)
-			display->mmio.funcs = &lnl_mmio_funcs;
-		else
-			display->mmio.funcs = &i9xx_mmio_funcs;
-	}
+	if (display->platform.battlemage)
+		display->mmio.funcs = &i9xx_mmio_funcs;
+	else if (DISPLAY_VER(display) >= 30)
+		display->mmio.funcs = &ptl_mmio_funcs;
+	else if (DISPLAY_VER(display) >= 20)
+		display->mmio.funcs = &lnl_mmio_funcs;
+	else if (DISPLAY_VER(display) >= 12)
+		display->mmio.funcs = &tgl_mmio_funcs;
+	else if (DISPLAY_VER(display) >= 9 ||
+		 display->platform.broadwell || display->platform.haswell)
+		display->mmio.funcs = &hsw_mmio_funcs;
+	else if (display->platform.valleyview || display->platform.cherryview)
+		display->mmio.funcs = &vlv_mmio_funcs;
+	else if (DISPLAY_VER(display) >= 6)
+		display->mmio.funcs = &snb_mmio_funcs;
+	else
+		display->mmio.funcs = &i9xx_mmio_funcs;
 
 	if (display->mmio.funcs->check_for_unclaimed_mmio)
 		WRITE_ONCE(display->mmio.unclaimed_mmio_check, true);
