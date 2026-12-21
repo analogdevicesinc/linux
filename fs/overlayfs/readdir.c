@@ -15,6 +15,7 @@
 #include <linux/cred.h>
 #include <linux/ratelimit.h>
 #include <linux/overflow.h>
+#include <linux/sched/signal.h>
 #include "overlayfs.h"
 
 struct ovl_cache_entry {
@@ -28,6 +29,7 @@ struct ovl_cache_entry {
 	bool is_upper;
 	bool is_whiteout;
 	bool check_xwhiteout;
+	bool looked_up;
 	const char *c_name;
 	int c_len;
 	char name[];
@@ -199,6 +201,7 @@ static struct ovl_cache_entry *ovl_cache_entry_new(struct ovl_readdir_data *rdd,
 	p->is_whiteout = false;
 	/* Defer check for overlay.whiteout to ovl_iterate() */
 	p->check_xwhiteout = rdd->in_xwhiteouts_dir && d_type == DT_REG;
+	p->looked_up = false;
 
 	if (c_name && c_name != name) {
 		p->c_name = c_name;
@@ -350,6 +353,15 @@ static bool ovl_fill_merge(struct dir_context *ctx, const char *name,
 	return ret >= 0;
 }
 
+/* True if a signal or a lack of memory may have caused @err */
+static bool ovl_lookup_cut_short(int err)
+{
+	/* A layer can report a kill as another error */
+	if (err && err != -ENOENT && fatal_signal_pending(current))
+		return true;
+	return err == -EINTR || err == -ERESTARTSYS || err == -ENOMEM;
+}
+
 static int ovl_check_whiteouts(const struct path *path, struct ovl_readdir_data *rdd)
 {
 	struct dentry *dentry, *dir = path->dentry;
@@ -364,8 +376,8 @@ static int ovl_check_whiteouts(const struct path *path, struct ovl_readdir_data 
 		if (!IS_ERR(dentry)) {
 			p->is_whiteout = ovl_is_whiteout(dentry);
 			dput(dentry);
-		} else if (PTR_ERR(dentry) == -EINTR) {
-			return -EINTR;
+		} else if (ovl_lookup_cut_short(PTR_ERR(dentry))) {
+			return PTR_ERR(dentry);
 		}
 	}
 
@@ -598,12 +610,15 @@ static int ovl_cache_update(const struct path *path, struct ovl_cache_entry *p, 
 		}
 	}
 	/* This checks also for xwhiteouts */
-	this = lookup_one(mnt_idmap(path->mnt), &QSTR_LEN(p->name, p->len), dir);
+	this = lookup_noperm(&QSTR_LEN(p->name, p->len), dir);
+	if (IS_ERR(this) && ovl_lookup_cut_short(PTR_ERR(this)))
+		return PTR_ERR(this);
 	if (IS_ERR_OR_NULL(this) || !this->d_inode) {
-		/* Mark a stale entry */
-		p->is_whiteout = true;
-		if (IS_ERR(this)) {
-			err = PTR_ERR(this);
+		err = PTR_ERR_OR_ZERO(this);
+		/* Hide a name only if absent */
+		if (!err || err == -ENOENT)
+			p->is_whiteout = true;
+		if (err) {
 			this = NULL;
 			goto fail;
 		}
@@ -621,6 +636,10 @@ get:
 
 		statpath.dentry = this;
 		err = vfs_getattr(&statpath, &stat, STATX_INO, 0);
+		if (ovl_lookup_cut_short(err)) {
+			dput(this);
+			return err;
+		}
 		if (err)
 			goto fail;
 
@@ -640,6 +659,8 @@ get:
 	}
 
 out:
+	/* Look up only once, so that a lasting error can't stall a listing */
+	p->looked_up = true;
 	p->ino = ino;
 	dput(this);
 	return err;
@@ -896,7 +917,7 @@ static int ovl_iterate_merged(struct file *file, struct dir_context *ctx)
 	while (od->cursor != &od->cache->entries) {
 		p = list_entry(od->cursor, struct ovl_cache_entry, l_node);
 		if (!p->is_whiteout) {
-			if (!p->ino || p->check_xwhiteout) {
+			if (!p->looked_up && (!p->ino || p->check_xwhiteout)) {
 				err = ovl_cache_update(&file->f_path, p, !p->ino);
 				if (err)
 					return err;
