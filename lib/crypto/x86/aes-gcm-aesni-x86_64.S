@@ -57,12 +57,14 @@
 // implementation does *not* use 256-bit vectors, as AES is not supported on
 // 256-bit vectors until the VAES feature (which this file doesn't target).
 //
-// The specific CPU feature prerequisites are AES-NI and PCLMULQDQ, plus SSE4.1
-// for the *_aesni functions or AVX for the *_aesni_avx ones.  (But it seems
-// there are no CPUs that support AES-NI without also PCLMULQDQ and SSE4.1.)
+// The specific CPU feature prerequisites are AES-NI, PCLMULQDQ, and SSE4.1,
+// plus AVX for the *_aesni_avx functions.  (Note that *_aesni_avx doesn't
+// VEX-encode all instructions, so it still uses legacy SSE4.1 instructions.
+// In practice every CPU with AES-NI also has PCLMULQDQ and SSE4.1.)
 //
-// The design generally follows that of aes-gcm-vaes-avx512.S, and that file is
-// more thoroughly commented.  This file has the following notable changes:
+// The design generally follows that of aes-gcm-vaes-avx512.S, while
+// gf128hash-pclmul.S documents the GHASH math.  Relative to
+// aes-gcm-vaes-avx512.S, this file has the following notable changes:
 //
 //    - The vector length is fixed at 128-bit, i.e. xmm registers.  This means
 //      there is only one AES block (and GHASH block) per register.
@@ -113,46 +115,62 @@
 //
 //      An additional 0.25 pclmulqdq per block (2 per 8 blocks) could be
 //      saved by using a multiplication-less reduction method.  We don't do that
-//      because it would require a large number of shift and xor instructions,
+//      because it would require a large number of shift and XOR instructions,
 //      making it less worthwhile and likely harmful on newer CPUs.
 //
 //      It does make sense to sometimes use a different reduction optimization
-//      that saves a pclmulqdq, though: precompute the hash key times x^64, and
-//      multiply the low half of the data block by the hash key with the extra
-//      factor of x^64.  This eliminates one step of the reduction.  However,
-//      this is incompatible with Karatsuba multiplication.  Therefore, for
-//      multi-block processing we use Karatsuba multiplication with a regular
-//      reduction.  For single-block processing, we use the x^64 optimization.
+//      that saves a pclmulqdq, though: precompute H^1 * x^-64 mod G(x) (in
+//      POLYVAL's representation; see gf128hash-pclmul.S), and multiply the low
+//      half of the data block by it.  This eliminates one step of the
+//      reduction.  However, this is incompatible with Karatsuba
+//      multiplication.  Therefore, for multi-block processing we use Karatsuba
+//      multiplication with a 2-step reduction.  For single-block processing,
+//      we use the 1-step reduction with H^1 * x^-64.
 
 #include <linux/linkage.h>
 
 .section .rodata
 .p2align 4
+
+	// pshufb mask that reverses the order of the bytes in a 16-byte block
 .Lbswap_mask:
-	.octa   0x000102030405060708090a0b0c0d0e0f
+	.octa	0x000102030405060708090a0b0c0d0e0f
+
+	// (G(x) - x^128 - 1) / x^64 = x^63 + x^62 + x^57, the constant used to
+	// multiply by x^-64 mod G(x)
 .Lgfpoly:
 	.quad	0xc200000000000000
+
+	// Counter increment (1 AES block)
 .Lone:
 	.quad	1
-.Lgfpoly_and_internal_carrybit:
-	.octa	0xc2000000000000010000000000000001
+
 	// Loading 16 bytes from '.Lzeropad_mask + 16 - len' produces a mask of
 	// 'len' 0xff bytes and the rest zeroes.
 .Lzeropad_mask:
 	.octa	0xffffffffffffffffffffffffffffffff
 	.octa	0
 
-// Offsets in struct aes_gcm_key_aesni
+	// Big-endian 1, for constructing J_0 = nonce || be32(1).
+.Lbe_one:
+	.long	0x01000000
+
+// Offsets in struct aes_gcm_key, using the 8-power non-permuted layout of
+// key->ghash.k: h_powers[0..7] holds H^8..H^1, h_powers_xored[i] holds the XOR
+// of the two 64-bit halves of h_powers[i], and h_times_xm64 holds
+// H^1 * x^-64 mod G(x).
 #define OFFSETOF_AESKEYLEN	0
 #define OFFSETOF_AESROUNDKEYS	16
-#define OFFSETOF_H_POWERS	272
-#define OFFSETOF_H_POWERS_XORED	400
-#define OFFSETOF_H_TIMES_X64	464
+#define OFFSETOF_H_POWERS_XORED	(256 + 0)
+#define OFFSETOF_H_POWERS	(256 + 128)
+#define OFFSETOFEND_H_POWERS	(256 + 256)
+#define OFFSETOF_H_TIMES_XM64	(256 + 304)
+#define OFFSETOF_AUTHTAG_LEN	(256 + 320)
 
 .text
 
 // Do a vpclmulqdq, or fall back to a movdqa and a pclmulqdq.  The fallback
-// assumes that all operands are distinct and that any mem operand is aligned.
+// assumes that \src1 and \dst are distinct registers.
 .macro	_vpclmulqdq	imm, src1, src2, dst
 .if USE_AVX
 	vpclmulqdq	\imm, \src1, \src2, \dst
@@ -163,7 +181,7 @@
 .endm
 
 // Do a vpshufb, or fall back to a movdqa and a pshufb.  The fallback assumes
-// that all operands are distinct and that any mem operand is aligned.
+// that \src1 and \dst are distinct registers.
 .macro	_vpshufb	src1, src2, dst
 .if USE_AVX
 	vpshufb		\src1, \src2, \dst
@@ -174,7 +192,7 @@
 .endm
 
 // Do a vpand, or fall back to a movdqu and a pand.  The fallback assumes that
-// all operands are distinct.
+// \src2 and \dst are distinct registers.
 .macro	_vpand		src1, src2, dst
 .if USE_AVX
 	vpand		\src1, \src2, \dst
@@ -206,13 +224,33 @@
 .endif
 .endm
 
-// Load 1 <= %ecx <= 15 bytes from the pointer \src into the xmm register \dst
+// Do one AES round on \dst using the unaligned round key at \round_key_mem.
+.macro	_aesenc_1x	round_key_mem, dst, tmp
+.if USE_AVX
+	vaesenc		\round_key_mem, \dst, \dst
+.else
+	movdqu		\round_key_mem, \tmp
+	aesenc		\tmp, \dst
+.endif
+.endm
+
+// Do the final AES round on \dst using the unaligned round key at \round_key_mem.
+.macro	_aesenclast_1x	round_key_mem, dst, tmp
+.if USE_AVX
+	vaesenclast	\round_key_mem, \dst, \dst
+.else
+	movdqu		\round_key_mem, \tmp
+	aesenclast	\tmp, \dst
+.endif
+.endm
+
+// Load 1 <= %ecx <= 16 bytes from the pointer \src into the xmm register \dst
 // and zeroize any remaining bytes.  Clobbers %rax, %rcx, and \tmp{64,32}.
 .macro	_load_partial_block	src, dst, tmp64, tmp32
 	sub		$8, %ecx		// LEN - 8
 	jle		.Lle8\@
 
-	// Load 9 <= LEN <= 15 bytes.
+	// Load 9 <= LEN <= 16 bytes.
 	movq		(\src), \dst		// Load first 8 bytes
 	mov		(\src, %rcx), %rax	// Load last 8 bytes
 	neg		%ecx
@@ -245,18 +283,18 @@
 .Ldone\@:
 .endm
 
-// Store 1 <= %ecx <= 15 bytes from the xmm register \src to the pointer \dst.
-// Clobbers %rax, %rcx, and %rsi.
-.macro	_store_partial_block	src, dst
+// Store 1 <= %ecx <= 16 bytes from the xmm register \src to the pointer \dst.
+// Clobbers %rax, %rcx, and \tmp{64,32}.
+.macro	_store_partial_block	src, dst, tmp64, tmp32
 	sub		$8, %ecx		// LEN - 8
 	jl		.Llt8\@
 
-	// Store 8 <= LEN <= 15 bytes.
+	// Store 8 <= LEN <= 16 bytes.
 	pextrq		$1, \src, %rax
-	mov		%ecx, %esi
+	mov		%ecx, \tmp32
 	shl		$3, %ecx
 	ror		%cl, %rax
-	mov		%rax, (\dst, %rsi)	// Store last LEN - 8 bytes
+	mov		%rax, (\dst, \tmp64)	// Store last LEN - 8 bytes
 	movq		\src, (\dst)		// Store first 8 bytes
 	jmp		.Ldone\@
 
@@ -266,10 +304,10 @@
 
 	// Store 4 <= LEN <= 7 bytes.
 	pextrd		$1, \src, %eax
-	mov		%ecx, %esi
+	mov		%ecx, \tmp32
 	shl		$3, %ecx
 	ror		%cl, %eax
-	mov		%eax, (\dst, %rsi)	// Store last LEN - 4 bytes
+	mov		%eax, (\dst, \tmp64)	// Store last LEN - 4 bytes
 	movd		\src, (\dst)		// Store first 4 bytes
 	jmp		.Ldone\@
 
@@ -284,31 +322,33 @@
 .Ldone\@:
 .endm
 
-// Do one step of GHASH-multiplying \a by \b and storing the reduced product in
-// \b.  To complete all steps, this must be invoked with \i=0 through \i=9.
-// \a_times_x64 must contain \a * x^64 in reduced form, \gfpoly must contain the
-// .Lgfpoly constant, and \t0-\t1 must be temporary registers.
-.macro	_ghash_mul_step	i, a, a_times_x64, b, gfpoly, t0, t1
+// Do one step of setting \b = dot(\a, \b) (POLYVAL multiplication; see
+// gf128hash-pclmul.S), using the 1-step reduction.  \a_times_xm64 must contain
+// \a * x^-64 mod G(x), \gfpoly must contain .Lgfpoly in its low qword, and \t0
+// and \t1 are temporary registers.  All register operands must be distinct and
+// must be preserved across steps.  To complete all steps, this must be invoked
+// with \i=0 through \i=9.
+.macro	_ghash_mul_step	i, a, a_times_xm64, b, gfpoly, t0, t1
 
-	// MI = (a_L * b_H) + ((a*x^64)_L * b_L)
+	// MI = (a_L * b_H) + ((a*x^-64)_L * b_L)
 .if \i == 0
 	_vpclmulqdq	$0x01, \a, \b, \t0
 .elseif \i == 1
-	_vpclmulqdq	$0x00, \a_times_x64, \b, \t1
+	_vpclmulqdq	$0x00, \a_times_xm64, \b, \t1
 .elseif \i == 2
 	pxor		\t1, \t0
 
-	// HI = (a_H * b_H) + ((a*x^64)_H * b_L)
+	// HI = (a_H * b_H) + ((a*x^-64)_H * b_L)
 .elseif \i == 3
 	_vpclmulqdq	$0x11, \a, \b, \t1
 .elseif \i == 4
-	pclmulqdq	$0x10, \a_times_x64, \b
+	pclmulqdq	$0x10, \a_times_xm64, \b
 .elseif \i == 5
 	pxor		\t1, \b
-.elseif \i == 6
 
 	// Fold MI into HI.
-	pshufd		$0x4e, \t0, \t1		// Swap halves of MI
+.elseif \i == 6
+	pshufd		$0x4e, \t0, \t1		// MI_H + MI_L * x^64
 .elseif \i == 7
 	pclmulqdq	$0x00, \gfpoly, \t0	// MI_L*(x^63 + x^62 + x^57)
 .elseif \i == 8
@@ -318,18 +358,11 @@
 .endif
 .endm
 
-// GHASH-multiply \a by \b and store the reduced product in \b.
-// See _ghash_mul_step for details.
-.macro	_ghash_mul	a, a_times_x64, b, gfpoly, t0, t1
-.irp i, 0,1,2,3,4,5,6,7,8,9
-	_ghash_mul_step	\i, \a, \a_times_x64, \b, \gfpoly, \t0, \t1
-.endr
-.endm
-
-// GHASH-multiply \a by \b and add the unreduced product to \lo, \mi, and \hi.
-// This does Karatsuba multiplication and must be paired with _ghash_reduce.  On
-// the first call, \lo, \mi, and \hi must be zero.  \a_xored must contain the
-// two halves of \a XOR'd together, i.e. a_L + a_H.  \b is clobbered.
+// Carryless-multiply \a by \b and add the unreduced product to \lo, \mi, and
+// \hi.  This does Karatsuba multiplication and must be paired with
+// _ghash_reduce.  On the first call, \lo, \mi, and \hi must be zero.  \a_xored
+// must contain the two halves of \a XOR'd together, i.e. a_L + a_H.  Clobbers
+// \b and \t0.  All operands must be distinct registers.
 .macro	_ghash_mul_noreduce	a, a_xored, b, lo, mi, hi, t0
 
 	// LO += a_L * b_L
@@ -350,7 +383,9 @@
 .endm
 
 // Reduce the product from \lo, \mi, and \hi, and store the result in \dst.
-// This assumes that _ghash_mul_noreduce was used.
+// This assumes that _ghash_mul_noreduce was used.  Clobbers \lo, \mi, and
+// \t0.  All operands must be distinct registers.  See gf128hash-pclmul.S for
+// the explanation of the reduction.
 .macro	_ghash_reduce	lo, mi, hi, dst, t0
 
 	movq		.Lgfpoly(%rip), \t0
@@ -374,14 +409,16 @@
 
 // Do the first step of the GHASH update of a set of 8 ciphertext blocks.
 //
-// The whole GHASH update does:
+// After byte-reversing the ciphertext blocks into M_0..M_7, the whole GHASH
+// update does:
 //
-//	GHASH_ACC = (blk0+GHASH_ACC)*H^8 + blk1*H^7 + blk2*H^6 + blk3*H^5 +
-//				blk4*H^4 + blk5*H^3 + blk6*H^2 + blk7*H^1
+//	GHASH_ACC = dot(M_0 + GHASH_ACC, H^8) + dot(M_1, H^7) +
+//		    dot(M_2, H^6) + dot(M_3, H^5) + dot(M_4, H^4) +
+//		    dot(M_5, H^3) + dot(M_6, H^2) + dot(M_7, H^1)
 //
 // This macro just does the first step: it does the unreduced multiplication
-// (blk0+GHASH_ACC)*H^8 and starts gathering the unreduced product in the xmm
-// registers LO, MI, and GHASH_ACC a.k.a. HI.  It also zero-initializes the
+// (M_0 + GHASH_ACC) * H^8 and starts gathering the unreduced product in the
+// xmm registers LO, MI, and GHASH_ACC a.k.a. HI.  It also zero-initializes the
 // inner block counter in %rax, which is a value that counts up by 8 for each
 // block in the set of 8 and is used later to index by 8*blknum and 16*blknum.
 //
@@ -389,7 +426,7 @@
 // _ghash_update_continue_8x use Karatsuba multiplication instead of schoolbook
 // multiplication.  See the file comment for more details about this choice.
 //
-// Both macros expect the ciphertext blocks blk[0-7] to be available at DST if
+// Both macros expect the 8 ciphertext blocks to be available at DST if
 // encrypting, or SRC if decrypting.  They also expect the precomputed hash key
 // powers H^i and their XOR'd-together halves to be available in the struct
 // pointed to by KEY.  Both macros clobber TMP[0-2].
@@ -398,10 +435,10 @@
 	// Initialize the inner block counter.
 	xor		%eax, %eax
 
-	// Load the highest hash key power, H^8.
-	movdqa		OFFSETOF_H_POWERS(KEY), TMP0
+	// Load the highest key power, H^8.
+	movdqu		OFFSETOF_H_POWERS(KEY), TMP0
 
-	// Load the first ciphertext block and byte-reflect it.
+	// Load the first ciphertext block and byte-reverse it.
 .if \enc
 	movdqu		(DST), TMP1
 .else
@@ -424,19 +461,20 @@
 	pclmulqdq	$0x11, TMP0, GHASH_ACC
 
 	// MI = (a_L + a_H) * (b_L + b_H)
-	pclmulqdq	$0x00, OFFSETOF_H_POWERS_XORED(KEY), MI
+	movq		OFFSETOF_H_POWERS_XORED(KEY), TMP1
+	pclmulqdq	$0x00, TMP1, MI
 .endm
 
 // Continue the GHASH update of 8 ciphertext blocks as described above by doing
-// an unreduced multiplication of the next ciphertext block by the next lowest
+// an unreduced multiplication of the next ciphertext block by the next lower
 // key power and accumulating the result into LO, MI, and GHASH_ACC a.k.a. HI.
-.macro	_ghash_update_continue_8x enc
+.macro	_ghash_update_continue_8x	enc
 	add		$8, %eax
 
-	// Load the next lowest key power.
-	movdqa		OFFSETOF_H_POWERS(KEY,%rax,2), TMP0
+	// Load the next lower key power.
+	movdqu		OFFSETOF_H_POWERS(KEY,%rax,2), TMP0
 
-	// Load the next ciphertext block and byte-reflect it.
+	// Load the next ciphertext block and byte-reverse it.
 .if \enc
 	movdqu		(DST,%rax,2), TMP1
 .else
@@ -487,145 +525,12 @@
 .endif
 .endm
 
-// void aes_gcm_precompute_##suffix(struct aes_gcm_key_aesni *key);
-//
-// Given the expanded AES key, derive the GHASH subkey and initialize the GHASH
-// related fields in the key struct.
-.macro	_aes_gcm_precompute
-
-	// Function arguments
-	.set	KEY,		%rdi
-
-	// Additional local variables.
-	// %xmm0-%xmm1 and %rax are used as temporaries.
-	.set	RNDKEYLAST_PTR,	%rsi
-	.set	H_CUR,		%xmm2
-	.set	H_POW1,		%xmm3	// H^1
-	.set	H_POW1_X64,	%xmm4	// H^1 * x^64
-	.set	GFPOLY,		%xmm5
-
-	// Encrypt an all-zeroes block to get the raw hash subkey.
-	movl		OFFSETOF_AESKEYLEN(KEY), %eax
-	lea		OFFSETOF_AESROUNDKEYS+6*16(KEY,%rax,4), RNDKEYLAST_PTR
-	movdqa		OFFSETOF_AESROUNDKEYS(KEY), H_POW1
-	lea		OFFSETOF_AESROUNDKEYS+16(KEY), %rax
-1:
-	aesenc		(%rax), H_POW1
-	add		$16, %rax
-	cmp		%rax, RNDKEYLAST_PTR
-	jne		1b
-	aesenclast	(RNDKEYLAST_PTR), H_POW1
-
-	// Preprocess the raw hash subkey as needed to operate on GHASH's
-	// bit-reflected values directly: reflect its bytes, then multiply it by
-	// x^-1 (using the backwards interpretation of polynomial coefficients
-	// from the GCM spec) or equivalently x^1 (using the alternative,
-	// natural interpretation of polynomial coefficients).
-	pshufb		.Lbswap_mask(%rip), H_POW1
-	movdqa		H_POW1, %xmm0
-	pshufd		$0xd3, %xmm0, %xmm0
-	psrad		$31, %xmm0
-	paddq		H_POW1, H_POW1
-	pand		.Lgfpoly_and_internal_carrybit(%rip), %xmm0
-	pxor		%xmm0, H_POW1
-
-	// Store H^1.
-	movdqa		H_POW1, OFFSETOF_H_POWERS+7*16(KEY)
-
-	// Compute and store H^1 * x^64.
-	movq		.Lgfpoly(%rip), GFPOLY
-	pshufd		$0x4e, H_POW1, %xmm0
-	_vpclmulqdq	$0x00, H_POW1, GFPOLY, H_POW1_X64
-	pxor		%xmm0, H_POW1_X64
-	movdqa		H_POW1_X64, OFFSETOF_H_TIMES_X64(KEY)
-
-	// Compute and store the halves of H^1 XOR'd together.
-	pxor		H_POW1, %xmm0
-	movq		%xmm0, OFFSETOF_H_POWERS_XORED+7*8(KEY)
-
-	// Compute and store the remaining key powers H^2 through H^8.
-	movdqa		H_POW1, H_CUR
-	mov		$6*8, %eax
-.Lprecompute_next\@:
-	// Compute H^i = H^{i-1} * H^1.
-	_ghash_mul	H_POW1, H_POW1_X64, H_CUR, GFPOLY, %xmm0, %xmm1
-	// Store H^i.
-	movdqa		H_CUR, OFFSETOF_H_POWERS(KEY,%rax,2)
-	// Compute and store the halves of H^i XOR'd together.
-	pshufd		$0x4e, H_CUR, %xmm0
-	pxor		H_CUR, %xmm0
-	movq		%xmm0, OFFSETOF_H_POWERS_XORED(KEY,%rax)
-	sub		$8, %eax
-	jge		.Lprecompute_next\@
-
-	RET
-.endm
-
-// void aes_gcm_aad_update_aesni(const struct aes_gcm_key_aesni *key,
-//				 u8 ghash_acc[16], const u8 *aad, int aadlen);
-//
-// This function processes the AAD (Additional Authenticated Data) in GCM.
-// Using the key |key|, it updates the GHASH accumulator |ghash_acc| with the
-// data given by |aad| and |aadlen|.  On the first call, |ghash_acc| must be all
-// zeroes.  |aadlen| must be a multiple of 16, except on the last call where it
-// can be any length.  The caller must do any buffering needed to ensure this.
-.macro	_aes_gcm_aad_update
-
-	// Function arguments
-	.set	KEY,		%rdi
-	.set	GHASH_ACC_PTR,	%rsi
-	.set	AAD,		%rdx
-	.set	AADLEN,		%ecx
-	// Note: _load_partial_block relies on AADLEN being in %ecx.
-
-	// Additional local variables.
-	// %rax, %r10, and %xmm0-%xmm1 are used as temporary registers.
-	.set	BSWAP_MASK,	%xmm2
-	.set	GHASH_ACC,	%xmm3
-	.set	H_POW1,		%xmm4	// H^1
-	.set	H_POW1_X64,	%xmm5	// H^1 * x^64
-	.set	GFPOLY,		%xmm6
-
-	movdqa		.Lbswap_mask(%rip), BSWAP_MASK
-	movdqu		(GHASH_ACC_PTR), GHASH_ACC
-	movdqa		OFFSETOF_H_POWERS+7*16(KEY), H_POW1
-	movdqa		OFFSETOF_H_TIMES_X64(KEY), H_POW1_X64
-	movq		.Lgfpoly(%rip), GFPOLY
-
-	// Process the AAD one full block at a time.
-	sub		$16, AADLEN
-	jl		.Laad_loop_1x_done\@
-.Laad_loop_1x\@:
-	movdqu		(AAD), %xmm0
-	pshufb		BSWAP_MASK, %xmm0
-	pxor		%xmm0, GHASH_ACC
-	_ghash_mul	H_POW1, H_POW1_X64, GHASH_ACC, GFPOLY, %xmm0, %xmm1
-	add		$16, AAD
-	sub		$16, AADLEN
-	jge		.Laad_loop_1x\@
-.Laad_loop_1x_done\@:
-	// Check whether there is a partial block at the end.
-	add		$16, AADLEN
-	jz		.Laad_done\@
-
-	// Process a partial block of length 1 <= AADLEN <= 15.
-	// _load_partial_block assumes that %ecx contains AADLEN.
-	_load_partial_block	AAD, %xmm0, %r10, %r10d
-	pshufb		BSWAP_MASK, %xmm0
-	pxor		%xmm0, GHASH_ACC
-	_ghash_mul	H_POW1, H_POW1_X64, GHASH_ACC, GFPOLY, %xmm0, %xmm1
-
-.Laad_done\@:
-	movdqu		GHASH_ACC, (GHASH_ACC_PTR)
-	RET
-.endm
-
 // Increment LE_CTR eight times to generate eight little-endian counter blocks,
 // swap each to big-endian, and store them in AESDATA[0-7].  Also XOR them with
 // the zero-th AES round key.  Clobbers TMP0 and TMP1.
 .macro	_ctr_begin_8x
 	movq		.Lone(%rip), TMP0
-	movdqa		OFFSETOF_AESROUNDKEYS(KEY), TMP1 // zero-th round key
+	movdqu		OFFSETOF_AESROUNDKEYS(KEY), TMP1 // zero-th round key
 .irp i, 0,1,2,3,4,5,6,7
 	_vpshufb	BSWAP_MASK, LE_CTR, AESDATA\i
 	pxor		TMP1, AESDATA\i
@@ -658,48 +563,43 @@
 .endr
 .endm
 
-// void aes_gcm_{enc,dec}_update_##suffix(const struct aes_gcm_key_aesni *key,
-//					  const u32 le_ctr[4], u8 ghash_acc[16],
-//					  const u8 *src, u8 *dst, int datalen);
+// void aes_gcm_{enc,dec}_update_aesni{,_avx}(u8 *dst, const u8 *src,
+//					      size_t len,
+//					      struct polyval_elem *ghash_acc,
+//					      const __be32 ctr32[4],
+//					      const struct aes_gcm_key *key);
 //
 // This macro generates a GCM encryption or decryption update function with the
-// above prototype (with \enc selecting which one).
+// above prototype (with \enc selecting which one).  The function computes the
+// next portion of the CTR keystream, XORs it with @len bytes from @src, and
+// writes the resulting encrypted or decrypted data to @dst.  It also updates
+// the GHASH accumulator @ghash_acc using the next @len ciphertext bytes.
 //
-// This function computes the next portion of the CTR keystream, XOR's it with
-// |datalen| bytes from |src|, and writes the resulting encrypted or decrypted
-// data to |dst|.  It also updates the GHASH accumulator |ghash_acc| using the
-// next |datalen| ciphertext bytes.
-//
-// |datalen| must be a multiple of 16, except on the last call where it can be
-// any length.  The caller must do any buffering needed to ensure this.  Both
+// @len must be a multiple of 16, except on the last call where it can be any
+// length.  The caller must do any buffering needed to ensure this.  Both
 // in-place and out-of-place en/decryption are supported.
 //
-// |le_ctr| must give the current counter in little-endian format.  For a new
-// message, the low word of the counter must be 2.  This function loads the
-// counter from |le_ctr| and increments the loaded counter as needed, but it
-// does *not* store the updated counter back to |le_ctr|.  The caller must
-// update |le_ctr| if any more data segments follow.  Internally, only the low
+// @ctr32 must give the current counter in big-endian format.  This function
+// loads the counter from @ctr32 and increments the loaded counter as needed,
+// but it does *not* store the updated counter back to @ctr32.  The caller must
+// update @ctr32 if any more data segments follow.  Internally, only the low
 // 32-bit word of the counter is incremented, following the GCM standard.
 .macro	_aes_gcm_update	enc
 
 	// Function arguments
-	.set	KEY,		%rdi
-	.set	LE_CTR_PTR,	%rsi	// Note: overlaps with usage as temp reg
-	.set	GHASH_ACC_PTR,	%rdx
-	.set	SRC,		%rcx
-	.set	DST,		%r8
-	.set	DATALEN,	%r9d
-	.set	DATALEN64,	%r9	// Zero-extend DATALEN before using!
-	// Note: the code setting up for _load_partial_block assumes that SRC is
-	// in %rcx (and that DATALEN is *not* in %rcx).
+	.set	DST,		%rdi
+	.set	SRC,		%rsi
+	.set	DATALEN,	%rdx
+	.set	DATALEN32,	%edx
+	.set	GHASH_ACC_PTR,	%rcx
+	.set	BE_CTR_PTR,	%r8
+	.set	KEY,		%r9
+	// Note: the code setting up for _load_partial_block and
+	// _store_partial_block assumes that GHASH_ACC_PTR is in %rcx (and that
+	// DATALEN is *not* in %rcx).
 
 	// Additional local variables
-
-	// %rax and %rsi are used as temporary registers.  Note: %rsi overlaps
-	// with LE_CTR_PTR, which is used only at the beginning.
-
-	.set	AESKEYLEN,	%r10d	// AES key length in bytes
-	.set	AESKEYLEN64,	%r10
+	.set	RNDKEY_PTR,	%r10
 	.set	RNDKEYLAST_PTR,	%r11	// Pointer to last AES round key
 
 	// Put the most frequently used values in %xmm0-%xmm7 to reduce code
@@ -711,7 +611,7 @@
 	.set	MI,		%xmm4	// Middle part of unreduced product
 	.set	GHASH_ACC,	%xmm5	// GHASH accumulator; in main loop also
 					// the high part of unreduced product
-	.set	BSWAP_MASK,	%xmm6	// Shuffle mask for reflecting bytes
+	.set	BSWAP_MASK,	%xmm6	// Shuffle mask for reversing bytes
 	.set	LE_CTR,		%xmm7	// Little-endian counter value
 	.set	AESDATA0,	%xmm8
 	.set	AESDATA1,	%xmm9
@@ -724,10 +624,11 @@
 
 	movdqa		.Lbswap_mask(%rip), BSWAP_MASK
 	movdqu		(GHASH_ACC_PTR), GHASH_ACC
-	movdqu		(LE_CTR_PTR), LE_CTR
+	movdqu		(BE_CTR_PTR), LE_CTR
+	pshufb		BSWAP_MASK, LE_CTR
 
-	movl		OFFSETOF_AESKEYLEN(KEY), AESKEYLEN
-	lea		OFFSETOF_AESROUNDKEYS+6*16(KEY,AESKEYLEN64,4), RNDKEYLAST_PTR
+	movl		OFFSETOF_AESKEYLEN(KEY), %eax
+	lea		OFFSETOF_AESROUNDKEYS+6*16(KEY,%rax,4), RNDKEYLAST_PTR
 
 	// If there are at least 8*16 bytes of data, then continue into the main
 	// loop, which processes 8*16 bytes of data per iteration.
@@ -746,15 +647,15 @@
 .if \enc
 	// Encrypt the first 8 plaintext blocks.
 	_ctr_begin_8x
-	lea		OFFSETOF_AESROUNDKEYS+16(KEY), %rsi
+	lea		OFFSETOF_AESROUNDKEYS+16(KEY), RNDKEY_PTR
 	.p2align 4
 1:
-	movdqa		(%rsi), TMP0
+	movdqu		(RNDKEY_PTR), TMP0
 	_aesenc_8x	TMP0
-	add		$16, %rsi
-	cmp		%rsi, RNDKEYLAST_PTR
+	add		$16, RNDKEY_PTR
+	cmp		RNDKEY_PTR, RNDKEYLAST_PTR
 	jne		1b
-	movdqa		(%rsi), TMP0
+	movdqu		(RNDKEY_PTR), TMP0
 	_aesenclast_8x	TMP0
 	_xor_data_8x
 	// Don't increment DST until the ciphertext blocks have been hashed.
@@ -768,37 +669,37 @@
 
 	// Generate the next set of 8 counter blocks and start encrypting them.
 	_ctr_begin_8x
-	lea		OFFSETOF_AESROUNDKEYS+16(KEY), %rsi
+	lea		OFFSETOF_AESROUNDKEYS+16(KEY), RNDKEY_PTR
 
 	// Do a round of AES, and start the GHASH update of 8 ciphertext blocks
 	// by doing the unreduced multiplication for the first ciphertext block.
-	movdqa		(%rsi), TMP0
-	add		$16, %rsi
+	movdqu		(RNDKEY_PTR), TMP0
+	add		$16, RNDKEY_PTR
 	_aesenc_8x	TMP0
-	_ghash_update_begin_8x \enc
+	_ghash_update_begin_8x	\enc
 
 	// Do 7 more rounds of AES, and continue the GHASH update by doing the
 	// unreduced multiplication for the remaining ciphertext blocks.
 	.p2align 4
 1:
-	movdqa		(%rsi), TMP0
-	add		$16, %rsi
+	movdqu		(RNDKEY_PTR), TMP0
+	add		$16, RNDKEY_PTR
 	_aesenc_8x	TMP0
-	_ghash_update_continue_8x \enc
+	_ghash_update_continue_8x	\enc
 	cmp		$7*8, %eax
 	jne		1b
 
 	// Do the remaining AES rounds.
 	.p2align 4
 1:
-	movdqa		(%rsi), TMP0
-	add		$16, %rsi
+	movdqu		(RNDKEY_PTR), TMP0
+	add		$16, RNDKEY_PTR
 	_aesenc_8x	TMP0
-	cmp		%rsi, RNDKEYLAST_PTR
+	cmp		RNDKEY_PTR, RNDKEYLAST_PTR
 	jne		1b
 
 	// Do the GHASH reduction and the last round of AES.
-	movdqa		(RNDKEYLAST_PTR), TMP0
+	movdqu		(RNDKEYLAST_PTR), TMP0
 	_ghash_update_end_8x_step	0
 	_aesenclast_8x	TMP0
 	_ghash_update_end_8x_step	1
@@ -855,7 +756,7 @@
 	// Set up a block counter %rax to contain 8*(8-n), where n is the number
 	// of blocks that remain, counting any partial block.  This will be used
 	// to access the key powers H^n through H^1.
-	mov		DATALEN, %eax
+	mov		DATALEN32, %eax
 	neg		%eax
 	and		$~15, %eax
 	sar		$1, %eax
@@ -870,25 +771,25 @@
 	// Encrypt the next counter block.
 	_vpshufb	BSWAP_MASK, LE_CTR, TMP0
 	paddd		ONE, LE_CTR
-	pxor		OFFSETOF_AESROUNDKEYS(KEY), TMP0
-	lea		-6*16(RNDKEYLAST_PTR), %rsi	// Reduce code size
-	cmp		$24, AESKEYLEN
+	_xor_mem_to_reg	OFFSETOF_AESROUNDKEYS(KEY), TMP0, tmp=TMP1
+	lea		-6*16(RNDKEYLAST_PTR), RNDKEY_PTR	// Reduce code size
+	cmpl		$24, OFFSETOF_AESKEYLEN(KEY)
 	jl		128f	// AES-128?
 	je		192f	// AES-192?
 	// AES-256
-	aesenc		-7*16(%rsi), TMP0
-	aesenc		-6*16(%rsi), TMP0
+	_aesenc_1x	-7*16(RNDKEY_PTR), TMP0, TMP1
+	_aesenc_1x	-6*16(RNDKEY_PTR), TMP0, TMP1
 192:
-	aesenc		-5*16(%rsi), TMP0
-	aesenc		-4*16(%rsi), TMP0
+	_aesenc_1x	-5*16(RNDKEY_PTR), TMP0, TMP1
+	_aesenc_1x	-4*16(RNDKEY_PTR), TMP0, TMP1
 128:
 .irp i, -3,-2,-1,0,1,2,3,4,5
-	aesenc		\i*16(%rsi), TMP0
+	_aesenc_1x	\i*16(RNDKEY_PTR), TMP0, TMP1
 .endr
-	aesenclast	(RNDKEYLAST_PTR), TMP0
+	_aesenclast_1x	(RNDKEYLAST_PTR), TMP0, TMP1
 
 	// Load the next key power H^i.
-	movdqa		OFFSETOF_H_POWERS(KEY,%rax,2), H_POW
+	movdqu		OFFSETOF_H_POWERS(KEY,%rax,2), H_POW
 	movq		OFFSETOF_H_POWERS_XORED(KEY,%rax), H_POW_XORED
 
 	// XOR the keystream block that was just generated in TMP0 with the next
@@ -927,37 +828,39 @@
 
 	// Encrypt a counter block for the last time.
 	pshufb		BSWAP_MASK, LE_CTR
-	pxor		OFFSETOF_AESROUNDKEYS(KEY), LE_CTR
-	lea		OFFSETOF_AESROUNDKEYS+16(KEY), %rsi
+	_xor_mem_to_reg	OFFSETOF_AESROUNDKEYS(KEY), LE_CTR, tmp=TMP0
+	lea		OFFSETOF_AESROUNDKEYS+16(KEY), RNDKEY_PTR
 1:
-	aesenc		(%rsi), LE_CTR
-	add		$16, %rsi
-	cmp		%rsi, RNDKEYLAST_PTR
+	_aesenc_1x	(RNDKEY_PTR), LE_CTR, TMP0
+	add		$16, RNDKEY_PTR
+	cmp		RNDKEY_PTR, RNDKEYLAST_PTR
 	jne		1b
-	aesenclast	(RNDKEYLAST_PTR), LE_CTR
+	_aesenclast_1x	(RNDKEYLAST_PTR), LE_CTR, TMP0
 
 	// Load the lowest key power, H^1.
-	movdqa		OFFSETOF_H_POWERS(KEY,%rax,2), H_POW
+	movdqu		OFFSETOF_H_POWERS(KEY,%rax,2), H_POW
 	movq		OFFSETOF_H_POWERS_XORED(KEY,%rax), H_POW_XORED
 
-	// Load and zero-pad 1 <= DATALEN <= 15 bytes of data from SRC.  SRC is
-	// in %rcx, but _load_partial_block needs DATALEN in %rcx instead.
-	// RNDKEYLAST_PTR is no longer needed, so reuse it for SRC.
-	mov		SRC, RNDKEYLAST_PTR
-	mov		DATALEN, %ecx
-	_load_partial_block	RNDKEYLAST_PTR, TMP0, %rsi, %esi
+	// Load and zero-pad 1 <= DATALEN <= 15 bytes of data from SRC.
+	// GHASH_ACC_PTR is in %rcx, but _load_partial_block and
+	// _store_partial_block need DATALEN in %ecx instead.  Save
+	// GHASH_ACC_PTR in RNDKEYLAST_PTR, which is no longer needed.
+	mov		GHASH_ACC_PTR, RNDKEYLAST_PTR
+	mov		DATALEN32, %ecx
+	_load_partial_block	SRC, TMP0, %r10, %r10d
 
 	// XOR the keystream block that was just generated in LE_CTR with the
 	// source data block and store the resulting en/decrypted data to DST.
 	pxor		TMP0, LE_CTR
-	mov		DATALEN, %ecx
-	_store_partial_block	LE_CTR, DST
+	mov		DATALEN32, %ecx
+	_store_partial_block	LE_CTR, DST, %rsi, %esi
+	mov		RNDKEYLAST_PTR, GHASH_ACC_PTR
 
 	// If encrypting, zero-pad the final ciphertext block for GHASH.  (If
 	// decrypting, this was already done by _load_partial_block.)
 .if \enc
 	lea		.Lzeropad_mask+16(%rip), %rax
-	sub		DATALEN64, %rax
+	sub		DATALEN, %rax
 	_vpand		(%rax), LE_CTR, TMP0
 .endif
 
@@ -977,64 +880,75 @@
 	RET
 .endm
 
-// void aes_gcm_enc_final_##suffix(const struct aes_gcm_key_aesni *key,
-//				   const u32 le_ctr[4], u8 ghash_acc[16],
-//				   u64 total_aadlen, u64 total_datalen);
-// bool aes_gcm_dec_final_##suffix(const struct aes_gcm_key_aesni *key,
-//				   const u32 le_ctr[4], const u8 ghash_acc[16],
-//				   u64 total_aadlen, u64 total_datalen,
-//				   const u8 tag[16], int taglen);
+// void aes_gcm_enc_final_aesni{,_avx}(const struct aes_gcm_key *key,
+//				       const u8 nonce[12],
+//				       const struct polyval_elem *ghash_acc,
+//				       u64 ad_len, u64 data_len, u8 *authtag);
+// bool aes_gcm_dec_final_aesni{,_avx}(const struct aes_gcm_key *key,
+//				       const u8 nonce[12],
+//				       const struct polyval_elem *ghash_acc,
+//				       u64 ad_len, u64 data_len,
+//				       const u8 *authtag);
 //
 // This macro generates one of the above two functions (with \enc selecting
 // which one).  Both functions finish computing the GCM authentication tag by
 // updating GHASH with the lengths block and encrypting the GHASH accumulator.
-// |total_aadlen| and |total_datalen| must be the total length of the additional
-// authenticated data and the en/decrypted data in bytes, respectively.
+// @ad_len and @data_len must be the total length of the associated data and the
+// en/decrypted data in bytes, respectively.
 //
-// The encryption function then stores the full-length (16-byte) computed
-// authentication tag to |ghash_acc|.  The decryption function instead loads the
-// expected authentication tag (the one that was transmitted) from the 16-byte
-// buffer |tag|, compares the first 4 <= |taglen| <= 16 bytes of it to the
-// computed tag in constant time, and returns true if and only if they match.
+// The encryption function then stores the computed authentication tag to
+// @authtag.  The decryption function instead loads the expected authentication
+// tag (the one that was transmitted) from @authtag, compares it to the computed
+// tag in constant time, and returns true if and only if they match.  In both
+// cases the length of the tag is @key->authtag_len bytes.
 .macro	_aes_gcm_final	enc
 
 	// Function arguments
 	.set	KEY,		%rdi
-	.set	LE_CTR_PTR,	%rsi
+	.set	NONCE_PTR,	%rsi
 	.set	GHASH_ACC_PTR,	%rdx
-	.set	TOTAL_AADLEN,	%rcx
-	.set	TOTAL_DATALEN,	%r8
+	.set	AD_LEN,		%rcx
+	.set	DATA_LEN,	%r8
 	.set	TAG,		%r9
-	.set	TAGLEN,		%r10d	// Originally at 8(%rsp)
-	.set	TAGLEN64,	%r10
 
 	// Additional local variables.
-	// %rax and %xmm0-%xmm2 are used as temporary registers.
-	.set	AESKEYLEN,	%r11d
-	.set	AESKEYLEN64,	%r11
-	.set	BSWAP_MASK,	%xmm3
+	// %rax and %xmm0-%xmm3 are used as temporary registers.
+	.set	AESKEYLEN,	%r10d
+	.set	AESKEYLEN64,	%r10
+	.set	TAGLEN,		%r11d
+	.set	TAGLEN64,	%r11
 	.set	GHASH_ACC,	%xmm4
 	.set	H_POW1,		%xmm5	// H^1
-	.set	H_POW1_X64,	%xmm6	// H^1 * x^64
+	.set	H_POW1_XM64,	%xmm6	// H^1 * x^-64
 	.set	GFPOLY,		%xmm7
+	.set	BSWAP_MASK,	%xmm8
 
 	movdqa		.Lbswap_mask(%rip), BSWAP_MASK
 	movl		OFFSETOF_AESKEYLEN(KEY), AESKEYLEN
+	// authtag_len is size_t with value in 4..16, so movl suffices here.
+	movl		OFFSETOF_AUTHTAG_LEN(KEY), TAGLEN
 
-	// Set up a counter block with 1 in the low 32-bit word.  This is the
-	// counter that produces the ciphertext needed to encrypt the auth tag.
-	movdqu		(LE_CTR_PTR), %xmm0
-	mov		$1, %eax
-	pinsrd		$0, %eax, %xmm0
+	// Build J_0 = nonce || be32(1).
+	movq		(NONCE_PTR), %xmm0
+	pinsrd		$2, 8(NONCE_PTR), %xmm0
+	pinsrd		$3, .Lbe_one(%rip), %xmm0
 
-	// Build the lengths block and XOR it into the GHASH accumulator.
-	movq		TOTAL_DATALEN, GHASH_ACC
-	pinsrq		$1, TOTAL_AADLEN, GHASH_ACC
+	// Build the lengths block and XOR it with the GHASH accumulator.
+	// Although the lengths block is defined as the associated data length
+	// followed by the en/decrypted data length, both in big-endian byte
+	// order, a byte reversal of the full block is needed because of the way
+	// we compute GHASH (see gf128hash-pclmul.S).  By using little-endian
+	// values in the opposite order, we avoid having to reverse any bytes
+	// here.
+	movq		DATA_LEN, GHASH_ACC
+	pinsrq		$1, AD_LEN, GHASH_ACC
 	psllq		$3, GHASH_ACC	// Bytes to bits
-	_xor_mem_to_reg	(GHASH_ACC_PTR), GHASH_ACC, %xmm1
+	_xor_mem_to_reg	(GHASH_ACC_PTR), GHASH_ACC, tmp=%xmm1
 
-	movdqa		OFFSETOF_H_POWERS+7*16(KEY), H_POW1
-	movdqa		OFFSETOF_H_TIMES_X64(KEY), H_POW1_X64
+	// Load the lowest key power, H^1, which is stored last.  Also load
+	// H^1 * x^-64 and .Lgfpoly.
+	movdqu		OFFSETOFEND_H_POWERS-16(KEY), H_POW1
+	movdqu		OFFSETOF_H_TIMES_XM64(KEY), H_POW1_XM64
 	movq		.Lgfpoly(%rip), GFPOLY
 
 	// Make %rax point to the 6th from last AES round key.  (Using signed
@@ -1043,26 +957,26 @@
 
 	// AES-encrypt the counter block and also multiply GHASH_ACC by H^1.
 	// Interleave the AES and GHASH instructions to improve performance.
-	pshufb		BSWAP_MASK, %xmm0
-	pxor		OFFSETOF_AESROUNDKEYS(KEY), %xmm0
+	_xor_mem_to_reg	OFFSETOF_AESROUNDKEYS(KEY), %xmm0, tmp=%xmm1
+
 	cmp		$24, AESKEYLEN
 	jl		128f	// AES-128?
 	je		192f	// AES-192?
 	// AES-256
-	aesenc		-7*16(%rax), %xmm0
-	aesenc		-6*16(%rax), %xmm0
+	_aesenc_1x	-7*16(%rax), %xmm0, %xmm3
+	_aesenc_1x	-6*16(%rax), %xmm0, %xmm3
 192:
-	aesenc		-5*16(%rax), %xmm0
-	aesenc		-4*16(%rax), %xmm0
+	_aesenc_1x	-5*16(%rax), %xmm0, %xmm3
+	_aesenc_1x	-4*16(%rax), %xmm0, %xmm3
 128:
 .irp i, 0,1,2,3,4,5,6,7,8
-	aesenc		(\i-3)*16(%rax), %xmm0
-	_ghash_mul_step	\i, H_POW1, H_POW1_X64, GHASH_ACC, GFPOLY, %xmm1, %xmm2
+	_aesenc_1x	(\i-3)*16(%rax), %xmm0, %xmm3
+	_ghash_mul_step	\i, H_POW1, H_POW1_XM64, GHASH_ACC, GFPOLY, %xmm1, %xmm2
 .endr
-	aesenclast	6*16(%rax), %xmm0
-	_ghash_mul_step	9, H_POW1, H_POW1_X64, GHASH_ACC, GFPOLY, %xmm1, %xmm2
+	_aesenclast_1x	6*16(%rax), %xmm0, %xmm3
+	_ghash_mul_step	9, H_POW1, H_POW1_XM64, GHASH_ACC, GFPOLY, %xmm1, %xmm2
 
-	// Undo the byte reflection of the GHASH accumulator.
+	// Convert the GHASH accumulator from POLYVAL format to GHASH format.
 	pshufb		BSWAP_MASK, GHASH_ACC
 
 	// Encrypt the GHASH accumulator.
@@ -1070,15 +984,30 @@
 
 .if \enc
 	// Return the computed auth tag.
-	movdqu		GHASH_ACC, (GHASH_ACC_PTR)
+	cmp		$16, TAGLEN
+	jne		.Lstore_short_tag\@
+	movdqu		GHASH_ACC, (TAG)
+	RET
+.Lstore_short_tag\@:
+	mov		TAGLEN, %ecx
+	_store_partial_block	GHASH_ACC, TAG, %rsi, %esi
 .else
-	.set		ZEROPAD_MASK_PTR, TOTAL_AADLEN // Reusing TOTAL_AADLEN!
+	.set		ZEROPAD_MASK_PTR, AD_LEN // Reusing AD_LEN!
 
 	// Verify the auth tag in constant time by XOR'ing the transmitted and
 	// computed auth tags together and using the ptest instruction to check
 	// whether the first TAGLEN bytes of the result are zero.
+	cmp		$16, TAGLEN
+	jne		.Lverify_short_tag\@
 	_xor_mem_to_reg	(TAG), GHASH_ACC, tmp=%xmm0
-	movl		8(%rsp), TAGLEN
+	xor		%eax, %eax
+	ptest		GHASH_ACC, GHASH_ACC
+	sete		%al
+	RET
+.Lverify_short_tag\@:
+	mov		TAGLEN, %ecx
+	_load_partial_block	TAG, %xmm0, %r8, %r8d
+	pxor		%xmm0, GHASH_ACC
 	lea		.Lzeropad_mask+16(%rip), ZEROPAD_MASK_PTR
 	sub		TAGLEN64, ZEROPAD_MASK_PTR
 	xor		%eax, %eax
@@ -1089,12 +1018,6 @@
 .endm
 
 .set	USE_AVX, 0
-SYM_FUNC_START(aes_gcm_precompute_aesni)
-	_aes_gcm_precompute
-SYM_FUNC_END(aes_gcm_precompute_aesni)
-SYM_FUNC_START(aes_gcm_aad_update_aesni)
-	_aes_gcm_aad_update
-SYM_FUNC_END(aes_gcm_aad_update_aesni)
 SYM_FUNC_START(aes_gcm_enc_update_aesni)
 	_aes_gcm_update	1
 SYM_FUNC_END(aes_gcm_enc_update_aesni)
@@ -1109,12 +1032,6 @@ SYM_FUNC_START(aes_gcm_dec_final_aesni)
 SYM_FUNC_END(aes_gcm_dec_final_aesni)
 
 .set	USE_AVX, 1
-SYM_FUNC_START(aes_gcm_precompute_aesni_avx)
-	_aes_gcm_precompute
-SYM_FUNC_END(aes_gcm_precompute_aesni_avx)
-SYM_FUNC_START(aes_gcm_aad_update_aesni_avx)
-	_aes_gcm_aad_update
-SYM_FUNC_END(aes_gcm_aad_update_aesni_avx)
 SYM_FUNC_START(aes_gcm_enc_update_aesni_avx)
 	_aes_gcm_update	1
 SYM_FUNC_END(aes_gcm_enc_update_aesni_avx)
