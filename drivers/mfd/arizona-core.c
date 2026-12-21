@@ -231,6 +231,42 @@ static irqreturn_t arizona_overclocked(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+struct arizona_info_irq {
+	int irq;
+	char *name;
+	irq_handler_t handler;
+};
+
+static const struct arizona_info_irq arizona_info_irqs[] = {
+	{ ARIZONA_IRQ_CLKGEN_ERR, "CLKGEN error", arizona_clkgen_err },
+	{ ARIZONA_IRQ_OVERCLOCKED, "Overclocked", arizona_overclocked },
+	{ ARIZONA_IRQ_UNDERCLOCKED, "Underclocked", arizona_underclocked },
+};
+
+static void arizona_request_info_irqs(struct arizona *arizona)
+{
+	int ret;
+
+	for (unsigned int i = 0; i < ARRAY_SIZE(arizona_info_irqs); i++) {
+		ret = arizona_request_irq(arizona, arizona_info_irqs[i].irq,
+					  arizona_info_irqs[i].name,
+					  arizona_info_irqs[i].handler,
+					  arizona);
+		if (!ret)
+			arizona->info_irq_mask |= BIT(i);
+	}
+}
+
+static void arizona_free_info_irqs(struct arizona *arizona)
+{
+	for (int i = ARRAY_SIZE(arizona_info_irqs) - 1; i >= 0; i--)
+		if (arizona->info_irq_mask & BIT(i))
+			arizona_free_irq(arizona, arizona_info_irqs[i].irq,
+					 arizona);
+
+	arizona->info_irq_mask = 0;
+}
+
 #define ARIZONA_REG_POLL_DELAY_US 7500
 
 static inline bool arizona_poll_reg_delay(ktime_t timeout)
@@ -1355,12 +1391,7 @@ int arizona_dev_init(struct arizona *arizona)
 	pm_runtime_set_autosuspend_delay(arizona->dev, 100);
 	pm_runtime_use_autosuspend(arizona->dev);
 
-	arizona_request_irq(arizona, ARIZONA_IRQ_CLKGEN_ERR, "CLKGEN error",
-			    arizona_clkgen_err, arizona);
-	arizona_request_irq(arizona, ARIZONA_IRQ_OVERCLOCKED, "Overclocked",
-			    arizona_overclocked, arizona);
-	arizona_request_irq(arizona, ARIZONA_IRQ_UNDERCLOCKED, "Underclocked",
-			    arizona_underclocked, arizona);
+	arizona_request_info_irqs(arizona);
 
 	ret = mfd_add_devices(arizona->dev, PLATFORM_DEVID_NONE,
 			      subdevs, n_subdevs, NULL, 0, NULL);
@@ -1373,6 +1404,7 @@ int arizona_dev_init(struct arizona *arizona)
 	return 0;
 
 err_irq:
+	arizona_free_info_irqs(arizona);
 	arizona_irq_exit(arizona);
 err_pm:
 	pm_runtime_disable(arizona->dev);
@@ -1417,9 +1449,7 @@ int arizona_dev_exit(struct arizona *arizona)
 	}
 
 	mfd_remove_devices(arizona->dev);
-	arizona_free_irq(arizona, ARIZONA_IRQ_UNDERCLOCKED, arizona);
-	arizona_free_irq(arizona, ARIZONA_IRQ_OVERCLOCKED, arizona);
-	arizona_free_irq(arizona, ARIZONA_IRQ_CLKGEN_ERR, arizona);
+	arizona_free_info_irqs(arizona);
 	arizona_irq_exit(arizona);
 	arizona_enable_reset(arizona);
 

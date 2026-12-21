@@ -1194,8 +1194,8 @@ static const struct of_device_id bd71828_of_match[] = {
 	}, {
 		.compatible = "rohm,bd73800",
 		.data = (void *)ROHM_CHIP_TYPE_BD73800,
-	 },
-	{ },
+	},
+	{ }
 };
 MODULE_DEVICE_TABLE(of, bd71828_of_match);
 

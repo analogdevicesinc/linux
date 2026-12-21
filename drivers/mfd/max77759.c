@@ -91,8 +91,7 @@ static const struct regmap_config max77759_regmap_config_top = {
 	.wr_table = &max77759_top_wr_table,
 	.rd_table = &max77759_top_rd_table,
 	.volatile_table = &max77759_top_volatile_table,
-	.num_reg_defaults_raw = MAX77759_PMIC_REG_CONTROL_FG + 1,
-	.cache_type = REGCACHE_FLAT,
+	.cache_type = REGCACHE_FLAT_S,
 };
 
 static const struct regmap_range max77759_maxq_registers[] = {
@@ -139,8 +138,7 @@ static const struct regmap_config max77759_regmap_config_maxq = {
 	.wr_table = &max77759_maxq_wr_table,
 	.rd_table = &max77759_maxq_rd_table,
 	.volatile_table = &max77759_maxq_volatile_table,
-	.num_reg_defaults_raw = MAX77759_MAXQ_REG_UIC_SWRST + 1,
-	.cache_type = REGCACHE_FLAT,
+	.cache_type = REGCACHE_FLAT_S,
 };
 
 static const struct regmap_range max77759_charger_registers[] = {
@@ -181,8 +179,7 @@ static const struct regmap_config max77759_regmap_config_charger = {
 	.wr_table = &max77759_charger_wr_table,
 	.rd_table = &max77759_charger_rd_table,
 	.volatile_table = &max77759_charger_volatile_table,
-	.num_reg_defaults_raw = MAX77759_CHGR_REG_CHG_CNFG_19 + 1,
-	.cache_type = REGCACHE_FLAT,
+	.cache_type = REGCACHE_FLAT_S,
 };
 
 /*
@@ -693,6 +690,9 @@ static int max77759_probe(struct i2c_client *client)
 				     "failed to add IRQ chip '%s'\n",
 				     max77759_pmic_irq_chip.name);
 
+	client->dev.coherent_dma_mask = 0;
+	client->dev.dma_mask = &client->dev.coherent_dma_mask;
+
 	ret = max77759_add_chained_maxq(client, max77759, irq_chip_data_pmic);
 	if (ret)
 		return ret;
@@ -712,13 +712,13 @@ static int max77759_probe(struct i2c_client *client)
 }
 
 static const struct i2c_device_id max77759_i2c_id[] = {
-	{ "max77759" },
+	{ .name = "max77759" },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, max77759_i2c_id);
 
 static const struct of_device_id max77759_of_id[] = {
-	{ .compatible = "maxim,max77759", },
+	{ .compatible = "maxim,max77759" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, max77759_of_id);
