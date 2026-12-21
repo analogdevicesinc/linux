@@ -4294,7 +4294,7 @@ static ssize_t ibmvfc_read_trace(struct file *filp, struct kobject *kobj,
 static const struct bin_attribute ibmvfc_trace_attr = {
 	.attr =	{
 		.name = "trace",
-		.mode = S_IRUGO,
+		.mode = 0400,
 	},
 	.size = 0,
 	.read = ibmvfc_read_trace,
