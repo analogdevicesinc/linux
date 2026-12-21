@@ -106,6 +106,19 @@
 	status = "okay";
 };
 
+&usb0_phy {
+	reset-gpios = <&gpio_expander 3 GPIO_ACTIVE_LOW>;
+	vcc-supply = <&reg_3v3>;
+	status = "okay";
+};
+
+&usb0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&usb0_default>;
+	dr_mode = "otg";
+	status = "okay";
+};
+
 &i2c5 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c5_pins>;
@@ -136,13 +149,6 @@
 			gpios = <2 GPIO_ACTIVE_LOW>;
 			output-low;
 			line-name = "sd-card-en";
-		};
-
-		usb-phy-reset-hog {
-			gpio-hog;
-			gpios = <3 GPIO_ACTIVE_LOW>;
-			output-low;
-			line-name = "usb-phy-reset";
 		};
 
 		led-ds4-hog {
@@ -306,5 +312,20 @@
 	i2c5_pins: i2c5-default-pins {
 		pinmux = <ADSP_SC846_PB02__TWI5_SCL
 			  ADSP_SC846_PB03__TWI5_SDA>;
+	};
+
+	usb0_default: usb0-default-pins {
+		pinmux = <ADSP_SC846_PI05__USB_CLK
+			  ADSP_SC846_PI04__USB_DATA0
+			  ADSP_SC846_PI03__USB_DATA1
+			  ADSP_SC846_PI02__USB_DATA2
+			  ADSP_SC846_PI01__USB_DATA3
+			  ADSP_SC846_PH14__USB_DATA4
+			  ADSP_SC846_PH13__USB_DATA5
+			  ADSP_SC846_PH12__USB_DATA6
+			  ADSP_SC846_PH11__USB_DATA7
+			  ADSP_SC846_PI00__USB_DIR
+			  ADSP_SC846_PH15__USB_NXT
+			  ADSP_SC846_PH10__USB_STOP>;
 	};
 };
