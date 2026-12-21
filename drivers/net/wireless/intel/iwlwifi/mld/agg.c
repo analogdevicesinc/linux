@@ -637,8 +637,7 @@ int iwl_mld_ampdu_rx_stop(struct iwl_mld *mld, struct ieee80211_sta *sta,
 	if (WARN_ON(!baid_data))
 		return -EINVAL;
 
-	if (timer_pending(&baid_data->session_timer))
-		timer_shutdown_sync(&baid_data->session_timer);
+	timer_shutdown_sync(&baid_data->session_timer);
 
 	iwl_mld_free_reorder_buffer(mld, baid_data);
 

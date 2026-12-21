@@ -509,23 +509,6 @@ void iwl_mvm_mld_free_sta_link(struct iwl_mvm *mvm,
 		kfree_rcu(mvm_sta_link, rcu_head);
 }
 
-static void iwl_mvm_mld_sta_rm_all_sta_links(struct iwl_mvm *mvm,
-					     struct iwl_mvm_sta *mvm_sta)
-{
-	unsigned int link_id;
-
-	for (link_id = 0; link_id < ARRAY_SIZE(mvm_sta->link); link_id++) {
-		struct iwl_mvm_link_sta *link =
-			rcu_dereference_protected(mvm_sta->link[link_id],
-						  lockdep_is_held(&mvm->mutex));
-
-		if (!link)
-			continue;
-
-		iwl_mvm_mld_free_sta_link(mvm, mvm_sta, link, link_id);
-	}
-}
-
 static int iwl_mvm_mld_alloc_sta_link(struct iwl_mvm *mvm,
 				      struct ieee80211_vif *vif,
 				      struct ieee80211_sta *sta,
@@ -559,34 +542,6 @@ static int iwl_mvm_mld_alloc_sta_link(struct iwl_mvm *mvm,
 			   link_sta);
 
 	return 0;
-}
-
-/* allocate all the links of a sta, called when the station is first added */
-static int iwl_mvm_mld_alloc_sta_links(struct iwl_mvm *mvm,
-				       struct ieee80211_vif *vif,
-				       struct ieee80211_sta *sta)
-{
-	struct iwl_mvm_sta *mvm_sta = iwl_mvm_sta_from_mac80211(sta);
-	struct ieee80211_link_sta *link_sta;
-	unsigned int link_id;
-	int ret;
-
-	lockdep_assert_held(&mvm->mutex);
-
-	for_each_sta_active_link(sta, link_sta, link_id) {
-		if (WARN_ON(mvm_sta->link[link_id]))
-			continue;
-
-		ret = iwl_mvm_mld_alloc_sta_link(mvm, vif, sta, link_id);
-		if (ret)
-			goto err;
-	}
-
-	return 0;
-
-err:
-	iwl_mvm_mld_sta_rm_all_sta_links(mvm, mvm_sta);
-	return ret;
 }
 
 static void iwl_mvm_mld_set_ap_sta_id(struct ieee80211_sta *sta,
@@ -657,15 +612,12 @@ int iwl_mvm_mld_add_sta(struct iwl_mvm *mvm, struct ieee80211_vif *vif,
 {
 	struct iwl_mvm_vif *mvm_vif = iwl_mvm_vif_from_mac80211(vif);
 	struct iwl_mvm_sta *mvm_sta = iwl_mvm_sta_from_mac80211(sta);
-	unsigned long link_sta_added_to_fw = 0;
-	struct ieee80211_link_sta *link_sta;
-	int ret = 0;
-	unsigned int link_id;
+	int ret;
 
 	lockdep_assert_held(&mvm->mutex);
 
 	if (!test_bit(IWL_MVM_STATUS_IN_HW_RESTART, &mvm->status)) {
-		ret = iwl_mvm_mld_alloc_sta_links(mvm, vif, sta);
+		ret = iwl_mvm_mld_alloc_sta_link(mvm, vif, sta, 0);
 		if (ret)
 			return ret;
 
@@ -685,44 +637,18 @@ int iwl_mvm_mld_add_sta(struct iwl_mvm *mvm, struct ieee80211_vif *vif,
 	if (ret)
 		goto err;
 
-	for_each_sta_active_link(sta, link_sta, link_id) {
-		struct ieee80211_bss_conf *link_conf =
-			link_conf_dereference_protected(vif, link_id);
-		struct iwl_mvm_link_sta *mvm_link_sta =
-			rcu_dereference_protected(mvm_sta->link[link_id],
-						  lockdep_is_held(&mvm->mutex));
+	ret = iwl_mvm_mld_cfg_sta(mvm, sta, vif, &sta->deflink, &vif->bss_conf,
+				  &mvm_sta->deflink);
+	if (ret)
+		goto err;
 
-		if (WARN_ON(!link_conf || !mvm_link_sta)) {
-			ret = -EINVAL;
-			goto err;
-		}
-
-		ret = iwl_mvm_mld_cfg_sta(mvm, sta, vif, link_sta, link_conf,
-					  mvm_link_sta);
-		if (ret)
-			goto err;
-
-		link_sta_added_to_fw |= BIT(link_id);
-
-		if (vif->type == NL80211_IFTYPE_STATION)
-			iwl_mvm_mld_set_ap_sta_id(sta, mvm_vif->link[link_id],
-						  mvm_link_sta);
-	}
+	if (vif->type == NL80211_IFTYPE_STATION)
+		iwl_mvm_mld_set_ap_sta_id(sta, &mvm_vif->deflink,
+					  &mvm_sta->deflink);
 	return 0;
 
 err:
-	/* remove all already allocated stations in FW */
-	for_each_set_bit(link_id, &link_sta_added_to_fw,
-			 IEEE80211_MLD_MAX_NUM_LINKS) {
-		struct iwl_mvm_link_sta *mvm_link_sta =
-			rcu_dereference_protected(mvm_sta->link[link_id],
-						  lockdep_is_held(&mvm->mutex));
-
-		iwl_mvm_mld_rm_sta_from_fw(mvm, mvm_link_sta->sta_id);
-	}
-
-	/* free all sta resources in the driver */
-	iwl_mvm_mld_sta_rm_all_sta_links(mvm, mvm_sta);
+	iwl_mvm_mld_free_sta_link(mvm, mvm_sta, &mvm_sta->deflink, 0);
 	return ret;
 }
 
@@ -789,43 +715,22 @@ int iwl_mvm_mld_rm_sta(struct iwl_mvm *mvm, struct ieee80211_vif *vif,
 		       struct ieee80211_sta *sta)
 {
 	struct iwl_mvm_sta *mvm_sta = iwl_mvm_sta_from_mac80211(sta);
-	struct ieee80211_link_sta *link_sta;
-	unsigned int link_id;
 	int ret;
 
 	lockdep_assert_held(&mvm->mutex);
 
 	/* flush its queues here since we are freeing mvm_sta */
-	for_each_sta_active_link(sta, link_sta, link_id) {
-		struct iwl_mvm_link_sta *mvm_link_sta =
-			rcu_dereference_protected(mvm_sta->link[link_id],
-						  lockdep_is_held(&mvm->mutex));
+	iwl_mvm_flush_sta_tids(mvm, mvm_sta->deflink.sta_id, 0xffff);
 
-		if (WARN_ON(!mvm_link_sta))
-			return -EINVAL;
-
-		ret = iwl_mvm_flush_sta_tids(mvm, mvm_link_sta->sta_id,
-					     0xffff);
-		if (ret)
-			return ret;
-	}
-
-	ret = iwl_mvm_wait_sta_queues_empty(mvm, mvm_sta);
-	if (ret)
-		return ret;
+	iwl_mvm_wait_sta_queues_empty(mvm, mvm_sta);
 
 	iwl_mvm_mld_disable_sta_queues(mvm, vif, sta);
 
-	for_each_sta_active_link(sta, link_sta, link_id) {
-		struct iwl_mvm_link_sta *mvm_link_sta =
-			rcu_dereference_protected(mvm_sta->link[link_id],
-						  lockdep_is_held(&mvm->mutex));
-		iwl_mvm_sta_del(mvm, vif, sta, link_sta);
+	iwl_mvm_sta_del(mvm, vif, sta, &sta->deflink);
 
-		ret = iwl_mvm_mld_rm_sta_from_fw(mvm, mvm_link_sta->sta_id);
+	ret = iwl_mvm_mld_rm_sta_from_fw(mvm, mvm_sta->deflink.sta_id);
 
-		iwl_mvm_mld_free_sta_link(mvm, mvm_sta, mvm_link_sta, link_id);
-	}
+	iwl_mvm_mld_free_sta_link(mvm, mvm_sta, &mvm_sta->deflink, 0);
 
 	return ret;
 }

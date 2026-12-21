@@ -26,14 +26,32 @@ bool iwl_mld_nan_supported(struct iwl_mld *mld)
 
 static int iwl_mld_nan_send_config_cmd(struct iwl_mld *mld,
 				       struct iwl_nan_config_cmd *cmd,
-				       u8 *beacon_data, size_t beacon_data_len)
+				       const u8 *beacon_data,
+				       size_t beacon_data_len)
 {
 	struct iwl_host_cmd hcmd = {
 		.id = WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
 	};
+	u8 cmd_ver = iwl_fw_lookup_cmd_ver(mld->fw, hcmd.id, 0);
+	struct iwl_nan_config_cmd_v2 cmd_v2 = {};
 
-	hcmd.len[0] = sizeof(*cmd);
-	hcmd.data[0] = cmd;
+	if (cmd_ver == 3) {
+		hcmd.len[0] = sizeof(*cmd);
+		hcmd.data[0] = cmd;
+	} else if (cmd_ver == 2) {
+		/* version 2 only appends the vendor elements length */
+		BUILD_BUG_ON(offsetof(struct iwl_nan_config_cmd_v2,
+				      nan_vendor_elems_len) != sizeof(*cmd));
+
+		memcpy(&cmd_v2, cmd, sizeof(*cmd));
+
+		hcmd.len[0] = sizeof(cmd_v2);
+		hcmd.data[0] = &cmd_v2;
+	} else {
+		IWL_ERR(mld, "NAN: unsupported config command version %u\n",
+			cmd_ver);
+		return -EOPNOTSUPP;
+	}
 
 	if (beacon_data_len) {
 		hcmd.len[1] = beacon_data_len;
@@ -119,10 +137,11 @@ static int iwl_mld_nan_config(struct iwl_mld *mld,
 			      struct cfg80211_nan_conf *conf,
 			      enum iwl_ctxt_action action)
 {
+	struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
 	struct iwl_nan_config_cmd cmd = {
 		.action = cpu_to_le32(action),
 	};
-	u8 *data __free(kfree) = NULL;
+	int ret;
 
 	lockdep_assert_wiphy(mld->wiphy);
 
@@ -144,7 +163,10 @@ static int iwl_mld_nan_config(struct iwl_mld *mld,
 			cpu_to_le32(IWL_NAN_DISOVERY_BEACON_INTERNVAL_TU);
 
 	if (conf->enable_dw_notification)
-		cmd.flags = IWL_NAN_FLAG_DW_END_NOTIF_ENABLED;
+		cmd.flags |= IWL_NAN_FLAG_DW_END_NOTIF_ENABLED;
+
+	if (conf->instant_comm)
+		cmd.flags |= IWL_NAN_FLAG_INSTANT_COMM_ENABLED;
 
 	/* 2 GHz band must be supported */
 	cmd.band_config[IWL_NAN_BAND_2GHZ].rssi_close =
@@ -170,28 +192,49 @@ static int iwl_mld_nan_config(struct iwl_mld *mld,
 			conf->band_cfgs[NL80211_BAND_5GHZ].awake_dw_interval;
 	}
 
-	if (conf->extra_nan_attrs_len || conf->vendor_elems_len) {
-		data = kmalloc(conf->extra_nan_attrs_len +
-			       conf->vendor_elems_len, GFP_KERNEL);
-		if (!data)
-			return -ENOMEM;
+	cmd.nan_attr_len = cpu_to_le32(conf->extra_nan_attrs_len);
 
-		cmd.nan_attr_len = cpu_to_le32(conf->extra_nan_attrs_len);
-		cmd.nan_vendor_elems_len = cpu_to_le32(conf->vendor_elems_len);
+	ret = iwl_mld_nan_send_config_cmd(mld, &cmd, conf->extra_nan_attrs,
+					  conf->extra_nan_attrs_len);
+	if (!ret)
+		mld_vif->nan.hb_chan = conf->band_cfgs[NL80211_BAND_5GHZ].chan;
 
-		if (conf->extra_nan_attrs_len)
-			memcpy(data, conf->extra_nan_attrs,
-			       conf->extra_nan_attrs_len);
+	return ret;
+}
 
-		if (conf->vendor_elems_len)
-			memcpy(data + conf->extra_nan_attrs_len,
-			       conf->vendor_elems,
-			       conf->vendor_elems_len);
+static bool
+iwl_mld_nan_link_on_disc_chan(const struct iwl_mld_vif *mld_vif,
+			      const struct iwl_mld_nan_link *nan_link)
+{
+	struct ieee80211_channel *chan;
+
+	if (!nan_link->chanctx)
+		return false;
+
+	chan = nan_link->chanctx->def.chan;
+
+	return chan->center_freq == 2437 ||
+	       chan == mld_vif->nan.hb_chan;
+}
+
+static void iwl_mld_nan_update_bcast_sta_links(struct iwl_mld *mld,
+					       struct ieee80211_vif *vif)
+{
+	struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
+	struct iwl_mld_nan_link *nan_link;
+	u32 link_mask = 0;
+
+	if (iwl_fw_lookup_cmd_ver(mld->fw, WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
+				  0) != 3 ||
+	    WARN_ON(mld_vif->nan.bcast_sta.sta_id == IWL_INVALID_STA))
+		return;
+
+	for_each_mld_nan_valid_link(mld_vif, nan_link) {
+		if (iwl_mld_nan_link_on_disc_chan(mld_vif, nan_link))
+			link_mask |= BIT(nan_link->fw_id);
 	}
 
-	return iwl_mld_nan_send_config_cmd(mld, &cmd, data,
-					   conf->extra_nan_attrs_len +
-					   conf->vendor_elems_len);
+	iwl_mld_update_nan_bcast_sta(mld, &mld_vif->nan.bcast_sta, link_mask);
 }
 
 int iwl_mld_start_nan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
@@ -231,7 +274,10 @@ int iwl_mld_nan_change_config(struct ieee80211_hw *hw,
 			      struct cfg80211_nan_conf *conf,
 			      u32 changes)
 {
+	struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
+	struct ieee80211_channel *old_hb_chan = mld_vif->nan.hb_chan;
 	struct iwl_mld *mld = IWL_MAC80211_GET_MLD(hw);
+	int ret;
 
 	IWL_DEBUG_MAC80211(mld, "NAN: change: changes=0x%x, bands=0x%x\n",
 			   changes, conf->bands);
@@ -240,7 +286,14 @@ int iwl_mld_nan_change_config(struct ieee80211_hw *hw,
 	 * complete configuration, and mac80211 always provides the complete
 	 * configuration.
 	 */
-	return iwl_mld_nan_config(mld, vif, conf, FW_CTXT_ACTION_MODIFY);
+	ret = iwl_mld_nan_config(mld, vif, conf, FW_CTXT_ACTION_MODIFY);
+	if (ret)
+		return ret;
+
+	if (mld_vif->nan.hb_chan != old_hb_chan)
+		iwl_mld_nan_update_bcast_sta_links(mld, vif);
+
+	return 0;
 }
 
 int iwl_mld_stop_nan(struct ieee80211_hw *hw,
@@ -254,9 +307,7 @@ int iwl_mld_stop_nan(struct ieee80211_hw *hw,
 
 	lockdep_assert_wiphy(mld->wiphy);
 
-	ret = iwl_mld_send_cmd_pdu(mld,
-				   WIDE_ID(MAC_CONF_GROUP, NAN_CFG_CMD),
-				   &cmd);
+	ret = iwl_mld_nan_send_config_cmd(mld, &cmd, NULL, 0);
 	if (ret)
 		IWL_ERR(mld, "NAN: Failed to stop NAN. ret=%d\n", ret);
 
@@ -785,6 +836,8 @@ void iwl_mld_nan_vif_cfg_changed(struct iwl_mld *mld,
 			    mld_sta->sta_type == STATION_TYPE_NAN_PEER_NDI)
 				iwl_mld_config_tlc(mld, mld_sta->vif, sta);
 		}
+
+		iwl_mld_nan_update_bcast_sta_links(mld, vif);
 
 		/*
 		 * Iterate over all the NAN Data interfaces and update the links
