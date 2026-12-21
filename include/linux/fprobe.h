@@ -7,6 +7,7 @@
 #include <linux/ftrace.h>
 #include <linux/rcupdate.h>
 #include <linux/refcount.h>
+#include <linux/rhashtable.h>
 #include <linux/slab.h>
 
 struct fprobe;
@@ -26,7 +27,7 @@ typedef void (*fprobe_exit_cb)(struct fprobe *fp, unsigned long entry_ip,
  * @fp: The fprobe which owns this.
  */
 struct fprobe_hlist_node {
-	struct hlist_node	hlist;
+	struct rhlist_head	hlist;
 	unsigned long		addr;
 	struct fprobe		*fp;
 };
@@ -37,6 +38,7 @@ struct fprobe_hlist_node {
  * @hlist: The hlist node for existence checking hash table.
  * @rcu: rcu_head for RCU deferred release.
  * @fp: The fprobe which owns this fprobe_hlist.
+ * @id: The ID of @fp.
  * @size: The size of @array.
  * @array: The fprobe_hlist_node for each address to probe.
  */
@@ -44,6 +46,7 @@ struct fprobe_hlist {
 	struct hlist_node		hlist;
 	struct rcu_head			rcu;
 	struct fprobe			*fp;
+	u64				id;
 	int				size;
 	struct fprobe_hlist_node	array[] __counted_by(size);
 };
@@ -56,6 +59,7 @@ struct fprobe_hlist {
  * @entry_data_size: The private data storage size.
  * @entry_handler: The callback function for function entry.
  * @exit_handler: The callback function for function exit.
+ * @id: The unique ID of this registration.
  * @hlist_array: The fprobe_hlist for fprobe search from IP hash table.
  */
 struct fprobe {
@@ -66,6 +70,7 @@ struct fprobe {
 	fprobe_entry_cb entry_handler;
 	fprobe_exit_cb  exit_handler;
 
+	u64			id;
 	struct fprobe_hlist	*hlist_array;
 };
 
@@ -93,6 +98,7 @@ int register_fprobe(struct fprobe *fp, const char *filter, const char *notfilter
 int register_fprobe_ips(struct fprobe *fp, unsigned long *addrs, int num);
 int register_fprobe_syms(struct fprobe *fp, const char **syms, int num);
 int unregister_fprobe(struct fprobe *fp);
+int unregister_fprobe_async(struct fprobe *fp);
 bool fprobe_is_registered(struct fprobe *fp);
 int fprobe_count_ips_from_filter(const char *filter, const char *notfilter);
 #else
@@ -109,6 +115,10 @@ static inline int register_fprobe_syms(struct fprobe *fp, const char **syms, int
 	return -EOPNOTSUPP;
 }
 static inline int unregister_fprobe(struct fprobe *fp)
+{
+	return -EOPNOTSUPP;
+}
+static inline int unregister_fprobe_async(struct fprobe *fp)
 {
 	return -EOPNOTSUPP;
 }

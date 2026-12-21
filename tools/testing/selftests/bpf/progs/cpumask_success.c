@@ -460,6 +460,9 @@ int BPF_PROG(test_insert_leave, struct task_struct *task, u64 clone_flags)
 {
 	struct bpf_cpumask *cpumask;
 
+	if (!is_test_task())
+		return 0;
+
 	cpumask = create_cpumask();
 	if (!cpumask)
 		return 0;
@@ -475,6 +478,9 @@ int BPF_PROG(test_insert_remove_release, struct task_struct *task, u64 clone_fla
 {
 	struct bpf_cpumask *cpumask;
 	struct __cpumask_map_value *v;
+
+	if (!is_test_task())
+		return 0;
 
 	cpumask = create_cpumask();
 	if (!cpumask)
@@ -866,7 +872,7 @@ int BPF_PROG(test_populate, struct task_struct *task, u64 clone_flags)
 	 * access NR_CPUS, the upper bound for nr_cpus, so we infer
 	 * it from the size of cpumask_t.
 	 */
-	if (nr_cpus < 0 || nr_cpus >= CPUMASK_TEST_MASKLEN * 8) {
+	if (nr_cpus < 0 || nr_cpus > CPUMASK_TEST_MASKLEN * 8) {
 		err = 3;
 		goto out;
 	}
