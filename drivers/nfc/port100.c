@@ -41,7 +41,7 @@
 
 #define PORT100_FRAME_ACK_SIZE 6 /* Preamble (1), SoPC (2), ACK Code (2),
 				    Postamble (1) */
-static u8 ack_frame[PORT100_FRAME_ACK_SIZE] = {
+static const u8 ack_frame[PORT100_FRAME_ACK_SIZE] = {
 	0x00, 0x00, 0xff, 0x00, 0xff, 0x00
 };
 
@@ -447,6 +447,7 @@ struct port100 {
 
 	struct urb *out_urb;
 	struct urb *in_urb;
+	u8 *ack_frame;
 
 	/* This mutex protects the out_urb and avoids to submit a new command
 	 * through port100_send_frame_async() while the previous one is being
@@ -742,7 +743,7 @@ static int port100_send_ack(struct port100 *dev)
 
 		usb_kill_urb(dev->out_urb);
 
-		dev->out_urb->transfer_buffer = ack_frame;
+		dev->out_urb->transfer_buffer = dev->ack_frame;
 		dev->out_urb->transfer_buffer_length = sizeof(ack_frame);
 		rc = usb_submit_urb(dev->out_urb, GFP_KERNEL);
 
@@ -822,6 +823,11 @@ static void port100_send_async_complete(struct port100 *dev)
 
 	struct sk_buff *req = cmd->req;
 	struct sk_buff *resp = cmd->resp;
+
+	mutex_lock(&dev->out_urb_lock);
+	if (!dev->cmd_cancel)
+		usb_kill_urb(dev->out_urb);
+	mutex_unlock(&dev->out_urb_lock);
 
 	dev_kfree_skb(req);
 
@@ -1506,6 +1512,11 @@ static int port100_probe(struct usb_interface *interface,
 	if (!dev)
 		return -ENOMEM;
 
+	dev->ack_frame = devm_kmemdup(&interface->dev, ack_frame,
+				      sizeof(ack_frame), GFP_KERNEL);
+	if (!dev->ack_frame)
+		return -ENOMEM;
+
 	mutex_init(&dev->out_urb_lock);
 	dev->udev = interface_to_usbdev(interface);
 	dev->interface = interface;
@@ -1619,15 +1630,15 @@ static void port100_disconnect(struct usb_interface *interface)
 	dev = usb_get_intfdata(interface);
 	usb_set_intfdata(interface, NULL);
 
+	usb_poison_urb(dev->out_urb);
+	usb_poison_urb(dev->in_urb);
+	flush_work(&dev->cmd_complete_work);
+
 	nfc_digital_unregister_device(dev->nfc_digital_dev);
 	nfc_digital_free_device(dev->nfc_digital_dev);
 
-	usb_kill_urb(dev->in_urb);
-	usb_kill_urb(dev->out_urb);
-
 	usb_free_urb(dev->in_urb);
 	usb_free_urb(dev->out_urb);
-
 	kfree(dev->cmd);
 
 	nfc_info(&interface->dev, "Sony Port-100 NFC device disconnected\n");
