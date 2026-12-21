@@ -960,7 +960,9 @@ static int __maybe_unused dwc3_xlnx_suspend(struct device *dev)
 		if (ret < 0)
 			return ret;
 
-		phy_exit(priv_data->usb3_phy);
+		ret = phy_exit(priv_data->usb3_phy);
+		if (ret < 0)
+			goto err_phy_power_on;
 
 		/* Disable the clocks */
 		clk_bulk_disable(priv_data->num_clocks, priv_data->clks);
