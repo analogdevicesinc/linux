@@ -21,6 +21,10 @@ on:
       stable-patch:
         type: boolean
         default: false
+      kselftest:
+        description: "Build the kernel selftests and store them as kselftest.tar.gz"
+        type: boolean
+        default: false
     outputs:
       fail: # DEPRECATED
         value: ${{ jobs.build.outputs.fail }}
@@ -184,6 +188,27 @@ jobs:
         source ./ci/build.sh
         compile_kernel
 
+    - name: Build kselftest
+      if: ${{ inputs.kselftest }}
+      run: |
+        if ! command -v rsync ; then
+          command -v apt-get && pkg=apt-get || :
+          command -v dnf && pkg=dnf || :
+          command -v zypper && pkg=zypper || :
+          sudo $pkg install -y rsync
+        fi
+        # The default targets, and the peripheral ones the default leaves out.
+        targets=$(make -s -C tools/testing/selftests -f Makefile -f - print-targets <<< \
+          'print-targets: ; @echo $(TARGETS)')
+        targets="$targets watchdog ptp"
+        if ! make -j$(nproc) kselftest-gen_tar TARGETS="$targets" SKIP_TARGETS="bpf sched_ext kvm" ; then
+          echo "::warning ::kselftest failed to build, not storing it"
+          exit 0
+        fi
+        dist=$(mktemp -d -t linux.kselftest.XXX)
+        cp "$KBUILD_OUTPUT/kselftest/kselftest_install/kselftest-packages/kselftest.tar.gz" "$dist"
+        echo "DIST_KSELFTEST=$dist" >> $GITHUB_ENV
+
     - name: Generate modules prepare
       run: |
         _cc="${CROSS_COMPILE}gcc"
@@ -301,6 +326,13 @@ jobs:
         name: ${{ inputs.defconfig }}-${{ inputs.compiler }}-${{ inputs.arch }}-devel
         path: ${{ env.DIST_DEVEL }}
 
+    - name: Store the Linux kernel selftests
+      if: ${{ !cancelled() && env.fatal != 'true' && env.DIST_KSELFTEST != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.defconfig }}-${{ inputs.compiler }}-${{ inputs.arch }}-kselftest
+        path: ${{ env.DIST_KSELFTEST }}
+
     - name: Export labels
       if: ${{ !cancelled() }}
       id: assert
@@ -316,3 +348,4 @@ jobs:
         [ -d "$DIST" ] && rm -rf "$DIST" || true
         [ -d "$DIST_HEADERS" ] && rm -rf "$DIST_HEADERS" || true
         [ -d "$DIST_DEVEL" ] && rm -rf "$DIST_DEVEL" || true
+        [ -d "$DIST_KSELFTEST" ] && rm -rf "$DIST_KSELFTEST" || true
