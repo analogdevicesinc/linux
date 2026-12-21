@@ -1108,7 +1108,7 @@ static const struct of_device_id fsl_ifc_nand_match[] = {
 	{
 		.compatible = "fsl,ifc-nand",
 	},
-	{}
+	{ }
 };
 MODULE_DEVICE_TABLE(of, fsl_ifc_nand_match);
 

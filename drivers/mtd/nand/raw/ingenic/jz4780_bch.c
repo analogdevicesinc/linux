@@ -252,7 +252,7 @@ static const struct ingenic_ecc_ops jz4780_bch_ops = {
 
 static const struct of_device_id jz4780_bch_dt_match[] = {
 	{ .compatible = "ingenic,jz4780-bch", .data = &jz4780_bch_ops },
-	{},
+	{ }
 };
 MODULE_DEVICE_TABLE(of, jz4780_bch_dt_match);
 

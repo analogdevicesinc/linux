@@ -2295,7 +2295,7 @@ static const struct of_device_id qcom_nandc_of_match[] = {
 		.compatible = "qcom,sdx55-nand",
 		.data = &sdx55_nandc_props,
 	},
-	{}
+	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_nandc_of_match);
 

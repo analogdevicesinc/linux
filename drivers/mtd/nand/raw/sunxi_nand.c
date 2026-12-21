@@ -2809,7 +2809,7 @@ static const struct of_device_id sunxi_nfc_ids[] = {
 		.compatible = "allwinner,sun50i-h616-nand-controller",
 		.data = &sunxi_nfc_h616_caps,
 	},
-	{ /* sentinel */ }
+	{ }
 };
 MODULE_DEVICE_TABLE(of, sunxi_nfc_ids);
 
