@@ -5638,7 +5638,8 @@ static int axienet_probe(struct platform_device *pdev)
 	 * network configuration parameters.
 	 */
 
-	if (lp->eoe_features & RX_HW_UDP_GRO) {
+	if (IS_ENABLED(CONFIG_XILINX_AXI_EOE) &&
+	    (lp->eoe_features & RX_HW_UDP_GRO)) {
 		lp->inetaddr_notifier.notifier_call = axienet_eoe_netdev_event;
 		ret = register_inetaddr_notifier(&lp->inetaddr_notifier);
 		if (ret) {
@@ -5684,7 +5685,8 @@ static void axienet_remove(struct platform_device *pdev)
 		netif_napi_del(&lp->dq[i]->napi_tx);
 	}
 
-	if (lp->eoe_features & RX_HW_UDP_GRO)
+	if (IS_ENABLED(CONFIG_XILINX_AXI_EOE) &&
+	    (lp->eoe_features & RX_HW_UDP_GRO))
 		unregister_inetaddr_notifier(&lp->inetaddr_notifier);
 
 	unregister_netdev(ndev);

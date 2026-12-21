@@ -1,0 +1,50 @@
+net: xilinx: axienet: guard IPv4 notifiers with EOE Kconfig
+
+The v6.12.123 backport 8996b69e2b2e ("net: axienet: release every RX
+buffer in axienet_dma_bd_release()") touches AXI Ethernet, which brings
+the driver into the touched-file ARM build matrix. The downstream EOE
+GRO notifier references fail modpost with CONFIG_INET=n even when EOE
+is disabled.
+
+Compile the notifier calls only with XILINX_AXI_EOE enabled, and require
+INET for EOE rather than for the base Ethernet driver.
+
+Fixes: aa62e1f27fd8 ("net: axienet: Add EOE GRO support for RX")
+
+diff --git a/drivers/net/ethernet/xilinx/Kconfig b/drivers/net/ethernet/xilinx/Kconfig
+index e741b5a17451..1995670248f4 100644
+--- a/drivers/net/ethernet/xilinx/Kconfig
++++ b/drivers/net/ethernet/xilinx/Kconfig
+@@ -46,7 +46,7 @@ config  AXIENET_HAS_MCDMA
+ 
+ config XILINX_AXI_EOE
+ 	bool "Xilinx Ethernet Offload Engine support"
+-	depends on AXIENET_HAS_MCDMA
++	depends on AXIENET_HAS_MCDMA && INET
+ 	help
+ 	  When hardware is configured with Ethernet Offload Engine select this option.
+ 	  It supports hardware segmentation/receive offload and checksum offload,
+diff --git a/drivers/net/ethernet/xilinx/xilinx_axienet_main.c b/drivers/net/ethernet/xilinx/xilinx_axienet_main.c
+index 8014aa79e469..673690cba8c6 100644
+--- a/drivers/net/ethernet/xilinx/xilinx_axienet_main.c
++++ b/drivers/net/ethernet/xilinx/xilinx_axienet_main.c
+@@ -5638,7 +5638,8 @@ static int axienet_probe(struct platform_device *pdev)
+ 	 * network configuration parameters.
+ 	 */
+ 
+-	if (lp->eoe_features & RX_HW_UDP_GRO) {
++	if (IS_ENABLED(CONFIG_XILINX_AXI_EOE) &&
++	    (lp->eoe_features & RX_HW_UDP_GRO)) {
+ 		lp->inetaddr_notifier.notifier_call = axienet_eoe_netdev_event;
+ 		ret = register_inetaddr_notifier(&lp->inetaddr_notifier);
+ 		if (ret) {
+@@ -5684,7 +5685,8 @@ static void axienet_remove(struct platform_device *pdev)
+ 		netif_napi_del(&lp->dq[i]->napi_tx);
+ 	}
+ 
+-	if (lp->eoe_features & RX_HW_UDP_GRO)
++	if (IS_ENABLED(CONFIG_XILINX_AXI_EOE) &&
++	    (lp->eoe_features & RX_HW_UDP_GRO))
+ 		unregister_inetaddr_notifier(&lp->inetaddr_notifier);
+ 
+ 	unregister_netdev(ndev);
