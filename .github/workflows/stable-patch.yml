@@ -115,8 +115,8 @@ jobs:
         run: |
           file=$(echo "${{ github.workflow_ref }}" | cut -d'/' -f3- | cut -d'@' -f1)
           workflow_ref=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/${{ github.workflow_sha }}/$file" | awk '
-            $0 ~ "uses:" && $0 ~ job".yml" {
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/${{ github.workflow_sha }}/$file" | awk -v job=stable-patch '
+            $0 ~ "^[[:space:]]*uses:[[:space:]]*[^[:space:]]+/\\.github/workflows/" job "\\.yml@" {
               sub(/^[[:space:]]*uses:[[:space:]]*/, "", $0);
               print $0;
               exit
