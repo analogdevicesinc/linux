@@ -93,6 +93,7 @@ struct mmc_fixup {
 #define CID_MANFID_SWISSBIT     0x5D
 #define CID_MANFID_KINGSTON     0x70
 #define CID_MANFID_HYNIX	0x90
+#define CID_MANFID_ISSI		0x9D
 #define CID_MANFID_KINGSTON_SD	0x9F
 #define CID_MANFID_LONGSYS_SD	0xAD
 #define CID_MANFID_NUMONYX	0xFE
@@ -305,6 +306,11 @@ static inline int mmc_card_no_uhs_ddr50_tuning(const struct mmc_card *c)
 static inline int mmc_card_working_sd_cq(const struct mmc_card *c)
 {
 	return c->quirks & MMC_QUIRK_WORKING_SD_CQ;
+}
+
+static inline int mmc_card_fixed_secure_erase_trim_time(const struct mmc_card *c)
+{
+	return c->quirks & MMC_QUIRK_FIXED_SECURE_ERASE_TRIM_TIME;
 }
 
 #endif

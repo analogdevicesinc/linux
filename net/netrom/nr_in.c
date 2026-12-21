@@ -26,6 +26,9 @@
 #include <linux/interrupt.h>
 #include <net/netrom.h>
 
+/* nr_sendmsg() never sends more than this in one message */
+#define NR_MAX_REASM_LEN	65536
+
 static int nr_queue_rx_frame(struct sock *sk, struct sk_buff *skb, int more)
 {
 	struct sk_buff *skbo, *skbn = skb;
@@ -35,32 +38,73 @@ static int nr_queue_rx_frame(struct sock *sk, struct sk_buff *skb, int more)
 
 	nr_start_idletimer(sk);
 
+	/* Rest of a message already found to be too long: drop it */
+	if (nr->condition & NR_COND_FRAG_DISCARD) {
+		if (!more)
+			nr->condition &= ~NR_COND_FRAG_DISCARD;
+		kfree_skb(skb);
+		return 0;
+	}
+
+	/*
+	 * Give up on a message that would grow beyond what a peer may
+	 * send. The frame is consumed rather than handed back to the
+	 * caller, which would queue it again after skb_pull().
+	 */
+	if ((more || nr->fraglen > 0) &&
+	    nr->fraglen + skb->len > NR_MAX_REASM_LEN) {
+		skb_queue_purge(&nr->frag_queue);
+		nr->fraglen = 0;
+		if (more)
+			nr->condition |= NR_COND_FRAG_DISCARD;
+		kfree_skb(skb);
+		return 0;
+	}
+
 	if (more) {
 		nr->fraglen += skb->len;
 		skb_queue_tail(&nr->frag_queue, skb);
 		return 0;
 	}
 
-	if (!more && nr->fraglen > 0) {	/* End of fragment */
-		nr->fraglen += skb->len;
-		skb_queue_tail(&nr->frag_queue, skb);
-
-		if ((skbn = alloc_skb(nr->fraglen, GFP_ATOMIC)) == NULL)
-			return 1;
+	if (nr->fraglen > 0) {	/* End of fragment */
+		skbn = alloc_skb(nr->fraglen + skb->len, GFP_ATOMIC);
+		if (!skbn)
+			goto busy;
 
 		skb_reset_transport_header(skbn);
 
-		while ((skbo = skb_dequeue(&nr->frag_queue)) != NULL) {
+		skb_queue_walk(&nr->frag_queue, skbo)
 			skb_copy_from_linear_data(skbo,
 						  skb_put(skbn, skbo->len),
 						  skbo->len);
-			kfree_skb(skbo);
-		}
-
-		nr->fraglen = 0;
+		skb_copy_from_linear_data(skb, skb_put(skbn, skb->len),
+					  skb->len);
 	}
 
-	return sock_queue_rcv_skb(sk, skbn);
+	if (sock_queue_rcv_skb(sk, skbn) != 0) {
+		if (skbn != skb)
+			kfree_skb(skbn);
+		goto busy;
+	}
+
+	if (skbn != skb) {
+		/* The whole message is delivered: drop its pieces */
+		skb_queue_purge(&nr->frag_queue);
+		nr->fraglen = 0;
+		kfree_skb(skb);
+	}
+
+	return 0;
+
+busy:
+	/*
+	 * Not delivered: give the frame back as it came, headers included,
+	 * and leave the earlier fragments where they are, so that the
+	 * caller can keep it on reseq_queue and deliver it later.
+	 */
+	skb_push(skb, NR_NETWORK_LEN + NR_TRANSPORT_LEN);
+	return 1;
 }
 
 /*
@@ -85,7 +129,7 @@ static int nr_state1_machine(struct sock *sk, struct sk_buff *skb,
 		nr->vl	       = 0;
 		nr->state      = NR_STATE_3;
 		nr->n2count    = 0;
-		nr->window     = skb->data[20];
+		nr_negotiate_window(nr, skb->data[20]);
 		sk->sk_state   = TCP_ESTABLISHED;
 		if (!sock_flag(sk, SOCK_DEAD))
 			sk->sk_state_change(sk);
@@ -138,6 +182,73 @@ static int nr_state2_machine(struct sock *sk, struct sk_buff *skb,
 	return 0;
 }
 
+static bool nr_reseq_has_ns(struct nr_sock *nrom, unsigned short ns)
+{
+	struct sk_buff *skb;
+
+	skb_queue_walk(&nrom->reseq_queue, skb)
+		if (skb->data[17] == ns)
+			return true;
+	return false;
+}
+
+/*
+ * Hand the frames held on the resequencing queue to the socket, in
+ * order, for as long as the socket takes them.
+ */
+static void nr_reseq_deliver(struct sock *sk)
+{
+	struct nr_sock *nrom = nr_sk(sk);
+	struct sk_buff_head temp_queue;
+	struct sk_buff *skbn;
+	unsigned short save_vr, ns;
+	int more;
+
+	skb_queue_head_init(&temp_queue);
+	do {
+		save_vr = nrom->vr;
+		while ((skbn = skb_dequeue(&nrom->reseq_queue)) != NULL) {
+			ns = skbn->data[17];
+			if (ns == nrom->vr) {
+				/* The flags of this frame, not of the one just received */
+				more = skbn->data[19] & NR_MORE_FLAG;
+				if (nr_queue_rx_frame(sk, skbn, more) == 0) {
+					nrom->vr = (nrom->vr + 1) % NR_MODULUS;
+				} else {
+					nrom->condition |= NR_COND_OWN_RX_BUSY;
+					skb_queue_tail(&temp_queue, skbn);
+				}
+			} else if (nr_in_rx_window(sk, ns)) {
+				skb_queue_tail(&temp_queue, skbn);
+			} else {
+				kfree_skb(skbn);
+			}
+		}
+		while ((skbn = skb_dequeue(&temp_queue)) != NULL)
+			skb_queue_tail(&nrom->reseq_queue, skbn);
+	} while (save_vr != nrom->vr);
+}
+
+/*
+ * Leave the busy state as soon as the application has made room in the
+ * receive buffer: hand over the frames held meanwhile and tell the peer
+ * at once, instead of waiting for the next heartbeat or the next frame.
+ * Called with the socket spinlock held.
+ */
+void nr_check_rx_busy(struct sock *sk)
+{
+	struct nr_sock *nrom = nr_sk(sk);
+
+	if (nrom->state != NR_STATE_3 ||
+	    !(nrom->condition & NR_COND_OWN_RX_BUSY) ||
+	    atomic_read(&sk->sk_rmem_alloc) >= sk->sk_rcvbuf / 2)
+		return;
+
+	nrom->condition &= ~NR_COND_OWN_RX_BUSY;
+	nr_reseq_deliver(sk);
+	nr_enquiry_response(sk);
+}
+
 /*
  * State machine for state 3, Connected State.
  * The handling of the timer(s) is in file nr_timer.c
@@ -146,9 +257,6 @@ static int nr_state2_machine(struct sock *sk, struct sk_buff *skb,
 static int nr_state3_machine(struct sock *sk, struct sk_buff *skb, int frametype)
 {
 	struct nr_sock *nrom = nr_sk(sk);
-	struct sk_buff_head temp_queue;
-	struct sk_buff *skbn;
-	unsigned short save_vr;
 	unsigned short nr, ns;
 	int queued = 0;
 
@@ -222,32 +330,21 @@ static int nr_state3_machine(struct sock *sk, struct sk_buff *skb, int frametype
 				}
 			}
 		}
+		/*
+		 * While we are busy the frames are only kept for later.
+		 * Keep the ones inside the window that we do not hold
+		 * already, so that a peer that does not stop sending
+		 * cannot make the queue grow without limit.
+		 */
+		ns = skb->data[17];
+		if ((nrom->condition & NR_COND_OWN_RX_BUSY) &&
+		    (!nr_in_rx_window(sk, ns) || nr_reseq_has_ns(nrom, ns)))
+			break;
 		queued = 1;
 		skb_queue_head(&nrom->reseq_queue, skb);
 		if (nrom->condition & NR_COND_OWN_RX_BUSY)
 			break;
-		skb_queue_head_init(&temp_queue);
-		do {
-			save_vr = nrom->vr;
-			while ((skbn = skb_dequeue(&nrom->reseq_queue)) != NULL) {
-				ns = skbn->data[17];
-				if (ns == nrom->vr) {
-					if (nr_queue_rx_frame(sk, skbn, frametype & NR_MORE_FLAG) == 0) {
-						nrom->vr = (nrom->vr + 1) % NR_MODULUS;
-					} else {
-						nrom->condition |= NR_COND_OWN_RX_BUSY;
-						skb_queue_tail(&temp_queue, skbn);
-					}
-				} else if (nr_in_rx_window(sk, ns)) {
-					skb_queue_tail(&temp_queue, skbn);
-				} else {
-					kfree_skb(skbn);
-				}
-			}
-			while ((skbn = skb_dequeue(&temp_queue)) != NULL) {
-				skb_queue_tail(&nrom->reseq_queue, skbn);
-			}
-		} while (save_vr != nrom->vr);
+		nr_reseq_deliver(sk);
 		/*
 		 * Window is full, ack it immediately.
 		 */
