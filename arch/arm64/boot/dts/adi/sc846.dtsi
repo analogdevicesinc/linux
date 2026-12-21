@@ -238,6 +238,28 @@
 		status = "okay";
 	};
 
+	usb0_phy_clk: usb-refclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <26000000>;
+	};
+
+	usb0_phy: usb-phy {
+		compatible = "usb-nop-xceiv";
+		#phy-cells = <0>;
+		clocks = <&usb0_phy_clk>;
+		clock-names = "main_clk";
+		status = "disabled";
+	};
+
+	usb0: usb@31300000 {
+		compatible = "snps,dwc2";
+		reg = <0x31300000 0x1000>;
+		phys = <&usb0_phy>;
+		phy-names = "usb2-phy";
+		status = "disabled";
+	};
+
 	pinctrl: pinctrl {
 		compatible = "adi,adsp-sc846-pinctrl", "adi,adsp-sc598-pinctrl";
 		#address-cells = <1>;
