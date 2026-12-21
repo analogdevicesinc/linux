@@ -1,0 +1,28 @@
+usb: dwc3: xilinx: check phy_exit() in the downstream suspend path
+
+Stable commit 002f486692d9c ("usb: dwc3: xilinx: fix system suspend and resume
+PHY handling") makes dwc3_xlnx_suspend() power off the PHY before phy_exit(),
+checks both return values and adds an err_phy_power_on label that powers the
+PHY back on when phy_exit() fails.
+
+Downstream main nests the PHY/clock teardown under
+"if (!priv_data->wakeup_capable)" (D3 entry support). The conflict resolution
+adds the phy_power_off() step inside that block, but the following phy_exit()
+line is common context and stays unchecked, leaving err_phy_power_on unused
+(-Wunused-label).
+
+Check phy_exit() and jump to err_phy_power_on, as upstream does.
+
+--- a/drivers/usb/dwc3/dwc3-xilinx.c
++++ b/drivers/usb/dwc3/dwc3-xilinx.c
+@@ -960,7 +960,9 @@
+ 		if (ret < 0)
+ 			return ret;
+ 
+-		phy_exit(priv_data->usb3_phy);
++		ret = phy_exit(priv_data->usb3_phy);
++		if (ret < 0)
++			goto err_phy_power_on;
+ 
+ 		/* Disable the clocks */
+ 		clk_bulk_disable(priv_data->num_clocks, priv_data->clks);
