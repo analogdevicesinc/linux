@@ -113,6 +113,9 @@ properties:
 
       ti,tas5832: 81-W Stereo, Digital Input, High Efficiency Closed-Loop
       Class-D Amplifier with Class-H Algorithm
+
+      ti,tas8501: 25W Digital Input Class-D Amplifier with Real Time Integrated
+      Speaker Protection and Audio Processing
     oneOf:
       - items:
           - enum:
@@ -136,6 +139,7 @@ properties:
               - ti,tas5828
               - ti,tas5830
               - ti,tas5832
+              - ti,tas8501
           - const: ti,tas2781
       - enum:
           - ti,tas2781
@@ -219,7 +223,10 @@ allOf:
   - if:
       properties:
         compatible:
-          const: ti,tas2781
+          contains:
+            enum:
+              - ti,tas2781
+              - ti,tas8501
     then:
       properties:
         reg:
