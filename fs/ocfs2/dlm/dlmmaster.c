@@ -3361,17 +3361,24 @@ static void dlm_clean_block_mle(struct dlm_ctxt *dlm,
 		     "master\n", dead_node);
 		spin_unlock(&mle->spinlock);
 	} else {
-		/* Must drop the refcount by one since the assert_master will
-		 * never arrive. This may result in the mle being unlinked and
-		 * freed, but there may still be a process waiting in the
-		 * dlmlock path which is fine. */
+		/*
+		 * The base ref of a BLOCK mle belongs to the assert_master
+		 * of the expected master, which will never arrive. Drop it
+		 * together with the BLOCK entry. A local waiter keeps the
+		 * mle as a MASTER mle, still attached to heartbeat events so
+		 * that it sees the node down and restarts mastery.
+		 */
 		mlog(0, "node %u was expected master\n", dead_node);
+		if (mle->inuse)
+			mle->type = DLM_MLE_MASTER;
 		atomic_set(&mle->woken, 1);
 		spin_unlock(&mle->spinlock);
 		wake_up(&mle->wq);
 
-		/* Do not need events any longer, so detach from heartbeat */
-		__dlm_mle_detach_hb_events(dlm, mle);
+		if (!mle->inuse) {
+			__dlm_unlink_mle(dlm, mle);
+			__dlm_mle_detach_hb_events(dlm, mle);
+		}
 		__dlm_put_mle(mle);
 	}
 }
