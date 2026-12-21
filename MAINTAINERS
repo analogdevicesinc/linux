@@ -6758,7 +6758,7 @@ F:	tools/testing/selftests/filesystems/configfs/
 CONFIGFS [RUST]
 M:	Andreas Hindborg <a.hindborg@kernel.org>
 S:	Supported
-T:	git git://git.kernel.org/pub/scm/linux/kernel/git/a.hindborg/linux.git configfs-next
+T:	git git://git.kernel.org/pub/scm/linux/kernel/git/a.hindborg/configfs.git configfs-next
 F:	rust/kernel/configfs.rs
 F:	samples/rust/rust_configfs.rs
 
@@ -19937,6 +19937,7 @@ F:	tools/testing/selftests/nci/
 NFS, SUNRPC, AND LOCKD CLIENTS
 M:	Trond Myklebust <trondmy@kernel.org>
 M:	Anna Schumaker <anna@kernel.org>
+R:	Benjamin Coddington <bcodding@hammerspace.com>
 L:	linux-nfs@vger.kernel.org
 S:	Maintained
 W:	http://client.linux-nfs.org
@@ -20108,6 +20109,8 @@ F:	drivers/ntb/hw/intel/
 NTFS FILESYSTEM
 M:	Namjae Jeon <linkinjeon@kernel.org>
 M:	Hyunchul Lee <hyc.lee@gmail.com>
+R:	Baolin Liu <liubaolin12138@163.com>
+R:	Baolin Liu <liubaolin@kylinos.cn>
 L:	ntfs@lists.linux.dev
 S:	Maintained
 T:	git git://git.kernel.org/pub/scm/linux/kernel/git/linkinjeon/ntfs.git
@@ -26023,6 +26026,8 @@ R:	Tom Talpey <tom@talpey.com>
 L:	linux-cifs@vger.kernel.org
 L:	samba-technical@lists.samba.org (moderated for non-subscribers)
 S:	Maintained
+T:	git git://git.kernel.org/pub/scm/linux/kernel/git/linkinjeon/smb.git ksmbd-for-next
+T:	git https://git.manguebit.org/linux.git cifs-next
 F:	fs/smb/client/smbdirect.*
 F:	fs/smb/smbdirect/
 F:	fs/smb/server/transport_rdma.*
@@ -29829,6 +29834,7 @@ L:	linux-fsdevel@vger.kernel.org
 S:	Supported
 W:	https://virtio-fs.gitlab.io/
 F:	Documentation/filesystems/virtiofs.rst
+F:	fs/fuse/dax.c
 F:	fs/fuse/virtio_fs.c
 F:	include/uapi/linux/virtio_fs.h
 

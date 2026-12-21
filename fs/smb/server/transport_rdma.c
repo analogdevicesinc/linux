@@ -306,9 +306,16 @@ static int smb_direct_new_connection(struct smb_direct_listener *listener,
 	struct task_struct *handler;
 	int ret;
 
+	/* The connection thread drops this reference when it exits. */
+	if (!try_module_get(THIS_MODULE)) {
+		smbdirect_socket_release(client_sc);
+		return -ENODEV;
+	}
+
 	t = alloc_transport(client_sc);
 	if (!t) {
 		smbdirect_socket_release(client_sc);
+		module_put(THIS_MODULE);
 		return -ENOMEM;
 	}
 
@@ -324,6 +331,7 @@ static int smb_direct_new_connection(struct smb_direct_listener *listener,
 	return 0;
 out_err:
 	free_transport(t);
+	module_put(THIS_MODULE);
 	return ret;
 }
 
@@ -418,6 +426,7 @@ static int smb_direct_listen(struct smb_direct_listener *listener,
 		       ret, ERR_PTR(ret));
 		return ret;
 	}
+	listener->socket = sc;
 
 	/*
 	 * Create the initial parameters
@@ -467,7 +476,6 @@ static int smb_direct_listen(struct smb_direct_listener *listener,
 	}
 
 	listener->port = port;
-	listener->socket = sc;
 
 	kthread = kthread_run(smb_direct_listener_kthread_fn,
 			      listener,

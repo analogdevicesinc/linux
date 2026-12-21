@@ -36,7 +36,6 @@ static inline void gfs2_ordered_add_inode(struct gfs2_inode *ip)
 }
 
 void gfs2_ordered_del_inode(struct gfs2_inode *ip);
-unsigned int gfs2_struct2blk(struct gfs2_sbd *sdp, unsigned int nstruct);
 bool gfs2_log_is_empty(struct gfs2_sbd *sdp);
 void gfs2_log_release_revokes(struct gfs2_sbd *sdp, unsigned int revokes);
 void gfs2_log_release(struct gfs2_sbd *sdp, unsigned int blks);
@@ -56,7 +55,7 @@ void log_flush_wait(struct gfs2_sbd *sdp);
 
 int gfs2_logd(void *data);
 void gfs2_add_revoke(struct gfs2_sbd *sdp, struct gfs2_bufdata *bd);
-void gfs2_glock_remove_revoke(struct gfs2_glock *gl);
+void gfs2_glock_remove_revoke(struct gfs2_bufdata *bd);
 void gfs2_flush_revokes(struct gfs2_sbd *sdp);
 void gfs2_ail_drain(struct gfs2_sbd *sdp);
 
