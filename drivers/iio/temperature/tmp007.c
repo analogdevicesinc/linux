@@ -133,6 +133,8 @@ static int tmp007_read_raw(struct iio_dev *indio_dev,
 	case IIO_CHAN_INFO_SAMP_FREQ:
 		conv_rate = (data->config & TMP007_CONFIG_CR_MASK)
 				>> TMP007_CONFIG_CR_SHIFT;
+		if (conv_rate >= ARRAY_SIZE(tmp007_avgs))
+			return -EINVAL;
 		*val = tmp007_avgs[conv_rate][0];
 		*val2 = tmp007_avgs[conv_rate][1];
 

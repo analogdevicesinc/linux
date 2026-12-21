@@ -82,6 +82,36 @@ static const struct iio_dev_attr *hid_sensor_fifo_attributes[] = {
 	NULL,
 };
 
+/*
+ * Raw sample reads time out after 5 seconds, and the power on path waits for
+ * twice the poll interval. Limit the poll interval, so that the wait is within
+ * the timeout.
+ */
+#define HID_SENSOR_MAX_POLL_INTERVAL_MS	2000
+
+static s32 hid_sensor_limit_poll_value(struct hid_sensor_common *st)
+{
+	s32 poll_value, value;
+
+	poll_value = hid_sensor_read_poll_value(st);
+	if (poll_value < 0)
+		return 0;
+
+	if (poll_value <= HID_SENSOR_MAX_POLL_INTERVAL_MS)
+		return poll_value;
+
+	if (st->poll.units == HID_USAGE_SENSOR_UNITS_SECOND)
+		value = HID_SENSOR_MAX_POLL_INTERVAL_MS / MSEC_PER_SEC;
+	else
+		value = HID_SENSOR_MAX_POLL_INTERVAL_MS;
+
+	if (!sensor_hub_set_feature(st->hsdev, st->poll.report_id,
+				    st->poll.index, sizeof(value), &value))
+		st->poll_interval = value;
+
+	return HID_SENSOR_MAX_POLL_INTERVAL_MS;
+}
+
 static int _hid_sensor_power_state(struct hid_sensor_common *st, bool state)
 {
 	int state_val;
@@ -103,7 +133,7 @@ static int _hid_sensor_power_state(struct hid_sensor_common *st, bool state)
 			st->report_state.index,
 			HID_USAGE_SENSOR_PROP_REPORTING_STATE_ALL_EVENTS_ENUM);
 
-		poll_value = hid_sensor_read_poll_value(st);
+		poll_value = hid_sensor_limit_poll_value(st);
 	} else {
 		int val;
 
