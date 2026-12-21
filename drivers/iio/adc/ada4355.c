@@ -126,9 +126,23 @@ static const u8 ada4355_gsel_code[] = { 0x0, 0x2, 0x1 };
  */
 static const char * const ada4355_filter_modes[] = { "fsel0", "fsel1" };
 
+/*
+ * SRC_EN drives the shutdown pins of the channel's LTC6269 Howland source
+ * (HIGH = running); off, the ADC sees a DC pedestal that ignores the input.
+ * CURR_DIV_EN switches the external current divider (datasheet "Current
+ * Divider Circuit", for inputs beyond the TIA's linear range) into the input
+ * path.  Both used to be device-tree hogs.  The probe defaults below are the
+ * levels those hogs drove -- source on, divider off -- so a board that never
+ * writes these attributes runs exactly as before.  The divider has not been
+ * measured on this board.
+ */
+static const char * const ada4355_on_off[] = { "off", "on" };
+
 #define ADA4355_GSEL_LINES		2
 #define ADA4355_GAIN_MODE_DEFAULT	1
 #define ADA4355_FILTER_MODE_DEFAULT	1
+#define ADA4355_SOURCE_DEFAULT		1
+#define ADA4355_CURR_DIV_DEFAULT	0
 
 struct ada4355_state {
 	struct spi_device	*spi;
@@ -139,6 +153,10 @@ struct ada4355_state {
 	unsigned int		gain_mode;
 	struct gpio_desc	*freq_sel;
 	unsigned int		filter_mode;
+	struct gpio_desc	*src_en;
+	unsigned int		source;
+	struct gpio_desc	*curr_div;
+	unsigned int		curr_div_mode;
 
 	/* Readback census for the setup transcript, see ada4355_write_verify() */
 	unsigned int		rb_total;
@@ -348,6 +366,75 @@ static const struct iio_enum ada4355_filter_mode_enum = {
 	.set = ada4355_set_filter_mode,
 };
 
+/*
+ * Both lines sit in the signal path like the gain and filter, so they are
+ * refused while a buffer is running.
+ */
+static int ada4355_set_line(struct iio_dev *indio_dev, struct gpio_desc *gpio,
+			    unsigned int *state, unsigned int val)
+{
+	int ret;
+
+	if (!gpio)
+		return -ENODEV;
+
+	ret = iio_device_claim_direct_mode(indio_dev);
+	if (ret)
+		return ret;
+
+	gpiod_set_value_cansleep(gpio, val);
+	*state = val;
+
+	iio_device_release_direct_mode(indio_dev);
+
+	return 0;
+}
+
+static int ada4355_get_source(struct iio_dev *indio_dev,
+			      const struct iio_chan_spec *chan)
+{
+	return ada4355_get_data(indio_dev)->source;
+}
+
+static int ada4355_set_source(struct iio_dev *indio_dev,
+			      const struct iio_chan_spec *chan,
+			      unsigned int val)
+{
+	struct ada4355_state *st = ada4355_get_data(indio_dev);
+
+	return ada4355_set_line(indio_dev, st->src_en, &st->source, val);
+}
+
+static const struct iio_enum ada4355_source_enum = {
+	.items = ada4355_on_off,
+	.num_items = ARRAY_SIZE(ada4355_on_off),
+	.get = ada4355_get_source,
+	.set = ada4355_set_source,
+};
+
+static int ada4355_get_curr_div(struct iio_dev *indio_dev,
+				const struct iio_chan_spec *chan)
+{
+	return ada4355_get_data(indio_dev)->curr_div_mode;
+}
+
+static int ada4355_set_curr_div(struct iio_dev *indio_dev,
+				const struct iio_chan_spec *chan,
+				unsigned int val)
+{
+	struct ada4355_state *st = ada4355_get_data(indio_dev);
+
+	return ada4355_set_line(indio_dev, st->curr_div, &st->curr_div_mode,
+				val);
+}
+
+static const struct iio_enum ada4355_curr_div_enum = {
+	.items = ada4355_on_off,
+	.num_items = ARRAY_SIZE(ada4355_on_off),
+	.get = ada4355_get_curr_div,
+	.set = ada4355_set_curr_div,
+};
+
 static const struct iio_chan_spec_ext_info ada4355_ext_info[] = {
 	IIO_ENUM("gain_mode", IIO_SEPARATE, &ada4355_gain_mode_enum),
 	IIO_ENUM_AVAILABLE("gain_mode", IIO_SHARED_BY_TYPE,
@@ -355,6 +442,12 @@ static const struct iio_chan_spec_ext_info ada4355_ext_info[] = {
 	IIO_ENUM("filter_mode", IIO_SEPARATE, &ada4355_filter_mode_enum),
 	IIO_ENUM_AVAILABLE("filter_mode", IIO_SHARED_BY_TYPE,
 			   &ada4355_filter_mode_enum),
+	IIO_ENUM("source_enable", IIO_SEPARATE, &ada4355_source_enum),
+	IIO_ENUM_AVAILABLE("source_enable", IIO_SHARED_BY_TYPE,
+			   &ada4355_source_enum),
+	IIO_ENUM("current_divider", IIO_SEPARATE, &ada4355_curr_div_enum),
+	IIO_ENUM_AVAILABLE("current_divider", IIO_SHARED_BY_TYPE,
+			   &ada4355_curr_div_enum),
 	{ }
 };
 
@@ -805,12 +898,41 @@ static int ada4355_properties_parse(struct ada4355_state *st)
 
 	if (!st->freq_sel) {
 		dev_info(&spi->dev, "freq-sel-gpios absent, filter fixed by the device tree\n");
-		return 0;
+	} else {
+		ada4355_apply_filter_mode(st, ADA4355_FILTER_MODE_DEFAULT);
+		dev_info(&spi->dev, "front-end filter %s\n",
+			 ada4355_filter_modes[st->filter_mode]);
 	}
 
-	ada4355_apply_filter_mode(st, ADA4355_FILTER_MODE_DEFAULT);
-	dev_info(&spi->dev, "front-end filter %s\n",
-		 ada4355_filter_modes[st->filter_mode]);
+	/*
+	 * Claimed at the level the old device-tree hogs drove, so the pins do
+	 * not move when ownership passes to the driver.
+	 */
+	st->src_en = devm_gpiod_get_optional(&spi->dev, "src-en",
+					     GPIOD_OUT_HIGH);
+	if (IS_ERR(st->src_en))
+		return dev_err_probe(&spi->dev, PTR_ERR(st->src_en),
+				     "Failed to get src-en-gpios\n");
+
+	st->source = ADA4355_SOURCE_DEFAULT;
+	if (st->src_en)
+		dev_info(&spi->dev, "Howland source %s\n",
+			 ada4355_on_off[st->source]);
+	else
+		dev_info(&spi->dev, "src-en-gpios absent, source fixed by the device tree\n");
+
+	st->curr_div = devm_gpiod_get_optional(&spi->dev, "curr-div",
+					       GPIOD_OUT_LOW);
+	if (IS_ERR(st->curr_div))
+		return dev_err_probe(&spi->dev, PTR_ERR(st->curr_div),
+				     "Failed to get curr-div-gpios\n");
+
+	st->curr_div_mode = ADA4355_CURR_DIV_DEFAULT;
+	if (st->curr_div)
+		dev_info(&spi->dev, "current divider %s\n",
+			 ada4355_on_off[st->curr_div_mode]);
+	else
+		dev_info(&spi->dev, "curr-div-gpios absent, divider fixed by the device tree\n");
 
 	return 0;
 }
