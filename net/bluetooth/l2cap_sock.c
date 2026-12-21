@@ -1266,11 +1266,17 @@ static int l2cap_sock_defer(struct sock *sk)
 		} else if (chan->mode == L2CAP_MODE_EXT_FLOWCTL) {
 			sk->sk_state = BT_CONNECTED;
 			chan->state = BT_CONNECTED;
+			/* Data can't be sent until the response of the request
+			 * is sent, which may wait for other channels of it.
+			 */
+			set_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags);
 			release_sock(sk);
+			/* The channel is accepted, only the ones still pending
+			 * shall time out while waiting for the response.
+			 */
+			__clear_chan_timer(chan);
 			__l2cap_ecred_conn_rsp_defer(chan);
 		} else if (bdaddr_type_is_le(chan->src_type)) {
-			sk->sk_state = BT_CONNECTED;
-			chan->state = BT_CONNECTED;
 			release_sock(sk);
 			__l2cap_le_connect_rsp_defer(chan);
 		} else {
@@ -1366,7 +1372,7 @@ static void l2cap_sock_put_chan(struct sock *sk)
 /* Kill socket (only if zapped and orphan)
  * Must be called on unlocked socket, with l2cap channel lock.
  */
-static void l2cap_sock_kill(struct sock *sk)
+static void __l2cap_sock_kill(struct sock *sk, int subclass)
 {
 	if (!sock_flag(sk, SOCK_ZAPPED) || sk->sk_socket)
 		return;
@@ -1376,13 +1382,18 @@ static void l2cap_sock_kill(struct sock *sk)
 	/* Take lock to synchronize against access without owning sk->sk_socket,
 	 * eg. in l2cap_sock_cleanup_listen(). proto_ops etc. don't need lock.
 	 */
-	lock_sock(sk);
+	lock_sock_nested(sk, subclass);
 	l2cap_sock_put_chan(sk);
 	release_sock(sk);
 
 	/* Kill poor orphan */
 	sock_set_flag(sk, SOCK_DEAD);
 	sock_put(sk);
+}
+
+static void l2cap_sock_kill(struct sock *sk)
+{
+	__l2cap_sock_kill(sk, 0);
 }
 
 static int __l2cap_wait_ack(struct sock *sk, struct l2cap_chan *chan)
@@ -1779,6 +1790,20 @@ static void l2cap_sock_teardown_cb(struct l2cap_chan *chan, int err)
 	/* Only zap after cleanup to avoid use after free race */
 	sock_set_flag(sk, SOCK_ZAPPED);
 
+	/* A socket without an owner, either because it was released while the
+	 * channel was still around or because it was never accepted, can't be
+	 * killed before it is zapped, and nobody else will once the channel is
+	 * deleted by something else, e.g. the response of a request that
+	 * included it, so do it now. l2cap_sock_kill() does nothing if the
+	 * socket still has an owner, and the ones that close the channel
+	 * afterwards do nothing either since the socket is no longer linked
+	 * to it.
+	 *
+	 * Like above, the socket is locked with the nesting level of the
+	 * channel since this may be called with a sibling channel locked,
+	 * e.g. by the response of an Enhanced Credit Based request.
+	 */
+	__l2cap_sock_kill(sk, atomic_read(&chan->nesting));
 }
 
 static void l2cap_sock_state_change_cb(struct l2cap_chan *chan, int state,
@@ -1791,7 +1816,13 @@ static void l2cap_sock_state_change_cb(struct l2cap_chan *chan, int state,
 
 	lock_sock(sk);
 
-	sk->sk_state = state;
+	/* BT_CONNECT2 also covers a channel still waiting for the information
+	 * exchange or link security. Only l2cap_sock_defer_cb() moves the
+	 * socket to BT_CONNECT2, once the channel can be offered to the
+	 * listener.
+	 */
+	if (state != BT_CONNECT2)
+		sk->sk_state = state;
 
 	if (err)
 		sk->sk_err = err;
@@ -1859,6 +1890,8 @@ static void l2cap_sock_defer_cb(struct l2cap_chan *chan)
 
 	lock_sock(sk);
 
+	sk->sk_state = BT_CONNECT2;
+
 	parent = bt_sk(sk)->parent;
 	if (parent)
 		parent->sk_data_ready(parent);
@@ -1873,7 +1906,11 @@ static void l2cap_sock_resume_cb(struct l2cap_chan *chan)
 	if (!sk)
 		return;
 
-	lock_sock(sk);
+	/* Like l2cap_sock_teardown_cb(), lock the socket with the nesting level
+	 * of the channel since this may be called with a sibling channel
+	 * locked, e.g. by the response of an Enhanced Credit Based request.
+	 */
+	lock_sock_nested(sk, atomic_read(&chan->nesting));
 
 	if (test_and_clear_bit(FLAG_PENDING_SECURITY, &chan->flags)) {
 		sk->sk_state = BT_CONNECTED;
