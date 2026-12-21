@@ -3481,7 +3481,7 @@ static int op_lock_and_prep(struct drm_exec *exec, struct xe_vm *vm,
 		if (!xe_vma_is_cpu_addr_mirror(vma)) {
 			region = op->prefetch.region;
 			xe_assert(vm->xe, region == DRM_XE_CONSULT_MEM_ADVISE_PREF_LOC ||
-				  region <= ARRAY_SIZE(region_to_mem_type));
+				  region < ARRAY_SIZE(region_to_mem_type));
 		}
 
 		/*
@@ -3517,7 +3517,19 @@ static int op_lock_and_prep(struct drm_exec *exec, struct xe_vm *vm,
 				mem_type = region_to_mem_type[region];
 			}
 
-			err = xe_bo_migrate(bo, mem_type, NULL, exec);
+			if (mem_type == XE_PL_TT) {
+				bool had_sticky = bo->sticky_tt &
+						  XE_BO_STICKY_TT_PREFETCH;
+
+				err = xe_bo_migrate_tt_sticky(bo,
+							      XE_BO_STICKY_TT_PREFETCH,
+							      NULL, exec);
+				if (!err && !had_sticky &&
+				    (bo->sticky_tt & XE_BO_STICKY_TT_PREFETCH))
+					op->flags |= XE_VMA_OP_PREFETCH_STICKY_TT;
+			} else {
+				err = xe_bo_migrate(bo, mem_type, NULL, exec);
+			}
 		}
 		break;
 	}
@@ -3548,6 +3560,21 @@ static int vm_bind_ioctl_ops_prefetch_ranges(struct xe_vm *vm,
 	return 0;
 }
 
+static void vm_bind_ioctl_ops_unwind_prefetch(struct xe_vma_ops *vops)
+{
+	struct xe_vma_op *op;
+
+	list_for_each_entry(op, &vops->list, link) {
+		if (op->flags & XE_VMA_OP_PREFETCH_STICKY_TT) {
+			struct xe_vma *vma = gpuva_to_vma(op->base.prefetch.va);
+
+			xe_bo_reset_sticky_placement(xe_vma_bo(vma),
+						     XE_BO_STICKY_TT_PREFETCH);
+			op->flags &= ~XE_VMA_OP_PREFETCH_STICKY_TT;
+		}
+	}
+}
+
 static int vm_bind_ioctl_ops_lock_and_prep(struct drm_exec *exec,
 					   struct xe_vm *vm,
 					   struct xe_vma_ops *vops)
@@ -3562,16 +3589,22 @@ static int vm_bind_ioctl_ops_lock_and_prep(struct drm_exec *exec,
 	list_for_each_entry(op, &vops->list, link) {
 		err = op_lock_and_prep(exec, vm, vops, op);
 		if (err)
-			return err;
+			goto err_unwind;
 	}
 
 #ifdef TEST_VM_OPS_ERROR
 	if (vops->inject_error &&
-	    vm->xe->vm_inject_error_position == FORCE_OP_ERROR_LOCK)
-		return -ENOSPC;
+	    vm->xe->vm_inject_error_position == FORCE_OP_ERROR_LOCK) {
+		err = -ENOSPC;
+		goto err_unwind;
+	}
 #endif
 
 	return 0;
+
+err_unwind:
+	vm_bind_ioctl_ops_unwind_prefetch(vops);
+	return err;
 }
 
 static void op_trace(struct xe_vma_op *op)
@@ -3778,6 +3811,8 @@ static struct dma_fence *vm_bind_ioctl_ops_execute(struct xe_vm *vm,
 		if (IS_ERR(fence)) {
 			if (PTR_ERR(fence) == -ENODATA)
 				vm_bind_ioctl_ops_fini(vm, vops, NULL);
+			else
+				vm_bind_ioctl_ops_unwind_prefetch(vops);
 			return fence;
 		}
 
@@ -4179,6 +4214,12 @@ retry:
 			goto put_obj;
 		}
 		bos[i] = gem_to_xe_bo(gem_obj);
+
+		/* A BO created with a vm_id shares that VM's dma-resv */
+		if (XE_IOCTL_DBG(xe, bos[i]->vm && bos[i]->vm != vm)) {
+			err = -EINVAL;
+			goto put_obj;
+		}
 
 		err = xe_vm_bind_ioctl_validate_bo(xe, bos[i], addr, range,
 						   obj_offset, pat_index, op,

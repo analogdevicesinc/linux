@@ -890,6 +890,14 @@ static int vf_guc_init_post_hwconfig(struct xe_guc *guc)
 	return 0;
 }
 
+static int guc_db_mgr_init(struct xe_guc *guc)
+{
+	if (IS_SRIOV_PF(guc_to_xe(guc)))
+		return xe_guc_db_mgr_init_shared(&guc->dbm);
+	else
+		return xe_guc_db_mgr_init(&guc->dbm);
+}
+
 static u32 guc_additional_cache_size(struct xe_device *xe)
 {
 	if (IS_SRIOV_PF(xe) && xe_sriov_pf_migration_supported(xe))
@@ -952,7 +960,7 @@ int xe_guc_init_post_hwconfig(struct xe_guc *guc)
 	if (ret)
 		return ret;
 
-	ret = xe_guc_db_mgr_init(&guc->dbm, ~0);
+	ret = guc_db_mgr_init(guc);
 	if (ret)
 		return ret;
 

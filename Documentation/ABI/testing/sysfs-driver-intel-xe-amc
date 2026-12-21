@@ -13,12 +13,12 @@ Description:
 		Read returns a single line containing one of the following
 		alert reasons:
 
-			"none"
+			- "none"
 				No AMC alert has been received
-			"unknown"
+			- "unknown"
 				AMC alert received but with unknown reason
-			"Firmware Download"
-			"Thermal Trip"
-			"OOB Request"
-			"OOB Reset"
-			"Catastrophic"
+			- "Firmware Download"
+			- "Thermal Trip"
+			- "OOB Request"
+			- "OOB Reset"
+			- "Catastrophic"
