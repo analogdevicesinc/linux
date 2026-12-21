@@ -2603,19 +2603,20 @@ struct sock *sk_clone(const struct sock *sk, const gfp_t priority,
 	RCU_INIT_POINTER(newsk->sk_filter, filter);
 	rcu_read_unlock();
 
-	if (unlikely(!is_charged || xfrm_sk_clone_policy(newsk, sk))) {
+	if (unlikely(!is_charged)) {
 		/* We need to make sure that we don't uncharge the new
 		 * socket if we couldn't charge it in the first place
 		 * as otherwise we uncharge the parent's filter.
 		 */
-		if (!is_charged)
-			RCU_INIT_POINTER(newsk->sk_filter, NULL);
-
+		RCU_INIT_POINTER(newsk->sk_filter, NULL);
 		goto free;
 	}
 
+	if (unlikely(xfrm_sk_clone_policy(newsk, sk)))
+		goto free_policy;
+
 	if (bpf_sk_storage_clone(sk, newsk))
-		goto free;
+		goto free_policy;
 
 	/* Clear sk_user_data if parent had the pointer tagged
 	 * as not suitable for copying when cloning.
@@ -2643,6 +2644,8 @@ struct sock *sk_clone(const struct sock *sk, const gfp_t priority,
 		sk_sockets_allocated_inc(newsk);
 out:
 	return newsk;
+free_policy:
+	xfrm_sk_free_policy(newsk);
 free:
 	/* It is still raw copy of parent, so invalidate
 	 * destructor and make plain sk_free()
