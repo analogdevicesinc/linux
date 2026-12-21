@@ -1,0 +1,21 @@
+dmaengine: mmi-dcdma: include bitfield.h for FIELD_GET()
+
+Stable commit 5faf0173fb39 ("dma-mapping: drop unneeded includes from
+dma-mapping.h") trims transitive includes for downstream DMA drivers.
+Include bitfield.h directly for FIELD_GET() in mmi_dcdma_chan_done()
+so the driver compiles in the x86-64 GCC and Clang builds.
+
+Fixes: ca3ab170a513 ("dmaengine: mmi-dcdma: Implement MMI DCDMA driver")
+
+diff --git a/drivers/dma/xilinx/mmi_dcdma.c b/drivers/dma/xilinx/mmi_dcdma.c
+index 9eb29b534504..eea255fb70d2 100644
+--- a/drivers/dma/xilinx/mmi_dcdma.c
++++ b/drivers/dma/xilinx/mmi_dcdma.c
+@@ -5,6 +5,7 @@
+  * Copyright (C) 2025, Advanced Micro Devices, Inc.
+  */
+ 
++#include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
+ #include <linux/dma/xilinx_dpdma.h>
