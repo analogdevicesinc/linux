@@ -1,0 +1,29 @@
+net: build request_sock.o only with INET
+
+Stable commit b6e268224cff ("tcp: move __reqsk_free() out of line")
+puts __reqsk_free() in net/ipv4/inet_connection_sock.c. The LTS
+tree builds net/core/request_sock.o unconditionally, which breaks
+the vmlinux link when INET is disabled. The only callers of its
+remaining function, reqsk_fastopen_remove(), are in IPv4 TCP.
+
+Build request_sock.o only when INET is enabled.
+
+Fixes: b6e268224cff ("tcp: move __reqsk_free() out of line")
+
+diff --git a/net/core/Makefile b/net/core/Makefile
+index c3ebbaf9c81e..c7bc6e86b3df 100644
+--- a/net/core/Makefile
++++ b/net/core/Makefile
+@@ -3,10 +3,11 @@
+ # Makefile for the Linux networking core.
+ #
+ 
+-obj-y := sock.o request_sock.o skbuff.o datagram.o stream.o scm.o \
++obj-y := sock.o skbuff.o datagram.o stream.o scm.o \
+ 	 gen_stats.o gen_estimator.o net_namespace.o secure_seq.o \
+ 	 flow_dissector.o
+ 
++obj-$(CONFIG_INET) += request_sock.o
+ obj-$(CONFIG_SYSCTL) += sysctl_net_core.o
+ 
+ obj-y		     += dev.o dev_addr_lists.o dst.o netevent.o \
