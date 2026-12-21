@@ -103,6 +103,8 @@ void dcn42_init_hw(struct dc *dc)
 	if (dc->ctx->dc_bios->fw_info_valid) {
 		res_pool->ref_clocks.xtalin_clock_inKhz =
 				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
+		res_pool->ref_clocks.dmub_timer_refclk_khz =
+				dc->ctx->dc_bios->fw_info.pll_info.crystal_frequency;
 
 		if (res_pool->hubbub) {
 			(res_pool->dccg->funcs->get_dccg_ref_freq)(res_pool->dccg,
@@ -1117,7 +1119,8 @@ void dcn42_root_clock_control(struct dc *dc,
 		for (i = 0; i < dc->res_pool->pipe_count; i++) {
 			if (update_state->pg_pipe_res_update[PG_HUBP][i] &&
 				update_state->pg_pipe_res_update[PG_DPP][i]) {
-				if (dc->hwseq->funcs.dpp_root_clock_control)
+				if (dc->hwseq->funcs.dpp_root_clock_control &&
+				    hwss_is_dpp_root_clock_control_allowed(dc->hwseq, power_on))
 					dc->hwseq->funcs.dpp_root_clock_control(dc->hwseq, i, power_on);
 			}
 			if (update_state->pg_pipe_res_update[PG_DPSTREAM][i])
@@ -1150,7 +1153,8 @@ void dcn42_root_clock_control(struct dc *dc,
 		for (i = 0; i < dc->res_pool->pipe_count; i++) {
 			if (update_state->pg_pipe_res_update[PG_HUBP][i] &&
 				update_state->pg_pipe_res_update[PG_DPP][i]) {
-				if (dc->hwseq->funcs.dpp_root_clock_control)
+				if (dc->hwseq->funcs.dpp_root_clock_control &&
+				    hwss_is_dpp_root_clock_control_allowed(dc->hwseq, power_on))
 					dc->hwseq->funcs.dpp_root_clock_control(dc->hwseq, i, power_on);
 			}
 			if (update_state->pg_pipe_res_update[PG_DPSTREAM][i])
