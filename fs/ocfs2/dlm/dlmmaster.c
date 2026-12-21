@@ -266,6 +266,7 @@ static void dlm_init_mle(struct dlm_master_list_entry *mle,
 	bitmap_zero(mle->response_map, O2NM_MAX_NODES);
 	mle->master = O2NM_MAX_NODES;
 	mle->new_master = O2NM_MAX_NODES;
+	mle->node_gone = 0;
 	mle->inuse = 0;
 
 	BUG_ON(mle->type != DLM_MLE_BLOCK &&
@@ -361,10 +362,13 @@ static void dlm_mle_node_down(struct dlm_ctxt *dlm,
 {
 	spin_lock(&mle->spinlock);
 
-	if (!test_bit(idx, mle->node_map))
+	if (!test_bit(idx, mle->node_map)) {
 		mlog(0, "node %u already removed from nodemap!\n", idx);
-	else
+	} else {
 		clear_bit(idx, mle->node_map);
+		if (mle->type == DLM_MLE_MASTER)
+			mle->node_gone = 1;
+	}
 
 	spin_unlock(&mle->spinlock);
 }
@@ -1036,7 +1040,8 @@ recheck:
 	spin_lock(&mle->spinlock);
 	m = mle->master;
 	map_changed = !bitmap_equal(mle->vote_map, mle->node_map,
-				    O2NM_MAX_NODES);
+				    O2NM_MAX_NODES) ||
+		      (mle->node_gone && m == O2NM_MAX_NODES);
 	voting_done = bitmap_equal(mle->vote_map, mle->response_map,
 				   O2NM_MAX_NODES);
 
@@ -1201,6 +1206,15 @@ static int dlm_bitmap_diff_iter_next(struct dlm_bitmap_diff_iter *iter,
 	return bit;
 }
 
+static void dlm_mle_reset_votes(struct dlm_ctxt *dlm,
+				struct dlm_master_list_entry *mle)
+{
+	bitmap_zero(mle->maybe_map, O2NM_MAX_NODES);
+	bitmap_zero(mle->response_map, O2NM_MAX_NODES);
+	bitmap_copy(mle->vote_map, mle->node_map, O2NM_MAX_NODES);
+	if (mle->type != DLM_MLE_BLOCK)
+		set_bit(dlm->node_num, mle->maybe_map);
+}
 
 static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 				    struct dlm_lock_resource *res,
@@ -1276,17 +1290,16 @@ static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 
 			/* now blank out everything, as if we had never
 			 * contacted anyone */
-			bitmap_zero(mle->maybe_map, O2NM_MAX_NODES);
-			bitmap_zero(mle->response_map, O2NM_MAX_NODES);
-			/* reset the vote_map to the current node_map */
-			bitmap_copy(mle->vote_map, mle->node_map,
-				    O2NM_MAX_NODES);
-			/* put myself into the maybe map */
-			if (mle->type != DLM_MLE_BLOCK)
-				set_bit(dlm->node_num, mle->maybe_map);
+			dlm_mle_reset_votes(dlm, mle);
 		}
 		ret = -EAGAIN;
 		node = dlm_bitmap_diff_iter_next(&bdi, &sc);
+	}
+
+	if (mle->node_gone) {
+		mle->node_gone = 0;
+		dlm_mle_reset_votes(dlm, mle);
+		ret = -EAGAIN;
 	}
 	return ret;
 }
