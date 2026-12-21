@@ -613,6 +613,10 @@ static const struct cred *ovl_override_creator_creds(const struct cred *original
 	if (WARN_ON_ONCE(current->cred != ovl_creds(dentry->d_sb)))
 		return ERR_PTR(-EINVAL);
 
+	if (!ovl_creds_has_mapping(dentry->d_sb, ATTR_UID | ATTR_GID,
+				   inode->i_uid, inode->i_gid))
+		return ERR_PTR(-EOVERFLOW);
+
 	CLASS(prepare_creds, override_cred)();
 	if (!override_cred)
 		return ERR_PTR(-ENOMEM);
