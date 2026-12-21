@@ -385,8 +385,12 @@ static ssize_t nvmem_cell_attr_read(struct file *filp, struct kobject *kobj,
 		goto destroy_cell;
 	}
 
-	read_len = min_t(unsigned int, cell_sz - pos, count);
-	memcpy(buf, content + pos, read_len);
+	if (pos < 0 || pos >= cell_sz) {
+		read_len = 0;
+	} else {
+		read_len = min_t(size_t, cell_sz - pos, count);
+		memcpy(buf, content + pos, read_len);
+	}
 	kfree(content);
 
 destroy_cell:
@@ -1786,36 +1790,56 @@ EXPORT_SYMBOL_GPL(nvmem_cell_read);
 
 static void *nvmem_cell_prepare_write_buffer(struct nvmem_cell_entry *cell,
 					     const struct nvmem_operations *ops,
-					     u8 *_buf, int len)
+					     u8 *_buf, size_t len)
 {
 	struct nvmem_device *nvmem = cell->nvmem;
-	int i, rc, nbits, bit_offset = cell->bit_offset;
-	u8 v, *p, *buf, *b, pbyte, pbits;
+	int i, rc, nbits, bytes_offset, bit_offset;
+	u8 v = 0, tail_v = 0, *p, *buf, *b, pbyte, pbits;
+	size_t copy_len;
+
+	if (cell->bytes <= 0 || cell->bit_offset < 0 || cell->nbits < 0 ||
+	    (cell->bit_offset && !cell->nbits) || cell->raw_len < cell->bytes)
+		return ERR_PTR(-EINVAL);
 
 	nbits = cell->nbits;
-	buf = kzalloc(cell->bytes, GFP_KERNEL);
+	bytes_offset = cell->bit_offset / BITS_PER_BYTE;
+	bit_offset = cell->bit_offset % BITS_PER_BYTE;
+	if (bytes_offset >= cell->bytes)
+		return ERR_PTR(-EINVAL);
+
+	buf = kzalloc(cell->raw_len, GFP_KERNEL);
 	if (!buf)
 		return ERR_PTR(-ENOMEM);
 
-	memcpy(buf, _buf, len);
-	p = b = buf;
+	if (bytes_offset || bit_offset ||
+	    ((nbits + bit_offset) % BITS_PER_BYTE) ||
+	    cell->raw_len > cell->bytes) {
+		rc = nvmem_access_locked(nvmem, ops, cell->offset, buf,
+					 cell->raw_len, false);
+		if (rc)
+			goto err;
+		v = buf[bytes_offset];
+		tail_v = buf[cell->bytes - 1];
+	}
+
+	memset(buf + bytes_offset, 0, cell->bytes - bytes_offset);
+	copy_len = min_t(size_t, len, cell->bytes - bytes_offset);
+	memcpy(buf + bytes_offset, _buf, copy_len);
+	b = buf + bytes_offset;
+	p = buf + cell->bytes - 1;
 
 	if (bit_offset) {
 		pbyte = *b;
 		*b <<= bit_offset;
 
 		/* setup the first byte with lsb bits from nvmem */
-		rc = nvmem_access_locked(nvmem, ops, cell->offset, &v, 1, false);
-		if (rc)
-			goto err;
 		*b++ |= GENMASK(bit_offset - 1, 0) & v;
 
 		/* setup rest of the byte if any */
-		for (i = 1; i < cell->bytes; i++) {
+		for (i = bytes_offset + 1; i < cell->bytes; i++) {
 			/* Get last byte bits and shift them towards lsb */
-			pbits = pbyte >> (BITS_PER_BYTE - 1 - bit_offset);
+			pbits = pbyte >> (BITS_PER_BYTE - bit_offset);
 			pbyte = *b;
-			p = b;
 			*b <<= bit_offset;
 			*b++ |= pbits;
 		}
@@ -1824,12 +1848,8 @@ static void *nvmem_cell_prepare_write_buffer(struct nvmem_cell_entry *cell,
 	/* if it's not end on byte boundary */
 	if ((nbits + bit_offset) % BITS_PER_BYTE) {
 		/* setup the last byte with msb bits from nvmem */
-		rc = nvmem_access_locked(nvmem, ops, cell->offset + cell->bytes - 1,
-					 &v, 1, false);
-		if (rc)
-			goto err;
-		*p |= GENMASK(7, (nbits + bit_offset) % BITS_PER_BYTE) & v;
-
+		*p &= GENMASK(((nbits + bit_offset) % BITS_PER_BYTE) - 1, 0);
+		*p |= GENMASK(7, (nbits + bit_offset) % BITS_PER_BYTE) & tail_v;
 	}
 
 	return buf;
@@ -1842,6 +1862,7 @@ static int __nvmem_cell_entry_write(struct nvmem_cell_entry *cell, void *buf, si
 {
 	struct nvmem_device *nvmem = cell->nvmem;
 	const struct nvmem_operations *ops;
+	bool prepared = false;
 	int rc;
 
 	if (!nvmem)
@@ -1863,18 +1884,21 @@ static int __nvmem_cell_entry_write(struct nvmem_cell_entry *cell, void *buf, si
 	if (cell->read_post_process)
 		return -EINVAL;
 
-	if (cell->bit_offset || cell->nbits) {
-		if (len != BITS_TO_BYTES(cell->nbits) && len != cell->bytes)
+	if (cell->bit_offset || cell->nbits || cell->raw_len > cell->bytes) {
+		if ((cell->bit_offset || cell->nbits) &&
+		    len != BITS_TO_BYTES(cell->nbits) && len != cell->bytes)
 			return -EINVAL;
 		buf = nvmem_cell_prepare_write_buffer(cell, ops, buf, len);
 		if (IS_ERR(buf))
 			return PTR_ERR(buf);
+		prepared = true;
 	}
 
-	rc = nvmem_access_locked(nvmem, ops, cell->offset, buf, cell->bytes, true);
+	rc = nvmem_access_locked(nvmem, ops, cell->offset, buf,
+				 prepared ? cell->raw_len : cell->bytes, true);
 
 	/* free the tmp buffer */
-	if (cell->bit_offset || cell->nbits)
+	if (prepared)
 		kfree(buf);
 
 	if (rc)
