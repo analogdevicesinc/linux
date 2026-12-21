@@ -1966,9 +1966,15 @@ static bool pktgen_name_in_use(const struct pktgen_net *pn, const char *ifname)
 {
 	struct pktgen_thread *t;
 
-	list_for_each_entry(t, &pn->pktgen_threads, th_list)
-		if (pktgen_find_dev(t, ifname))
+	list_for_each_entry(t, &pn->pktgen_threads, th_list) {
+		bool found;
+
+		if_lock(t);
+		found = pktgen_find_dev(t, ifname);
+		if_unlock(t);
+		if (found)
 			return true;
+	}
 	return false;
 }
 
@@ -1981,15 +1987,15 @@ static bool pktgen_mark_dev(const struct pktgen_net *pn,
 	bool marked = false;
 
 	list_for_each_entry(t, &pn->pktgen_threads, th_list) {
-		rcu_read_lock();
-		list_for_each_entry_rcu(pkt_dev, &t->if_list, list) {
+		if_lock(t);
+		list_for_each_entry(pkt_dev, &t->if_list, list) {
 			if (pkt_dev->odev != dev)
 				continue;
 			pkt_dev->removal_mark = 1;
 			t->control |= T_REMDEV;
 			marked = true;
 		}
-		rcu_read_unlock();
+		if_unlock(t);
 	}
 	return marked;
 }
@@ -3182,11 +3188,15 @@ static struct sk_buff *fill_packet(struct net_device *odev,
 
 static void pktgen_clear_counters(struct pktgen_dev *pkt_dev)
 {
+	int i;
+
 	pkt_dev->seq_num = 1;
 	pkt_dev->idle_acc = 0;
 	pkt_dev->sofar = 0;
 	pkt_dev->tx_bytes = 0;
 	pkt_dev->errors = 0;
+	for (i = 0; i < MAX_IMIX_ENTRIES; i++)
+		pkt_dev->imix_entries[i].count_so_far = 0;
 }
 
 /* Set up structure for sending pkts, clear counters */
@@ -3342,8 +3352,8 @@ static void show_results(struct pktgen_dev *pkt_dev, int nr_frags)
 		     (unsigned long long)pkt_dev->sofar,
 		     pkt_dev->cur_pkt_size, nr_frags);
 
-	pps = div64_u64(pkt_dev->sofar * NSEC_PER_SEC,
-			ktime_to_ns(elapsed));
+	pps = mul_u64_u64_div_u64(pkt_dev->sofar, NSEC_PER_SEC,
+				  ktime_to_ns(elapsed));
 
 	if (pkt_dev->n_imix_entries > 0) {
 		int i;
@@ -3354,7 +3364,8 @@ static void show_results(struct pktgen_dev *pkt_dev, int nr_frags)
 			entry = &pkt_dev->imix_entries[i];
 			bps += entry->size * entry->count_so_far;
 		}
-		bps = div64_u64(bps * 8 * NSEC_PER_SEC, ktime_to_ns(elapsed));
+		bps = mul_u64_u64_div_u64(bps * 8, NSEC_PER_SEC,
+					  ktime_to_ns(elapsed));
 	} else {
 		bps = pps * 8 * pkt_dev->cur_pkt_size;
 	}
@@ -3761,14 +3772,14 @@ static struct pktgen_dev *pktgen_find_dev(struct pktgen_thread *t,
 {
 	struct pktgen_dev *p, *pkt_dev = NULL;
 
-	rcu_read_lock();
-	list_for_each_entry_rcu(p, &t->if_list, list)
+	lockdep_assert_held(&t->if_lock);
+
+	list_for_each_entry(p, &t->if_list, list)
 		if (!strcmp(p->odevname, ifname)) {
 			pkt_dev = p;
 			break;
 		}
 
-	rcu_read_unlock();
 	pr_debug("find_dev(%s) returning %p\n", ifname, pkt_dev);
 	return pkt_dev;
 }
@@ -3935,6 +3946,7 @@ static int __net_init pktgen_create_thread(int cpu, struct pktgen_net *pn)
 	}
 
 	t->tsk = p;
+	t->net = pn;
 
 	pe = proc_create_data(t->tsk->comm, 0600, pn->proc_dir,
 			      &pktgen_thread_proc_ops, t);
@@ -3947,7 +3959,6 @@ static int __net_init pktgen_create_thread(int cpu, struct pktgen_net *pn)
 		return -EINVAL;
 	}
 
-	t->net = pn;
 	get_task_struct(p);
 	wake_up_process(p);
 	wait_for_completion(&t->start_done);
