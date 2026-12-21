@@ -8,6 +8,9 @@
  * board_revision: <Rev.C>
  *
  * Copyright (C) 2026 Analog Devices Inc.
+ *
+ * Needs a bitstream built from ad9084_ebz/vpk180 with:
+ *   make RX_JESD_L=1 TX_JESD_L=1
  */
 
 #define DEVICE_PROFILE_NAME     "ad9088/204C_M4_L1_NP16_20p0_4x16.bin"
