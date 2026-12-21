@@ -2017,10 +2017,13 @@ static int gfx_v12_1_xcc_wait_for_rlc_autoload_complete(struct amdgpu_device *ad
 
 static int gfx_v12_1_wait_for_rlc_autoload_complete(struct amdgpu_device *adev)
 {
-	int xcc_id;
+	int xcc_id, r;
 
-	for (xcc_id = 0; xcc_id < NUM_XCC(adev->gfx.xcc_mask); xcc_id++)
-		gfx_v12_1_xcc_wait_for_rlc_autoload_complete(adev, xcc_id);
+	for (xcc_id = 0; xcc_id < NUM_XCC(adev->gfx.xcc_mask); xcc_id++) {
+		r = gfx_v12_1_xcc_wait_for_rlc_autoload_complete(adev, xcc_id);
+		if (r)
+			return r;
+	}
 
 	return 0;
 }
