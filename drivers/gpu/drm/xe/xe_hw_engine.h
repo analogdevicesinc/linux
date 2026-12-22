@@ -38,6 +38,11 @@ struct xe_exec_queue;
 #else
 #define XE_HW_ENGINE_PREEMPT_TIMEOUT (640 * 1000)
 #endif
+#ifdef CONFIG_DRM_XE_PREEMPT_TIMEOUT_CCS
+#define XE_HW_ENGINE_PREEMPT_TIMEOUT_CCS CONFIG_DRM_XE_PREEMPT_TIMEOUT_CCS
+#else
+#define XE_HW_ENGINE_PREEMPT_TIMEOUT_CCS (7500 * 1000)
+#endif
 /* Slack for GuC to reset a non-yielding context and run the waiting job before its TDR fires */
 #define XE_PREEMPT_TIMEOUT_MARGIN_MS 1000
 #ifdef CONFIG_DRM_XE_PREEMPT_TIMEOUT_MIN

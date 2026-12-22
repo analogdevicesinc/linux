@@ -516,6 +516,7 @@ static void hw_engine_init_early(struct xe_gt *gt, struct xe_hw_engine *hwe,
 				 enum xe_hw_engine_id id)
 {
 	const struct engine_info *info;
+	bool compute;
 
 	if (WARN_ON(id >= ARRAY_SIZE(engine_infos) || !engine_infos[id].name))
 		return;
@@ -545,14 +546,35 @@ static void hw_engine_init_early(struct xe_gt *gt, struct xe_hw_engine *hwe,
 	hwe->engine_id = id;
 
 	hwe->eclass = &gt->eclass[hwe->class];
+	/* Without CCS, compute workloads run on RCS */
+	compute = hwe->class == XE_ENGINE_CLASS_COMPUTE ||
+		  (hwe->class == XE_ENGINE_CLASS_RENDER && !CCS_INSTANCES(gt));
 	if (!hwe->eclass->sched_props.job_timeout_ms) {
-		hwe->eclass->sched_props.job_timeout_ms = 5 * 1000;
+		u32 job_timeout_ms = 5 * 1000;
+
+		if (compute) {
+			/*
+			 * A compute job may wait out another context's preempt
+			 * timeout before running.
+			 */
+			u32 preempt_ms = DIV_ROUND_UP_ULL(XE_HW_ENGINE_PREEMPT_TIMEOUT_CCS,
+							  USEC_PER_MSEC);
+
+			job_timeout_ms = max(job_timeout_ms,
+					     preempt_ms + XE_PREEMPT_TIMEOUT_MARGIN_MS);
+			job_timeout_ms = min_t(u32, job_timeout_ms,
+					       XE_HW_ENGINE_JOB_TIMEOUT_MAX);
+		}
+
+		hwe->eclass->sched_props.job_timeout_ms = job_timeout_ms;
 		hwe->eclass->sched_props.job_timeout_min = XE_HW_ENGINE_JOB_TIMEOUT_MIN;
 		hwe->eclass->sched_props.job_timeout_max = XE_HW_ENGINE_JOB_TIMEOUT_MAX;
 		hwe->eclass->sched_props.timeslice_us = 1 * 1000;
 		hwe->eclass->sched_props.timeslice_min = XE_HW_ENGINE_TIMESLICE_MIN;
 		hwe->eclass->sched_props.timeslice_max = XE_HW_ENGINE_TIMESLICE_MAX;
-		hwe->eclass->sched_props.preempt_timeout_us = XE_HW_ENGINE_PREEMPT_TIMEOUT;
+		hwe->eclass->sched_props.preempt_timeout_us =
+			compute ? XE_HW_ENGINE_PREEMPT_TIMEOUT_CCS :
+			XE_HW_ENGINE_PREEMPT_TIMEOUT;
 		hwe->eclass->sched_props.preempt_timeout_min = XE_HW_ENGINE_PREEMPT_TIMEOUT_MIN;
 		hwe->eclass->sched_props.preempt_timeout_max = XE_HW_ENGINE_PREEMPT_TIMEOUT_MAX;
 
@@ -1027,6 +1049,8 @@ int xe_hw_engines_init_early(struct xe_gt *gt)
 
 	BUILD_BUG_ON(XE_HW_ENGINE_PREEMPT_TIMEOUT < XE_HW_ENGINE_PREEMPT_TIMEOUT_MIN);
 	BUILD_BUG_ON(XE_HW_ENGINE_PREEMPT_TIMEOUT > XE_HW_ENGINE_PREEMPT_TIMEOUT_MAX);
+	BUILD_BUG_ON(XE_HW_ENGINE_PREEMPT_TIMEOUT_CCS < XE_HW_ENGINE_PREEMPT_TIMEOUT_MIN);
+	BUILD_BUG_ON(XE_HW_ENGINE_PREEMPT_TIMEOUT_CCS > XE_HW_ENGINE_PREEMPT_TIMEOUT_MAX);
 
 	for (i = 0; i < ARRAY_SIZE(gt->hw_engines); i++)
 		hw_engine_init_early(gt, &gt->hw_engines[i], i);
