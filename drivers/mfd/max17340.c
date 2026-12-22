@@ -22,8 +22,11 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
+#include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/workqueue.h>
 
 #define MAX17340_MBOX_TIMEOUT_MS	5000
 #define MAX17340_MBOX_MAX_ARGS		32
@@ -127,9 +130,338 @@ static int max17340_wait_dnr_clear(struct max17340_dev *mfd)
 	return -ETIMEDOUT;
 }
 
+/* ========== Model data loading ========== */
+
+/*
+ * The model data is written to the NV shadow RAM (FG_NVM) from the device
+ * tree and applied with Config2.LdMdl. It is not copied to the NVM itself,
+ * since the number of NV writes is limited. Every property is named after
+ * the register ("adi,<register name in lower case>") and holds one cell per
+ * 16-bit word.
+ */
+#define MAX17340_MODEL_MAX_WORDS	12
+#define MAX17340_MODEL_RAW_PROP		"adi,raw-regs"
+/* FG_NVM offsets (low byte) of the registers raw-regs may address */
+#define MAX17340_MODEL_RAW_FIRST	0x100
+#define MAX17340_MODEL_RAW_LAST		0x1DF
+
+struct max17340_model_reg {
+	const char *prop;
+	u8 offset;	/* FG_NVM register offset */
+	u8 count;	/* number of 16-bit words */
+};
+
+#define MODEL_REG(_name, _offset, _count) \
+	{ .prop = "adi," _name, .offset = _offset, .count = _count }
+
+static const struct max17340_model_reg max17340_model_regs[] = {
+	MODEL_REG("rslowthreshold",  0x1D, 1),
+	MODEL_REG("chgfsmctrl6",     0x26, 1),
+	MODEL_REG("chgfsmctrl7",     0x27, 1),
+	MODEL_REG("chgfsmctrlc",     0x2C, 1),
+	MODEL_REG("nchgctrl2",       0x32, 1),
+	MODEL_REG("nchgcfg0",        0x33, 1),
+	MODEL_REG("nchgcfg1",        0x34, 1),
+	MODEL_REG("nchgcfg2",        0x35, 1),
+	MODEL_REG("nvchgcfg1",       0x36, 1),
+	MODEL_REG("nvchgcfg2",       0x37, 1),
+	MODEL_REG("nichgcfg1",       0x38, 1),
+	MODEL_REG("nichgcfg2",       0x39, 1),
+	MODEL_REG("nstepvolt",       0x3A, 1),
+	MODEL_REG("nstepcurr",       0x3B, 1),
+	MODEL_REG("nfullcfg",        0x3C, 1),
+	MODEL_REG("nzvccfg",         0x3D, 1),
+	MODEL_REG("nstartupcfg",     0x3E, 1),
+	MODEL_REG("nuvprtth",        0x40, 1),
+	MODEL_REG("novprtth",        0x41, 1),
+	MODEL_REG("ntprtth1",        0x42, 1),
+	MODEL_REG("ntprtth2",        0x43, 1),
+	MODEL_REG("niprtth1",        0x44, 1),
+	MODEL_REG("niprtth2",        0x45, 1),
+	MODEL_REG("ndelaycfg",       0x49, 1),
+	MODEL_REG("ndelaycfg2",      0x4A, 1),
+	MODEL_REG("nprotmiscth",     0x4D, 1),
+	MODEL_REG("nprotcfg",        0x4E, 1),
+	MODEL_REG("nprotcfg2",       0x4F, 1),
+	MODEL_REG("ncaptable",       0x80, 12),
+	MODEL_REG("nqrtable",        0x8C, 4),
+	MODEL_REG("nocvtable",       0x90, 12),
+	MODEL_REG("nichgterm",       0x9C, 1),
+	MODEL_REG("nvempty",         0x9E, 1),
+	MODEL_REG("nlearncfg",       0x9F, 1),
+	MODEL_REG("nnvcfg0",         0xA0, 1),
+	MODEL_REG("nnvcfg1",         0xA1, 1),
+	MODEL_REG("nnvcfg2",         0xA2, 1),
+	MODEL_REG("rslow-cfg",       0xA5, 1),
+	MODEL_REG("realocv-cfg",     0xA6, 1),
+	MODEL_REG("nconfig",         0xB0, 1),
+	MODEL_REG("nmisccfg",        0xB2, 1),
+	MODEL_REG("ndesigncap",      0xB3, 1),
+	MODEL_REG("ndesignvolt",     0xB4, 1),
+	MODEL_REG("nrelaxcfg",       0xB5, 1),
+	MODEL_REG("nconvgcfg",       0xB6, 1),
+	MODEL_REG("nhibcfg",         0xB7, 1),
+	MODEL_REG("nttfcfg",         0xB8, 1),
+	MODEL_REG("nfiltercfg",      0xB9, 1),
+	MODEL_REG("nthermcfg",       0xC0, 1),
+	MODEL_REG("npackcfg",        0xC1, 1),
+	MODEL_REG("nrgain",          0xC3, 1),
+	MODEL_REG("ncgain",          0xC4, 1),
+	MODEL_REG("nvalrtth",        0xC8, 1),
+	MODEL_REG("ntalrtth",        0xC9, 1),
+	MODEL_REG("nialrtth",        0xCA, 1),
+	MODEL_REG("nsalrtth",        0xCB, 1),
+	MODEL_REG("nrsense",         0xCC, 1),
+	MODEL_REG("npresoh",         0xD2, 1),
+	MODEL_REG("nfullcapnom",     0xD5, 1),
+	MODEL_REG("nrcomp0",         0xD6, 1),
+	MODEL_REG("ntempco",         0xD7, 1),
+	MODEL_REG("nfullcaprep",     0xD9, 1),
+};
+
+/*
+ * Registers that the device tree must never write (also through raw-regs):
+ * ROM ID, lock control and the logs and counters the FW maintains.
+ */
+static const struct {
+	u8 first;
+	u8 last;
+} max17340_model_excluded[] = {
+	{ 0xAC, 0xAF },	/* nROMID0-3 */
+	{ 0xCF, 0xCF },	/* nLOCKCtrl */
+	{ 0xD4, 0xD4 },	/* nCycles */
+	{ 0xD8, 0xD8 },	/* nBattStatus */
+	{ 0xDA, 0xDF },	/* nVoltTemp, nMaxMin*, nFaultLog, nTimerH */
+};
+
+static bool max17340_model_addr_excluded(unsigned int offset)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(max17340_model_excluded); i++)
+		if (offset >= max17340_model_excluded[i].first &&
+		    offset <= max17340_model_excluded[i].last)
+			return true;
+
+	return false;
+}
+
+static bool max17340_model_present(struct device *dev)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(max17340_model_regs); i++)
+		if (device_property_present(dev, max17340_model_regs[i].prop))
+			return true;
+
+	return device_property_present(dev, MAX17340_MODEL_RAW_PROP);
+}
+
+/* Write words to the NV shadow RAM and read them back to verify */
+static int max17340_model_write(struct max17340_dev *mfd, unsigned int offset,
+				const u32 *val, unsigned int count)
+{
+	unsigned int i, rb;
+	int ret;
+
+	for (i = 0; i < count; i++) {
+		if (val[i] > U16_MAX) {
+			dev_err(mfd->dev, "Model data 0x%x for 0x%03x does not fit in 16 bits\n",
+				val[i], 0x100 + offset + i);
+			return -EINVAL;
+		}
+
+		dev_dbg(mfd->dev, "Model data write 0x%03x = 0x%04x\n",
+			0x100 + offset + i, val[i]);
+
+		ret = regmap_write(mfd->regmap_nvm, offset + i, val[i]);
+		if (ret)
+			return ret;
+
+		ret = regmap_read(mfd->regmap_nvm, offset + i, &rb);
+		if (ret)
+			return ret;
+
+		if (rb != val[i]) {
+			dev_err(mfd->dev, "Model data verify failed at 0x%03x: wrote 0x%04x, read 0x%04x\n",
+				0x100 + offset + i, val[i], rb);
+			return -EIO;
+		}
+	}
+
+	return 0;
+}
+
+static int max17340_model_write_dt(struct max17340_dev *mfd)
+{
+	u32 *raw __free(kfree) = NULL;
+	u32 buf[MAX17340_MODEL_MAX_WORDS];
+	int i, nraw, ret;
+
+	dev_info(mfd->dev, "Trying to load model data\n");
+	for (i = 0; i < ARRAY_SIZE(max17340_model_regs); i++) {
+		const struct max17340_model_reg *reg = &max17340_model_regs[i];
+
+		if (!device_property_present(mfd->dev, reg->prop))
+			continue;
+
+		if (device_property_count_u32(mfd->dev, reg->prop) != reg->count) {
+			dev_err(mfd->dev, "%s must have %u value(s)\n",
+				reg->prop, reg->count);
+			return -EINVAL;
+		}
+
+		ret = device_property_read_u32_array(mfd->dev, reg->prop, buf,
+						     reg->count);
+		if (ret)
+			return ret;
+
+		ret = max17340_model_write(mfd, reg->offset, buf, reg->count);
+		if (ret)
+			return ret;
+	}
+
+	/* Registers without a name: <address value> pairs */
+	nraw = device_property_count_u32(mfd->dev, MAX17340_MODEL_RAW_PROP);
+	if (nraw <= 0)
+		return 0;
+
+	if (nraw % 2) {
+		dev_err(mfd->dev, "%s must be <address value> pairs\n",
+			MAX17340_MODEL_RAW_PROP);
+		return -EINVAL;
+	}
+
+	raw = kcalloc(nraw, sizeof(*raw), GFP_KERNEL);
+	if (!raw)
+		return -ENOMEM;
+
+	ret = device_property_read_u32_array(mfd->dev, MAX17340_MODEL_RAW_PROP,
+					     raw, nraw);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < nraw; i += 2) {
+		if (raw[i] < MAX17340_MODEL_RAW_FIRST ||
+		    raw[i] > MAX17340_MODEL_RAW_LAST ||
+		    max17340_model_addr_excluded(raw[i] & 0xFF)) {
+			dev_err(mfd->dev, "%s: 0x%x = 0x%x not allowed\n",
+				MAX17340_MODEL_RAW_PROP, raw[i], raw[i + 1]);
+			return -EINVAL;
+		}
+
+		ret = max17340_model_write(mfd, raw[i] & 0xFF, &raw[i + 1], 1);
+		if (ret)
+			return ret;
+	}
+	dev_info(mfd->dev, "Complete to load model data\n");
+
+	return 0;
+}
+
+/*
+ * max17340_load_model - Load the model data from the device tree
+ *
+ * Writes the data to the NV shadow RAM with write protection released, asks
+ * the FW to apply it (Config2.LdMdl) and waits for the FW to finish. Write
+ * protection is restored on every path.
+ */
+static int max17340_load_model(struct max17340_dev *mfd)
+{
+	unsigned int val;
+	int ret, lock_ret;
+
+	ret = max17340_wait_dnr_clear(mfd);
+	if (ret)
+		return ret;
+
+	ret = max17340_unlock_write(mfd);
+	if (ret)
+		return ret;
+
+	ret = max17340_model_write_dt(mfd);
+	if (ret)
+		goto out_lock;
+
+	/* The OCV table is ignored by the IC unless enOCV is set */
+	if (device_property_present(mfd->dev, "adi,nocvtable")) {
+		ret = regmap_read(mfd->regmap_nvm, MAX17340_NVM_NVCFG0, &val);
+		if (ret)
+			goto out_lock;
+
+		if (!(val & MAX17340_NVCFG0_ENOCV))
+			dev_warn(mfd->dev, "nocvtable is set but nNVCfg0.enOCV is not, the table is not used\n");
+	}
+
+	ret = regmap_set_bits(mfd->regmap, MAX17340_CONFIG2,
+			      MAX17340_CONFIG2_LDMDL);
+	if (ret)
+		goto out_lock;
+
+	/* The FW clears LdMdl when the model is loaded */
+	ret = regmap_read_poll_timeout(mfd->regmap, MAX17340_CONFIG2, val,
+				       !(val & MAX17340_CONFIG2_LDMDL), 10000,
+				       MAX17340_MODEL_LOAD_TIMEOUT_US);
+	if (ret)
+		dev_err(mfd->dev, "Timed out waiting for LdMdl to clear\n");
+
+out_lock:
+	lock_ret = max17340_lock_write(mfd);
+	if (lock_ret)
+		dev_err(mfd->dev, "Failed to restore write protection: %d\n",
+			lock_ret);
+
+	return ret ?: lock_ret;
+}
+
+static void max17340_model_reload(struct max17340_dev *mfd)
+{
+	int ret;
+
+	ret = max17340_load_model(mfd);
+	if (ret)
+		dev_err(mfd->dev, "Failed to load model data: %d\n", ret);
+
+	regmap_update_bits(mfd->regmap, MAX17340_STATUS, MAX17340_STATUS_PONR, 0);
+
+	/* Probe leaves the write protection released for runtime access */
+	max17340_unlock_write(mfd);
+}
+
+/* Reload the model data after a power-on reset (runs outside the IRQ thread) */
+static void max17340_model_work(struct work_struct *work)
+{
+	struct max17340_dev *mfd = container_of(work, struct max17340_dev,
+						model_work);
+
+	dev_info(mfd->dev, "POR detected, reloading model data\n");
+
+#if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
+	/* Mailbox commands wait here until the FW has applied the model */
+	scoped_guard(mutex, &mfd->mailbox_lock)
+		max17340_model_reload(mfd);
+#else
+	max17340_model_reload(mfd);
+#endif
+
+	/* Not before PONR is cleared, so loading itself cannot retrigger it */
+	WRITE_ONCE(mfd->model_loading, false);
+
+	/* The IRQ thread skipped the notifications while the model was loading */
+	if (mfd->battery)
+		power_supply_changed(mfd->battery);
+	if (mfd->charger)
+		power_supply_changed(mfd->charger);
+}
+
+static void max17340_cancel_model_work(void *data)
+{
+	cancel_work_sync(&((struct max17340_dev *)data)->model_work);
+}
+
 static int max17340_init_device(struct max17340_dev *mfd)
 {
-	unsigned int status, config;
+	unsigned int status, config, rsense_raw;
 	int ret;
 
 	ret = max17340_wait_dnr_clear(mfd);
@@ -146,6 +478,28 @@ static int max17340_init_device(struct max17340_dev *mfd)
 		regmap_update_bits(mfd->regmap, MAX17340_STATUS,
 				   MAX17340_STATUS_PONR, 0);
 	}
+
+	/* Load the model data on every boot. A failure is not fatal. */
+	if (mfd->model_present) {
+		ret = max17340_load_model(mfd);
+		if (ret)
+			dev_err(mfd->dev, "Failed to load model data: %d\n", ret);
+
+		regmap_update_bits(mfd->regmap, MAX17340_STATUS,
+				   MAX17340_STATUS_PONR, 0);
+	}
+
+	/* The model data may have set the RSense, so read it after loading */
+	if (!mfd->rsense) {
+		ret = regmap_read(mfd->regmap_nvm, MAX17340_NVM_RSENSE,
+				  &rsense_raw);
+		if (!ret && rsense_raw)
+			mfd->rsense = rsense_raw * 10;
+		else
+			mfd->rsense = MAX17340_DEFAULT_RSENSE_UOHM;
+	}
+
+	dev_info(mfd->dev, "RSense = %u uOhm\n", mfd->rsense);
 
 	ret = regmap_read(mfd->regmap, MAX17340_CONFIG, &config);
 	if (ret)
@@ -239,11 +593,19 @@ static irqreturn_t max17340_irq_handler(int irq, void *data)
 	if (regmap_read(mfd->regmap, MAX17340_PROTALRT, &protalrt))
 		return IRQ_HANDLED;
 
-	dev_dbg(mfd->dev, "irq: STATUS=0x%04x PROTALRT=0x%04x\n", status, protalrt);
+	if (status || protalrt)
+		dev_info(mfd->dev, "irq: STATUS=0x%04x PROTALRT=0x%04x\n", status, protalrt);
 
 	/* Report which events caused the interrupt (protection faults are warnings) */
 	max17340_log_bits(mfd, "STATUS", max17340_status_names, status, false);
 	max17340_log_bits(mfd, "PROTALRT", max17340_protalrt_names, protalrt, true);
+
+	/* A power-on reset drops the model data, so load it again */
+	if ((status & MAX17340_STATUS_PONR) && mfd->model_present &&
+	    !READ_ONCE(mfd->model_loading)) {
+		WRITE_ONCE(mfd->model_loading, true);
+		schedule_work(&mfd->model_work);
+	}
 
 	/* FG/Protection event handling */
 	if (status & MAX17340_STATUS_ALERT_MASK)
@@ -276,8 +638,11 @@ static irqreturn_t max17340_irq_handler(int irq, void *data)
 	regmap_clear_bits(mfd->regmap, MAX17340_STATUS,
 			  status & MAX17340_STATUS_CLEAR_MASK);
 
-	/* Notify userspace of battery state change */
-	if (notify_battery) {
+	/*
+	 * Notify userspace of battery state change. Not while the model is
+	 * loading: the readings are not valid yet, the work notifies when done.
+	 */
+	if (notify_battery && !READ_ONCE(mfd->model_loading)) {
 		struct power_supply *battery = READ_ONCE(mfd->battery);
 		struct power_supply *charger = READ_ONCE(mfd->charger);
 
@@ -410,19 +775,19 @@ static int max17340_probe(struct i2c_client *client)
 	else
 		dev_info(dev, "%s\n", fw_str);
 
+	/*
+	 * DT shunt-resistor-micro-ohms wins. Without it the RSense is read from
+	 * the NVM after the model data is loaded, see max17340_init_device().
+	 */
 	ret = device_property_read_u32(dev, "shunt-resistor-micro-ohms", &mfd->rsense);
-	if (ret) {
-		unsigned int rsense_raw;
+	if (ret)
+		mfd->rsense = 0;
 
-		ret = regmap_read(mfd->regmap_nvm, MAX17340_NVM_RSENSE,
-				  &rsense_raw);
-		if (!ret && rsense_raw)
-			mfd->rsense = rsense_raw * 10;
-		else
-			mfd->rsense = MAX17340_DEFAULT_RSENSE_UOHM;
-	}
-
-	dev_info(dev, "RSense = %u uOhm\n", mfd->rsense);
+	mfd->model_present = max17340_model_present(dev);
+	INIT_WORK(&mfd->model_work, max17340_model_work);
+	ret = devm_add_action_or_reset(dev, max17340_cancel_model_work, mfd);
+	if (ret)
+		return ret;
 
 	ret = max17340_init_device(mfd);
 	if (ret)
@@ -750,6 +1115,21 @@ static struct i2c_driver max17340_driver = {
 };
 module_i2c_driver(max17340_driver);
 
+/*
+ * WRITE_PROT takes effect only when the same value is written twice in a row.
+ * One regmap sequence holds the regmap lock for both writes, so the IRQ
+ * handler and the mailbox cannot access the FUNC registers in between.
+ */
+static int max17340_write_prot(struct max17340_dev *mfd, unsigned int val)
+{
+	const struct reg_sequence seq[] = {
+		{ MAX17340_WRITE_PROT, val },
+		{ MAX17340_WRITE_PROT, val },
+	};
+
+	return regmap_multi_reg_write(mfd->regmap_func, seq, ARRAY_SIZE(seq));
+}
+
 /**
  * max17340_unlock_write - Unlock write protection
  * @mfd: MAX17340 device
@@ -762,12 +1142,7 @@ module_i2c_driver(max17340_driver);
  */
 int max17340_unlock_write(struct max17340_dev *mfd)
 {
-	int ret;
-
-	ret = regmap_write(mfd->regmap_func, MAX17340_WRITE_PROT, 0x00);
-	if (ret)
-		return ret;
-	return regmap_write(mfd->regmap_func, MAX17340_WRITE_PROT, 0x00);
+	return max17340_write_prot(mfd, 0x00);
 }
 EXPORT_SYMBOL_GPL(max17340_unlock_write);
 
@@ -782,12 +1157,7 @@ EXPORT_SYMBOL_GPL(max17340_unlock_write);
  */
 int max17340_lock_write(struct max17340_dev *mfd)
 {
-	int ret;
-
-	ret = regmap_write(mfd->regmap_func, MAX17340_WRITE_PROT, 0xFF);
-	if (ret)
-		return ret;
-	return regmap_write(mfd->regmap_func, MAX17340_WRITE_PROT, 0xFF);
+	return max17340_write_prot(mfd, 0xFF);
 }
 EXPORT_SYMBOL_GPL(max17340_lock_write);
 

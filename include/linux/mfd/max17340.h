@@ -15,6 +15,7 @@
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
+#include <linux/workqueue.h>
 
 /* I2C Addresses */
 #define MAX17340_ADDR_FG_RAM		0x36
@@ -302,6 +303,11 @@
 #define MAX17340_NVM_RCOMP0		0xD6
 #define MAX17340_NVM_TEMPCO		0xD7
 
+/* nNVCfg0 bits: nOCVTable/nXTable are used only when these are set */
+#define MAX17340_NVM_NVCFG0		0xA0
+#define MAX17340_NVCFG0_ENX		BIT(14)
+#define MAX17340_NVCFG0_ENOCV		BIT(15)
+
 /* ========== STATUS register bits ========== */
 #define MAX17340_STATUS_PONR		BIT(1)
 #define MAX17340_STATUS_IMN		BIT(2)
@@ -410,11 +416,12 @@
 #define MAX17340_TEMP_LSB_DECIDEGC	10	/* For deci-degrees conversion */
 #define MAX17340_TIME_LSB_MS		5625	/* 5.625 sec in ms */
 
-#define MAX17340_DEFAULT_RSENSE_UOHM	10000	/* 10 mOhm default */
-
 /* ========== Timing constants ========== */
 #define MAX17340_POR_DELAY_MS		500
 #define MAX17340_MODEL_DELAY_MS		350
+#define MAX17340_DEFAULT_RSENSE_UOHM	10000	/* 10 mOhm default */
+
+#define MAX17340_MODEL_LOAD_TIMEOUT_US	2000000 /* LdMdl self-clear time */
 
 /**
  * struct max17340_dev - MAX17340 MFD device structure
@@ -427,8 +434,12 @@
  * @battery:		Battery power supply (for IRQ notification)
  * @charger:		Charger power supply (for IRQ notification)
  * @mailbox_done:	Mailbox command completion
- * @mailbox_lock:	Serializes mailbox transactions and response reads
+ * @mailbox_lock:	Serializes mailbox transactions, response reads and the
+ *			model data reload after a power-on reset
  * @pending_opcode:	Last issued mailbox opcode (selects the response length)
+ * @model_work:		Reloads the model data after a power-on reset
+ * @model_present:	The device tree provides model data
+ * @model_loading:	A model data reload is queued or running
  */
 struct max17340_dev {
 	struct device *dev;
@@ -441,6 +452,11 @@ struct max17340_dev {
 	/* Power supply references for IRQ notification */
 	struct power_supply *battery;
 	struct power_supply *charger;
+
+	/* Model data loading (from the device tree) */
+	struct work_struct model_work;
+	bool model_present;
+	bool model_loading;
 
 #if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
 	/* Mailbox support */
