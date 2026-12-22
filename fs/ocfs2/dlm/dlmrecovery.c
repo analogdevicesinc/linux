@@ -2081,6 +2081,9 @@ void dlm_move_lockres_to_recovery_list(struct dlm_ctxt *dlm,
 				     res->lockname.len, res->lockname.name);
 				dlm_revert_pending_convert(res, lock);
 				lock->convert_pending = 0;
+			} else if (lock->lock_pending &&
+				   i == DLM_GRANTED_LIST) {
+				lock->lock_pending = 0;
 			} else if (lock->lock_pending) {
 				/* remove pending lock requests completely */
 				BUG_ON(i != DLM_BLOCKED_LIST);
