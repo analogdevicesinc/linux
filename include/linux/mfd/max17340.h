@@ -421,6 +421,8 @@
 #define MAX17340_MODEL_DELAY_MS		350
 #define MAX17340_DEFAULT_RSENSE_UOHM	10000	/* 10 mOhm default */
 
+#define MAX17340_MODEL_RETRIES		3
+#define MAX17340_MODEL_RETRY_DELAY_MS	100
 #define MAX17340_MODEL_LOAD_TIMEOUT_US	2000000 /* LdMdl self-clear time */
 
 /**
@@ -440,6 +442,7 @@
  * @model_work:		Reloads the model data after a power-on reset
  * @model_present:	The device tree provides model data
  * @model_loading:	A model data reload is queued or running
+ * @irq_requested:	The alert IRQ was requested
  */
 struct max17340_dev {
 	struct device *dev;
@@ -457,6 +460,7 @@ struct max17340_dev {
 	struct work_struct model_work;
 	bool model_present;
 	bool model_loading;
+	bool irq_requested;
 
 #if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
 	/* Mailbox support */

@@ -414,18 +414,31 @@ out_lock:
 	return ret ?: lock_ret;
 }
 
-static void max17340_model_reload(struct max17340_dev *mfd)
+static int max17340_model_reload(struct max17340_dev *mfd)
 {
-	int ret;
+	int ret, i;
 
-	ret = max17340_load_model(mfd);
-	if (ret)
-		dev_err(mfd->dev, "Failed to load model data: %d\n", ret);
+	for (i = 1; i <= MAX17340_MODEL_RETRIES; i++) {
+		ret = max17340_load_model(mfd);
+		if (!ret)
+			break;
 
+		dev_err(mfd->dev, "Failed to load model data (try %d of %d): %d\n",
+			i, MAX17340_MODEL_RETRIES, ret);
+		if (i < MAX17340_MODEL_RETRIES)
+			msleep(MAX17340_MODEL_RETRY_DELAY_MS);
+	}
+
+	/*
+	 * Also after a failure: PONR keeps the alert line asserted, so leaving
+	 * it set would retrigger the IRQ endlessly.
+	 */
 	regmap_update_bits(mfd->regmap, MAX17340_STATUS, MAX17340_STATUS_PONR, 0);
 
 	/* Probe leaves the write protection released for runtime access */
 	max17340_unlock_write(mfd);
+
+	return ret;
 }
 
 /* Reload the model data after a power-on reset (runs outside the IRQ thread) */
@@ -433,19 +446,28 @@ static void max17340_model_work(struct work_struct *work)
 {
 	struct max17340_dev *mfd = container_of(work, struct max17340_dev,
 						model_work);
+	int ret;
 
 	dev_info(mfd->dev, "POR detected, reloading model data\n");
 
 #if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
 	/* Mailbox commands wait here until the FW has applied the model */
 	scoped_guard(mutex, &mfd->mailbox_lock)
-		max17340_model_reload(mfd);
+		ret = max17340_model_reload(mfd);
 #else
-	max17340_model_reload(mfd);
+	ret = max17340_model_reload(mfd);
 #endif
 
 	/* Not before PONR is cleared, so loading itself cannot retrigger it */
 	WRITE_ONCE(mfd->model_loading, false);
+
+	/* Pairs with the disable_irq_nosync() in the IRQ handler */
+	enable_irq(mfd->irq);
+
+	if (ret) {
+		dev_err(mfd->dev, "Model data is not loaded, the readings are not valid\n");
+		return;
+	}
 
 	/* The IRQ thread skipped the notifications while the model was loading */
 	if (mfd->battery)
@@ -454,9 +476,24 @@ static void max17340_model_work(struct work_struct *work)
 		power_supply_changed(mfd->charger);
 }
 
+/* Last resort on the error paths, the IRQ is already freed here */
 static void max17340_cancel_model_work(void *data)
 {
 	cancel_work_sync(&((struct max17340_dev *)data)->model_work);
+}
+
+/*
+ * Runs before the child devices are removed (devres releases in reverse
+ * order): no new work can be queued and a running one has finished, so it
+ * cannot notify a power supply that is gone.
+ */
+static void max17340_stop_model_work(void *data)
+{
+	struct max17340_dev *mfd = data;
+
+	if (mfd->irq_requested)
+		disable_irq(mfd->irq);
+	cancel_work_sync(&mfd->model_work);
 }
 
 static int max17340_init_device(struct max17340_dev *mfd)
@@ -604,6 +641,8 @@ static irqreturn_t max17340_irq_handler(int irq, void *data)
 	if ((status & MAX17340_STATUS_PONR) && mfd->model_present &&
 	    !READ_ONCE(mfd->model_loading)) {
 		WRITE_ONCE(mfd->model_loading, true);
+		/* PONR keeps the alert asserted until the work clears it */
+		disable_irq_nosync(mfd->irq);
 		schedule_work(&mfd->model_work);
 	}
 
@@ -818,14 +857,21 @@ static int max17340_probe(struct i2c_client *client)
 						"max17340-alert", mfd);
 		if (ret)
 			dev_warn(dev, "Failed to request IRQ: %d\n", ret);
+		else
+			mfd->irq_requested = true;
 	}
 
 #if IS_ENABLED(CONFIG_MFD_MAX17340_MAILBOX)
 	max17340_debugfs_init(mfd);
 #endif
 
-	return devm_mfd_add_devices(dev, PLATFORM_DEVID_AUTO, max17340_cells,
-				    ARRAY_SIZE(max17340_cells), NULL, 0, NULL);
+	ret = devm_mfd_add_devices(dev, PLATFORM_DEVID_AUTO, max17340_cells,
+				   ARRAY_SIZE(max17340_cells), NULL, 0, NULL);
+	if (ret)
+		return ret;
+
+	/* Registered after the children, so it runs before they are removed */
+	return devm_add_action_or_reset(dev, max17340_stop_model_work, mfd);
 }
 
 /* ========== Sysfs Interface ========== */
