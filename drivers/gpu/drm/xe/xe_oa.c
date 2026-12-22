@@ -898,6 +898,8 @@ static void xe_oa_stream_drain(struct xe_oa_stream *stream)
 	 * queue to prevent that, the TDR of a killed kernel exec queue resets the GT.
 	 */
 	timeout = msecs_to_jiffies(q->sched_props.job_timeout_ms) + HZ;
+	/* An unstarted batch may be held off by preemption before its TDR resolves it */
+	timeout += usecs_to_jiffies(xe_exec_queue_preempt_hold_off_us(q));
 	if (!dma_fence_wait_timeout(stream->last_fence, false, timeout))
 		drm_err(&stream->oa->xe->drm, "Timed out waiting for OA batch\n");
 }
