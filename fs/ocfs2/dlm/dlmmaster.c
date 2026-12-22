@@ -1216,6 +1216,17 @@ static void dlm_mle_reset_votes(struct dlm_ctxt *dlm,
 		set_bit(dlm->node_num, mle->maybe_map);
 }
 
+static void dlm_mle_block_to_master(struct dlm_ctxt *dlm,
+				    struct dlm_master_list_entry *mle)
+{
+	if (mle->type != DLM_MLE_BLOCK)
+		return;
+
+	atomic_dec(&dlm->mle_cur_count[DLM_MLE_BLOCK]);
+	atomic_inc(&dlm->mle_cur_count[DLM_MLE_MASTER]);
+	mle->type = DLM_MLE_MASTER;
+}
+
 static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 				    struct dlm_lock_resource *res,
 				    struct dlm_master_list_entry *mle,
@@ -1282,7 +1293,7 @@ static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 						     dlm->name,
 						     res->lockname.len,
 						     res->lockname.name);
-						mle->type = DLM_MLE_MASTER;
+						dlm_mle_block_to_master(dlm, mle);
 						mle->mleres = res;
 					}
 				}
@@ -3383,7 +3394,7 @@ static void dlm_clean_block_mle(struct dlm_ctxt *dlm,
 		 */
 		mlog(0, "node %u was expected master\n", dead_node);
 		if (mle->inuse)
-			mle->type = DLM_MLE_MASTER;
+			dlm_mle_block_to_master(dlm, mle);
 		atomic_set(&mle->woken, 1);
 		spin_unlock(&mle->spinlock);
 		wake_up(&mle->wq);
