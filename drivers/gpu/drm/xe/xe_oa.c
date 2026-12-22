@@ -1599,8 +1599,8 @@ static int xe_oa_enable_preempt_timeslice(struct xe_oa_stream *stream)
 	int ret1, ret2;
 
 	/* Best effort recovery: try to revert both to original, irrespective of error */
-	ret1 = q->ops->set_timeslice(q, stream->hwe->eclass->sched_props.timeslice_us);
-	ret2 = q->ops->set_preempt_timeout(q, stream->hwe->eclass->sched_props.preempt_timeout_us);
+	ret1 = q->ops->set_timeslice(q, stream->saved_timeslice_us);
+	ret2 = q->ops->set_preempt_timeout(q, stream->saved_preempt_timeout_us);
 	if (ret1 || ret2)
 		goto err;
 	return 0;
@@ -1956,6 +1956,12 @@ static int xe_oa_stream_init(struct xe_oa_stream *stream,
 	stream->periodic = param->period_exponent >= 0;
 	stream->period_exponent = param->period_exponent;
 	stream->no_preempt = param->no_preempt;
+	if (stream->no_preempt) {
+		/* Restored on disable, the queue's values may differ from the engine class */
+		stream->saved_timeslice_us = stream->exec_q->sched_props.timeslice_us;
+		stream->saved_preempt_timeout_us =
+			stream->exec_q->sched_props.preempt_timeout_us;
+	}
 	stream->wait_num_reports = param->wait_num_reports;
 
 	stream->xef = xe_file_get(param->xef);

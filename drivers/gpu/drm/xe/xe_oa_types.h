@@ -253,6 +253,12 @@ struct xe_oa_stream {
 	/** @no_preempt: Whether preemption and timeslicing is disabled for stream exec_q */
 	u32 no_preempt;
 
+	/** @saved_timeslice_us: exec_q timeslice restored when no_preempt is lifted */
+	u32 saved_timeslice_us;
+
+	/** @saved_preempt_timeout_us: exec_q preempt timeout restored when no_preempt is lifted */
+	u32 saved_preempt_timeout_us;
+
 	/** @xef: xe_file with which the stream was opened */
 	struct xe_file *xef;
 
