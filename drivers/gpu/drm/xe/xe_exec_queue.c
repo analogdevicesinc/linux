@@ -1593,6 +1593,35 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q)
 }
 
 /**
+ * xe_exec_queue_preempt_hold_off_us() - Longest time GuC may keep a job off the engine
+ * @q: The exec_queue
+ *
+ * GuC may keep a job of @q unscheduled while it preempts another context, which
+ * takes up to that context's preempt timeout plus the time to reset it and run
+ * the job.
+ *
+ * Return: The hold-off bound in microseconds.
+ */
+u64 xe_exec_queue_preempt_hold_off_us(struct xe_exec_queue *q)
+{
+	struct xe_hw_engine_class_intf *eclass = q->gt->eclass;
+	u32 preempt_us = READ_ONCE(q->hwe->eclass->sched_props.preempt_timeout_us);
+
+	/* GuC may serialize RCS and CCS, so either class can hold off the other */
+	if (q->class == XE_ENGINE_CLASS_RENDER ||
+	    q->class == XE_ENGINE_CLASS_COMPUTE) {
+		u32 rcs_us =
+			READ_ONCE(eclass[XE_ENGINE_CLASS_RENDER].sched_props.preempt_timeout_us);
+		u32 ccs_us =
+			READ_ONCE(eclass[XE_ENGINE_CLASS_COMPUTE].sched_props.preempt_timeout_us);
+
+		preempt_us = max3(preempt_us, rcs_us, ccs_us);
+	}
+
+	return (u64)preempt_us + XE_PREEMPT_TIMEOUT_MARGIN_MS * USEC_PER_MSEC;
+}
+
+/**
  * xe_exec_queue_is_idle() - Whether an exec_queue is idle.
  * @q: The exec_queue
  * @extra_jobs: Extra jobs on the queue
