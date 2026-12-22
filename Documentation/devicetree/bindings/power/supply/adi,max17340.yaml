@@ -52,6 +52,338 @@ properties:
     description:
       Current sense resistor value in microohms.
 
+  adi,rslowthreshold:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for rslowthreshold (0x11D).
+
+  adi,chgfsmctrl6:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for chgfsmctrl6 (0x126).
+
+  adi,chgfsmctrl7:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for chgfsmctrl7 (0x127).
+
+  adi,chgfsmctrlc:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for chgfsmctrlc (0x12C).
+
+  adi,nchgctrl2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nchgctrl2 (0x132).
+
+  adi,nchgcfg0:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nChgCfg0 (0x133).
+
+  adi,nchgcfg1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nChgCfg1 (0x134).
+
+  adi,nchgcfg2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nChgCfg2 (0x135).
+
+  adi,nvchgcfg1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nVChgCfg1 (0x136).
+
+  adi,nvchgcfg2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nVChgCfg2 (0x137).
+
+  adi,nichgcfg1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nIChgCfg1 (0x138).
+
+  adi,nichgcfg2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nIChgCfg2 (0x139).
+
+  adi,nstepvolt:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nStepVolt (0x13A).
+
+  adi,nstepcurr:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nStepCurr (0x13B).
+
+  adi,nfullcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nFullCfg (0x13C).
+
+  adi,nzvccfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nZVCCfg (0x13D).
+
+  adi,nstartupcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nStartupCfg (0x13E).
+
+  adi,nuvprtth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nUVPrtTh (0x140).
+
+  adi,novprtth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nOVPrtTh (0x141).
+
+  adi,ntprtth1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nTPrtTh1 (0x142).
+
+  adi,ntprtth2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nTPrtTh2 (0x143).
+
+  adi,niprtth1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nIPrtTh1 (0x144).
+
+  adi,niprtth2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nIPrtTh2 (0x145).
+
+  adi,ndelaycfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nDelayCfg (0x149).
+
+  adi,ndelaycfg2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nDelayCfg2 (0x14A).
+
+  adi,nprotmiscth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nProtMiscTh (0x14D).
+
+  adi,nprotcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nProtCfg (0x14E).
+
+  adi,nprotcfg2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nProtCfg2 (0x14F).
+
+  adi,ncaptable:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      maximum: 0xffff
+    minItems: 12
+    maxItems: 12
+    description: Model data for nCAPTable (0x180).
+
+  adi,nqrtable:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      maximum: 0xffff
+    minItems: 4
+    maxItems: 4
+    description: Model data for nQRTable (0x18C).
+
+  adi,nocvtable:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      maximum: 0xffff
+    minItems: 12
+    maxItems: 12
+    description:
+      Model data for nOCVTable (0x190). The IC uses it only when
+      nNVCfg0.enOCV is set.
+
+  adi,nichgterm:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nIChgTerm (0x19C).
+
+  adi,nvempty:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nVEmpty (0x19E).
+
+  adi,nlearncfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nLearnCfg (0x19F).
+
+  adi,nnvcfg0:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nNVCfg0 (0x1A0).
+
+  adi,nnvcfg1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nNVCfg1 (0x1A1).
+
+  adi,nnvcfg2:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nNVCfg2 (0x1A2).
+
+  adi,rslow-cfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for rslow-cfg (0x1A5).
+
+  adi,realocv-cfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for realocv-cfg (0x1A6).
+
+  adi,nconfig:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nCONFIG (0x1B0).
+
+  adi,nmisccfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nMiscCfg (0x1B2).
+
+  adi,ndesigncap:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nDesignCap (0x1B3).
+
+  adi,ndesignvolt:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for ndesignvolt (0x1B4).
+
+  adi,nrelaxcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nRelaxCFG (0x1B5).
+
+  adi,nconvgcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nConvgCfg (0x1B6).
+
+  adi,nhibcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nHibCfg (0x1B7).
+
+  adi,nttfcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nTTFCfg (0x1B8).
+
+  adi,nfiltercfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nFilterCfg (0x1B9).
+
+  adi,nthermcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nThermCfg (0x1C0).
+
+  adi,npackcfg:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nPACKCfg (0x1C1).
+
+  adi,nrgain:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nRGain (0x1C3).
+
+  adi,ncgain:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nCGain (0x1C4).
+
+  adi,nvalrtth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nVAlrtTh (0x1C8).
+
+  adi,ntalrtth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nTAlrtTh (0x1C9).
+
+  adi,nialrtth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nIAlrtTh (0x1CA).
+
+  adi,nsalrtth:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nSAlrtTh (0x1CB).
+
+  adi,nrsense:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nRSense (0x1CC).
+
+  adi,npresoh:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for npresoh (0x1D2).
+
+  adi,nfullcapnom:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nFullCapNom (0x1D5).
+
+  adi,nrcomp0:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nRComp0 (0x1D6).
+
+  adi,ntempco:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nTempCo (0x1D7).
+
+  adi,nfullcaprep:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 0xffff
+    description: Model data for nFullCapRep (0x1D9).
+
+  adi,raw-regs:
+    $ref: /schemas/types.yaml#/definitions/uint32-matrix
+    items:
+      minItems: 2
+      maxItems: 2
+    description:
+      Model data for registers that have no named property, as pairs of
+      <address value>. The address is in the range 0x100-0x1DF. The ROM ID,
+      lock control and the logs and counters the FW maintains (0x1AC-0x1AF,
+      0x1CF, 0x1D4, 0x1D8, 0x1DA-0x1DF) are rejected.
+
   gpio-controller: true
 
   "#gpio-cells":
@@ -104,6 +436,9 @@ examples:
             interrupts = <7 IRQ_TYPE_LEVEL_LOW>;
             shunt-resistor-micro-ohms = <10000>;
             adi,dedicated-pins = <0 1>;
+            adi,nuvprtth = <0xB608>;
+            adi,nprotmiscth = <0x00F8>;
+            adi,raw-regs = <0x1B1 0x0800>;
 
             gpio-controller;
             #gpio-cells = <2>;
