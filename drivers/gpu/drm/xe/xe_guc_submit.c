@@ -1750,7 +1750,8 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 			if (!ret || xe_guc_read_stopped(guc))
 				goto trigger_reset;
 
-			disable_scheduling(primary, skip_timeout_check);
+			/* The minimum preempt timeout sticks, keep it off a reusable primary */
+			disable_scheduling(primary, skip_timeout_check || q == primary);
 		}
 
 		/*
