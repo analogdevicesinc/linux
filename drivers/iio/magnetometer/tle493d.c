@@ -91,6 +91,11 @@
 #define TLE493D_ADDR_REG	GENMASK(4, 0)
 
 #define TLE493D_RESET_DELAY_US	30
+/*
+ * Maximum tAPC in the datasheet: from vdd reaching 0 V at power down to
+ * vdd being back up. Not a power-on to ready time, which is not specified.
+ */
+#define TLE493D_POWER_CYCLE_US	400
 /* A full range conversion takes about 175 us */
 #define TLE493D_CONV_US		175
 #define TLE493D_POLL_US		50
@@ -534,6 +539,9 @@ static int tle493d_probe(struct i2c_client *client)
 	ret = devm_regulator_get_enable(dev, "vdd");
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to enable vdd regulator\n");
+
+	/* vdd may have only just been turned off, so allow a full power cycle */
+	fsleep(TLE493D_POWER_CYCLE_US);
 
 	tle493d_reset(data);
 
