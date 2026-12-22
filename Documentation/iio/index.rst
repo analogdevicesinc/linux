@@ -24,6 +24,7 @@ Industrial I/O Kernel Drivers
    ad4062
    ad4691
    ad4695
+   ad5706r
    ad7191
    ad7380
    ad7625
