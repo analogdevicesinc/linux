@@ -125,6 +125,18 @@ source "drivers/iio/imu/inv_icm42607/Kconfig"
 source "drivers/iio/imu/inv_icm45600/Kconfig"
 source "drivers/iio/imu/inv_mpu6050/Kconfig"
 
+config QMI8658C
+	tristate "QST QMI8658C 6-Axis IMU driver"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Say yes here to build support for the QST QMI8658C 6-axis inertial
+	  measurement unit (3-axis accelerometer, 3-axis gyroscope, and
+	  on-chip temperature sensor) connected via I2C.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called qmi8658c.
+
 config SMI240
 	tristate "Bosch Sensor SMI240 Inertial Measurement Unit"
 	depends on SPI
