@@ -881,7 +881,7 @@ static void xe_svm_put_pagemaps(struct xe_vm *vm)
 static struct device *xe_peer_to_dev(struct drm_pagemap_peer *peer)
 {
 	if (peer->private == XE_PEER_PAGEMAP)
-		return container_of(peer, struct xe_pagemap, peer)->dpagemap.drm->dev;
+		return container_of(peer, struct xe_pagemap, peer)->xe->drm.dev;
 
 	return container_of(peer, struct xe_vm, svm.peer)->xe->drm.dev;
 }
@@ -1967,17 +1967,14 @@ static struct xe_pagemap *xe_pagemap_create(struct xe_device *xe, struct xe_vram
 	dpagemap = &xpagemap->dpagemap;
 	INIT_WORK(&xpagemap->destroy_work, xe_pagemap_destroy_work);
 	xpagemap->vr = vr;
+	xpagemap->xe = xe;
 	xpagemap->peer.private = XE_PEER_PAGEMAP;
-
-	err = drm_pagemap_init(dpagemap, pagemap, &xe->drm, &xe_drm_pagemap_ops);
-	if (err)
-		goto out_no_dpagemap;
 
 	res = devm_request_free_mem_region(dev, &iomem_resource,
 					   vr->usable_size);
 	if (IS_ERR(res)) {
 		err = PTR_ERR(res);
-		goto out_err;
+		goto out_free;
 	}
 
 	err = drm_pagemap_acquire_owner(&xpagemap->peer, &xe_owner_list,
@@ -1996,18 +1993,21 @@ static struct xe_pagemap *xe_pagemap_create(struct xe_device *xe, struct xe_vram
 		err = PTR_ERR(addr);
 		goto out_no_pages;
 	}
+
+	err = drm_pagemap_init(dpagemap, pagemap, &xe->drm, &xe_drm_pagemap_ops);
+	if (err)
+		goto out_no_dpagemap;
+
 	xpagemap->hpa_base = res->start;
 	return xpagemap;
 
+out_no_dpagemap:
+	devm_memunmap_pages(dev, pagemap);
 out_no_pages:
 	drm_pagemap_release_owner(&xpagemap->peer);
 out_no_owner:
 	devm_release_mem_region(dev, res->start, res->end - res->start + 1);
-out_err:
-	drm_pagemap_put(dpagemap);
-	return ERR_PTR(err);
-
-out_no_dpagemap:
+out_free:
 	kfree(xpagemap);
 	return ERR_PTR(err);
 }
