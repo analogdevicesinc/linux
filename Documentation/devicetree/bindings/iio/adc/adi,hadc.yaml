@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 %YAML 1.2
 ---
-$id: http://devicetree.org/schemas/thermal/adi,sc59x-thermal.yaml#
+$id: http://devicetree.org/schemas/iio/adc/adi,hadc.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
 title: Analog Devices Housekeeping ADC for SC59x 64-bit Family Processors
@@ -27,12 +27,8 @@ properties:
   "#iio-cells":
     const: 1
 
-  interrupt-parent:
-    maxItems: 1
-
   interrupts:
     maxItems: 1
-    minItems: 1
 
   vref-supply:
     description: Reference voltage of the ADC, the HADC0_VREFP pin.
@@ -41,7 +37,6 @@ required:
   - compatible
   - reg
   - "#iio-cells"
-  - interrupt-parent
   - interrupts
   - vref-supply
 
@@ -49,12 +44,13 @@ additionalProperties: false
 
 examples:
   - |
-    hadc: hadc@0x31016000 {
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    adc@31016000 {
       compatible = "adi,hadc";
       reg = <0x31016000 0x100>;
-      interrupt-parent = <&gic>;
       interrupts = <GIC_SPI 186 IRQ_TYPE_EDGE_RISING>;
       #iio-cells = <1>;
       vref-supply = <&hadc_vref>;
-      status = "okay";
     };
