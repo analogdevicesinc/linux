@@ -1718,6 +1718,13 @@ int dlm_master_requery_handler(struct o2net_msg *msg, u32 len, void *data,
 		return master;
 	}
 
+	if (req->namelen > DLM_LOCKID_NAME_MAX) {
+		mlog(ML_ERROR, "%s: invalid name length %u in master requery\n",
+		     dlm->name, req->namelen);
+		dlm_put(dlm);
+		return master;
+	}
+
 	hash = dlm_lockid_hash(req->name, req->namelen);
 
 	spin_lock(&dlm->spinlock);
