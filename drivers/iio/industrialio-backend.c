@@ -45,6 +45,7 @@
 #include <linux/types.h>
 
 #include <linux/iio/backend.h>
+#include <linux/iio/buffer_impl.h>
 #include <linux/iio/iio.h>
 
 struct iio_backend {
@@ -520,6 +521,7 @@ static void iio_backend_free_buffer(void *arg)
  * @dev: Consumer device for the backend
  * @back: Backend device
  * @indio_dev: IIO device
+ * @setup_ops: Buffer Setup callbacks
  *
  * Request an IIO buffer from the backend. The type of the buffer (typically
  * INDIO_BUFFER_HARDWARE) is up to the backend to decide. This is because,
@@ -530,9 +532,10 @@ static void iio_backend_free_buffer(void *arg)
  * RETURNS:
  * 0 on success, negative error number on failure.
  */
-int devm_iio_backend_request_buffer(struct device *dev,
-				    struct iio_backend *back,
-				    struct iio_dev *indio_dev)
+int devm_iio_backend_request_buffer_with_ops(struct device *dev,
+					     struct iio_backend *back,
+					     struct iio_dev *indio_dev,
+					     const struct iio_buffer_setup_ops *setup_ops)
 {
 	struct iio_backend_buffer_pair *pair;
 	struct iio_buffer *buffer;
@@ -545,13 +548,15 @@ int devm_iio_backend_request_buffer(struct device *dev,
 	if (IS_ERR(buffer))
 		return PTR_ERR(buffer);
 
+	buffer->setup_ops = setup_ops;
+
 	/* weak reference should be all what we need */
 	pair->back = back;
 	pair->buffer = buffer;
 
 	return devm_add_action_or_reset(dev, iio_backend_free_buffer, pair);
 }
-EXPORT_SYMBOL_NS_GPL(devm_iio_backend_request_buffer, IIO_BACKEND);
+EXPORT_SYMBOL_NS_GPL(devm_iio_backend_request_buffer_with_ops, IIO_BACKEND);
 
 /**
  * iio_backend_read_raw - Read a channel attribute from a backend device.
@@ -626,7 +631,10 @@ ssize_t iio_backend_ext_info_get(struct iio_dev *indio_dev, uintptr_t private,
 	 * backend from the frontend. Anyways, let's only introduce new options
 	 * when really needed...
 	 */
-	back = iio_backend_from_indio_dev_parent(indio_dev->dev.parent);
+	if (indio_dev->info->get_iio_backend)
+		back = indio_dev->info->get_iio_backend(indio_dev, private, chan);
+	else
+		back = iio_backend_from_indio_dev_parent(indio_dev->dev.parent);
 	if (IS_ERR(back))
 		return PTR_ERR(back);
 
@@ -656,13 +664,40 @@ ssize_t iio_backend_ext_info_set(struct iio_dev *indio_dev, uintptr_t private,
 {
 	struct iio_backend *back;
 
-	back = iio_backend_from_indio_dev_parent(indio_dev->dev.parent);
+	if (indio_dev->info->get_iio_backend)
+		back = indio_dev->info->get_iio_backend(indio_dev, private, chan);
+	else
+		back = iio_backend_from_indio_dev_parent(indio_dev->dev.parent);
 	if (IS_ERR(back))
 		return PTR_ERR(back);
 
 	return iio_backend_op_call(back, ext_info_set, private, chan, buf, len);
 }
 EXPORT_SYMBOL_NS_GPL(iio_backend_ext_info_set, IIO_BACKEND);
+
+/**
+ * iio_backend_interface_type_get - get the interface type used.
+ * @back: Backend device
+ * @type: Interface type
+ *
+ * RETURNS:
+ * 0 on success, negative error number on failure.
+ */
+int iio_backend_interface_type_get(struct iio_backend *back,
+				   enum iio_backend_interface_type *type)
+{
+	int ret;
+
+	ret = iio_backend_op_call(back, interface_type_get, type);
+	if (ret)
+		return ret;
+
+	if (*type >= IIO_BACKEND_INTERFACE_MAX)
+		return -EINVAL;
+
+	return 0;
+}
+EXPORT_SYMBOL_NS_GPL(iio_backend_interface_type_get, IIO_BACKEND);
 
 /**
  * iio_backend_oversampling_ratio_set - set the oversampling ratio
@@ -919,6 +954,45 @@ int iio_backend_data_stream_enable(struct iio_backend *back)
 	return iio_backend_op_call(back, data_stream_enable);
 }
 EXPORT_SYMBOL_NS_GPL(iio_backend_data_stream_enable, IIO_BACKEND);
+
+/**
+ * iio_backend_reg_write - Write to a backend register
+ * @back: Backend device
+ * @reg: Register address
+ * @val: Value to write
+ *
+ * This operation is intended for controlling backend features that will likely
+ * never go upstream. This allows full control of the backend while keeping
+ * out-of-tree code in the backend core to a minimum. We also just make use of
+ * the existing debugfs_reg_access() interface. So assume it's compiled!
+ *
+ * RETURNS:
+ * 0 on success, negative error number on failure.
+ */
+int iio_backend_reg_write(struct iio_backend *back, unsigned int reg,
+			  unsigned int val)
+{
+	return iio_backend_op_call(back, debugfs_reg_access, reg, val, NULL);
+}
+EXPORT_SYMBOL_NS_GPL(iio_backend_reg_write, IIO_BACKEND);
+
+/**
+ * iio_backend_reg_read - Read from a backend register
+ * @back: Backend device
+ * @reg: Register address
+ * @val: Pointer to store the read value
+ *
+ * See above
+ *
+ * RETURNS:
+ * 0 on success, negative error number on failure.
+ */
+int iio_backend_reg_read(struct iio_backend *back, unsigned int reg,
+			 unsigned int *val)
+{
+	return iio_backend_op_call(back, debugfs_reg_access, reg, 0, val);
+}
+EXPORT_SYMBOL_NS_GPL(iio_backend_reg_read, IIO_BACKEND);
 
 /**
  * iio_backend_data_stream_disable - Disable data stream

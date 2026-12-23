@@ -22,6 +22,9 @@ enum iio_backend_data_source {
 	IIO_BACKEND_INTERNAL_CONTINUOUS_WAVE,
 	IIO_BACKEND_EXTERNAL,
 	IIO_BACKEND_INTERNAL_RAMP_16BIT,
+	IIO_BACKEND_INTERNAL_PRBS15,
+	IIO_BACKEND_INTERNAL_RAMP_NIBBLE,
+	IIO_BACKEND_INTERNAL_PRBS7,
 	IIO_BACKEND_DATA_SOURCE_MAX
 };
 
@@ -57,10 +60,14 @@ struct iio_backend_data_fmt {
 /* vendor specific from 32 */
 enum iio_backend_test_pattern {
 	IIO_BACKEND_NO_TEST_PATTERN,
+	IIO_BACKEND_PRBS15,
+	IIO_BACKEND_PRBS7,
+	IIO_BACKEND_RAMP_16BIT,
 	/* modified prbs9 */
 	IIO_BACKEND_ADI_PRBS_9A = 32,
 	/* modified prbs23 */
 	IIO_BACKEND_ADI_PRBS_23A,
+	IIO_BACKEND_ADI_RAMP_NIBBLE,
 	IIO_BACKEND_TEST_PATTERN_MAX
 };
 
@@ -68,6 +75,12 @@ enum iio_backend_sample_trigger {
 	IIO_BACKEND_SAMPLE_TRIGGER_EDGE_FALLING,
 	IIO_BACKEND_SAMPLE_TRIGGER_EDGE_RISING,
 	IIO_BACKEND_SAMPLE_TRIGGER_MAX
+};
+
+enum iio_backend_interface_type {
+	IIO_BACKEND_INTERFACE_SERIAL_LVDS,
+	IIO_BACKEND_INTERFACE_SERIAL_CMOS,
+	IIO_BACKEND_INTERFACE_MAX
 };
 
 enum iio_backend_filter_type {
@@ -97,6 +110,7 @@ enum iio_backend_filter_type {
  * @extend_chan_spec: Extend an IIO channel.
  * @ext_info_set: Extended info setter.
  * @ext_info_get: Extended info getter.
+ * @interface_type_get: Get interface type.
  * @oversampling_ratio_set: Set Oversampling ratio.
  * @data_size_set: Data size.
  * @read_raw: Read a channel attribute from a backend device
@@ -146,6 +160,8 @@ struct iio_backend_ops {
 			    const char *buf, size_t len);
 	int (*ext_info_get)(struct iio_backend *back, uintptr_t private,
 			    const struct iio_chan_spec *chan, char *buf);
+	int (*interface_type_get)(struct iio_backend *back,
+				  enum iio_backend_interface_type *type);
 	int (*oversampling_ratio_set)(struct iio_backend *back,
 				      unsigned int chan, unsigned int ratio);
 	int (*data_size_set)(struct iio_backend *back, unsigned int size);
@@ -202,9 +218,10 @@ int iio_backend_iodelay_set(struct iio_backend *back, unsigned int lane,
 			    unsigned int taps);
 int iio_backend_data_sample_trigger(struct iio_backend *back,
 				    enum iio_backend_sample_trigger trigger);
-int devm_iio_backend_request_buffer(struct device *dev,
-				    struct iio_backend *back,
-				    struct iio_dev *indio_dev);
+int devm_iio_backend_request_buffer_with_ops(struct device *dev,
+					     struct iio_backend *back,
+					     struct iio_dev *indio_dev,
+					     const struct iio_buffer_setup_ops *setup_ops);
 int iio_backend_filter_type_set(struct iio_backend *back,
 				enum iio_backend_filter_type type);
 int iio_backend_interface_data_align(struct iio_backend *back, u32 timeout_us);
@@ -216,11 +233,17 @@ int iio_backend_ddr_disable(struct iio_backend *back);
 int iio_backend_data_stream_enable(struct iio_backend *back);
 int iio_backend_data_stream_disable(struct iio_backend *back);
 int iio_backend_data_transfer_addr(struct iio_backend *back, u32 address);
+int iio_backend_reg_write(struct iio_backend *back, unsigned int reg,
+			  unsigned int val);
+int iio_backend_reg_read(struct iio_backend *back, unsigned int reg,
+			 unsigned int *val);
 ssize_t iio_backend_ext_info_set(struct iio_dev *indio_dev, uintptr_t private,
 				 const struct iio_chan_spec *chan,
 				 const char *buf, size_t len);
 ssize_t iio_backend_ext_info_get(struct iio_dev *indio_dev, uintptr_t private,
 				 const struct iio_chan_spec *chan, char *buf);
+int iio_backend_interface_type_get(struct iio_backend *back,
+				   enum iio_backend_interface_type *type);
 int iio_backend_oversampling_ratio_set(struct iio_backend *back,
 				       unsigned int chan,
 				       unsigned int ratio);
@@ -265,4 +288,8 @@ ssize_t iio_backend_debugfs_print_chan_status(struct iio_backend *back,
 					      size_t len);
 void iio_backend_debugfs_add(struct iio_backend *back,
 			     struct iio_dev *indio_dev);
+
+#define devm_iio_backend_request_buffer(dev, back, indio_dev) \
+	devm_iio_backend_request_buffer_with_ops(dev, back, indio_dev, NULL)
+
 #endif
