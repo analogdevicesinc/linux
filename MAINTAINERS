@@ -2304,6 +2304,7 @@ F:	Documentation/devicetree/bindings/soc/adi/adi,sc846-miscreg.yaml
 F:	Documentation/devicetree/bindings/soc/adi/adi,system-event-controller.yaml
 F:	Documentation/devicetree/bindings/soc/adi/adi,trigger-routing-unit.yaml
 F:	Documentation/devicetree/bindings/clock/adi,sc5xx-clocks.yaml
+F:	Documentation/devicetree/bindings/iio/adc/adi,hadc.yaml
 F:	Documentation/devicetree/bindings/pinctrl/adi,adsp-pinctrl.yaml
 F:	Documentation/devicetree/bindings/remoteproc/adi,adsp-sc598-rproc.yaml
 F:	Documentation/devicetree/bindings/sound/adi,adsp-dai.yaml
@@ -2319,6 +2320,7 @@ F:	drivers/clocksource/timer-adi-adsp-sc5xx.c
 F:	drivers/dma/adi-dma.c
 F:	drivers/dma/adi-dma.h
 F:	drivers/i2c/busses/i2c-adi-twi.c
+F:	drivers/iio/adc/adi-hadc.c
 F:	drivers/irqchip/irq-adi-adsp-pint.c
 F:	drivers/misc/adi/
 F:	drivers/net/ethernet/stmicro/stmmac/dwmac-adi.c
