@@ -156,6 +156,7 @@
 
 &hadc {
 	vref-supply = <&hadc_vref>;
+	status = "okay";
 };
 
 &uart0 {
