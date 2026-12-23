@@ -157,9 +157,21 @@ static const struct ad4000_time_spec ad7983_t_spec = {
 	.t_quiet2_ns = 0,
 };
 
+/* ADAQ7980 */
+static const struct ad4000_time_spec adaq7980_t_spec = {
+	.t_conv_ns = 550,
+	.t_quiet2_ns = 0,
+};
+
 /* AD7980, AD7982 */
 static const struct ad4000_time_spec ad7980_t_spec = {
 	.t_conv_ns = 800,
+	.t_quiet2_ns = 0,
+};
+
+/* ADAQ7988 */
+static const struct ad4000_time_spec adaq7988_t_spec = {
+	.t_conv_ns = 1000,
 	.t_quiet2_ns = 0,
 };
 
@@ -484,6 +496,22 @@ static const struct ad4000_chip_info ad7988_5_chip_info = {
 	.offload_chan_spec = AD4000_PSEUDO_DIFF_CHANNEL('u', 16, 0, 1),
 	.time_spec = &ad7686_t_spec,
 	.max_rate_hz = 500 * HZ_PER_KHZ,
+};
+
+static const struct ad4000_chip_info adaq7980_chip_info = {
+	.dev_name = "adaq7980",
+	.chan_spec = AD4000_PSEUDO_DIFF_CHANNELS('u', 16, 0),
+	.offload_chan_spec = AD4000_PSEUDO_DIFF_CHANNEL('u', 16, 0, 1),
+	.time_spec = &adaq7980_t_spec,
+	.max_rate_hz = 1 * MEGA,
+};
+
+static const struct ad4000_chip_info adaq7988_chip_info = {
+	.dev_name = "adaq7988",
+	.chan_spec = AD4000_PSEUDO_DIFF_CHANNELS('u', 16, 0),
+	.offload_chan_spec = AD4000_PSEUDO_DIFF_CHANNEL('u', 16, 0, 1),
+	.time_spec = &adaq7988_t_spec,
+	.max_rate_hz = 500 * KILO,
 };
 
 static const struct spi_offload_config ad4000_offload_config = {
@@ -1207,6 +1235,8 @@ static const struct spi_device_id ad4000_id[] = {
 	{ .name = "ad7984", .driver_data = (kernel_ulong_t)&ad7984_chip_info },
 	{ .name = "ad7988-1", .driver_data = (kernel_ulong_t)&ad7988_1_chip_info },
 	{ .name = "ad7988-5", .driver_data = (kernel_ulong_t)&ad7988_5_chip_info },
+	{ .name = "adaq7980", .driver_data = (kernel_ulong_t)&adaq7980_chip_info },
+	{ .name = "adaq7988", .driver_data = (kernel_ulong_t)&adaq7988_chip_info },
 	{ }
 };
 MODULE_DEVICE_TABLE(spi, ad4000_id);
@@ -1243,6 +1273,8 @@ static const struct of_device_id ad4000_of_match[] = {
 	{ .compatible = "adi,ad7984", .data = &ad7984_chip_info },
 	{ .compatible = "adi,ad7988-1", .data = &ad7988_1_chip_info },
 	{ .compatible = "adi,ad7988-5", .data = &ad7988_5_chip_info },
+	{ .compatible = "adi,adaq7980", .data = &adaq7980_chip_info },
+	{ .compatible = "adi,adaq7988", .data = &adaq7988_chip_info },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, ad4000_of_match);
