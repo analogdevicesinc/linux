@@ -5,6 +5,7 @@
  * Copyright 2025 Analog Devices Inc.
  */
 
+#include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/module.h>
@@ -28,6 +29,8 @@
 /* HMCAD15XX register addresses */
 #define HMCAD15XX_REG_RST		0x00
 #define HMCAD15XX_REG_PD		0x0F
+#define HMCAD15XX_REG_TEST_PATTERN	0x25
+#define HMCAD15XX_REG_BITS_CUSTOM1	0x26
 #define HMCAD15XX_REG_OPERATION_MODE	0x31
 #define HMCAD15XX_REG_INP_SEL_ADC1_ADC2	0x3A
 #define HMCAD15XX_REG_INP_SEL_ADC3_ADC4	0x3B
@@ -43,6 +46,26 @@
 #define HMCAD15XX_PD_POWER_DOWN		BIT(9)
 #define HMCAD15XX_PD_POWER_UP		0
 
+/* HMCAD15XX_REG_TEST_PATTERN (0x25) */
+#define HMCAD15XX_TEST_PATTERN_MSK	GENMASK(6, 4)
+#define HMCAD15XX_SINGLE_CUSTOM_PAT	BIT(4)
+
+/*
+ * IDELAY calibration
+ * The ADC outputs a constant custom pattern, the HDL lane checker compares
+ * every assembled lane word against the expected value written in
+ * ADI_REG_ADC_CONFIG_CTRL[15:0]. Lane errors are reported through the
+ * channel status registers: lane 2c in ADI_PN_ERR and lane 2c + 1 in
+ * ADI_PN_OOS of channel c. Lane 8 is the frame clock.
+ * Both bytes of the pattern are equal, so the expected lane word is the same
+ * on all lanes for 8-bit and dual 8-bit LVDS output too.
+ */
+#define HMCAD15XX_REG_HDL_CHK_PATTERN	0x008C	/* ADC_CONFIG_CTRL */
+#define HMCAD15XX_CAL_PATTERN		0xB4B4
+#define HMCAD15XX_NUM_DATA_LANES	8
+#define HMCAD15XX_FRAME_LANE		8
+#define HMCAD15XX_NUM_TAPS		32
+
 /* HMCAD15XX_REG_PHASE_DDR (0x42) */
 #define HMCAD15XX_PHASE_DDR_MSK		GENMASK(15, 0)
 
@@ -50,13 +73,16 @@
 #define HMCAD15XX_LVDS_OUTPUT_MODE_MSK		GENMASK(2, 0)
 #define HMCAD15XX_LVDS_OUTPUT_8BIT		0x0
 #define HMCAD15XX_LVDS_OUTPUT_12BIT		0x1
+#define HMCAD15XX_LVDS_OUTPUT_16BIT		0x3
 #define HMCAD15XX_LVDS_OUTPUT_DUAL_8BIT		0x4
+#define HMCAD15XX_LVDS_OUTPUT_14BIT		0x5
 
 /* HMCAD15XX_REG_OPERATION_MODE (0x31) - combined high_speed + clk_divide */
 /* HMCAD1511: D[2:0]=channel_num (1/2/4), D[9:8]=clk_divide */
 /* HMCAD1520: D[2:0]=high_speed_mode, D[3]=precision_mode, D[9:8]=clk_divide */
 #define HMCAD15XX_OP_MODE_MSK			(GENMASK(9, 8) | GENMASK(2, 0))
 #define HMCAD1520_OP_MODE_MSK			(GENMASK(9, 8) | GENMASK(3, 0))
+#define HMCAD15XX_OP_MODE_CLK_DIV_MSK		GENMASK(9, 8)
 #define HMCAD15XX_OP_MODE_SINGLE_CH		0x0001
 #define HMCAD15XX_OP_MODE_DUAL_CH		0x0102
 #define HMCAD15XX_OP_MODE_QUAD_CH		0x0204
@@ -85,6 +111,7 @@ enum hmcad15xx_clk_div {
 	CLK_DIV_1 = 0,
 	CLK_DIV_2 = 1,
 	CLK_DIV_4 = 2,
+	CLK_DIV_8 = 3,
 };
 
 enum hmcad15xx_input_select {
@@ -94,16 +121,67 @@ enum hmcad15xx_input_select {
 	IP4_IN4
 };
 
-enum hmcad15xx_resolution {
-	RES_8BIT  = 0,
-	RES_12BIT = 2,
-	RES_14BIT = 1
+/* Width of the LVDS output word, selected through lvds_output_mode (0x53) */
+enum hmcad15xx_lvds_mode {
+	LVDS_8BIT,
+	LVDS_12BIT,
+	LVDS_14BIT,
+	LVDS_16BIT,
+	LVDS_DUAL_8BIT,
+	LVDS_NUM_MODES
+};
+
+/* Columns of the maximum sampling rate table (datasheet Table 17) */
+enum hmcad15xx_op_mode {
+	OP_HS_SINGLE,
+	OP_HS_DUAL,
+	OP_HS_QUAD,
+	OP_PRECISION,
+	OP_NUM_MODES
+};
+
+struct hmcad15xx_lvds_info {
+	unsigned int reg_val;		/* lvds_output_mode<2:0> */
+	unsigned int hdl_res;		/* HDL resolution field */
+	bool hdl_lvds16;
+	/* Maximum sampling rate in Hz, 0 if the combination is not valid */
+	unsigned long max_rate[OP_NUM_MODES];
+};
+
+static const struct hmcad15xx_lvds_info hmcad15xx_lvds_info[LVDS_NUM_MODES] = {
+	[LVDS_8BIT] = {
+		.reg_val = HMCAD15XX_LVDS_OUTPUT_8BIT,
+		.hdl_res = 0,
+		.max_rate = { 1000000000, 500000000, 250000000, 0 },
+	},
+	[LVDS_12BIT] = {
+		.reg_val = HMCAD15XX_LVDS_OUTPUT_12BIT,
+		.hdl_res = 2,
+		.max_rate = { 660000000, 330000000, 165000000, 82500000 },
+	},
+	[LVDS_14BIT] = {
+		.reg_val = HMCAD15XX_LVDS_OUTPUT_14BIT,
+		.hdl_res = 3,
+		.max_rate = { 560000000, 280000000, 140000000, 70000000 },
+	},
+	[LVDS_16BIT] = {
+		.reg_val = HMCAD15XX_LVDS_OUTPUT_16BIT,
+		.hdl_res = 2,
+		.hdl_lvds16 = true,
+		.max_rate = { 500000000, 250000000, 125000000, 62500000 },
+	},
+	[LVDS_DUAL_8BIT] = {
+		.reg_val = HMCAD15XX_LVDS_OUTPUT_DUAL_8BIT,
+		.hdl_res = 1,
+		.max_rate = { 0, 0, 0, 125000000 },
+	},
 };
 
 static const int hmcad15xx_clk_div_value[] = {
 	[CLK_DIV_1] = 1,
 	[CLK_DIV_2] = 2,
 	[CLK_DIV_4] = 4,
+	[CLK_DIV_8] = 8,
 };
 
 struct hmcad15xx_state {
@@ -117,7 +195,9 @@ struct hmcad15xx_state {
 	enum hmcad15xx_clk_div clk_div;
 	unsigned int en_channels;
 	unsigned int pol_mask;
-	enum hmcad15xx_resolution resolution;
+	enum hmcad15xx_lvds_mode lvds_mode;
+	bool precision;
+	unsigned int data_bits;
 	const struct axiadc_chip_info *chip_info;
 	__be32 d32;
 };
@@ -279,18 +359,330 @@ static ssize_t hmcad15xx_scale(struct device *dev,
 
 static IIO_DEVICE_ATTR(in_voltage_scale, 0444, hmcad15xx_scale, NULL, 0);
 
+/* Same power-down sequence as in probe(), required after a mode change. */
+static int hmcad15xx_set_power_down(struct hmcad15xx_state *st, bool power_down)
+{
+	int ret;
+
+	if (st->gpio_pd) {
+		gpiod_set_value_cansleep(st->gpio_pd, power_down);
+		fsleep(power_down ? 1660 : 2000);
+		return 0;
+	}
+
+	ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_PD, HMCAD15XX_PD_MSK,
+				       power_down ? HMCAD15XX_PD_POWER_DOWN :
+						    HMCAD15XX_PD_POWER_UP);
+	if (ret < 0)
+		return ret;
+
+	fsleep(power_down ? 100 : 2000);
+
+	return 0;
+}
+
+static unsigned long hmcad15xx_max_rate(struct hmcad15xx_state *st)
+{
+	enum hmcad15xx_op_mode op;
+
+	if (st->precision)
+		op = OP_PRECISION;
+	else if (st->en_channels == 1)
+		op = OP_HS_SINGLE;
+	else if (st->en_channels == 2)
+		op = OP_HS_DUAL;
+	else
+		op = OP_HS_QUAD;
+
+	return hmcad15xx_lvds_info[st->lvds_mode].max_rate[op];
+}
+
+/* Expected lane word for HMCAD15XX_CAL_PATTERN, MSB aligned in 16 bits */
+static unsigned int hmcad15xx_cal_expected(struct hmcad15xx_state *st)
+{
+	switch (st->lvds_mode) {
+	case LVDS_12BIT:
+		return HMCAD15XX_CAL_PATTERN & GENMASK(15, 4);
+	case LVDS_14BIT:
+		return HMCAD15XX_CAL_PATTERN & GENMASK(15, 2);
+	default:
+		return HMCAD15XX_CAL_PATTERN;
+	}
+}
+
+/* Precision mode with 12/14/16-bit LVDS output only uses the A (even) lanes */
+static unsigned int hmcad15xx_cal_lanes(struct hmcad15xx_state *st)
+{
+	if (st->precision && st->lvds_mode != LVDS_DUAL_8BIT)
+		return 0x55;
+
+	return GENMASK(HMCAD15XX_NUM_DATA_LANES - 1, 0);
+}
+
+/* Returns the mask of data lanes that received the pattern without errors */
+static unsigned int hmcad15xx_cal_check(struct axiadc_state *axiadc_st)
+{
+	unsigned int err = 0, stat, c;
+
+	/* Clear twice, a status transfer may still be in flight */
+	for (c = 0; c < HMCAD15XX_NUM_DATA_LANES / 2; c++)
+		axiadc_write(axiadc_st, ADI_REG_CHAN_STATUS(c),
+			     ADI_PN_ERR | ADI_PN_OOS);
+	fsleep(200);
+	for (c = 0; c < HMCAD15XX_NUM_DATA_LANES / 2; c++)
+		axiadc_write(axiadc_st, ADI_REG_CHAN_STATUS(c),
+			     ADI_PN_ERR | ADI_PN_OOS);
+	fsleep(1000);
+
+	for (c = 0; c < HMCAD15XX_NUM_DATA_LANES / 2; c++) {
+		stat = axiadc_read(axiadc_st, ADI_REG_CHAN_STATUS(c));
+		if (stat & ADI_PN_ERR)
+			err |= BIT(2 * c);
+		if (stat & ADI_PN_OOS)
+			err |= BIT(2 * c + 1);
+	}
+
+	return ~err & GENMASK(HMCAD15XX_NUM_DATA_LANES - 1, 0);
+}
+
+/* Center of the longest run of taps where ok[] is true, -1 if none */
+static int hmcad15xx_cal_center(const bool *ok)
+{
+	int tap, start = -1, best_start = -1, best_len = 0;
+
+	for (tap = 0; tap <= HMCAD15XX_NUM_TAPS; tap++) {
+		if (tap < HMCAD15XX_NUM_TAPS && ok[tap]) {
+			if (start < 0)
+				start = tap;
+			continue;
+		}
+		if (start >= 0 && tap - start > best_len) {
+			best_len = tap - start;
+			best_start = start;
+		}
+		start = -1;
+	}
+
+	if (!best_len)
+		return -1;
+
+	return best_start + best_len / 2;
+}
+
+static void hmcad15xx_cal_set_taps(struct axiadc_state *axiadc_st,
+				   unsigned int lanes, unsigned int tap)
+{
+	unsigned int lane;
+
+	for (lane = 0; lane <= HMCAD15XX_FRAME_LANE; lane++)
+		if (lanes & BIT(lane))
+			axiadc_idelay_set(axiadc_st, lane, tap);
+	fsleep(100);
+}
+
+/*
+ * Per lane IDELAY calibration, called with st->lock held.
+ * Step 1: sweep all lanes, frame clock included, with a common tap and pick
+ *         the frame clock tap in the middle of the window where most lanes
+ *         are error free.
+ * Step 2: keep the frame clock tap, sweep the data lanes and set each one
+ *         to the middle of its own error free window.
+ * On failure the previous taps are restored.
+ */
+static int hmcad15xx_calibrate(struct iio_dev *indio_dev,
+			       struct hmcad15xx_state *st)
+{
+	struct axiadc_state *axiadc_st = iio_priv(indio_dev);
+	struct device *dev = &st->spi->dev;
+	unsigned int used = hmcad15xx_cal_lanes(st);
+	unsigned int saved_taps[HMCAD15XX_FRAME_LANE + 1];
+	unsigned int pass[HMCAD15XX_NUM_TAPS];
+	unsigned int saved_btc, saved_pat, saved_custom;
+	unsigned int tap, lane, max_cnt = 0, lanes_ok = 0;
+	int frame_tap, lane_tap[HMCAD15XX_NUM_DATA_LANES];
+	bool ok[HMCAD15XX_NUM_TAPS];
+	int ret;
+
+	for (lane = 0; lane <= HMCAD15XX_FRAME_LANE; lane++)
+		saved_taps[lane] = axiadc_read(axiadc_st, ADI_REG_DELAY(lane)) &
+				   GENMASK(4, 0);
+
+	saved_btc = st->regs_hw[HMCAD15XX_REG_BTC_MODE];
+	saved_pat = st->regs_hw[HMCAD15XX_REG_TEST_PATTERN];
+	saved_custom = st->regs_hw[HMCAD15XX_REG_BITS_CUSTOM1];
+
+	/* The pattern goes through the BTC conversion, use offset binary */
+	ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_BTC_MODE,
+				       HMCAD15XX_BTC_MODE_MSK,
+				       HMCAD15XX_BTC_MODE_OFFSET_BINARY);
+	if (ret)
+		goto restore;
+	ret = hmcad15xx_spi_reg_write(st, HMCAD15XX_REG_BITS_CUSTOM1,
+				      HMCAD15XX_CAL_PATTERN);
+	if (ret)
+		goto restore;
+	ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_TEST_PATTERN,
+				       HMCAD15XX_TEST_PATTERN_MSK,
+				       HMCAD15XX_SINGLE_CUSTOM_PAT);
+	if (ret)
+		goto restore;
+
+	axiadc_write(axiadc_st, HMCAD15XX_REG_HDL_CHK_PATTERN,
+		     hmcad15xx_cal_expected(st));
+
+	/* Step 1: common tap on all lanes */
+	for (tap = 0; tap < HMCAD15XX_NUM_TAPS; tap++) {
+		hmcad15xx_cal_set_taps(axiadc_st,
+				       GENMASK(HMCAD15XX_FRAME_LANE, 0), tap);
+		pass[tap] = hmcad15xx_cal_check(axiadc_st) & used;
+		max_cnt = max(max_cnt, hweight32(pass[tap]));
+	}
+
+	if (!max_cnt) {
+		dev_warn(dev, "IDELAY calibration failed, no valid tap\n");
+		ret = -EIO;
+		goto restore;
+	}
+
+	for (tap = 0; tap < HMCAD15XX_NUM_TAPS; tap++)
+		ok[tap] = hweight32(pass[tap]) == max_cnt;
+	frame_tap = hmcad15xx_cal_center(ok);
+	axiadc_idelay_set(axiadc_st, HMCAD15XX_FRAME_LANE, frame_tap);
+
+	/* Step 2: frame clock fixed, sweep the data lanes */
+	for (tap = 0; tap < HMCAD15XX_NUM_TAPS; tap++) {
+		hmcad15xx_cal_set_taps(axiadc_st,
+				       GENMASK(HMCAD15XX_NUM_DATA_LANES - 1, 0),
+				       tap);
+		pass[tap] = hmcad15xx_cal_check(axiadc_st) & used;
+	}
+
+	for (lane = 0; lane < HMCAD15XX_NUM_DATA_LANES; lane++) {
+		for (tap = 0; tap < HMCAD15XX_NUM_TAPS; tap++)
+			ok[tap] = pass[tap] & BIT(lane);
+		lane_tap[lane] = hmcad15xx_cal_center(ok);
+		if (lane_tap[lane] < 0) {
+			/* No window (or unused lane): follow the frame clock */
+			lane_tap[lane] = frame_tap;
+			if (used & BIT(lane))
+				dev_warn(dev, "IDELAY calibration: no valid tap for lane %u\n",
+					 lane);
+		}
+		axiadc_idelay_set(axiadc_st, lane, lane_tap[lane]);
+	}
+	fsleep(100);
+
+	lanes_ok = hmcad15xx_cal_check(axiadc_st) & used;
+	dev_info(dev, "IDELAY calibration: frame %d, lanes %d %d %d %d %d %d %d %d, %s\n",
+		 frame_tap, lane_tap[0], lane_tap[1], lane_tap[2], lane_tap[3],
+		 lane_tap[4], lane_tap[5], lane_tap[6], lane_tap[7],
+		 lanes_ok == used ? "all lanes valid" : "errors remaining");
+	if (lanes_ok != used)
+		ret = -EIO;
+
+restore:
+	if (ret == -EIO && !lanes_ok) {
+		for (lane = 0; lane <= HMCAD15XX_FRAME_LANE; lane++)
+			axiadc_idelay_set(axiadc_st, lane, saved_taps[lane]);
+	}
+	hmcad15xx_spi_reg_write(st, HMCAD15XX_REG_TEST_PATTERN, saved_pat);
+	hmcad15xx_spi_reg_write(st, HMCAD15XX_REG_BITS_CUSTOM1, saved_custom);
+	hmcad15xx_spi_reg_write(st, HMCAD15XX_REG_BTC_MODE, saved_btc);
+
+	return ret;
+}
+
+static ssize_t hmcad15xx_clk_div_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct hmcad15xx_state *st = hmcad15xx_get_data(dev_to_iio_dev(dev));
+	int div;
+
+	mutex_lock(&st->lock);
+	div = hmcad15xx_clk_div_value[st->clk_div];
+	mutex_unlock(&st->lock);
+
+	return sysfs_emit(buf, "%d\n", div);
+}
+
+static ssize_t hmcad15xx_clk_div_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t len)
+{
+	struct hmcad15xx_state *st = hmcad15xx_get_data(dev_to_iio_dev(dev));
+	unsigned int div, i;
+	int ret, ret_pd;
+
+	ret = kstrtouint(buf, 10, &div);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < ARRAY_SIZE(hmcad15xx_clk_div_value); i++) {
+		if (hmcad15xx_clk_div_value[i] == div)
+			break;
+	}
+	if (i == ARRAY_SIZE(hmcad15xx_clk_div_value))
+		return -EINVAL;
+
+	mutex_lock(&st->lock);
+	if (i == st->clk_div) {
+		ret = 0;
+		goto unlock;
+	}
+
+	if (DIV_ROUND_CLOSEST(clk_get_rate(st->clk), div) > hmcad15xx_max_rate(st))
+		dev_warn(dev, "Sampling rate exceeds the maximum for this LVDS output mode\n");
+
+	ret = hmcad15xx_set_power_down(st, true);
+	if (ret)
+		goto unlock;
+
+	/* The enum values match the clk_divide encoding of reg 0x31, D[9:8]. */
+	ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_OPERATION_MODE,
+				       HMCAD15XX_OP_MODE_CLK_DIV_MSK,
+				       FIELD_PREP(HMCAD15XX_OP_MODE_CLK_DIV_MSK, i));
+	if (!ret)
+		st->clk_div = i;
+
+	ret_pd = hmcad15xx_set_power_down(st, false);
+	if (!ret)
+		ret = ret_pd;
+
+	/* The LVDS bit period changed, the sampling point has to be tuned */
+	if (!ret && hmcad15xx_has_axi_adc(dev))
+		hmcad15xx_calibrate(dev_to_iio_dev(dev), st);
+unlock:
+	mutex_unlock(&st->lock);
+
+	return ret ? ret : len;
+}
+
+static ssize_t hmcad15xx_clk_div_available_show(struct device *dev,
+						struct device_attribute *attr,
+						char *buf)
+{
+	ssize_t len = 0;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(hmcad15xx_clk_div_value); i++)
+		len += sysfs_emit_at(buf, len, "%d ", hmcad15xx_clk_div_value[i]);
+
+	buf[len - 1] = '\n';
+
+	return len;
+}
+
+static IIO_DEVICE_ATTR(clk_div, 0644, hmcad15xx_clk_div_show,
+		       hmcad15xx_clk_div_store, 0);
+static IIO_DEVICE_ATTR(clk_div_available, 0444,
+		       hmcad15xx_clk_div_available_show, NULL, 0);
+
 static unsigned int hmcad15xx_get_sampling_freq(struct hmcad15xx_state *st)
 {
 	unsigned long clk_rate = clk_get_rate(st->clk);
 	unsigned int clk_div = hmcad15xx_clk_div_value[st->clk_div];
-	unsigned int valid_div;
 
-	if (st->resolution == RES_14BIT)
-		valid_div = 2;
-	else
-		valid_div = 1;
-
-	return DIV_ROUND_CLOSEST(clk_rate, clk_div * valid_div);
+	return DIV_ROUND_CLOSEST(clk_rate, clk_div);
 }
 
 static int hmcad15xx_read_raw(struct iio_dev *indio_dev,
@@ -329,6 +721,8 @@ static struct iio_chan_spec_ext_info hmcad15xx_ext_info[] = {
 
 static struct attribute *hmcad15xx_attributes[] = {
 	&iio_dev_attr_in_voltage_scale.dev_attr.attr,
+	&iio_dev_attr_clk_div.dev_attr.attr,
+	&iio_dev_attr_clk_div_available.dev_attr.attr,
 	NULL
 };
 
@@ -391,14 +785,14 @@ static const struct axiadc_chip_info hmcad15xx_chip_info_14bit = {
 };
 
 static const struct axiadc_chip_info *
-hmcad15xx_get_chip_info(enum hmcad15xx_resolution resolution)
+hmcad15xx_get_chip_info(unsigned int data_bits)
 {
-	switch (resolution) {
-	case RES_14BIT:
+	switch (data_bits) {
+	case 14:
 		return &hmcad15xx_chip_info_14bit;
-	case RES_12BIT:
+	case 12:
 		return &hmcad15xx_chip_info_12bit;
-	case RES_8BIT:
+	case 8:
 	default:
 		return &hmcad15xx_chip_info_8bit;
 	}
@@ -408,6 +802,8 @@ hmcad15xx_get_chip_info(enum hmcad15xx_resolution resolution)
 #define HMCAD15XX_HDL_MODE_MSK		GENMASK(4, 2)
 #define HMCAD15XX_HDL_MODE(x)		(((x) & 0x7) << 2)
 #define HMCAD15XX_HDL_RES_MSK		GENMASK(1, 0)
+#define HMCAD15XX_HDL_PRECISION		BIT(5)
+#define HMCAD15XX_HDL_LVDS16		BIT(6)
 
 /* HDL ADI_REG_ADC_CONFIG_WR bit fields */
 #define HMCAD15XX_HDL_POL_MSK		GENMASK(7, 0)
@@ -417,6 +813,7 @@ static int hmcad15xx_post_setup(struct iio_dev *indio_dev)
 	struct axiadc_state *axiadc_st = iio_priv(indio_dev);
 	struct axiadc_converter *conv = iio_device_get_drvdata(indio_dev);
 	struct hmcad15xx_state *st = conv->phy;
+	const struct hmcad15xx_lvds_info *lvds = &hmcad15xx_lvds_info[st->lvds_mode];
 	unsigned int hdl_mode;
 	unsigned int reg;
 
@@ -434,14 +831,24 @@ static int hmcad15xx_post_setup(struct iio_dev *indio_dev)
 	}
 
 	reg = axiadc_read(axiadc_st, ADI_REG_CNTRL_3);
-	reg &= ~(HMCAD15XX_HDL_MODE_MSK | HMCAD15XX_HDL_RES_MSK);
-	reg |= HMCAD15XX_HDL_MODE(hdl_mode) | st->resolution;
+	reg &= ~(HMCAD15XX_HDL_MODE_MSK | HMCAD15XX_HDL_RES_MSK |
+		 HMCAD15XX_HDL_PRECISION | HMCAD15XX_HDL_LVDS16);
+	reg |= HMCAD15XX_HDL_MODE(hdl_mode) | lvds->hdl_res;
+	if (st->precision)
+		reg |= HMCAD15XX_HDL_PRECISION;
+	if (lvds->hdl_lvds16)
+		reg |= HMCAD15XX_HDL_LVDS16;
 	axiadc_write(axiadc_st, ADI_REG_CNTRL_3, reg);
 
 	reg = axiadc_read(axiadc_st, ADI_REG_ADC_CONFIG_WR);
 	reg &= ~HMCAD15XX_HDL_POL_MSK;
 	reg |= st->pol_mask & HMCAD15XX_HDL_POL_MSK;
 	axiadc_write(axiadc_st, ADI_REG_ADC_CONFIG_WR, reg);
+
+	/* A failed calibration is not fatal, the data may still be usable */
+	mutex_lock(&st->lock);
+	hmcad15xx_calibrate(indio_dev, st);
+	mutex_unlock(&st->lock);
 
 	return 0;
 }
@@ -474,6 +881,7 @@ static int hmcad15xx_probe(struct spi_device *spi)
 	struct iio_dev *indio_dev;
 	unsigned int resolution_bits;
 	unsigned int regval;
+	bool dual_8bit;
 	int ret;
 
 	indio_dev = devm_iio_device_alloc(&spi->dev, sizeof(*st));
@@ -501,23 +909,95 @@ static int hmcad15xx_probe(struct spi_device *spi)
 	if (ret < 0 && ret != -EINVAL)
 		return ret;
 
-	switch (resolution_bits) {
-	case 8:
-		st->resolution = RES_8BIT;
-		break;
-	case 12:
-		st->resolution = RES_12BIT;
-		break;
-	case 14:
-		st->resolution = RES_14BIT;
-		break;
-	default:
-		dev_err(&spi->dev, "Invalid resolution %u (must be 8, 12, or 14)\n",
-			resolution_bits);
+	st->precision = device_property_read_bool(&spi->dev,
+						  "adi,precision-mode");
+	dual_8bit = device_property_read_bool(&spi->dev, "adi,dual-8bit-lvds");
+
+	if (st->en_channels != 1 && st->en_channels != 2 &&
+	    st->en_channels != 4) {
+		dev_err(&spi->dev, "Invalid number of channels %u (must be 1, 2, or 4)\n",
+			st->en_channels);
 		return -EINVAL;
 	}
 
-	st->chip_info = hmcad15xx_get_chip_info(st->resolution);
+	if (dual_8bit) {
+		if (resolution_bits != 14) {
+			dev_err(&spi->dev, "adi,dual-8bit-lvds requires adi,resolution = <14>\n");
+			return -EINVAL;
+		}
+		st->lvds_mode = LVDS_DUAL_8BIT;
+	} else {
+		switch (resolution_bits) {
+		case 8:
+			st->lvds_mode = LVDS_8BIT;
+			break;
+		case 12:
+			st->lvds_mode = LVDS_12BIT;
+			break;
+		case 14:
+			/*
+			 * The 14-bit LVDS code (101) is not applied by the ADC,
+			 * it keeps sending 12-bit words.
+			 * High speed modes deliver 12 bits of data, a 14-bit
+			 * LVDS word only adds zeros on the LSB side, so use the
+			 * 12-bit LVDS output (datasheet Table 14 recommended
+			 * setting for high speed modes).
+			 * Precision mode delivers 14 bits of data, use the
+			 * 16-bit LVDS output (14-bit left justified word, '00'
+			 * on the LSB side) to keep all of them.
+			 */
+			if (st->precision) {
+				dev_info(&spi->dev, "14-bit LVDS in precision mode, using 16-bit LVDS output\n");
+				st->lvds_mode = LVDS_16BIT;
+			} else {
+				dev_info(&spi->dev, "14-bit LVDS in high speed mode, using 12-bit LVDS output\n");
+				st->lvds_mode = LVDS_12BIT;
+			}
+			break;
+		case 16:
+			st->lvds_mode = LVDS_16BIT;
+			break;
+		default:
+			dev_err(&spi->dev, "Invalid resolution %u (must be 8, 12, 14, or 16)\n",
+				resolution_bits);
+			return -EINVAL;
+		}
+	}
+
+	if (st->precision && st->en_channels != 4) {
+		dev_err(&spi->dev, "adi,precision-mode requires adi,num-channels = <4>\n");
+		return -EINVAL;
+	}
+
+	if (!hmcad15xx_max_rate(st)) {
+		dev_err(&spi->dev, "Unsupported combination: %u-bit LVDS output%s%s\n",
+			resolution_bits, dual_8bit ? " (dual 8-bit)" : "",
+			st->precision ? " in precision mode" : " in high speed mode");
+		return -EINVAL;
+	}
+
+	/*
+	 * The HDL always delivers the sample MSB aligned in 16 bits. High speed
+	 * modes carry 12 bits of data (padded with zeros on 14/16-bit LVDS
+	 * words), precision mode carries 14 bits (truncated on 12 and 8-bit
+	 * LVDS words).
+	 */
+	switch (st->lvds_mode) {
+	case LVDS_8BIT:
+		st->data_bits = 8;
+		break;
+	case LVDS_12BIT:
+		st->data_bits = 12;
+		break;
+	case LVDS_DUAL_8BIT:
+		st->data_bits = 14;
+		break;
+	default:
+		st->data_bits = st->precision ? 14 : 12;
+		break;
+	}
+
+	st->chip_info = hmcad15xx_get_chip_info(st->data_bits);
 
 	ret = device_property_read_u32(&spi->dev, "adi,pol-mask", &st->pol_mask);
 	if (ret < 0 && ret != -EINVAL)
@@ -562,36 +1042,21 @@ static int hmcad15xx_probe(struct spi_device *spi)
 	if (ret < 0)
 		return ret;
 
-	switch (st->resolution) {
-	case RES_14BIT:
-		ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_LVDS_OUTPUT_MODE,
-					       HMCAD15XX_LVDS_OUTPUT_MODE_MSK,
-					       HMCAD15XX_LVDS_OUTPUT_DUAL_8BIT);
-		break;
-	case RES_12BIT:
-		ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_LVDS_OUTPUT_MODE,
-					       HMCAD15XX_LVDS_OUTPUT_MODE_MSK,
-					       HMCAD15XX_LVDS_OUTPUT_12BIT);
-		break;
-	case RES_8BIT:
-	default:
-		ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_LVDS_OUTPUT_MODE,
-					       HMCAD15XX_LVDS_OUTPUT_MODE_MSK,
-					       HMCAD15XX_LVDS_OUTPUT_8BIT);
-		break;
-	}
+	ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_LVDS_OUTPUT_MODE,
+				       HMCAD15XX_LVDS_OUTPUT_MODE_MSK,
+				       hmcad15xx_lvds_info[st->lvds_mode].reg_val);
 	if (ret < 0)
 		return ret;
 
 	/*
-	 * HMCAD1520 14-bit precision mode uses a dedicated precision_mode bit
+	 * HMCAD1520 precision mode uses a dedicated precision_mode bit
 	 * (D[3]) in reg 0x31 with high_speed_mode=0 and clk_divide=8.
 	 * All other modes use the high_speed_mode field (D[2:0]) shared with
 	 * HMCAD1511 channel_num encoding.
 	 */
-	if (st->resolution == RES_14BIT) {
+	if (st->precision) {
 		regval = HMCAD1520_OP_MODE_PRECISION;
-		st->clk_div = CLK_DIV_4;
+		st->clk_div = CLK_DIV_8;
 		ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_OPERATION_MODE,
 					       HMCAD1520_OP_MODE_MSK, regval);
 	} else {
@@ -615,6 +1080,10 @@ static int hmcad15xx_probe(struct spi_device *spi)
 	}
 	if (ret < 0)
 		return ret;
+
+	if (hmcad15xx_get_sampling_freq(st) > hmcad15xx_max_rate(st))
+		dev_warn(&spi->dev, "Sampling rate %u Hz exceeds the maximum of %lu Hz for this configuration\n",
+			 hmcad15xx_get_sampling_freq(st), hmcad15xx_max_rate(st));
 
 	ret = hmcad15xx_spi_write_mask(st, HMCAD15XX_REG_INP_SEL_ADC1_ADC2,
 				       HMCAD15XX_INP_SEL_ADC1_MSK,
