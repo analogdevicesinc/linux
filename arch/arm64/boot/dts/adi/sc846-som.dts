@@ -24,6 +24,14 @@
 		regulator-always-on;
 	};
 
+	hadc_vref: regulator-hadc-vref {
+		compatible = "regulator-fixed";
+		regulator-name = "hadc-vref";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
 	reg_vdd_ext: regulator-vdd-ext {
 		compatible = "regulator-fixed";
 		regulator-name = "VDD_EXT";
@@ -103,6 +111,11 @@
 	non-removable;
 	no-sd;
 	no-sdio;
+	status = "okay";
+};
+
+&hadc {
+	vref-supply = <&hadc_vref>;
 	status = "okay";
 };
 
