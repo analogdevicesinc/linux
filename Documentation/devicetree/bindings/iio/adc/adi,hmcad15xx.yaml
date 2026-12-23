@@ -21,8 +21,11 @@ description: |
     - Dual channel: half sample rate per channel
     - Quad channel: quarter sample rate per channel
 
-  The driver supports 8-bit, 12-bit, and 14-bit resolution modes with
-  appropriate LVDS output configurations.
+  The driver supports 8, 12, 14 and 16-bit LVDS output words, plus the
+  dual 8-bit LVDS output, in high speed modes and in quad channel precision
+  mode. The supported combinations and their maximum sampling rates are the
+  ones listed in the HMCAD1520 datasheet (Maximum Sampling Rate vs Number of
+  Output Bits).
 
   https://www.analog.com/en/products/hmcad1511.html
   https://www.analog.com/en/products/hmcad1520.html
@@ -62,13 +65,33 @@ properties:
 
   adi,resolution:
     $ref: /schemas/types.yaml#/definitions/uint32
-    enum: [8, 12, 14]
+    enum: [8, 12, 14, 16]
     default: 8
     description: |
-      ADC resolution in bits.
-        8-bit:  High-speed mode, up to 1000/500/250 MSPS for 1/2/4 channels
-        12-bit: Mid-speed mode, up to 660/330/165 MSPS for 1/2/4 channels
-        14-bit: Precision mode, dual 8-bit LVDS, up to 105 MSPS
+      Width of the LVDS output word. The ADC resolution is 12 bits in high
+      speed modes and 14 bits in precision mode. On 14 and 16-bit LVDS words
+      the data is left justified and padded with zeros; on 8-bit (and 12-bit
+      in precision mode) the least significant bits are truncated.
+      Maximum sampling rate in MSPS for 1/2/4 channels (high speed) and for
+      precision mode:
+        8-bit:  1000/500/250, precision not supported
+        12-bit: 660/330/165, precision 82.5
+        14-bit: 560/280/140, precision 70
+        16-bit: 500/250/125, precision 62.5
+
+  adi,precision-mode:
+    type: boolean
+    description:
+      Operate in quad channel precision mode (14-bit ADC resolution, one LVDS
+      lane per channel). Requires adi,num-channels = <4> and is not available
+      with 8-bit LVDS output.
+
+  adi,dual-8bit-lvds:
+    type: boolean
+    description:
+      Use the dual 8-bit LVDS output, which carries the 14-bit precision data
+      on two lanes per channel, up to 105 MSPS. Only available together with
+      adi,precision-mode and requires adi,resolution = <14>.
 
   adi,pol-mask:
     $ref: /schemas/types.yaml#/definitions/uint32
@@ -107,6 +130,22 @@ examples:
             adi,num-channels = <1>;
             adi,resolution = <12>;
             adi,pol-mask = <239>;
+        };
+    };
+  - |
+    spi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        adc@0 {
+            compatible = "adi,hmcad15xx";
+            reg = <0>;
+            clocks = <&adc_clk>;
+            clock-names = "clk";
+            adi,num-channels = <4>;
+            adi,resolution = <14>;
+            adi,precision-mode;
+            adi,dual-8bit-lvds;
         };
     };
 ...
