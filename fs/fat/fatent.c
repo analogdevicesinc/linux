@@ -396,7 +396,13 @@ static int fat_mirror_bhs(struct super_block *sb, struct buffer_head **bhs,
 			}
 			/* Avoid race with userspace read via bdev */
 			lock_buffer(c_bh);
-			memcpy(c_bh->b_data, bhs[n]->b_data, sb->s_blocksize);
+			/*
+			 * This can race with ->ent_put() on the primary block.
+			 * That is harmless: whoever changes an entry mirrors
+			 * the block again afterwards, replacing this copy.
+			 */
+			data_race(memcpy(c_bh->b_data, bhs[n]->b_data,
+					 sb->s_blocksize));
 			set_buffer_uptodate(c_bh);
 			unlock_buffer(c_bh);
 			mmb_mark_buffer_dirty(c_bh,
