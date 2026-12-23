@@ -1,9 +1,9 @@
- // SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Analog Devices AD7768 - 12-bit Configuration
- * https://wiki.analog.com/resources/tools-software/linux-drivers/iio-adc/ad7768
+ * Analog Devices HMCAD1520-EBZ on ZedBoard - 14-bit LVDS, high speed, single channel
+ * https://www.analog.com/en/products/hmcad1520.html
  *
- * hdl_project: <ad7768evb/zed>
+ * hdl_project: <hmcad1520_ebz/zed>
  * board_revision: <>
  *
  * Copyright (C) 2026 Analog Devices Inc.
@@ -13,10 +13,10 @@
 #include "zynq-zed-adv7511-hmcad15xx.dts"
 
 &hmcad15xx_xtal {
-		clock-frequency = <105000000>;
+	clock-frequency = <560000000>;
 };
 
 &hmcad15xx {
-	adi,num-channels = <4>;
+	adi,num-channels = <1>;
 	adi,resolution = <14>;
 };

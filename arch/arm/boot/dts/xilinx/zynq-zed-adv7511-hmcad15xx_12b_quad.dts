@@ -13,7 +13,7 @@
 #include "zynq-zed-adv7511-hmcad15xx.dts"
 
 &hmcad15xx_xtal {
-		clock-frequency = <160000000>;
+		clock-frequency = <165000000>;
 };
 
 &hmcad15xx {

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices HMCAD1520-EBZ on ZedBoard - 16-bit LVDS, high speed, dual channel
+ * https://www.analog.com/en/products/hmcad1520.html
+ *
+ * hdl_project: <hmcad1520_ebz/zed>
+ * board_revision: <>
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+/dts-v1/;
+
+#include "zynq-zed-adv7511-hmcad15xx.dts"
+
+&hmcad15xx_xtal {
+	clock-frequency = <250000000>;
+};
+
+&hmcad15xx {
+	adi,num-channels = <2>;
+	adi,resolution = <16>;
+};
