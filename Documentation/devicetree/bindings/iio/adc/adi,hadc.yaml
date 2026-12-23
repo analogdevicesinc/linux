@@ -24,7 +24,7 @@ properties:
   reg:
     maxItems: 1
 
-  "#iio-cells":
+  "#io-channel-cells":
     const: 1
 
   interrupts:
@@ -36,7 +36,7 @@ properties:
 required:
   - compatible
   - reg
-  - "#iio-cells"
+  - "#io-channel-cells"
   - interrupts
   - vref-supply
 
@@ -51,6 +51,6 @@ examples:
       compatible = "adi,hadc";
       reg = <0x31016000 0x100>;
       interrupts = <GIC_SPI 186 IRQ_TYPE_EDGE_RISING>;
-      #iio-cells = <1>;
+      #io-channel-cells = <1>;
       vref-supply = <&hadc_vref>;
     };
