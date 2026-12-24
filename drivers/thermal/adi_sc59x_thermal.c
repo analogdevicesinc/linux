@@ -69,6 +69,9 @@
 /* Default temperature value (27 Celsius) */
 #define SC59X_DEFAULT_TEMP		0xd80
 
+/* Number of 50 ms waits for a conversion to replace the default value */
+#define SC59X_TEMP_RETRIES		20
+
 struct sc59x_thermal_data {
 	void __iomem *ioaddr;
 	struct thermal_zone_device *tzdev;
@@ -90,6 +93,7 @@ static int sc59x_change_mode(struct thermal_zone_device *tzdev,
 static int sc59x_get_temp(struct thermal_zone_device *tzdev, int *temp)
 {
 	struct sc59x_thermal_data *data = thermal_zone_device_priv(tzdev);
+	int retries = SC59X_TEMP_RETRIES;
 	int tmu_temp;
 
 	/* data is 9.7 fixed point representing temperature in celsius
@@ -99,6 +103,8 @@ static int sc59x_get_temp(struct thermal_zone_device *tzdev, int *temp)
 
 	/* Check if value was read too soon after thermal event interrupt was cleared */
 	while (tmu_temp == SC59X_DEFAULT_TEMP) {
+		if (!retries--)
+			return -EAGAIN;
 		msleep_interruptible(50);
 		tmu_temp = (int16_t)readl(data->ioaddr + SC59X_TMU_TEMP);
 	}
@@ -203,7 +209,8 @@ static irqreturn_t sc59x_thermal_irq_alert_thread(int irq, void *irqdata)
 	 */
 	while (recovery_count < 10) {
 		msleep_interruptible(1000);
-		sc59x_get_temp(data->tzdev, &tmu_temp);
+		if (sc59x_get_temp(data->tzdev, &tmu_temp))
+			continue;
 		if (tmu_temp < trip_temp) {
 			recovery_count++;
 		} else {
@@ -257,7 +264,8 @@ static irqreturn_t sc59x_thermal_irq_fault_thread(int irq, void *irqdata)
 	 */
 	while (recovery_count < 10) {
 		msleep_interruptible(1000);
-		sc59x_get_temp(data->tzdev, &tmu_temp);
+		if (sc59x_get_temp(data->tzdev, &tmu_temp))
+			continue;
 		if (tmu_temp < trip_temp) {
 			recovery_count++;
 		} else {
