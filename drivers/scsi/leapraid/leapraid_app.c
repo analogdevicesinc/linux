@@ -365,7 +365,7 @@ static int leapraid_ctl_do_command(struct leapraid_adapter *adapter,
 		}
 	}
 
-	if (WARN_ON(ctl_sp_mpi_req->func == LEAPRAID_FUNC_SCSI_TMF)) {
+	if (ctl_sp_mpi_req->func == LEAPRAID_FUNC_SCSI_TMF) {
 		rc = -EINVAL;
 		goto out_cleanup;
 	}
