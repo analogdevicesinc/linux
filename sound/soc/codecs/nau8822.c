@@ -1187,6 +1187,13 @@ static const struct regmap_config nau8822_regmap_config = {
 	.num_reg_defaults = ARRAY_SIZE(nau8822_reg_defaults),
 };
 
+static void nau8822_disable_supplies(void *data)
+{
+	struct nau8822 *nau8822 = data;
+
+	regulator_bulk_disable(NAU8822_NUM_SUPPLIES, nau8822->supplies);
+}
+
 static int nau8822_i2c_probe(struct i2c_client *i2c)
 {
 	struct device *dev = &i2c->dev;
@@ -1224,34 +1231,27 @@ static int nau8822_i2c_probe(struct i2c_client *i2c)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to enable regulators\n");
 
+	ret = devm_add_action_or_reset(dev, nau8822_disable_supplies, nau8822);
+	if (ret)
+		return ret;
+
 	fsleep(100);
 
 	/* Reset the codec */
 	ret = regmap_write(nau8822->regmap, NAU8822_REG_RESET, 0x00);
 	if (ret != 0) {
 		dev_err(&i2c->dev, "Failed to issue reset: %d\n", ret);
-		goto err_reg;
+		return ret;
 	}
 
 	ret = devm_snd_soc_register_component(dev, &soc_component_dev_nau8822,
 						&nau8822_dai, 1);
 	if (ret != 0) {
 		dev_err(&i2c->dev, "Failed to register CODEC: %d\n", ret);
-		goto err_reg;
+		return ret;
 	}
 
 	return 0;
-
-err_reg:
-	regulator_bulk_disable(NAU8822_NUM_SUPPLIES, nau8822->supplies);
-	return ret;
-}
-
-static void nau8822_i2c_remove(struct i2c_client *i2c)
-{
-	struct nau8822 *nau8822 = i2c_get_clientdata(i2c);
-
-	regulator_bulk_disable(NAU8822_NUM_SUPPLIES, nau8822->supplies);
 }
 
 static const struct i2c_device_id nau8822_i2c_id[] = {
@@ -1274,7 +1274,6 @@ static struct i2c_driver nau8822_i2c_driver = {
 		.of_match_table = of_match_ptr(nau8822_of_match),
 	},
 	.probe = nau8822_i2c_probe,
-	.remove = nau8822_i2c_remove,
 	.id_table = nau8822_i2c_id,
 };
 module_i2c_driver(nau8822_i2c_driver);
