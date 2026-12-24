@@ -201,7 +201,7 @@ static irqreturn_t sc59x_thermal_irq_alert_thread(int irq, void *irqdata)
 	 * so that we don't get spammed with interrupts while the temperature
 	 * recovers
 	 */
-	while (recoveryc_count < 10) {
+	while (recovery_count < 10) {
 		msleep_interruptible(1000);
 		sc59x_get_temp(data->tzdev, &tmu_temp);
 		if (tmu_temp < trip_temp) {
@@ -390,7 +390,7 @@ static int sc59x_thermal_probe(struct platform_device *pdev)
 	data->tzdev =
 		thermal_zone_device_register_with_trips("sc59x_thermal_zone", trips,
 							SC59X_THERMAL_TRIPS,
-							data & sc59x_tmu_ops,
+							data, &sc59x_tmu_ops,
 							NULL,
 							SC59X_PASSIVE_DELAY, 0);
 	if (IS_ERR(data->tzdev)) {
