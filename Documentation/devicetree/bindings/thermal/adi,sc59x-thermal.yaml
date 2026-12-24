@@ -4,19 +4,22 @@
 $id: http://devicetree.org/schemas/thermal/adi,sc59x-thermal.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Analog Devices Thermal Monitor for SC59x 64-bit Family Processors
+title: Analog Devices ADSP-SC59x and ADSP-SC84x Thermal Monitoring Unit
 
 maintainers:
   - Nathan Barrett-Morrison <nathan.morrison@timesys.com>
   - Greg Malysa <greg.malysa@timesys.com>
 
-description: |
-  Thermal Monitor for SC59x 64-bit Family Processors
+description:
+  Thermal Monitoring Unit (TMU) of the ADSP-SC59x 64-bit and ADSP-SC84x
+  processors. The ADSP-SC84x TMU has a different register layout and is not
+  compatible with the ADSP-SC59x one.
 
 properties:
   compatible:
     enum:
       - adi,sc59x-thermal
+      - adi,sc846-thermal
 
   reg:
     maxItems: 1
@@ -57,7 +60,9 @@ properties:
 
   adi,average:
     type: boolean
-    description: Average the temperature measurements.
+    description:
+      Average the temperature measurements. The ADSP-SC84x TMU does so by
+      default.
 
 required:
   - compatible
