@@ -24,26 +24,23 @@ properties:
   "#thermal-sensor-cells":
     const: 0
 
-  interrupt-parent:
-    maxItems: 1
-
   interrupts:
-    maxItems: 2
-    minItems: 2
+    items:
+      - description: Fault interrupt
+      - description: Alert interrupt
 
   adi,gain:
-    maxItems: 1
-    description: "Gain error correction value (two's complement)"
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Gain error correction value (two's complement)
 
   adi,offset:
-    maxItems: 1
-    description: "Offset error correction value (Q9.7)"
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Offset error correction value (Q9.7)
 
 required:
   - compatible
   - reg
   - "#thermal-sensor-cells"
-  - interrupt-parent
   - interrupts
   - adi,gain
   - adi,offset
@@ -52,14 +49,15 @@ additionalProperties: false
 
 examples:
   - |
-    thermal: thermal@0x31016800 {
-      compatible = "adi,sc59x-thermal";
-      reg = <0x31016800 0x100>;
-      #thermal-sensor-cells = <0>;
-      interrupt-parent = <&gic>;
-      interrupts = <GIC_SPI 7 IRQ_TYPE_EDGE_RISING>,
-                   <GIC_SPI 8 IRQ_TYPE_EDGE_RISING>;
-      adi,gain = <0x4>; /* 10-bit two's complement */
-      adi,offset = <0x7D40>; /* Q9.7 fixed point */
-      status = "disabled";
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    thermal-sensor@31016800 {
+        compatible = "adi,sc59x-thermal";
+        reg = <0x31016800 0x100>;
+        #thermal-sensor-cells = <0>;
+        interrupts = <GIC_SPI 7 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 8 IRQ_TYPE_EDGE_RISING>;
+        adi,gain = <0x4>; /* 10-bit two's complement */
+        adi,offset = <0x7D40>; /* Q9.7 fixed point */
     };
