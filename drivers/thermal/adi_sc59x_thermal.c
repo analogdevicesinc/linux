@@ -398,6 +398,13 @@ static int sc59x_thermal_probe(struct platform_device *pdev)
 		return PTR_ERR(data->tzdev);
 	}
 
+	ret = thermal_zone_device_enable(data->tzdev);
+	if (ret) {
+		dev_err(dev, "Failed to enable thermal zone device: %d\n", ret);
+		thermal_zone_device_unregister(data->tzdev);
+		return ret;
+	}
+
 	/* Unmask interrupts */
 	imask = readl(data->ioaddr + SC59X_TMU_IMSK);
 	imask &= ~SC59X_TMU_IMSK_FLTHI & ~SC59X_TMU_IMSK_ALRTHI;
