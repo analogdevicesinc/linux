@@ -2012,6 +2012,7 @@ static int spi_imx_pio_transfer(struct spi_device *spi,
 						transfer_timeout);
 	if (!time_left) {
 		dev_err(&spi->dev, "I/O Error in PIO\n");
+		spi_imx->devtype_data->intctrl(spi_imx, 0);
 		spi_imx->devtype_data->reset(spi_imx);
 		return -ETIMEDOUT;
 	}
