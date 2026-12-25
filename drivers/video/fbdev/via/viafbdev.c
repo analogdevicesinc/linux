@@ -201,6 +201,7 @@ static int viafb_check_var(struct fb_var_screeninfo *var,
 	/* Sanity check */
 	/* HW does not support interlace */
 	if (var->vmode & FB_VMODE_INTERLACED)
+		return -EINVAL;
 
 	/* the refresh rate is not important here, as we only want to know
 	 * whether the resolution exists
