@@ -374,6 +374,10 @@ static int cm32181_write_raw(struct iio_dev *indio_dev,
 
 	switch (mask) {
 	case IIO_CHAN_INFO_CALIBSCALE:
+		if (val2 != 0)
+			return -EINVAL;
+		if (val <= 0)
+			return -ERANGE;
 		cm32181->calibscale = val;
 		return 0;
 	case IIO_CHAN_INFO_INT_TIME:
