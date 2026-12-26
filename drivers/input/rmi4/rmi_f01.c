@@ -473,57 +473,16 @@ static int rmi_f01_probe(struct rmi_function *fn)
 	ctrl_base_addr++;
 	ctrl_base_addr += f01->num_of_irq_regs;
 
-	/* read control register */
 	if (f01->properties.has_adjustable_doze) {
 		f01->doze_interval_addr = ctrl_base_addr;
 		ctrl_base_addr++;
-
-		if (pdata->power_management.doze_interval) {
-			f01->device_control.doze_interval =
-				pdata->power_management.doze_interval;
-			error = rmi_write(rmi_dev, f01->doze_interval_addr,
-					  f01->device_control.doze_interval);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to configure F01 doze interval register: %d\n",
-					error);
-				return error;
-			}
-		} else {
-			error = rmi_read(rmi_dev, f01->doze_interval_addr,
-					 &f01->device_control.doze_interval);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to read F01 doze interval register: %d\n",
-					error);
-				return error;
-			}
-		}
+		f01->device_control.doze_interval =
+			pdata->power_management.doze_interval;
 
 		f01->wakeup_threshold_addr = ctrl_base_addr;
 		ctrl_base_addr++;
-
-		if (pdata->power_management.wakeup_threshold) {
-			f01->device_control.wakeup_threshold =
-				pdata->power_management.wakeup_threshold;
-			error = rmi_write(rmi_dev, f01->wakeup_threshold_addr,
-					  f01->device_control.wakeup_threshold);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to configure F01 wakeup threshold register: %d\n",
-					error);
-				return error;
-			}
-		} else {
-			error = rmi_read(rmi_dev, f01->wakeup_threshold_addr,
-					 &f01->device_control.wakeup_threshold);
-			if (error < 0) {
-				dev_err(&fn->dev,
-					"Failed to read F01 wakeup threshold register: %d\n",
-					error);
-				return error;
-			}
-		}
+		f01->device_control.wakeup_threshold =
+			pdata->power_management.wakeup_threshold;
 	}
 
 	if (f01->properties.has_lts)
@@ -532,28 +491,8 @@ static int rmi_f01_probe(struct rmi_function *fn)
 	if (f01->properties.has_adjustable_doze_holdoff) {
 		f01->doze_holdoff_addr = ctrl_base_addr;
 		ctrl_base_addr++;
-
-		if (pdata->power_management.doze_holdoff) {
-			f01->device_control.doze_holdoff =
-				pdata->power_management.doze_holdoff;
-			error = rmi_write(rmi_dev, f01->doze_holdoff_addr,
-					  f01->device_control.doze_holdoff);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to configure F01 doze holdoff register: %d\n",
-					error);
-				return error;
-			}
-		} else {
-			error = rmi_read(rmi_dev, f01->doze_holdoff_addr,
-					 &f01->device_control.doze_holdoff);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to read F01 doze holdoff register: %d\n",
-					error);
-				return error;
-			}
-		}
+		f01->device_control.doze_holdoff =
+			pdata->power_management.doze_holdoff;
 	}
 
 	error = rmi_read(rmi_dev, fn->fd.data_base_addr, &device_status);
@@ -599,23 +538,27 @@ static int rmi_f01_config(struct rmi_function *fn)
 	}
 
 	if (f01->properties.has_adjustable_doze) {
-		error = rmi_write(fn->rmi_dev, f01->doze_interval_addr,
-				  f01->device_control.doze_interval);
-		if (error) {
-			dev_err(&fn->dev,
-				"Failed to write doze interval: %d\n", error);
-			return error;
+		if (f01->device_control.doze_interval) {
+			error = rmi_write(fn->rmi_dev, f01->doze_interval_addr,
+					  f01->device_control.doze_interval);
+			if (error) {
+				dev_err(&fn->dev,
+					"Failed to write doze interval: %d\n",
+					error);
+				return error;
+			}
 		}
 
-		error = rmi_write_block(fn->rmi_dev,
-					 f01->wakeup_threshold_addr,
-					 &f01->device_control.wakeup_threshold,
-					 sizeof(u8));
-		if (error) {
-			dev_err(&fn->dev,
-				"Failed to write wakeup threshold: %d\n",
-				error);
-			return error;
+		if (f01->device_control.wakeup_threshold) {
+			error = rmi_write(fn->rmi_dev,
+					  f01->wakeup_threshold_addr,
+					  f01->device_control.wakeup_threshold);
+			if (error) {
+				dev_err(&fn->dev,
+					"Failed to write wakeup threshold: %d\n",
+					error);
+				return error;
+			}
 		}
 	}
 
