@@ -259,14 +259,12 @@ static ssize_t ad9834_store_wavetype(struct device *dev,
 			if (is_ad9833_7)
 				st->control &= ~AD9834_OPBITEN;
 		} else if (sysfs_streq(buf, "triangle")) {
-			if (is_ad9833_7) {
+			if (is_ad9833_7)
 				st->control &= ~AD9834_OPBITEN;
-				st->control |= AD9834_MODE;
-			} else if (st->control & AD9834_OPBITEN) {
+			else if (st->control & AD9834_OPBITEN)
 				return -EINVAL;	/* AD9834 reserved mode */
-			} else {
-				st->control |= AD9834_MODE;
-			}
+
+			st->control |= AD9834_MODE;
 		} else if (is_ad9833_7 && sysfs_streq(buf, "square")) {
 			st->control &= ~AD9834_MODE;
 			st->control |= AD9834_OPBITEN;
