@@ -129,7 +129,6 @@ struct f01_data {
 	u16 doze_holdoff_addr;
 
 	bool suspended;
-	bool old_nosleep;
 
 	unsigned int num_of_irq_regs;
 };
@@ -632,26 +631,18 @@ static int rmi_f01_config(struct rmi_function *fn)
 static int rmi_f01_suspend(struct rmi_function *fn)
 {
 	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
+	u8 ctrl0 = f01->device_control.ctrl0;
 	int error;
 
-	f01->old_nosleep =
-		f01->device_control.ctrl0 & RMI_F01_CTRL0_NOSLEEP_BIT;
-	f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_NOSLEEP_BIT;
-
-	f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_SLEEP_MODE_MASK;
+	ctrl0 &= ~(RMI_F01_CTRL0_NOSLEEP_BIT | RMI_F01_CTRL0_SLEEP_MODE_MASK);
 	if (device_may_wakeup(fn->rmi_dev->xport->dev))
-		f01->device_control.ctrl0 |= RMI_SLEEP_MODE_RESERVED1;
+		ctrl0 |= RMI_SLEEP_MODE_RESERVED1;
 	else
-		f01->device_control.ctrl0 |= RMI_SLEEP_MODE_SENSOR_SLEEP;
+		ctrl0 |= RMI_SLEEP_MODE_SENSOR_SLEEP;
 
-	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr,
-			  f01->device_control.ctrl0);
+	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr, ctrl0);
 	if (error) {
 		dev_err(&fn->dev, "Failed to write sleep mode: %d.\n", error);
-		if (f01->old_nosleep)
-			f01->device_control.ctrl0 |= RMI_F01_CTRL0_NOSLEEP_BIT;
-		f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_SLEEP_MODE_MASK;
-		f01->device_control.ctrl0 |= RMI_SLEEP_MODE_NORMAL;
 		return error;
 	}
 
@@ -662,12 +653,6 @@ static int rmi_f01_resume(struct rmi_function *fn)
 {
 	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
 	int error;
-
-	if (f01->old_nosleep)
-		f01->device_control.ctrl0 |= RMI_F01_CTRL0_NOSLEEP_BIT;
-
-	f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_SLEEP_MODE_MASK;
-	f01->device_control.ctrl0 |= RMI_SLEEP_MODE_NORMAL;
 
 	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr,
 			  f01->device_control.ctrl0);
