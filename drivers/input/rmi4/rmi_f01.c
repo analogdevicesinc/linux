@@ -5,6 +5,9 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/limits.h>
+#include <linux/math.h>
+#include <linux/minmax.h>
 #include <linux/rmi.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -342,32 +345,34 @@ static int rmi_f01_of_probe(struct device *dev,
 	int retval;
 	u32 val;
 
-	retval = rmi_of_property_read_u32(dev,
-			(u32 *)&pdata->power_management.nosleep,
-			"syna,nosleep-mode", 1);
+	retval = rmi_of_property_read_u32(dev, &val, "syna,nosleep-mode", 1);
 	if (retval)
 		return retval;
+
+	pdata->power_management.nosleep = val;
 
 	retval = rmi_of_property_read_u32(dev, &val,
 			"syna,wakeup-threshold", 1);
 	if (retval)
 		return retval;
 
-	pdata->power_management.wakeup_threshold = val;
+	pdata->power_management.wakeup_threshold = min(val, U8_MAX);
 
 	retval = rmi_of_property_read_u32(dev, &val,
 			"syna,doze-holdoff-ms", 1);
 	if (retval)
 		return retval;
 
-	pdata->power_management.doze_holdoff = val * 100;
+	val = min(val, U8_MAX * 100U);
+	pdata->power_management.doze_holdoff = DIV_ROUND_UP(val, 100);
 
 	retval = rmi_of_property_read_u32(dev, &val,
 			"syna,doze-interval-ms", 1);
 	if (retval)
 		return retval;
 
-	pdata->power_management.doze_interval = val / 10;
+	val = min(val, U8_MAX * 10U);
+	pdata->power_management.doze_interval = DIV_ROUND_UP(val, 10);
 
 	return 0;
 }
