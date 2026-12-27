@@ -1184,9 +1184,12 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 		}
 		spin_unlock_irq(&data->lock);
 
-		if (!data->cur_trans->len)
-			goto out;
-		cnt = (data->cur_trans->len - 1) / PCH_BUF_SIZE + 1;
+		if (data->cur_trans->len) {
+			cnt = (data->cur_trans->len - 1) / PCH_BUF_SIZE + 1;
+		} else {
+			pch_spi_writereg(data->host, PCH_SSNXCR, SSN_LOW);
+			cnt = 0;
+		}
 		data->save_total_len = data->cur_trans->len;
 		if (data->use_dma) {
 			int i;
@@ -1205,7 +1208,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 			}
 			data->cur_trans->rx_buf = save_rx_buf;
 			data->cur_trans->tx_buf = save_tx_buf;
-		} else {
+		} else if (cnt) {
 			ret = pch_spi_set_tx(data, &bpw);
 			if (!ret) {
 				pch_spi_set_ir(data);
@@ -1246,7 +1249,6 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 
 	} while (data->cur_trans != NULL);
 
-out:
 	pch_spi_writereg(data->host, PCH_SSNXCR, SSN_HIGH);
 	if (data->use_dma)
 		pch_spi_release_dma(data);
