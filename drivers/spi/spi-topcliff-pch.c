@@ -530,12 +530,11 @@ static void pch_spi_flush_queue(struct pch_spi_data *data, int status)
 	}
 }
 
-static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
+static int pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 {
 	int size;
 	u32 n_writes;
 	int j;
-	struct spi_message *pmsg, *tmp;
 	const u8 *tx_buf;
 	const u16 *tx_sbuf;
 
@@ -575,19 +574,8 @@ static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 		}
 	}
 
-	if (!data->pkt_rx_buff) {
-		/* flush queue and set status of all transfers to -ENOMEM */
-		list_for_each_entry_safe(pmsg, tmp, data->queue.next, queue) {
-			pmsg->status = -ENOMEM;
-
-			if (pmsg->complete)
-				pmsg->complete(pmsg->context);
-
-			/* delete from queue */
-			list_del_init(&pmsg->queue);
-		}
-		return;
-	}
+	if (!data->pkt_rx_buff)
+		return -ENOMEM;
 
 	/* copy Tx Data */
 	if (data->cur_trans->tx_buf != NULL) {
@@ -621,14 +609,16 @@ static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 	/* reset transfer complete flag */
 	data->transfer_complete = false;
 	data->transfer_active = true;
+
+	return 0;
 }
 
-static void pch_spi_nomore_transfer(struct pch_spi_data *data)
+static void pch_spi_nomore_transfer(struct pch_spi_data *data, int status)
 {
 	dev_dbg(&data->host->dev, "%s called\n", __func__);
 	/* Invoke complete callback
 	 * [To the spi core..indicating end of transfer] */
-	data->current_msg->status = 0;
+	data->current_msg->status = status;
 
 	if (data->current_msg->complete) {
 		dev_dbg(&data->host->dev,
@@ -1157,7 +1147,8 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 				    data->current_msg->spi->bits_per_word);
 	pch_spi_writereg(data->host, PCH_SSNXCR, SSN_NO_CONTROL);
 	do {
-		int cnt;
+		int cnt, ret = 0;
+
 		/* If we are already processing a message get the next
 		transfer structure from the message otherwise retrieve
 		the 1st transfer request from the message. */
@@ -1206,16 +1197,26 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 			data->cur_trans->rx_buf = save_rx_buf;
 			data->cur_trans->tx_buf = save_tx_buf;
 		} else {
-			pch_spi_set_tx(data, &bpw);
-			pch_spi_set_ir(data);
-			pch_spi_copy_rx_data(data, bpw);
+			ret = pch_spi_set_tx(data, &bpw);
+			if (!ret) {
+				pch_spi_set_ir(data);
+				pch_spi_copy_rx_data(data, bpw);
+			}
 			kfree(data->pkt_rx_buff);
 			data->pkt_rx_buff = NULL;
 			kfree(data->pkt_tx_buff);
 			data->pkt_tx_buff = NULL;
 		}
-		/* increment message count */
 		data->cur_trans->len = data->save_total_len;
+
+		if (ret) {
+			spin_lock_irq(&data->lock);
+			pch_spi_nomore_transfer(data, ret);
+			spin_unlock_irq(&data->lock);
+			break;
+		}
+
+		/* increment message count */
 		data->current_msg->actual_length += data->cur_trans->len;
 
 		dev_dbg(&data->host->dev,
@@ -1229,7 +1230,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 		/* No more transfer in this message. */
 		if ((data->cur_trans->transfer_list.next) ==
 		    &(data->current_msg->transfers)) {
-			pch_spi_nomore_transfer(data);
+			pch_spi_nomore_transfer(data, 0);
 		}
 
 		spin_unlock_irq(&data->lock);
