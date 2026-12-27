@@ -1322,14 +1322,22 @@ smb2_get_name(const char *src, const int maxlen, struct nls_table *local_nls)
 	return name;
 }
 
-/* Link a fully initialized async work item unless the connection is closing. */
+/*
+ * Install the cancel callback of an async work item and link the item, unless
+ * the connection is closing. The callback is installed under request_lock,
+ * because the work is already on conn->requests and an SMB2_CANCEL that names
+ * its MessageId could otherwise see the callback without its argument.
+ */
 static bool ksmbd_conn_link_async_request(struct ksmbd_conn *conn,
-					  struct ksmbd_work *work)
+					  struct ksmbd_work *work,
+					  void (*fn)(void **), void **arg)
 {
 	bool linked = false;
 
 	spin_lock(&conn->request_lock);
 	if (!ksmbd_conn_exiting(conn) && !ksmbd_conn_releasing(conn)) {
+		work->cancel_fn = fn;
+		work->cancel_argv = arg;
 		if (list_empty(&work->async_request_entry))
 			list_add_tail(&work->async_request_entry,
 				      &conn->async_requests);
@@ -1352,14 +1360,10 @@ int setup_async_work(struct ksmbd_work *work, void (*fn)(void **), void **arg)
 	}
 	work->asynchronous = true;
 	work->async_id = id;
-	work->cancel_fn = fn;
-	work->cancel_argv = arg;
 
-	if (!ksmbd_conn_link_async_request(conn, work)) {
+	if (!ksmbd_conn_link_async_request(conn, work, fn, arg)) {
 		work->asynchronous = false;
 		work->async_id = 0;
-		work->cancel_fn = NULL;
-		work->cancel_argv = NULL;
 		ksmbd_release_id(&conn->async_ida, id);
 		return -ESHUTDOWN;
 	}
@@ -1374,15 +1378,25 @@ int setup_async_work(struct ksmbd_work *work, void (*fn)(void **), void **arg)
 void release_async_work(struct ksmbd_work *work)
 {
 	struct ksmbd_conn *conn = work->conn;
+	void **cancel_argv;
 
+	/*
+	 * The work may still be on conn->requests, where an SMB2_CANCEL that
+	 * names its MessageId can find it. Clear the callback under request_lock,
+	 * which smb2_cancel() holds while it runs the callback.
+	 *
+	 * A close runs the callback under fp->f_lock only, so the work must be
+	 * off fp->blocked_works before this function is called.
+	 */
 	spin_lock(&conn->request_lock);
 	list_del_init(&work->async_request_entry);
+	work->cancel_fn = NULL;
+	cancel_argv = work->cancel_argv;
+	work->cancel_argv = NULL;
 	spin_unlock(&conn->request_lock);
 
 	work->asynchronous = 0;
-	work->cancel_fn = NULL;
-	kfree(work->cancel_argv);
-	work->cancel_argv = NULL;
+	kfree(cancel_argv);
 	if (work->async_id) {
 		ksmbd_release_id(&conn->async_ida, work->async_id);
 		work->async_id = 0;
