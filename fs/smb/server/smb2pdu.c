@@ -2470,6 +2470,21 @@ static struct ksmbd_user *session_user(struct ksmbd_conn *conn,
 	return user;
 }
 
+/*
+ * With "smb3 encryption = mandatory" a guest or anonymous session cannot be
+ * accepted: its session key is all zeroes, so anyone who sees the connection
+ * can derive the encryption keys. A Kerberos login that is mapped to guest is
+ * refused as well. smb2_sess_setup() turns the error into
+ * STATUS_ACCESS_DENIED.
+ */
+static int smb2_check_guest_encryption(struct ksmbd_user *user)
+{
+	if (server_conf.flags & KSMBD_GLOBAL_FLAG_SMB2_ENCRYPTION &&
+	    !ksmbd_user_authenticated(user))
+		return -EKEYREJECTED;
+	return 0;
+}
+
 static int ntlm_authenticate(struct ksmbd_work *work,
 			     struct smb2_sess_setup_req *req,
 			     struct smb2_sess_setup_rsp *rsp,
@@ -2532,6 +2547,11 @@ static int ntlm_authenticate(struct ksmbd_work *work,
 		}
 		ksmbd_free_user(user);
 	} else {
+		rc = smb2_check_guest_encryption(user);
+		if (rc) {
+			ksmbd_free_user(user);
+			return rc;
+		}
 		sess->user = user;
 	}
 
@@ -2649,6 +2669,10 @@ static int krb5_authenticate(struct ksmbd_work *work,
 			retval = -EPERM;
 		goto out;
 	}
+
+	retval = smb2_check_guest_encryption(sess->user);
+	if (retval)
+		goto out;
 
 	*previous_session_id = le64_to_cpu(req->PreviousSessionId);
 
@@ -3288,9 +3312,13 @@ int smb2_tree_connect(struct ksmbd_work *work)
 		rsp->hdr.Id.SyncId.TreeId = cpu_to_le32(status.tree_conn->id);
 		share = status.tree_conn->share_conf;
 
-		/* A share that requires encryption needs a negotiated SMB3 cipher. */
+		/*
+		 * A share that requires encryption needs a negotiated SMB3
+		 * cipher, and a session that is not a guest or anonymous one.
+		 */
 		if (test_share_config_flag(share, KSMBD_SHARE_FLAG_ENCRYPT_DATA) &&
-		    !smb3_encryption_negotiated(conn)) {
+		    (!smb3_encryption_negotiated(conn) ||
+		     !ksmbd_user_authenticated(sess->user))) {
 			ksmbd_tree_conn_disconnect(sess, status.tree_conn);
 			status.tree_conn = NULL;
 			share = NULL;
