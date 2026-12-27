@@ -513,12 +513,28 @@ static inline void pch_spi_select_chip(struct pch_spi_data *data,
 	pch_spi_setup_transfer(pspi);
 }
 
-static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
+static void pch_spi_flush_queue(struct pch_spi_data *data, int status)
+{
+	struct spi_message *pmsg, *tmp;
+	LIST_HEAD(msgs);
+
+	spin_lock_irq(&data->lock);
+	list_splice_init(&data->queue, &msgs);
+	spin_unlock_irq(&data->lock);
+
+	list_for_each_entry_safe(pmsg, tmp, &msgs, queue) {
+		list_del_init(&pmsg->queue);
+		pmsg->status = status;
+		if (pmsg->complete)
+			pmsg->complete(pmsg->context);
+	}
+}
+
+static int pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 {
 	int size;
 	u32 n_writes;
 	int j;
-	struct spi_message *pmsg, *tmp;
 	const u8 *tx_buf;
 	const u16 *tx_sbuf;
 
@@ -558,19 +574,8 @@ static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 		}
 	}
 
-	if (!data->pkt_rx_buff) {
-		/* flush queue and set status of all transfers to -ENOMEM */
-		list_for_each_entry_safe(pmsg, tmp, data->queue.next, queue) {
-			pmsg->status = -ENOMEM;
-
-			if (pmsg->complete)
-				pmsg->complete(pmsg->context);
-
-			/* delete from queue */
-			list_del_init(&pmsg->queue);
-		}
-		return;
-	}
+	if (!data->pkt_rx_buff)
+		return -ENOMEM;
 
 	/* copy Tx Data */
 	if (data->cur_trans->tx_buf != NULL) {
@@ -604,20 +609,23 @@ static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 	/* reset transfer complete flag */
 	data->transfer_complete = false;
 	data->transfer_active = true;
+
+	return 0;
 }
 
-static void pch_spi_nomore_transfer(struct pch_spi_data *data)
+static void pch_spi_nomore_transfer(struct pch_spi_data *data, int status)
 {
-	struct spi_message *pmsg, *tmp;
 	dev_dbg(&data->host->dev, "%s called\n", __func__);
 	/* Invoke complete callback
 	 * [To the spi core..indicating end of transfer] */
-	data->current_msg->status = 0;
+	data->current_msg->status = status;
 
 	if (data->current_msg->complete) {
 		dev_dbg(&data->host->dev,
 			"%s:Invoking callback of SPI core\n", __func__);
+		spin_unlock_irq(&data->lock);
 		data->current_msg->complete(data->current_msg->context);
+		spin_lock_irq(&data->lock);
 	}
 
 	/* update status in global variable */
@@ -645,15 +653,9 @@ static void pch_spi_nomore_transfer(struct pch_spi_data *data)
 		dev_dbg(&data->host->dev,
 			"%s suspend/remove initiated, flushing queue\n",
 			__func__);
-		list_for_each_entry_safe(pmsg, tmp, data->queue.next, queue) {
-			pmsg->status = -EIO;
-
-			if (pmsg->complete)
-				pmsg->complete(pmsg->context);
-
-			/* delete from queue */
-			list_del_init(&pmsg->queue);
-		}
+		spin_unlock_irq(&data->lock);
+		pch_spi_flush_queue(data, -EIO);
+		spin_lock_irq(&data->lock);
 	}
 }
 
@@ -770,7 +772,6 @@ static int pch_spi_start_transfer(struct pch_spi_data *data)
 
 	dma_sync_sg_for_cpu(&data->host->dev, dma->sg_tx_p, dma->nent,
 			    DMA_FROM_DEVICE);
-	memset(data->dma.tx_buf_virt, 0, PAGE_SIZE);
 
 	async_tx_ack(dma->desc_rx);
 	async_tx_ack(dma->desc_tx);
@@ -892,7 +893,7 @@ static void pch_spi_release_dma(struct pch_spi_data *data)
 	pci_dev_put(dma->dma_dev);
 }
 
-static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
+static int pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 {
 	const u8 *tx_buf;
 	const u16 *tx_sbuf;
@@ -906,6 +907,7 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	int size;
 	int rem;
 	int head;
+	int ret;
 	unsigned long flags;
 	struct pch_spi_dma_ctrl *dma;
 
@@ -939,6 +941,8 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 		data->bpw_len = PCH_BUF_SIZE / (*bpw / 8);
 		data->cur_trans->len -= data->bpw_len * (*bpw / 8);
 	}
+
+	memset(dma->tx_buf_virt, 0, PCH_BUF_SIZE);
 
 	/* copy Tx Data */
 	if (data->cur_trans->tx_buf != NULL) {
@@ -987,7 +991,7 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	/* RX */
 	dma->sg_rx_p = kmalloc_objs(*dma->sg_rx_p, num, GFP_ATOMIC);
 	if (!dma->sg_rx_p)
-		return;
+		return -ENOMEM;
 
 	sg_init_table(dma->sg_rx_p, num); /* Initialize SG table */
 	/* offset, length setting */
@@ -1021,7 +1025,8 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	if (!desc_rx) {
 		dev_err(&data->host->dev,
 			"%s:dmaengine_prep_slave_sg Failed\n", __func__);
-		return;
+		ret = -EIO;
+		goto err_free_rx;
 	}
 	dma_sync_sg_for_device(&data->host->dev, sg, num, DMA_FROM_DEVICE);
 	dmaengine_desc_set_callback(desc_rx, pch_dma_rx_complete, NULL, data);
@@ -1048,8 +1053,10 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	}
 
 	dma->sg_tx_p = kmalloc_objs(*dma->sg_tx_p, num, GFP_ATOMIC);
-	if (!dma->sg_tx_p)
-		return;
+	if (!dma->sg_tx_p) {
+		ret = -ENOMEM;
+		goto err_free_rx;
+	}
 
 	sg_init_table(dma->sg_tx_p, num); /* Initialize SG table */
 	/* offset, length setting */
@@ -1082,7 +1089,8 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	if (!desc_tx) {
 		dev_err(&data->host->dev,
 			"%s:dmaengine_prep_slave_sg Failed\n", __func__);
-		return;
+		ret = -EIO;
+		goto err_free_tx;
 	}
 	dma_sync_sg_for_device(&data->host->dev, sg, num, DMA_TO_DEVICE);
 	dmaengine_desc_set_callback(desc_tx, NULL, NULL, data);
@@ -1099,36 +1107,36 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 
 	/* reset transfer complete flag */
 	data->transfer_complete = false;
+
+	return 0;
+
+err_free_tx:
+	kfree(dma->sg_tx_p);
+err_free_rx:
+	kfree(dma->sg_rx_p);
+	return ret;
 }
 
 static void pch_spi_process_messages(struct work_struct *pwork)
 {
-	struct spi_message *pmsg, *tmp;
 	struct pch_spi_data *data;
 	int bpw;
 
 	data = container_of(pwork, struct pch_spi_data, work);
 	dev_dbg(&data->host->dev, "%s data initialized\n", __func__);
 
-	spin_lock(&data->lock);
+	spin_lock_irq(&data->lock);
 	/* check if suspend has been initiated;if yes flush queue */
 	if (data->board_dat->suspend_sts || (data->status == STATUS_EXITING)) {
 		dev_dbg(&data->host->dev,
 			"%s suspend/remove initiated, flushing queue\n", __func__);
-		list_for_each_entry_safe(pmsg, tmp, data->queue.next, queue) {
-			pmsg->status = -EIO;
+		spin_unlock_irq(&data->lock);
+		pch_spi_flush_queue(data, -EIO);
+		return;
+	}
 
-			if (pmsg->complete) {
-				spin_unlock(&data->lock);
-				pmsg->complete(pmsg->context);
-				spin_lock(&data->lock);
-			}
-
-			/* delete from queue */
-			list_del_init(&pmsg->queue);
-		}
-
-		spin_unlock(&data->lock);
+	if (list_empty(&data->queue)) {
+		spin_unlock_irq(&data->lock);
 		return;
 	}
 
@@ -1146,18 +1154,19 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 
 	pch_spi_select_chip(data, data->current_msg->spi);
 
-	spin_unlock(&data->lock);
+	spin_unlock_irq(&data->lock);
 
 	if (data->use_dma)
 		pch_spi_request_dma(data,
 				    data->current_msg->spi->bits_per_word);
 	pch_spi_writereg(data->host, PCH_SSNXCR, SSN_NO_CONTROL);
 	do {
-		int cnt;
+		int cnt, ret = 0;
+
 		/* If we are already processing a message get the next
 		transfer structure from the message otherwise retrieve
 		the 1st transfer request from the message. */
-		spin_lock(&data->lock);
+		spin_lock_irq(&data->lock);
 		if (data->cur_trans == NULL) {
 			data->cur_trans =
 				list_entry(data->current_msg->transfers.next,
@@ -1173,11 +1182,14 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 				"%s :Getting next transfer message\n",
 				__func__);
 		}
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 
-		if (!data->cur_trans->len)
-			goto out;
-		cnt = (data->cur_trans->len - 1) / PCH_BUF_SIZE + 1;
+		if (data->cur_trans->len) {
+			cnt = (data->cur_trans->len - 1) / PCH_BUF_SIZE + 1;
+		} else {
+			pch_spi_writereg(data->host, PCH_SSNXCR, SSN_LOW);
+			cnt = 0;
+		}
 		data->save_total_len = data->cur_trans->len;
 		if (data->use_dma) {
 			int i;
@@ -1185,33 +1197,38 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 			const void *save_tx_buf = data->cur_trans->tx_buf;
 
 			for (i = 0; i < cnt; i++) {
-				pch_spi_handle_dma(data, &bpw);
+				ret = pch_spi_handle_dma(data, &bpw);
+				if (ret)
+					break;
 				if (!pch_spi_start_transfer(data)) {
-					data->cur_trans->tx_buf = save_tx_buf;
-					data->transfer_complete = true;
-					data->current_msg->status = -EIO;
-					data->current_msg->complete
-						   (data->current_msg->context);
-					data->bcurrent_msg_processing = false;
-					data->current_msg = NULL;
-					data->cur_trans = NULL;
-					goto out;
+					ret = -EIO;
+					break;
 				}
 				pch_spi_copy_rx_data_for_dma(data, bpw);
 			}
 			data->cur_trans->rx_buf = save_rx_buf;
 			data->cur_trans->tx_buf = save_tx_buf;
-		} else {
-			pch_spi_set_tx(data, &bpw);
-			pch_spi_set_ir(data);
-			pch_spi_copy_rx_data(data, bpw);
+		} else if (cnt) {
+			ret = pch_spi_set_tx(data, &bpw);
+			if (!ret) {
+				pch_spi_set_ir(data);
+				pch_spi_copy_rx_data(data, bpw);
+			}
 			kfree(data->pkt_rx_buff);
 			data->pkt_rx_buff = NULL;
 			kfree(data->pkt_tx_buff);
 			data->pkt_tx_buff = NULL;
 		}
-		/* increment message count */
 		data->cur_trans->len = data->save_total_len;
+
+		if (ret) {
+			spin_lock_irq(&data->lock);
+			pch_spi_nomore_transfer(data, ret);
+			spin_unlock_irq(&data->lock);
+			break;
+		}
+
+		/* increment message count */
 		data->current_msg->actual_length += data->cur_trans->len;
 
 		dev_dbg(&data->host->dev,
@@ -1220,19 +1237,18 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 
 		spi_transfer_delay_exec(data->cur_trans);
 
-		spin_lock(&data->lock);
+		spin_lock_irq(&data->lock);
 
 		/* No more transfer in this message. */
 		if ((data->cur_trans->transfer_list.next) ==
 		    &(data->current_msg->transfers)) {
-			pch_spi_nomore_transfer(data);
+			pch_spi_nomore_transfer(data, 0);
 		}
 
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 
 	} while (data->cur_trans != NULL);
 
-out:
 	pch_spi_writereg(data->host, PCH_SSNXCR, SSN_HIGH);
 	if (data->use_dma)
 		pch_spi_release_dma(data);
