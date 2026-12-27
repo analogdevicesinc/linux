@@ -772,7 +772,6 @@ static int pch_spi_start_transfer(struct pch_spi_data *data)
 
 	dma_sync_sg_for_cpu(&data->host->dev, dma->sg_tx_p, dma->nent,
 			    DMA_FROM_DEVICE);
-	memset(data->dma.tx_buf_virt, 0, PAGE_SIZE);
 
 	async_tx_ack(dma->desc_rx);
 	async_tx_ack(dma->desc_tx);
@@ -894,7 +893,7 @@ static void pch_spi_release_dma(struct pch_spi_data *data)
 	pci_dev_put(dma->dma_dev);
 }
 
-static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
+static int pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 {
 	const u8 *tx_buf;
 	const u16 *tx_sbuf;
@@ -908,6 +907,7 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	int size;
 	int rem;
 	int head;
+	int ret;
 	unsigned long flags;
 	struct pch_spi_dma_ctrl *dma;
 
@@ -941,6 +941,8 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 		data->bpw_len = PCH_BUF_SIZE / (*bpw / 8);
 		data->cur_trans->len -= data->bpw_len * (*bpw / 8);
 	}
+
+	memset(dma->tx_buf_virt, 0, PCH_BUF_SIZE);
 
 	/* copy Tx Data */
 	if (data->cur_trans->tx_buf != NULL) {
@@ -989,7 +991,7 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	/* RX */
 	dma->sg_rx_p = kmalloc_objs(*dma->sg_rx_p, num, GFP_ATOMIC);
 	if (!dma->sg_rx_p)
-		return;
+		return -ENOMEM;
 
 	sg_init_table(dma->sg_rx_p, num); /* Initialize SG table */
 	/* offset, length setting */
@@ -1023,7 +1025,8 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	if (!desc_rx) {
 		dev_err(&data->host->dev,
 			"%s:dmaengine_prep_slave_sg Failed\n", __func__);
-		return;
+		ret = -EIO;
+		goto err_free_rx;
 	}
 	dma_sync_sg_for_device(&data->host->dev, sg, num, DMA_FROM_DEVICE);
 	dmaengine_desc_set_callback(desc_rx, pch_dma_rx_complete, NULL, data);
@@ -1050,8 +1053,10 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	}
 
 	dma->sg_tx_p = kmalloc_objs(*dma->sg_tx_p, num, GFP_ATOMIC);
-	if (!dma->sg_tx_p)
-		return;
+	if (!dma->sg_tx_p) {
+		ret = -ENOMEM;
+		goto err_free_rx;
+	}
 
 	sg_init_table(dma->sg_tx_p, num); /* Initialize SG table */
 	/* offset, length setting */
@@ -1084,7 +1089,8 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 	if (!desc_tx) {
 		dev_err(&data->host->dev,
 			"%s:dmaengine_prep_slave_sg Failed\n", __func__);
-		return;
+		ret = -EIO;
+		goto err_free_tx;
 	}
 	dma_sync_sg_for_device(&data->host->dev, sg, num, DMA_TO_DEVICE);
 	dmaengine_desc_set_callback(desc_tx, NULL, NULL, data);
@@ -1101,6 +1107,14 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 
 	/* reset transfer complete flag */
 	data->transfer_complete = false;
+
+	return 0;
+
+err_free_tx:
+	kfree(dma->sg_tx_p);
+err_free_rx:
+	kfree(dma->sg_rx_p);
+	return ret;
 }
 
 static void pch_spi_process_messages(struct work_struct *pwork)
@@ -1180,17 +1194,12 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 			const void *save_tx_buf = data->cur_trans->tx_buf;
 
 			for (i = 0; i < cnt; i++) {
-				pch_spi_handle_dma(data, &bpw);
+				ret = pch_spi_handle_dma(data, &bpw);
+				if (ret)
+					break;
 				if (!pch_spi_start_transfer(data)) {
-					data->cur_trans->tx_buf = save_tx_buf;
-					data->transfer_complete = true;
-					data->current_msg->status = -EIO;
-					data->current_msg->complete
-						   (data->current_msg->context);
-					data->bcurrent_msg_processing = false;
-					data->current_msg = NULL;
-					data->cur_trans = NULL;
-					goto out;
+					ret = -EIO;
+					break;
 				}
 				pch_spi_copy_rx_data_for_dma(data, bpw);
 			}
