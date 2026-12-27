@@ -172,6 +172,9 @@ static int input_handle_abs_event(struct input_dev *dev,
 		return INPUT_IGNORE_EVENT;
 	}
 
+	if (unlikely(!dev->absinfo))
+		return INPUT_IGNORE_EVENT;
+
 	is_mt_event = input_is_mt_value(code);
 
 	if (!is_mt_event) {
