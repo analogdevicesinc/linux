@@ -2521,6 +2521,7 @@ static const struct acpi_device_id tasdevice_acpi_match[] = {
 	{ "TXNW5828", (kernel_ulong_t)&tasdevice_id[TAS5828] },
 	{ "TXNW5830", (kernel_ulong_t)&tasdevice_id[TAS5830] },
 	{ "TXNW5832", (kernel_ulong_t)&tasdevice_id[TAS5832] },
+	{ "TXNW8501", (kernel_ulong_t)&tasdevice_id[TAS8501] },
 	{},
 };
 
