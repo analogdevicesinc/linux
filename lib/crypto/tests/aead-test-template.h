@@ -544,6 +544,151 @@ static void test_aead_incremental_updates(struct kunit *test)
 	}
 }
 
+static size_t aead_min_nonce_len(void)
+{
+	size_t min_len = AEAD_VALID_NONCE_LENS[0];
+
+	for (size_t i = 1; i < ARRAY_SIZE(AEAD_VALID_NONCE_LENS); i++)
+		min_len = min(min_len, AEAD_VALID_NONCE_LENS[i]);
+	return min_len;
+}
+
+/*
+ * Test incremental encryption and decryption with long updates up to 64 KiB,
+ * focusing on common SIMD chunk boundaries of 4 KiB and 32 KiB.  Each length is
+ * tested as a single update, after a small partial-block prefix, and before a
+ * small suffix.  Exact-size guarded buffers are used to detect overruns.
+ */
+static void test_aead_incremental_long(struct kunit *test)
+{
+	static const size_t lens[] = {
+		4095, 4096, 4097, 16384, 32767, 32768, 32769, 65535, 65536,
+	};
+	static const struct {
+		size_t prefix_len;
+		size_t suffix_len;
+	} splits[] = {
+		{ 0, 0 },
+		{ 7, 0 },
+		{ 0, 7 },
+	};
+	const size_t max_len = 7 + 65536;
+	/*
+	 * Use the shortest valid nonce length.  For AES-CCM, longer nonces
+	 * restrict the maximum message length to as little as 65535 bytes.
+	 */
+	const size_t nonce_len = aead_min_nonce_len();
+	size_t tag_len;
+	struct AEAD_KEY *key = aead_alloc_random_key(test, &tag_len);
+	struct AEAD_CTX *ctx = alloc_buf(test, sizeof(*ctx));
+	const u8 *pt_end = alloc_guarded_rand_buf(test, max_len) + max_len;
+	const u8 *ad_end = alloc_guarded_rand_buf(test, max_len) + max_len;
+	const u8 *nonce = alloc_rand_buf(test, nonce_len);
+	u8 *ct_end = alloc_guarded_buf(test, max_len) + max_len;
+	u8 *out_end = alloc_guarded_buf(test, max_len) + max_len;
+	u8 *tag = alloc_buf(test, tag_len);
+	u8 *tag2 = alloc_buf(test, tag_len);
+	int err;
+
+	for (size_t i = 0; i < ARRAY_SIZE(lens); i++) {
+		const size_t len = lens[i];
+
+		for (size_t j = 0; j < ARRAY_SIZE(splits); j++) {
+			const size_t prefix_len = splits[j].prefix_len;
+			const size_t suffix_len = splits[j].suffix_len;
+			const size_t total_len = prefix_len + len + suffix_len;
+			const u8 *pt, *ad;
+			u8 *ct, *out;
+
+			KUNIT_ASSERT_LE(test, total_len, max_len);
+			pt = pt_end - total_len;
+			ad = ad_end - total_len;
+			ct = ct_end - total_len;
+			out = out_end - total_len;
+
+			/* One-shot encryption and decryption. */
+			memset(ct, 0, total_len);
+			memset(tag, 0, tag_len);
+			err = AEAD_ENCRYPT(ct, pt, total_len, tag, ad,
+					   total_len, nonce, nonce_len, key);
+			KUNIT_ASSERT_EQ(test, 0, err);
+			memset(out, 0, total_len);
+			err = AEAD_DECRYPT(out, ct, total_len, tag, ad,
+					   total_len, nonce, nonce_len, key);
+			KUNIT_ASSERT_EQ(test, 0, err);
+			KUNIT_ASSERT_MEMEQ_MSG(
+				test, pt, out, total_len,
+				"Decryption didn't invert encryption; len=%zu prefix_len=%zu suffix_len=%zu",
+				len, prefix_len, suffix_len);
+
+			/* Incremental encryption. */
+			memset(out, 0, total_len);
+			memset(tag2, 0, tag_len);
+			err = AEAD_INIT(ctx, total_len, total_len, nonce,
+					nonce_len, key);
+			KUNIT_ASSERT_EQ(test, 0, err);
+			if (prefix_len)
+				AEAD_AUTH_UPDATE(ctx, ad, prefix_len);
+			AEAD_AUTH_UPDATE(ctx, ad + prefix_len, len);
+			if (suffix_len)
+				AEAD_AUTH_UPDATE(ctx, ad + prefix_len + len,
+						 suffix_len);
+			if (prefix_len)
+				AEAD_ENCRYPT_UPDATE(ctx, out, pt, prefix_len);
+			AEAD_ENCRYPT_UPDATE(ctx, out + prefix_len,
+					    pt + prefix_len, len);
+			if (suffix_len)
+				AEAD_ENCRYPT_UPDATE(ctx, out + prefix_len + len,
+						    pt + prefix_len + len,
+						    suffix_len);
+			AEAD_ENCRYPT_FINAL(ctx, tag2);
+			KUNIT_ASSERT_TRUE_MSG(
+				test, mem_is_zero(ctx, sizeof(*ctx)),
+				"encrypt_final didn't zeroize context");
+			KUNIT_ASSERT_MEMEQ_MSG(
+				test, ct, out, total_len,
+				"One-shot and incremental encryption gave different ciphertexts; len=%zu prefix_len=%zu suffix_len=%zu",
+				len, prefix_len, suffix_len);
+			KUNIT_ASSERT_MEMEQ_MSG(
+				test, tag, tag2, tag_len,
+				"One-shot and incremental encryption gave different auth tags; len=%zu prefix_len=%zu suffix_len=%zu",
+				len, prefix_len, suffix_len);
+
+			/* Incremental decryption. */
+			memset(out, 0, total_len);
+			err = AEAD_INIT(ctx, total_len, total_len, nonce,
+					nonce_len, key);
+			KUNIT_ASSERT_EQ(test, 0, err);
+			if (prefix_len)
+				AEAD_AUTH_UPDATE(ctx, ad, prefix_len);
+			AEAD_AUTH_UPDATE(ctx, ad + prefix_len, len);
+			if (suffix_len)
+				AEAD_AUTH_UPDATE(ctx, ad + prefix_len + len,
+						 suffix_len);
+			if (prefix_len)
+				AEAD_DECRYPT_UPDATE(ctx, out, ct, prefix_len);
+			AEAD_DECRYPT_UPDATE(ctx, out + prefix_len,
+					    ct + prefix_len, len);
+			if (suffix_len)
+				AEAD_DECRYPT_UPDATE(ctx, out + prefix_len + len,
+						    ct + prefix_len + len,
+						    suffix_len);
+			err = AEAD_DECRYPT_FINAL(ctx, tag);
+			KUNIT_ASSERT_EQ_MSG(
+				test, 0, err,
+				"Incremental decryption failed; len=%zu prefix_len=%zu suffix_len=%zu",
+				len, prefix_len, suffix_len);
+			KUNIT_ASSERT_TRUE_MSG(
+				test, mem_is_zero(ctx, sizeof(*ctx)),
+				"decrypt_final didn't zeroize context");
+			KUNIT_ASSERT_MEMEQ_MSG(
+				test, pt, out, total_len,
+				"One-shot and incremental decryption gave different plaintexts; len=%zu prefix_len=%zu suffix_len=%zu",
+				len, prefix_len, suffix_len);
+		}
+	}
+}
+
 /*
  * Test using guarded buffers for the plaintext, ciphertext, and associated
  * data.  This detects out-of-bounds accesses, even in assembly code.
@@ -1018,6 +1163,7 @@ static void benchmark_aead(struct kunit *test)
 	KUNIT_CASE(test_aead_all_nonce_lens),		\
 	KUNIT_CASE(test_aead_all_tag_lens),		\
 	KUNIT_CASE(test_aead_incremental_updates),	\
+	KUNIT_CASE(test_aead_incremental_long),		\
 	KUNIT_CASE(test_aead_data_buffer_overruns),	\
 	KUNIT_CASE(test_aead_alignment_consistency),	\
 	KUNIT_CASE(test_aead_inplace),			\

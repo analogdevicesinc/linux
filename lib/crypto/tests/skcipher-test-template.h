@@ -570,6 +570,106 @@ static void test_skcipher_incremental(struct kunit *test)
 	}
 }
 
+static void skcipher_check_split(struct kunit *test,
+				 const struct SKCIPHER_KEY *key, const u8 *pt,
+				 const u8 *ct, u8 *out, size_t data_len,
+				 size_t split, const u8 *orig_iv,
+				 const u8 *next_iv_enc, const u8 *next_iv_dec)
+{
+	const bool check_iv = skcipher_is_next_iv_defined(data_len);
+	u8 iv[SKCIPHER_IV_BUF_SIZE];
+
+	memset(out, 0, data_len);
+	skcipher_copy_iv(iv, orig_iv);
+	SKCIPHER_ENCRYPT(out, pt, split, iv, key, false);
+	SKCIPHER_ENCRYPT(&out[split], &pt[split], data_len - split, iv, key,
+			 true);
+	KUNIT_ASSERT_MEMEQ_MSG(test, ct, out, data_len,
+			       "Wrong ciphertext with data_len=%zu split=%zu",
+			       data_len, split);
+	if (check_iv)
+		KUNIT_ASSERT_MEMEQ_MSG(
+			test, next_iv_enc, iv, SKCIPHER_IV_LEN,
+			"Wrong next IV after encryption with data_len=%zu split=%zu",
+			data_len, split);
+
+	memset(out, 0, data_len);
+	skcipher_copy_iv(iv, orig_iv);
+	SKCIPHER_DECRYPT(out, ct, split, iv, key, false);
+	SKCIPHER_DECRYPT(&out[split], &ct[split], data_len - split, iv, key,
+			 true);
+	KUNIT_ASSERT_MEMEQ_MSG(test, pt, out, data_len,
+			       "Wrong plaintext with data_len=%zu split=%zu",
+			       data_len, split);
+	if (check_iv)
+		KUNIT_ASSERT_MEMEQ_MSG(
+			test, next_iv_dec, iv, SKCIPHER_IV_LEN,
+			"Wrong next IV after decryption with data_len=%zu split=%zu",
+			data_len, split);
+}
+
+/*
+ * Test incremental encryption and decryption with long updates up to 64 KiB,
+ * focusing on common SIMD chunk boundaries of 4 KiB and 32 KiB.  Each length is
+ * tested after a minimal non-final prefix and, when aligned, before a minimal
+ * suffix.  Exact-size guarded buffers are used to detect overruns.
+ */
+static void test_skcipher_incremental_long(struct kunit *test)
+{
+	static const size_t lens[] = {
+		4080,  4095,  4096,  4097,  4112,  16384, 32752,
+		32767, 32768, 32769, 32784, 65520, 65535, 65536,
+	};
+	const size_t prefix_len =
+		max(SKCIPHER_MIN_DATA_LEN, SKCIPHER_NONFINAL_DATA_LEN_ALIGN);
+	const size_t max_len = prefix_len + 65536;
+	const struct skcipher_test_keys *keys = skcipher_alloc_test_keys(test);
+	const u8 *pt_end = alloc_guarded_rand_buf(test, max_len) + max_len;
+	u8 *ct_end = alloc_guarded_buf(test, max_len) + max_len;
+	u8 *out_end = alloc_guarded_buf(test, max_len) + max_len;
+	u8 orig_iv[SKCIPHER_IV_BUF_SIZE];
+	u8 next_iv_enc[SKCIPHER_IV_BUF_SIZE];
+	u8 next_iv_dec[SKCIPHER_IV_BUF_SIZE];
+
+	for (size_t i = 0; i < ARRAY_SIZE(lens); i++) {
+		const size_t len = lens[i];
+		const size_t data_len = prefix_len + len;
+		const struct SKCIPHER_KEY *key = skcipher_pick_key(keys, i);
+		const u8 *pt;
+		u8 *ct, *out;
+
+		if (!skcipher_is_data_len_valid(len))
+			continue;
+
+		KUNIT_ASSERT_LE(test, data_len, max_len);
+		pt = pt_end - data_len;
+		ct = ct_end - data_len;
+		out = out_end - data_len;
+
+		rand_bytes(orig_iv, sizeof(orig_iv));
+
+		/* Compute the expected results using one-shot en/decryption. */
+		memset(ct, 0, data_len);
+		skcipher_copy_iv(next_iv_enc, orig_iv);
+		SKCIPHER_ENCRYPT(ct, pt, data_len, next_iv_enc, key, false);
+		memset(out, 0, data_len);
+		skcipher_copy_iv(next_iv_dec, orig_iv);
+		SKCIPHER_DECRYPT(out, ct, data_len, next_iv_dec, key, false);
+		KUNIT_ASSERT_MEMEQ_MSG(
+			test, pt, out, data_len,
+			"Decryption didn't invert encryption; data_len=%zu",
+			data_len);
+
+		skcipher_check_split(test, key, pt, ct, out, data_len,
+				     prefix_len, orig_iv, next_iv_enc,
+				     next_iv_dec);
+		if (len % SKCIPHER_NONFINAL_DATA_LEN_ALIGN == 0)
+			skcipher_check_split(test, key, pt, ct, out, data_len,
+					     len, orig_iv, next_iv_enc,
+					     next_iv_dec);
+	}
+}
+
 static void skcipher_check_all_splits(struct kunit *test,
 				      const struct SKCIPHER_KEY *key,
 				      const u8 *pt, u8 *ct, u8 *out,
@@ -578,13 +678,10 @@ static void skcipher_check_all_splits(struct kunit *test,
 	u8 orig_iv[SKCIPHER_IV_BUF_SIZE];
 	u8 next_iv_enc[SKCIPHER_IV_BUF_SIZE];
 	u8 next_iv_dec[SKCIPHER_IV_BUF_SIZE];
-	u8 iv[SKCIPHER_IV_BUF_SIZE];
 
 	rand_bytes(orig_iv, sizeof(orig_iv));
 
 	for (size_t data_len = 0; data_len <= max_data_len; data_len++) {
-		bool check_iv = skcipher_is_next_iv_defined(data_len);
-
 		if (!skcipher_is_data_len_valid(data_len))
 			continue;
 
@@ -597,35 +694,10 @@ static void skcipher_check_all_splits(struct kunit *test,
 
 		for (size_t split = SKCIPHER_MIN_DATA_LEN;
 		     split + SKCIPHER_MIN_DATA_LEN <= data_len;
-		     split += SKCIPHER_NONFINAL_DATA_LEN_ALIGN) {
-			skcipher_copy_iv(iv, orig_iv);
-			SKCIPHER_ENCRYPT(out, pt, split, iv, key, false);
-			SKCIPHER_ENCRYPT(&out[split], &pt[split],
-					 data_len - split, iv, key, true);
-			KUNIT_ASSERT_MEMEQ_MSG(
-				test, ct, out, data_len,
-				"Wrong ciphertext with data_len=%zu split=%zu",
-				data_len, split);
-			if (check_iv)
-				KUNIT_ASSERT_MEMEQ_MSG(
-					test, next_iv_enc, iv, SKCIPHER_IV_LEN,
-					"Wrong next IV after encryption with data_len=%zu split=%zu",
-					data_len, split);
-
-			skcipher_copy_iv(iv, orig_iv);
-			SKCIPHER_DECRYPT(out, ct, split, iv, key, false);
-			SKCIPHER_DECRYPT(&out[split], &ct[split],
-					 data_len - split, iv, key, true);
-			KUNIT_ASSERT_MEMEQ_MSG(
-				test, pt, out, data_len,
-				"Wrong plaintext with data_len=%zu split=%zu",
-				data_len, split);
-			if (check_iv)
-				KUNIT_ASSERT_MEMEQ_MSG(
-					test, next_iv_dec, iv, SKCIPHER_IV_LEN,
-					"Wrong next IV after decryption with data_len=%zu split=%zu",
-					data_len, split);
-		}
+		     split += SKCIPHER_NONFINAL_DATA_LEN_ALIGN)
+			skcipher_check_split(test, key, pt, ct, out, data_len,
+					     split, orig_iv, next_iv_enc,
+					     next_iv_dec);
 	}
 }
 
@@ -1223,6 +1295,7 @@ static void benchmark_skcipher(struct kunit *test)
 #ifdef SKCIPHER_INCREMENTAL
 #define SKCIPHER_INCREMENTAL_KUNIT_CASES			\
 	KUNIT_CASE(test_skcipher_incremental),			\
+	KUNIT_CASE(test_skcipher_incremental_long),		\
 	KUNIT_CASE(test_skcipher_incremental_all_splits),
 #else
 #define SKCIPHER_INCREMENTAL_KUNIT_CASES
