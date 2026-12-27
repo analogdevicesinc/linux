@@ -633,7 +633,9 @@ static void pch_spi_nomore_transfer(struct pch_spi_data *data)
 	if (data->current_msg->complete) {
 		dev_dbg(&data->host->dev,
 			"%s:Invoking callback of SPI core\n", __func__);
+		spin_unlock(&data->lock);
 		data->current_msg->complete(data->current_msg->context);
+		spin_lock(&data->lock);
 	}
 
 	/* update status in global variable */
