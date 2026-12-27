@@ -2234,7 +2234,6 @@ static int xpad_probe(struct usb_interface *intf, const struct usb_device_id *id
 		error = xpad360w_start_input(xpad);
 		if (error) {
 			xpad_deinit_input(xpad);
-			xpad_stop_output(xpad);
 			goto err_deinit_output;
 		}
 		/*
@@ -2253,6 +2252,7 @@ static int xpad_probe(struct usb_interface *intf, const struct usb_device_id *id
 	return 0;
 
 err_deinit_output:
+	xpad_stop_output(xpad);
 	xpad_deinit_output(xpad);
 err_free_in_urb:
 	usb_free_urb(xpad->irq_in);
