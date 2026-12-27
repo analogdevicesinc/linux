@@ -518,9 +518,9 @@ static void pch_spi_flush_queue(struct pch_spi_data *data, int status)
 	struct spi_message *pmsg, *tmp;
 	LIST_HEAD(msgs);
 
-	spin_lock(&data->lock);
+	spin_lock_irq(&data->lock);
 	list_splice_init(&data->queue, &msgs);
-	spin_unlock(&data->lock);
+	spin_unlock_irq(&data->lock);
 
 	list_for_each_entry_safe(pmsg, tmp, &msgs, queue) {
 		list_del_init(&pmsg->queue);
@@ -633,9 +633,9 @@ static void pch_spi_nomore_transfer(struct pch_spi_data *data)
 	if (data->current_msg->complete) {
 		dev_dbg(&data->host->dev,
 			"%s:Invoking callback of SPI core\n", __func__);
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 		data->current_msg->complete(data->current_msg->context);
-		spin_lock(&data->lock);
+		spin_lock_irq(&data->lock);
 	}
 
 	/* update status in global variable */
@@ -663,9 +663,9 @@ static void pch_spi_nomore_transfer(struct pch_spi_data *data)
 		dev_dbg(&data->host->dev,
 			"%s suspend/remove initiated, flushing queue\n",
 			__func__);
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 		pch_spi_flush_queue(data, -EIO);
-		spin_lock(&data->lock);
+		spin_lock_irq(&data->lock);
 	}
 }
 
@@ -1121,18 +1121,18 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 	data = container_of(pwork, struct pch_spi_data, work);
 	dev_dbg(&data->host->dev, "%s data initialized\n", __func__);
 
-	spin_lock(&data->lock);
+	spin_lock_irq(&data->lock);
 	/* check if suspend has been initiated;if yes flush queue */
 	if (data->board_dat->suspend_sts || (data->status == STATUS_EXITING)) {
 		dev_dbg(&data->host->dev,
 			"%s suspend/remove initiated, flushing queue\n", __func__);
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 		pch_spi_flush_queue(data, -EIO);
 		return;
 	}
 
 	if (list_empty(&data->queue)) {
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 		return;
 	}
 
@@ -1150,7 +1150,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 
 	pch_spi_select_chip(data, data->current_msg->spi);
 
-	spin_unlock(&data->lock);
+	spin_unlock_irq(&data->lock);
 
 	if (data->use_dma)
 		pch_spi_request_dma(data,
@@ -1161,7 +1161,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 		/* If we are already processing a message get the next
 		transfer structure from the message otherwise retrieve
 		the 1st transfer request from the message. */
-		spin_lock(&data->lock);
+		spin_lock_irq(&data->lock);
 		if (data->cur_trans == NULL) {
 			data->cur_trans =
 				list_entry(data->current_msg->transfers.next,
@@ -1177,7 +1177,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 				"%s :Getting next transfer message\n",
 				__func__);
 		}
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 
 		if (!data->cur_trans->len)
 			goto out;
@@ -1224,7 +1224,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 
 		spi_transfer_delay_exec(data->cur_trans);
 
-		spin_lock(&data->lock);
+		spin_lock_irq(&data->lock);
 
 		/* No more transfer in this message. */
 		if ((data->cur_trans->transfer_list.next) ==
@@ -1232,7 +1232,7 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 			pch_spi_nomore_transfer(data);
 		}
 
-		spin_unlock(&data->lock);
+		spin_unlock_irq(&data->lock);
 
 	} while (data->cur_trans != NULL);
 
