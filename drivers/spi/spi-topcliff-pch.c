@@ -513,6 +513,23 @@ static inline void pch_spi_select_chip(struct pch_spi_data *data,
 	pch_spi_setup_transfer(pspi);
 }
 
+static void pch_spi_flush_queue(struct pch_spi_data *data, int status)
+{
+	struct spi_message *pmsg, *tmp;
+	LIST_HEAD(msgs);
+
+	spin_lock(&data->lock);
+	list_splice_init(&data->queue, &msgs);
+	spin_unlock(&data->lock);
+
+	list_for_each_entry_safe(pmsg, tmp, &msgs, queue) {
+		list_del_init(&pmsg->queue);
+		pmsg->status = status;
+		if (pmsg->complete)
+			pmsg->complete(pmsg->context);
+	}
+}
+
 static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 {
 	int size;
@@ -608,7 +625,6 @@ static void pch_spi_set_tx(struct pch_spi_data *data, int *bpw)
 
 static void pch_spi_nomore_transfer(struct pch_spi_data *data)
 {
-	struct spi_message *pmsg, *tmp;
 	dev_dbg(&data->host->dev, "%s called\n", __func__);
 	/* Invoke complete callback
 	 * [To the spi core..indicating end of transfer] */
@@ -645,15 +661,9 @@ static void pch_spi_nomore_transfer(struct pch_spi_data *data)
 		dev_dbg(&data->host->dev,
 			"%s suspend/remove initiated, flushing queue\n",
 			__func__);
-		list_for_each_entry_safe(pmsg, tmp, data->queue.next, queue) {
-			pmsg->status = -EIO;
-
-			if (pmsg->complete)
-				pmsg->complete(pmsg->context);
-
-			/* delete from queue */
-			list_del_init(&pmsg->queue);
-		}
+		spin_unlock(&data->lock);
+		pch_spi_flush_queue(data, -EIO);
+		spin_lock(&data->lock);
 	}
 }
 
@@ -1103,7 +1113,6 @@ static void pch_spi_handle_dma(struct pch_spi_data *data, int *bpw)
 
 static void pch_spi_process_messages(struct work_struct *pwork)
 {
-	struct spi_message *pmsg, *tmp;
 	struct pch_spi_data *data;
 	int bpw;
 
@@ -1115,20 +1124,8 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 	if (data->board_dat->suspend_sts || (data->status == STATUS_EXITING)) {
 		dev_dbg(&data->host->dev,
 			"%s suspend/remove initiated, flushing queue\n", __func__);
-		list_for_each_entry_safe(pmsg, tmp, data->queue.next, queue) {
-			pmsg->status = -EIO;
-
-			if (pmsg->complete) {
-				spin_unlock(&data->lock);
-				pmsg->complete(pmsg->context);
-				spin_lock(&data->lock);
-			}
-
-			/* delete from queue */
-			list_del_init(&pmsg->queue);
-		}
-
 		spin_unlock(&data->lock);
+		pch_spi_flush_queue(data, -EIO);
 		return;
 	}
 
