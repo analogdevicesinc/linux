@@ -1132,6 +1132,11 @@ static void pch_spi_process_messages(struct work_struct *pwork)
 		return;
 	}
 
+	if (list_empty(&data->queue)) {
+		spin_unlock(&data->lock);
+		return;
+	}
+
 	data->bcurrent_msg_processing = true;
 	dev_dbg(&data->host->dev,
 		"%s Set data->bcurrent_msg_processing= true\n", __func__);
