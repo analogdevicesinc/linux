@@ -975,7 +975,11 @@ static void iwl_dbg_tlv_apply_config(struct iwl_fw_runtime *fwrt,
 			break;
 		}
 		case IWL_FW_INI_CONFIG_SET_TYPE_PERIPH_SCRATCH_HWM: {
-			u32 debug_token_config =
+			u32 debug_token_config;
+
+			if (!len)
+				break;
+			debug_token_config =
 				le32_to_cpu(config_list->addr_val[0].value);
 
 			IWL_DEBUG_FW(fwrt, "WRT: Setting HWM debug token config: %u\n",
