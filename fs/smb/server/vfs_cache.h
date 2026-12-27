@@ -131,8 +131,9 @@ struct ksmbd_file {
 
 	bool				is_nt_open;
 	bool				attrib_only;
-	/* writes data on open, see ksmbd_sharing_daccess() */
+	/* Extra access for sharing checks during CREATE. */
 	bool				implied_write;
+	bool				implied_delete;
 	bool				allocation_size_set;
 
 	char				client_guid[16];

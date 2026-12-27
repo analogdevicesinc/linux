@@ -4727,10 +4727,11 @@ int smb2_open(struct ksmbd_work *work)
 	bool file_present = false, created = false, already_permitted = false;
 	bool app_instance_id_checked = false, app_instance_closed;
 	bool stream_created = false, overwrite = false;
+	bool attrib_only, supersede;
 	int share_ret, need_truncate = 0;
 	u64 time, alloc_size = 0;
 	umode_t posix_mode = 0;
-	__le32 daccess, maximal_access = 0, file_attrs = 0;
+	__le32 requested, daccess, maximal_access = 0, file_attrs = 0;
 	u32 dos_attr;
 	int iov_len = 0;
 
@@ -5198,7 +5199,18 @@ resolve_path:
 		goto err_out;
 	}
 
-	daccess = smb_map_generic_desired_access(req->DesiredAccess);
+	requested = smb_map_generic_desired_access(req->DesiredAccess);
+	attrib_only = !(req->DesiredAccess & ~(FILE_READ_ATTRIBUTES_LE |
+					      FILE_WRITE_ATTRIBUTES_LE |
+					      FILE_SYNCHRONIZE_LE));
+	/*
+	 * Check DELETE for FILE_SUPERSEDE even when the client did not
+	 * ask for it on the handle (MS-FSA 2.1.5.1.2).
+	 */
+	supersede = file_present && !stream_name && !attrib_only &&
+		    req->CreateDisposition == FILE_SUPERSEDE_LE &&
+		    !S_ISDIR(d_inode(path.dentry)->i_mode);
+	daccess = requested | (supersede ? FILE_DELETE_LE : 0);
 
 	/*
 	 * Read the existing file's attributes once for the checks below. A
@@ -5255,7 +5267,8 @@ resolve_path:
 		goto err_out;
 	}
 
-	if (file_present && !(req->CreateOptions & FILE_DELETE_ON_CLOSE_LE)) {
+	if (file_present &&
+	    (supersede || !(req->CreateOptions & FILE_DELETE_ON_CLOSE_LE))) {
 		rc = smb_check_perm_dacl(conn, &path, &daccess,
 					 req->DesiredAccess,
 					 sess->user->uid,
@@ -5263,7 +5276,8 @@ resolve_path:
 		if (rc)
 			goto err_out;
 
-		if (maximal_access_ctxt) {
+		if (maximal_access_ctxt &&
+		    !(req->CreateOptions & FILE_DELETE_ON_CLOSE_LE)) {
 			maximal_access = FILE_MAXIMAL_ACCESS_LE;
 			rc = smb_check_perm_dacl(conn, &path, &maximal_access,
 						 0, sess->user->uid,
@@ -5297,8 +5311,8 @@ resolve_path:
 		maximal_access = daccess;
 	}
 
-	/* MAXIMUM_ALLOWED may not have granted the requested DELETE */
-	if (req->CreateOptions & FILE_DELETE_ON_CLOSE_LE &&
+	/* MAXIMUM_ALLOWED may not grant DELETE. */
+	if ((supersede || (req->CreateOptions & FILE_DELETE_ON_CLOSE_LE)) &&
 	    !(daccess & FILE_DELETE_LE)) {
 		rc = -EACCES;
 		goto err_out;
@@ -5460,7 +5474,9 @@ resolve_path:
 
 	fp->cdoption = req->CreateDisposition;
 	fp->create_file_attributes = req->FileAttributes;
-	fp->daccess = daccess;
+	fp->implied_delete = supersede &&
+		!(requested & (FILE_DELETE_LE | FILE_MAXIMAL_ACCESS_LE));
+	fp->daccess = fp->implied_delete ? daccess & ~FILE_DELETE_LE : daccess;
 	fp->saccess = req->ShareAccess;
 	fp->coption = req->CreateOptions;
 
@@ -5556,8 +5572,7 @@ resolve_path:
 		file_info = FILE_CREATED;
 	}
 
-	fp->attrib_only = !(req->DesiredAccess & ~(FILE_READ_ATTRIBUTES_LE |
-			FILE_WRITE_ATTRIBUTES_LE | FILE_SYNCHRONIZE_LE));
+	fp->attrib_only = attrib_only;
 	need_truncate = !S_ISDIR(file_inode(filp)->i_mode) &&
 			open_flags & O_TRUNC && !fp->attrib_only && !stream_name;
 	/*
@@ -5574,10 +5589,7 @@ resolve_path:
 	fp->is_posix_ctxt = posix_ctxt;
 	fp->posix_append = posix_ctxt && !!(open_flags & O_APPEND);
 
-	/* fp should be searchable through ksmbd_inode.m_fp_list
-	 * after daccess, saccess, attrib_only, implied_write, and
-	 * stream are initialized.
-	 */
+	/* Set up the stream and sharing state before other opens see fp. */
 	down_write(&fp->f_ci->m_lock);
 	list_add(&fp->node, &fp->f_ci->m_fp_list);
 	up_write(&fp->f_ci->m_lock);
