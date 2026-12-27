@@ -3388,13 +3388,15 @@ out_err1:
 		rsp->ShareFlags |=
 			cpu_to_le32(SMB2_SHAREFLAG_ENCRYPT_DATA);
 
-	rc = ksmbd_iov_pin_rsp(work, rsp, sizeof(struct smb2_tree_connect_rsp));
-	if (rc) {
-		if (status.ret == KSMBD_TREE_CONN_STATUS_OK) {
+	/* smb2_set_err_rsp() adds the response if the tree connect failed */
+	if (status.ret == KSMBD_TREE_CONN_STATUS_OK) {
+		rc = ksmbd_iov_pin_rsp(work, rsp,
+				       sizeof(struct smb2_tree_connect_rsp));
+		if (rc) {
 			ksmbd_tree_conn_disconnect(sess, status.tree_conn);
 			status.tree_conn = NULL;
+			status.ret = KSMBD_TREE_CONN_STATUS_NOMEM;
 		}
-		status.ret = KSMBD_TREE_CONN_STATUS_NOMEM;
 	}
 
 	if (!IS_ERR(treename))
