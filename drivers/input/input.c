@@ -2414,14 +2414,16 @@ int input_register_device(struct input_dev *dev)
 		devres->input = dev;
 	}
 
-	/* Every input device generates EV_SYN/SYN_REPORT events. */
-	__set_bit(EV_SYN, dev->evbit);
+	scoped_guard(spinlock_irq, &dev->event_lock) {
+		/* Every input device generates EV_SYN/SYN_REPORT events. */
+		set_bit(EV_SYN, dev->evbit);
 
-	/* KEY_RESERVED is not supposed to be transmitted to userspace. */
-	__clear_bit(KEY_RESERVED, dev->keybit);
+		/* KEY_RESERVED is not supposed to be transmitted to userspace. */
+		__clear_bit(KEY_RESERVED, dev->keybit);
 
-	/* Make sure that bitmasks not mentioned in dev->evbit are clean. */
-	input_cleanse_bitmasks(dev);
+		/* Make sure that bitmasks not mentioned in dev->evbit are clean. */
+		input_cleanse_bitmasks(dev);
+	}
 
 	error = input_device_tune_vals(dev);
 	if (error)
