@@ -133,6 +133,10 @@ int smbdirect_connection_rdma_xmit(struct smbdirect_socket *sc,
 	if (buf_len > sp->max_read_write_size)
 		return -EINVAL;
 
+	/* The device can't start an RDMA READ on this connection */
+	if (is_read && !sp->initiator_depth)
+		return -EINVAL;
+
 	/* calculate needed credits */
 	credits_needed = 0;
 	desc_buf = buf;
