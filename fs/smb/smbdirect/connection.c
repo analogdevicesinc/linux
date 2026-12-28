@@ -5,6 +5,7 @@
  */
 
 #include "internal.h"
+#include <linux/kernel.h>
 #include <linux/bvecq.h>
 
 struct smbdirect_map_sges {
@@ -268,6 +269,9 @@ int smbdirect_connection_create_qp(struct smbdirect_socket *sc)
 	/*
 	 * Reserve one SEND WR per credit, REG and INV for each of the two
 	 * MRs per responder resource, and one WR for ib_drain_qp().
+	 *
+	 * The ib_drain_sq() after a failed post doesn't need a WR of its own,
+	 * see smbdirect_connection_post_wrs_or_drain().
 	 */
 	qp_attr.cap.max_send_wr = sp->send_credit_target + sp->responder_resources * 4 + 1;
 	qp_attr.cap.max_recv_wr = sp->recv_credit_max + 1;
@@ -856,6 +860,57 @@ static bool smbdirect_connection_request_keep_alive(struct smbdirect_socket *sc)
 	return false;
 }
 
+/*
+ * Post a chain of work requests. If this fails, the teardown of the connection
+ * is started and the device no longer uses any memory of the chain on return,
+ * so the caller can free it.
+ *
+ * ib_post_send() may have queued a part of the chain before it failed, and
+ * ib_drain_sq() waits for that. bad_wr can't tell if this is needed, as erdma
+ * returns the first work request if the queue gets full in the middle.
+ *
+ * ib_drain_sq() asks for no other posters, as it doesn't cover what they post
+ * at the same time. That does no harm, only our work requests matter here.
+ * There is room for the one that it posts, as the one that failed did not use
+ * its slot. There is no timeout on purpose, the memory can't be freed any
+ * earlier.
+ *
+ * This must be called from process context and not from a completion handler.
+ * The caller has to make sure that sc->ib.qp stays alive. The rdma_cm handler
+ * lock must not be taken here, as the caller or smbdirect_socket_destroy(),
+ * which waits for senders, may already hold it.
+ */
+int smbdirect_connection_post_wrs_or_drain(struct smbdirect_socket *sc,
+					   const struct ib_send_wr *wr)
+{
+	int ret;
+
+	might_sleep();
+
+	ret = ib_post_send(sc->ib.qp, wr, NULL);
+	if (likely(!ret))
+		return 0;
+
+	smbdirect_socket_schedule_cleanup(sc, ret);
+
+	/* A single work request that failed was not queued */
+	if (wr->next)
+		ib_drain_sq(sc->ib.qp);
+
+	return ret;
+}
+
+/*
+ * Post a chain of smbdirect_send_io messages.
+ *
+ * Only the last message is signaled. If the post works, its completion
+ * handler has to free all messages and to drop send_io.pending.count,
+ * whatever the status is. On an error the teardown of the connection was
+ * already started, the device no longer uses the messages and the caller has to
+ * free all of them.
+ *
+ * This may sleep, see smbdirect_connection_post_wrs_or_drain().
+ */
 int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 				      struct ib_send_wr *wr)
 {
@@ -873,7 +928,9 @@ int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 	 * before smbdirect_connection_destroy_qp() zeroes sc->ib.qp. So
 	 * either we observe first_error here and back off before touching
 	 * sc->ib.qp, or our increment is observed by that wait and the QP
-	 * stays alive across the ib_post_send() below.
+	 * stays alive across the ib_post_send() below and the
+	 * ib_drain_sq() if that fails. So the count must only be dropped
+	 * after both.
 	 */
 	smp_mb__after_atomic();
 	if (unlikely(sc->first_error)) {
@@ -883,12 +940,11 @@ int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 		return ret;
 	}
 
-	ret = ib_post_send(sc->ib.qp, wr, NULL);
+	ret = smbdirect_connection_post_wrs_or_drain(sc, wr);
 	if (ret) {
 		smbdirect_log_rdma_send(sc, SMBDIRECT_LOG_ERR,
 			"ib_post_send() failed %1pe\n",
 			SMBDIRECT_DEBUG_ERR_PTR(ret));
-		smbdirect_socket_schedule_cleanup(sc, ret);
 		if (atomic_dec_and_test(&sc->send_io.pending.count))
 			wake_up(&sc->send_io.pending.zero_wait_queue);
 	}
@@ -908,6 +964,14 @@ static void smbdirect_connection_send_batch_init(struct smbdirect_send_batch *ba
 	batch->msg_cnt = 0;
 }
 
+/*
+ * The messages of the batch are freed here if they can't be posted, and
+ * otherwise when they complete. The caller must not use them after this.
+ * If they can't be posted, their credits and the batch credit are not given
+ * back, as the connection is closed then.
+ *
+ * This may sleep, see smbdirect_connection_post_wrs_or_drain().
+ */
 int smbdirect_connection_send_batch_flush(struct smbdirect_socket *sc,
 					  struct smbdirect_send_batch *batch,
 					  bool is_last)
@@ -1138,6 +1202,11 @@ static int smbdirect_connection_post_send_io(struct smbdirect_socket *sc,
 	return smbdirect_connection_post_send_wr(sc, &msg->wr);
 }
 
+/*
+ * The device may use the pages of iter until the message was flushed and
+ * smbdirect_connection_send_wait_zero_pending() returned. If this fails, that
+ * still applies to the pages of earlier messages. This may sleep.
+ */
 int smbdirect_connection_send_single_iter(struct smbdirect_socket *sc,
 					  struct smbdirect_send_batch *batch,
 					  struct iov_iter *iter,
@@ -1332,8 +1401,8 @@ credit_failed:
 lcredit_failed:
 	/*
 	 * The batch credit of a batch of the caller is given back by
-	 * smbdirect_connection_send_batch_abort() or
-	 * smbdirect_connection_send_batch_flush().
+	 * smbdirect_connection_send_batch_abort(), or by
+	 * smbdirect_connection_send_batch_flush() if that works.
 	 */
 	if (batch == &_batch && batch->credit) {
 		atomic_add(batch->credit, &sc->send_io.bcredits.count);

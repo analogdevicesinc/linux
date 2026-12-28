@@ -488,7 +488,7 @@ smbdirect_connection_register_mr_io(struct smbdirect_socket *sc,
 	 * on IB_WR_REG_MR. Hardware enforces a barrier and order of execution
 	 * on the next ib_post_send when we actually send I/O to remote peer
 	 */
-	ret = ib_post_send(sc->ib.qp, &reg_wr->wr, NULL);
+	ret = smbdirect_connection_post_wrs_or_drain(sc, &reg_wr->wr);
 	if (!ret) {
 		/*
 		 * smbdirect_connection_get_mr_io() gave us a reference
@@ -586,8 +586,9 @@ lock_again:
 
 	if (sc->status != SMBDIRECT_SOCKET_CONNECTED) {
 		/*
-		 * The QP is only drained by smbdirect_socket_destroy(),
-		 * so our IB_WR_REG_MR may still be pending and the
+		 * The QP may not be drained yet, and a drain before the
+		 * one in smbdirect_socket_destroy() may have missed our
+		 * IB_WR_REG_MR. So it may still be pending and the
 		 * device may still use mr->mr and the mapped pages.
 		 * Wait for its completion before
 		 * smbdirect_mr_io_disable_locked()
@@ -632,17 +633,16 @@ lock_again:
 		wr->send_flags = IB_SEND_SIGNALED;
 
 		init_completion(&mr->invalidate_done);
-		ret = ib_post_send(sc->ib.qp, wr, NULL);
+		ret = smbdirect_connection_post_wrs_or_drain(sc, wr);
 		if (ret) {
 			smbdirect_log_rdma_mr(sc, SMBDIRECT_LOG_ERR,
 				"ib_post_send failed ret=%d (%1pe)\n",
 				ret, SMBDIRECT_DEBUG_ERR_PTR(ret));
 			/*
-			 * This changes the status, so we disable
+			 * The status changed, so we disable
 			 * the mr above once our IB_WR_REG_MR
 			 * completed.
 			 */
-			smbdirect_socket_schedule_cleanup(sc, ret);
 			atomic_dec(&sc->mr_io.used.count);
 			mutex_unlock(&mr->mutex);
 			goto lock_again;
