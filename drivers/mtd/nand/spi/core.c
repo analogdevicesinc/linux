@@ -420,7 +420,7 @@ static int spinand_read_from_cache_op(struct spinand_device *spinand,
 	else
 		rdesc = spinand->dirmaps[req->pos.plane].rdesc_ecc;
 
-	if (spinand->op_templates.cont_read_cache && req->continuous)
+	if (spinand->op_templates->cont_read_cache && req->continuous)
 		rdesc->info.op_tmpl = &rdesc->info.secondary_op_tmpl;
 	else
 		rdesc->info.op_tmpl = &rdesc->info.primary_op_tmpl;
@@ -1176,7 +1176,7 @@ static int spinand_create_dirmap(struct spinand_device *spinand,
 	struct spi_mem_dirmap_desc *desc;
 	bool secondary_op = false;
 
-	if (spinand->cont_read_possible && spinand->op_templates.cont_read_cache)
+	if (spinand->cont_read_possible && spinand->op_templates->cont_read_cache)
 		secondary_op = true;
 
 	/*
