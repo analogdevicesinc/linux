@@ -1,0 +1,3 @@
+3042685fefcb3fbb8a6000e6c05cc90ddb782121	drivers/mtd/nand/spi/core.c
+c541da624806076212bf544369c58cb815368f24	drivers/spi/spi-cadence-xspi.c
+3335b4c1c6863f6a30583fd8da558db933037ab8	include/linux/mtd/spinand.h

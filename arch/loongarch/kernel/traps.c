@@ -508,6 +508,7 @@ static int process_fpemu_return(int sig, void __user *fault_addr, unsigned long 
 asmlinkage void noinstr do_fpe(struct pt_regs *regs, unsigned long fcsr)
 {
 	int sig;
+	unsigned long cause;
 	void __user *fault_addr;
 	irqentry_state_t state = irqentry_enter(regs);
 
@@ -516,7 +517,8 @@ asmlinkage void noinstr do_fpe(struct pt_regs *regs, unsigned long fcsr)
 		goto out;
 
 	/* Clear FCSR.Cause before enabling interrupts */
-	write_fcsr(LOONGARCH_FCSR0, fcsr & ~mask_fcsr_x(fcsr));
+	cause = mask_fcsr_x(fcsr);
+	write_fcsr(LOONGARCH_FCSR0, fcsr & ~cause);
 	local_irq_enable();
 
 	die_if_kernel("FP exception in kernel code", regs);
@@ -525,7 +527,7 @@ asmlinkage void noinstr do_fpe(struct pt_regs *regs, unsigned long fcsr)
 	fault_addr = (void __user *) regs->csr_era;
 
 	/* Send a signal if required.  */
-	process_fpemu_return(sig, fault_addr, fcsr);
+	process_fpemu_return(sig, fault_addr, cause);
 
 out:
 	local_irq_disable();
@@ -556,8 +558,10 @@ asmlinkage void noinstr do_ale(struct pt_regs *regs)
 	irqentry_state_t state = irqentry_enter(regs);
 
 #ifndef CONFIG_ARCH_STRICT_ALIGN
-	die_if_kernel("Kernel ale access", regs);
-	force_sig_fault(SIGBUS, BUS_ADRALN, (void __user *)regs->csr_badvaddr);
+	if (!fixup_exception(regs)) {
+		die_if_kernel("Kernel ale access", regs);
+		force_sig_fault(SIGBUS, BUS_ADRALN, (void __user *)regs->csr_badvaddr);
+	}
 #else
 	bool pie = regs_irqs_disabled(regs);
 	unsigned int *pc;
@@ -586,8 +590,10 @@ asmlinkage void noinstr do_ale(struct pt_regs *regs)
 	goto out;
 
 sigbus:
-	die_if_kernel("Kernel ale access", regs);
-	force_sig_fault(SIGBUS, BUS_ADRALN, (void __user *)regs->csr_badvaddr);
+	if (!fixup_exception(regs)) {
+		die_if_kernel("Kernel ale access", regs);
+		force_sig_fault(SIGBUS, BUS_ADRALN, (void __user *)regs->csr_badvaddr);
+	}
 out:
 	if (!pie)
 		local_irq_disable();
@@ -821,7 +827,7 @@ asmlinkage void noinstr do_watch(struct pt_regs *regs)
 			 * instruction. So don't clear llbit and reset CSR.FWPS.Skip until
 			 * the llsc execution is completed.
 			 */
-			csr_write32(CSR_FWPC_SKIP, LOONGARCH_CSR_FWPS);
+			csr_write32(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
 			csr_write32(CSR_LLBCTL_KLO, LOONGARCH_CSR_LLBCTL);
 			goto out;
 		}
@@ -838,16 +844,17 @@ asmlinkage void noinstr do_watch(struct pt_regs *regs)
 				 * current pc, If yes, then we should not set the CSR.FWPS.SKIP
 				 * bit to break the original instruction stream.
 				 */
-				csr_write32(CSR_FWPC_SKIP, LOONGARCH_CSR_FWPS);
+				csr_write32(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
 				goto out;
 			}
 		}
+
+		if (current->ptrace)
+			force_sig(SIGTRAP);
 	} else {
 		breakpoint_handler(regs);
 		watchpoint_handler(regs);
 	}
-
-	force_sig(SIGTRAP);
 out:
 #endif
 	irqentry_exit(regs, state);

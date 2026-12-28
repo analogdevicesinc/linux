@@ -186,10 +186,13 @@ cleanup:
 
 	/* Expose all pages to the buddy, they are useless for CMA. */
 	if (!test_bit(CMA_RESERVE_PAGES_ON_ERROR, &cma->flags)) {
-		for (r = 0; r < allocrange; r++) {
+		for (r = 0; r < cma->nranges; r++) {
+			unsigned long start_pfn;
+
 			cmr = &cma->ranges[r];
+			start_pfn = r <= allocrange ? early_pfn[r] : cmr->early_pfn;
 			end_pfn = cmr->base_pfn + cmr->count;
-			for (pfn = early_pfn[r]; pfn < end_pfn; pfn++)
+			for (pfn = start_pfn; pfn < end_pfn; pfn++)
 				free_reserved_page(pfn_to_page(pfn));
 		}
 	}
@@ -373,6 +376,8 @@ static int __init cma_fixed_reserve(phys_addr_t base, phys_addr_t size)
 	    memblock_reserve(base, size) < 0) {
 		return -EBUSY;
 	}
+
+	accept_memory(base, size);
 
 	return 0;
 }
@@ -670,6 +675,8 @@ int __init cma_declare_contiguous_multi(phys_addr_t total_size,
 			failed = mlp;
 			break;
 		}
+
+		accept_memory(mlp->base, size);
 
 		pr_debug("created region %d: %016llx - %016llx\n",
 		    nr, (u64)mlp->base, (u64)mlp->base + size);

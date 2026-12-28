@@ -64,6 +64,32 @@ EXPORT_SYMBOL(register_pppox_proto);
 EXPORT_SYMBOL(unregister_pppox_proto);
 EXPORT_SYMBOL(pppox_unbind_sock);
 
+static void pppox_purge_rcv_queue(struct rcu_head *head)
+{
+	struct pppox_sock *po = container_of(head, struct pppox_sock,
+					     purge_rcu);
+	struct sock *sk = &po->sk;
+
+	skb_queue_purge(&sk->sk_receive_queue);
+	/* Pairs with smp_load_acquire() in pppox_wait_purge(): the rcu_head
+	 * must be seen as released before it is queued again.
+	 */
+	smp_store_release(&po->purge_pending, false);
+	sock_put(sk);
+}
+
+/* Called with the socket lock held, before a socket that may have been bound
+ * is connected again, so that the purge of a previous binding does not drop
+ * the packets of the new session.
+ */
+void pppox_wait_purge(struct pppox_sock *po)
+{
+	/* Pairs with smp_store_release() in pppox_purge_rcv_queue(). */
+	if (smp_load_acquire(&po->purge_pending))
+		rcu_barrier();
+}
+EXPORT_SYMBOL(pppox_wait_purge);
+
 int pppox_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 {
 	struct sock *sk = sock->sk;
@@ -75,6 +101,7 @@ int pppox_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 	switch (cmd) {
 	case PPPIOCGCHAN: {
 		int index;
+
 		rc = -ENOTCONN;
 		if (!(sk->sk_state & PPPOX_CONNECTED))
 			break;
@@ -85,7 +112,21 @@ int pppox_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 			break;
 
 		rc = 0;
+		/* PPPIOCGCHAN historically marks the userspace handoff to
+		 * generic PPP; pppd then attaches the returned channel to
+		 * /dev/ppp.
+		 */
+		if (sk->sk_state & PPPOX_BOUND)
+			break;
 		sk->sk_state |= PPPOX_BOUND;
+		/* A bound socket is no longer readable: drop the packets
+		 * queued before the handoff, once the receive paths that
+		 * observed the old state are done. Do not wait for them here:
+		 * this ioctl is issued for each session setup.
+		 */
+		WRITE_ONCE(po->purge_pending, true);
+		sock_hold(sk);
+		call_rcu(&po->purge_rcu, pppox_purge_rcv_queue);
 		break;
 	}
 	default:
@@ -102,9 +143,6 @@ EXPORT_SYMBOL(pppox_ioctl);
 #ifdef CONFIG_COMPAT
 int pppox_compat_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 {
-	if (cmd == PPPOEIOCSFWD32)
-		cmd = PPPOEIOCSFWD;
-
 	return pppox_ioctl(sock, cmd, (unsigned long)compat_ptr(arg));
 }
 
@@ -147,6 +185,8 @@ static int __init pppox_init(void)
 static void __exit pppox_exit(void)
 {
 	sock_unregister(PF_PPPOX);
+	/* Wait for pending pppox_purge_rcv_queue() calls. */
+	rcu_barrier();
 }
 
 module_init(pppox_init);

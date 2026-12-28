@@ -1,0 +1,57 @@
+mtd: spinand: move cont_read_cache into struct spinand_mem_ops
+
+Stable commit 729833537104 ("mtd: spinand: Create an array of operation
+templates", upstream 408015023294) replaced the anonymous op_templates
+struct of struct spinand_device with struct spinand_mem_ops
+ssdr_op_templates and a struct spinand_mem_ops *op_templates pointer.
+
+The downstream backport 1779f9f2a24a ("mtd: spinand: Use secondary ops for
+continuous reads") added a cont_read_cache member to the old anonymous
+struct and accessed it through spinand->op_templates.cont_read_cache,
+which no longer builds.
+
+Follow upstream commit 6eb7c193e751 ("mtd: spinand: Use secondary ops for
+continuous reads"): add cont_read_cache to struct spinand_mem_ops and
+access it through the op_templates pointer. The conflict resolution
+already fills spinand->ssdr_op_templates.cont_read_cache.
+
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -420,7 +420,7 @@ static int spinand_read_from_cache_op(struct spinand_device *spinand,
+ 	else
+ 		rdesc = spinand->dirmaps[req->pos.plane].rdesc_ecc;
+ 
+-	if (spinand->op_templates.cont_read_cache && req->continuous)
++	if (spinand->op_templates->cont_read_cache && req->continuous)
+ 		rdesc->info.op_tmpl = &rdesc->info.secondary_op_tmpl;
+ 	else
+ 		rdesc->info.op_tmpl = &rdesc->info.primary_op_tmpl;
+@@ -1176,7 +1176,7 @@ static int spinand_create_dirmap(struct spinand_device *spinand,
+ 	struct spi_mem_dirmap_desc *desc;
+ 	bool secondary_op = false;
+ 
+-	if (spinand->cont_read_possible && spinand->op_templates.cont_read_cache)
++	if (spinand->cont_read_possible && spinand->op_templates->cont_read_cache)
+ 		secondary_op = true;
+ 
+ 	/*
+diff --git a/include/linux/mtd/spinand.h b/include/linux/mtd/spinand.h
+--- a/include/linux/mtd/spinand.h
++++ b/include/linux/mtd/spinand.h
+@@ -636,6 +636,7 @@ struct spinand_dirmap {
+  * @read_cache: read cache op template
+  * @write_cache: write cache op template
+  * @update_cache: update cache op template
++ * @cont_read_cache: continuous read cache op template (optional)
+  */
+ struct spinand_mem_ops {
+ 	struct spi_mem_op reset;
+@@ -650,6 +651,7 @@ struct spinand_mem_ops {
+ 	const struct spi_mem_op *read_cache;
+ 	const struct spi_mem_op *write_cache;
+ 	const struct spi_mem_op *update_cache;
++	const struct spi_mem_op *cont_read_cache;
+ };
+ 
+ /**

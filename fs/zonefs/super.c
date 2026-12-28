@@ -610,11 +610,17 @@ static long zonefs_fname_to_fno(const struct qstr *fname)
 		return c - '0';
 
 	for (i = 0, rname = name + len - 1; i < len; i++, rname--) {
+		long digit;
+
 		c = *rname;
 		if (!isdigit(c))
 			return -ENOENT;
-		fno += (c - '0') * shift;
-		shift *= 10;
+		if (check_mul_overflow((long)(c - '0'), shift, &digit))
+			return -ENOENT;
+		if (check_add_overflow(fno, digit, &fno))
+			return -ENOENT;
+		if (i + 1 < len && check_mul_overflow(shift, 10L, &shift))
+			return -ENOENT;
 	}
 
 	return fno;
