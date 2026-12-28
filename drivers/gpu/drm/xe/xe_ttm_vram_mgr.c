@@ -626,6 +626,65 @@ void xe_ttm_vram_mgr_setup_zones(struct xe_ttm_vram_mgr *mgr, u64 size)
 }
 
 /**
+ * xe_ttm_vram_mgr_add_zone - Carve a new zone out of a region
+ * @mgr: the VRAM manager, not initialized yet
+ * @size: size of the new zone
+ * @top: carve the new zone out of the top of zones[0], not the bottom
+ *
+ * Carve the new zone out of zones[0] and shrink zones[0] by the same size.
+ * With @top, the new zone is carved out of the top of zones[0], so zones[0]
+ * keeps its offset, see %XE_TTM_VRAM_MGR_ZONE_ALIGN. As the zone offset has to
+ * be aligned, a new zone at the top extends up to the end of zones[0] if that
+ * end is not aligned. Without @top, the new zone is carved out of the bottom
+ * of zones[0].
+ *
+ * Return: the new zone, or NULL if it cannot be added, e.g. because the
+ * manager is already initialized, all zones are in use, @size is not aligned
+ * to %XE_TTM_VRAM_MGR_ZONE_ALIGN or zone 0 is not larger than @size.
+ */
+struct xe_ttm_vram_mgr_zone *
+xe_ttm_vram_mgr_add_zone(struct xe_ttm_vram_mgr *mgr, u64 size, bool top)
+{
+	struct xe_ttm_vram_mgr_zone *zone0 = &mgr->zones[0];
+	struct xe_ttm_vram_mgr_zone *zone;
+	u64 offset, end;
+
+	/* The zones can only change while nothing can be allocated from them */
+	if (ttm_resource_manager_used(&mgr->manager))
+		return NULL;
+
+	/* A manager without zones, e.g. of the device aggregate, cannot split */
+	if (!mgr->num_zones || mgr->num_zones >= XE_TTM_VRAM_MGR_MAX_ZONES)
+		return NULL;
+
+	if (!size || !IS_ALIGNED(size, XE_TTM_VRAM_MGR_ZONE_ALIGN) ||
+	    size >= zone0->size)
+		return NULL;
+
+	end = zone0->offset + zone0->size;
+	if (top) {
+		offset = ALIGN_DOWN(end - size, XE_TTM_VRAM_MGR_ZONE_ALIGN);
+		/* zones[0] can't be left empty */
+		if (offset <= zone0->offset)
+			return NULL;
+		size = end - offset;
+	} else {
+		offset = zone0->offset;
+	}
+
+	zone = &mgr->zones[mgr->num_zones++];
+	*zone = (struct xe_ttm_vram_mgr_zone) {
+		.offset = offset,
+		.size = size,
+	};
+	if (!top)
+		zone0->offset += size;
+	zone0->size -= size;
+
+	return zone;
+}
+
+/**
  * xe_ttm_vram_mgr_addr_to_zone - Find the zone containing an address
  * @mgr: the VRAM manager
  * @addr: the offset from the start of the VRAM region

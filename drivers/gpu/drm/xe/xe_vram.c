@@ -42,6 +42,18 @@ static const char *stringify_vram_binding(enum xe_vram_binding binding)
 	return "Unknown";
 }
 
+static const char *stringify_vram_pool_type(enum xe_vram_pool_type type)
+{
+	switch (type) {
+	case XE_VRAM_POOL_GENERAL:
+		return "General";
+	case XE_VRAM_POOL_KERNEL:
+		return "Kernel";
+	}
+
+	return "Unknown";
+}
+
 static bool resource_is_valid(struct pci_dev *pdev, int bar)
 {
 	if (!pci_resource_flags(pdev, bar))
@@ -308,7 +320,8 @@ struct xe_vram_pool *xe_vram_region_alloc_general_pool(struct xe_vram_region *vr
  * xe_vram_tile_alloc_kernel - Initialize the kernel VRAM pool of a tile
  * @tile: the &xe_tile, with its general purpose VRAM pool already allocated
  *
- * Kernel allocations use the general-purpose pool by default.
+ * Kernel allocations use the general pool by default. A kernel only pool with
+ * a zone of its own can be created with xe_vram_pool_create().
  *
  * Return: 0 on success, negative error code on failure.
  */
@@ -380,6 +393,88 @@ static int vram_region_init(struct xe_device *xe, struct xe_vram_region *vram,
 	print_vram_region_info(xe, vram);
 
 	return 0;
+}
+
+/**
+ * xe_vram_pool_create - Create a VRAM pool backed by a dedicated zone
+ * @vram: the tile VRAM region
+ * @type: what allocations from the new pool are for
+ * @size: size of the new pool
+ *
+ * Carve a zone of @size out of @vram, see xe_ttm_vram_mgr_add_zone(), and
+ * create a pool backed by it. Only possible before the region manager is
+ * initialized.
+ *
+ * The new zone is carved out of the top of the region, so the general pool
+ * keeps starting at 0 and its blocks stay aligned for 1G pages, see
+ * %XE_TTM_VRAM_MGR_ZONE_ALIGN.
+ *
+ * On small BAR, the BAR maps the region from its bottom, so only the general
+ * pool, which spans the rest of the region, may cross the end of the CPU
+ * visible range. The new zone is carved out of the bottom of the region, has
+ * to fit in the CPU visible range and leave some of it to the general pool.
+ * This keeps a kernel pool CPU visible, as kernel allocations need CPU access,
+ * but the general pool no longer starts at 0 and can't use 1G pages.
+ *
+ * The general pool always exists, so only a kernel pool can be created.
+ *
+ * The caller has to publish the pool in the tile, e.g. in
+ * &xe_tile.mem.kernel_vram for a kernel-only pool, before any allocation
+ * uses it.
+ *
+ * Return: the new pool, or NULL if it cannot be created.
+ */
+struct xe_vram_pool *xe_vram_pool_create(struct xe_vram_region *vram,
+					 enum xe_vram_pool_type type, u64 size)
+{
+	struct xe_ttm_vram_mgr_zone *zone0 = &vram->ttm.zones[0];
+	struct xe_device *xe = vram->xe;
+	struct xe_ttm_vram_mgr_zone *zone;
+	struct xe_vram_pool *pool;
+	bool small_bar;
+
+	switch (type) {
+	case XE_VRAM_POOL_KERNEL:
+		break;
+	default:
+		xe_log_err(xe, VRAM, -EINVAL, "%s[%u]: cannot create a %s VRAM pool\n",
+			   stringify_vram_binding(vram->binding), vram->id,
+			   stringify_vram_pool_type(type));
+		return NULL;
+	}
+
+	/* Rejected by xe_ttm_vram_mgr_add_zone() as well, checked first for the math below */
+	if (!vram->ttm.num_zones || !size || size >= zone0->size)
+		return NULL;
+
+	/* On small BAR, only the general pool may cross the end of the CPU visible range */
+	small_bar = vram->io_size < vram->usable_size;
+	if (small_bar && zone0->offset + size >= vram->io_size) {
+		xe_log_err(xe, VRAM, -ENOSPC,
+			   "%s[%u]: no room for a %s VRAM pool of 0x%llx bytes in the CPU visible range\n",
+			   stringify_vram_binding(vram->binding), vram->id,
+			   stringify_vram_pool_type(type), size);
+		return NULL;
+	}
+
+	pool = vram_pool_alloc(vram, type, NULL);
+	if (!pool)
+		return NULL;
+
+	zone = xe_ttm_vram_mgr_add_zone(&vram->ttm, size, !small_bar);
+	if (!zone) {
+		drmm_kfree(&xe->drm, pool);
+		return NULL;
+	}
+	pool->zone = zone;
+
+	xe_log_info(xe, VRAM,
+		    "%s[%u]: created %s VRAM pool in zone %u: offset=0x%llx size=0x%llx\n",
+		    stringify_vram_binding(vram->binding), vram->id,
+		    stringify_vram_pool_type(type),
+		    (unsigned int)(zone - vram->ttm.zones), zone->offset, zone->size);
+
+	return pool;
 }
 
 /**
