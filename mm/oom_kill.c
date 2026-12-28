@@ -82,7 +82,8 @@ static inline bool is_memcg_oom(struct oom_control *oc)
  *
  * Task eligibility is determined by whether or not a candidate task, @tsk,
  * shares the same mempolicy nodes as current if it is bound by such a policy
- * and whether or not it has the same set of allowed cpuset nodes.
+ * and whether or not it has the same set of allowed cpuset nodes. A process
+ * that shares the mm of current is always eligible.
  *
  * This function is assuming oom-killer context and 'current' has triggered
  * the oom-killer.
@@ -90,11 +91,23 @@ static inline bool is_memcg_oom(struct oom_control *oc)
 static bool oom_cpuset_eligible(struct task_struct *start,
 				struct oom_control *oc)
 {
+	struct mm_struct *mm = current->mm;
 	struct task_struct *tsk;
 	bool ret = false;
 	const nodemask_t *mask = oc->nodemask;
 
 	rcu_read_lock();
+	/*
+	 * current allocates on the nodes of this oom, so its mm may have memory
+	 * there. The tests below can miss that: the nodemask can come from the
+	 * mempolicy of a vma while that of the task binds it to other nodes, and
+	 * a process that shares the mm can be in another cpuset.
+	 */
+	if (mm && process_shares_mm(start, mm)) {
+		ret = true;
+		goto unlock;
+	}
+
 	for_each_thread(start, tsk) {
 		if (mask) {
 			/*
@@ -114,6 +127,7 @@ static bool oom_cpuset_eligible(struct task_struct *start,
 		if (ret)
 			break;
 	}
+unlock:
 	rcu_read_unlock();
 
 	return ret;
@@ -320,10 +334,6 @@ static int oom_evaluate_task(struct task_struct *task, void *arg)
 	if (oom_unkillable_task(task))
 		goto next;
 
-	/* p may not have freeable memory in nodemask */
-	if (!is_memcg_oom(oc) && !oom_cpuset_eligible(task, oc))
-		goto next;
-
 	/*
 	 * This task already has access to memory reserves and is being killed.
 	 * Don't allow any other task to have access to the reserves unless
@@ -335,6 +345,10 @@ static int oom_evaluate_task(struct task_struct *task, void *arg)
 			goto next;
 		goto abort;
 	}
+
+	/* p may not have freeable memory in nodemask */
+	if (!is_memcg_oom(oc) && !oom_cpuset_eligible(task, oc))
+		goto next;
 
 	/*
 	 * If task is allocating a lot of memory and has been marked to be
@@ -423,8 +437,8 @@ static int dump_task(struct task_struct *p, void *arg)
  * @oc: pointer to struct oom_control
  *
  * Dumps the current memory state of all eligible tasks.  Tasks not in the same
- * memcg, not in the same cpuset, or bound to a disjoint set of mempolicy nodes
- * are not shown.
+ * memcg are not shown.  Nor are tasks not in the same cpuset or bound to a
+ * disjoint set of mempolicy nodes, unless they share the mm of current.
  * State information includes task's pid, uid, tgid, vm size, rss,
  * pgtables_bytes, swapents, oom_score_adj value, and name.
  */
@@ -782,7 +796,7 @@ static void mark_oom_victim(struct task_struct *tsk)
 	thaw_process(tsk);
 	atomic_inc(&oom_victims);
 	cred = get_task_cred(tsk);
-	trace_mark_victim(tsk, cred->uid.val);
+	trace_mark_victim(tsk, from_kuid(&init_user_ns, cred->uid));
 	put_cred(cred);
 }
 
@@ -1012,6 +1026,7 @@ static void __oom_kill_process(struct task_struct *victim, const char *message,
 		if (unlikely(p->flags & PF_KTHREAD))
 			continue;
 		do_send_sig_info(SIGKILL, SEND_SIG_PRIV, p, PIDTYPE_TGID);
+		thaw_process(p);
 	}
 	rcu_read_unlock();
 
@@ -1192,14 +1207,27 @@ bool out_of_memory(struct oom_control *oc)
 	select_bad_process(oc);
 	/* Found nothing?!?! */
 	if (!oc->chosen) {
-		dump_header(oc);
-		pr_warn("Out of memory and no killable processes...\n");
+		static DEFINE_RATELIMIT_STATE(memcg_rs, DEFAULT_RATELIMIT_INTERVAL,
+					      DEFAULT_RATELIMIT_BURST);
+
+		/*
+		 * A memcg oom does not panic, and its caller goes on. A memcg
+		 * memcg with no killable task gets here with each charge that
+		 * calls the oom killer, and with each write to memory.max, so do
+		 * not dump each time.
+		 */
+		if (!is_memcg_oom(oc) || __ratelimit(&memcg_rs)) {
+			dump_header(oc);
+			pr_warn("Out of memory and no killable processes...\n");
+		}
+
 		/*
 		 * If we got here due to an actual allocation at the
-		 * system level, we cannot survive this and will enter
-		 * an endless loop in the allocator. Bail out now.
+		 * system level without any constrains, we cannot survive this
+		 * and will enter an endless loop in the allocator.
+		 * Bail out now.
 		 */
-		if (!is_sysrq_oom(oc) && !is_memcg_oom(oc))
+		if (!is_sysrq_oom(oc) && oc->constraint == CONSTRAINT_NONE)
 			panic("System is deadlocked on memory\n");
 	}
 	if (oc->chosen && oc->chosen != (void *)-1UL)
