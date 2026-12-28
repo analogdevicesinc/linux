@@ -78,6 +78,12 @@ static void __init map_kernel(u64 kaslr_offset, u64 va_offset, int root_level)
 	twopass |= enable_scs;
 	prot = twopass ? data_prot : text_prot;
 
+	/*
+	 * [_stext, _text) isn't executed after boot and contains some
+	 * non-executable, unpredictable data, so map it non-executable.
+	 */
+	map_segment(init_pg_dir, &pgdp, va_offset, _text, _stext, data_prot,
+		    false, root_level);
 	map_segment(init_pg_dir, &pgdp, va_offset, _stext, _etext, prot,
 		    !twopass, root_level);
 	map_segment(init_pg_dir, &pgdp, va_offset, __start_rodata,
@@ -183,6 +189,7 @@ static void __init remap_idmap_for_lpa2(void)
 
 	create_init_idmap(init_idmap_pg_dir, mask);
 	dsb(ishst);
+	isb();
 
 	/* switch back to the updated initial ID map */
 	set_ttbr0_for_lpa2((u64)init_idmap_pg_dir);

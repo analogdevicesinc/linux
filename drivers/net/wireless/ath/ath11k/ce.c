@@ -324,7 +324,7 @@ static int ath11k_ce_rx_post_pipe(struct ath11k_ce_pipe *pipe)
 	dma_addr_t paddr;
 	int ret = 0;
 
-	if (!(pipe->dest_ring || pipe->status_ring))
+	if (!pipe->dest_ring || !pipe->status_ring)
 		return 0;
 
 	spin_lock_bh(&ab->ce.ce_lock);
@@ -392,9 +392,6 @@ static int ath11k_ce_completed_recv_next(struct ath11k_ce_pipe *pipe,
 		ret = -EIO;
 		goto err;
 	}
-
-	/* Make sure descriptor is read after the head pointer. */
-	dma_rmb();
 
 	*nbytes = ath11k_hal_ce_dst_status_get_length(desc);
 
