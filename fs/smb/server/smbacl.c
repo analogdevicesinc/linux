@@ -1173,7 +1173,7 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 	 */
 	bool open_max = maximal && !strict;
 	bool authusers = authenticated || open_max;
-	unsigned int dacl_only = strict ? 0 : (WRITE_DAC | DELETE);
+	unsigned int dacl_only = strict ? 0 : (READ_CONTROL | WRITE_DAC | DELETE);
 	unsigned int dacl_remaining = open_max ? dacl_only : 0;
 	unsigned int dacl_granted = 0;
 	vfsuid_t vfsuid;
@@ -1225,9 +1225,9 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 	/*
 	 * Evaluate the DACL in order (MS-DTYP 2.5.3.2). For non-strict
 	 * MAXIMUM_ALLOWED opens, access_bits skips groups. dacl_granted
-	 * counts them for DELETE and WRITE_DAC. The first matching ACE decides
-	 * each of those bits. grp_granted is used when neither the SID
-	 * lookup nor the POSIX ACL fallback decides.
+	 * counts them for READ_CONTROL, DELETE, and WRITE_DAC. The first
+	 * matching ACE decides each of those bits. grp_granted is used when
+	 * neither the SID lookup nor the POSIX ACL fallback decides.
 	 */
 	for (i = 0; i < sd->num_aces; i++) {
 		ace = &sd->aces[i];
@@ -1298,6 +1298,8 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 			unsigned int ungranted = dacl_only & ~dacl_granted;
 			unsigned int extra = 0;
 
+			if (is_owner && !owner_rights)
+				ungranted &= ~READ_CONTROL;
 			/* An object deny ACE may limit the group's grant. */
 			if (!obj_deny)
 				extra = dacl_granted & requested;
@@ -1376,8 +1378,8 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 					 * here. The POSIX ACL entry does not
 					 * grant an explicitly requested right
 					 * that they deny first in DACL order.
-					 * POSIX mode alone grants neither
-					 * WRITE_DAC nor DELETE.
+					 * POSIX mode alone grants none of
+					 * READ_CONTROL, WRITE_DAC, or DELETE.
 					 */
 					bits &= ~(grp_denied & requested);
 					access_bits &= dacl_only;
@@ -1444,14 +1446,14 @@ check_access_bits:
 	if (strict) {
 		access_bits &= granted;
 	} else {
-		access_bits |= FILE_READ_ATTRIBUTES | READ_CONTROL;
+		access_bits |= FILE_READ_ATTRIBUTES;
 		if (is_owner && !owner_rights)
-			access_bits |= WRITE_DAC;
+			access_bits |= READ_CONTROL | WRITE_DAC;
 		access_bits |= smb_parent_derived_rights(conn, path, uid,
 							 authenticated,
 							 requested & ~access_bits);
 		if (maximal)
-			granted |= access_bits & WRITE_DAC;
+			granted |= access_bits & (READ_CONTROL | WRITE_DAC);
 	}
 
 	if (granted & ~access_bits) {
