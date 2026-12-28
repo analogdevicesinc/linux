@@ -46,7 +46,7 @@ config  AXIENET_HAS_MCDMA
 
 config XILINX_AXI_EOE
 	bool "Xilinx Ethernet Offload Engine support"
-	depends on AXIENET_HAS_MCDMA
+	depends on AXIENET_HAS_MCDMA && INET
 	help
 	  When hardware is configured with Ethernet Offload Engine select this option.
 	  It supports hardware segmentation/receive offload and checksum offload,
