@@ -234,15 +234,42 @@ static void sdm845_jack_free(struct snd_jack *jack)
 	snd_soc_component_set_jack(component, NULL, NULL);
 }
 
-static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+static int sdm845_jack_init(struct snd_soc_card *card,
+			    struct sdm845_snd_data *pdata)
 {
-	struct snd_soc_component *component;
-	struct snd_soc_card *card = rtd->card;
-	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
-	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
-	struct sdm845_snd_data *pdata = snd_soc_card_get_drvdata(card);
-	struct snd_soc_dai_link *link = rtd->dai_link;
 	struct snd_jack *jack;
+	int rval;
+
+	if (pdata->jack_setup)
+		return 0;
+
+	rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
+					  SND_JACK_HEADSET |
+					  SND_JACK_HEADPHONE |
+					  SND_JACK_BTN_0 | SND_JACK_BTN_1 |
+					  SND_JACK_BTN_2 | SND_JACK_BTN_3,
+					  &pdata->jack,
+					  sdm845_jack_pins,
+					  ARRAY_SIZE(sdm845_jack_pins));
+	if (rval < 0) {
+		dev_err(card->dev, "Unable to add Headphone Jack\n");
+		return rval;
+	}
+
+	jack = pdata->jack.jack;
+
+	snd_jack_set_key(jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
+	snd_jack_set_key(jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
+	snd_jack_set_key(jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
+	snd_jack_set_key(jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
+	pdata->jack_setup = true;
+
+	return 0;
+}
+
+static int sdm845_slim_port_setup(struct snd_soc_pcm_runtime *rtd,
+				  struct sdm845_snd_data *pdata)
+{
 	/*
 	 * Codec SLIMBUS configuration
 	 * RX1, RX2, RX3, RX4, RX5, RX6, RX7, RX8, RX9, RX10, RX11, RX12, RX13
@@ -254,36 +281,48 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 	unsigned int tx_ch[SLIM_MAX_TX_PORTS] = {128, 129, 130, 131, 132, 133,
 					    134, 135, 136, 137, 138, 139,
 					    140, 141, 142, 143};
+	struct snd_soc_dai *codec_dai;
 	int rval, i;
 
+	/* setting up wcd multiple times for slim port is redundant */
+	if (pdata->slim_port_setup)
+		return 0;
 
-	if (!pdata->jack_setup) {
-		rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
-						  SND_JACK_HEADSET |
-						  SND_JACK_HEADPHONE |
-						  SND_JACK_BTN_0 | SND_JACK_BTN_1 |
-						  SND_JACK_BTN_2 | SND_JACK_BTN_3,
-						  &pdata->jack,
-						  sdm845_jack_pins,
-						  ARRAY_SIZE(sdm845_jack_pins));
-
-		if (rval < 0) {
-			dev_err(card->dev, "Unable to add Headphone Jack\n");
+	for_each_rtd_codec_dais(rtd, i, codec_dai) {
+		rval = snd_soc_dai_set_channel_map(codec_dai,
+						   ARRAY_SIZE(tx_ch), tx_ch,
+						   ARRAY_SIZE(rx_ch), rx_ch);
+		if (rval != 0 && rval != -ENOTSUPP)
 			return rval;
-		}
 
-		jack = pdata->jack.jack;
-
-		snd_jack_set_key(jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
-		snd_jack_set_key(jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
-		snd_jack_set_key(jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
-		snd_jack_set_key(jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
-		pdata->jack_setup = true;
+		snd_soc_dai_set_sysclk(codec_dai, 0,
+				       WCD934X_DEFAULT_MCLK_RATE,
+				       SNDRV_PCM_STREAM_PLAYBACK);
 	}
+
+	pdata->slim_port_setup = true;
+
+	return 0;
+}
+
+static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+{
+	struct snd_soc_component *component;
+	struct snd_soc_card *card = rtd->card;
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdm845_snd_data *pdata = snd_soc_card_get_drvdata(card);
+	struct snd_soc_dai_link *link = rtd->dai_link;
+	struct snd_jack *jack;
+	int rval, i;
 
 	switch (cpu_dai->id) {
 	case PRIMARY_MI2S_RX:
-		jack  = pdata->jack.jack;
+		rval = sdm845_jack_init(card, pdata);
+		if (rval)
+			return rval;
+
+		jack = pdata->jack.jack;
 		component = codec_dai->component;
 
 		jack->private_data = component;
@@ -296,32 +335,40 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 		}
 		break;
 	case SLIMBUS_0_RX...SLIMBUS_6_TX:
-		/* setting up wcd multiple times for slim port is redundant */
-		if (pdata->slim_port_setup || !link->no_pcm)
+		if (!link->no_pcm)
 			return 0;
 
-		for_each_rtd_codec_dais(rtd, i, codec_dai) {
-			rval = snd_soc_dai_set_channel_map(codec_dai,
-							  ARRAY_SIZE(tx_ch),
-							  tx_ch,
-							  ARRAY_SIZE(rx_ch),
-							  rx_ch);
-			if (rval != 0 && rval != -ENOTSUPP)
+		rval = sdm845_slim_port_setup(rtd, pdata);
+		if (rval)
+			return rval;
+
+		switch (cpu_dai->id) {
+		case SLIMBUS_0_RX:
+		case SLIMBUS_1_RX:
+		case SLIMBUS_2_RX:
+		case SLIMBUS_3_RX:
+		case SLIMBUS_4_RX:
+		case SLIMBUS_5_RX:
+		case SLIMBUS_6_RX:
+			if (pdata->jack_setup)
+				break;
+
+			rval = sdm845_jack_init(card, pdata);
+			if (rval)
 				return rval;
 
-			snd_soc_dai_set_sysclk(codec_dai, 0,
-					       WCD934X_DEFAULT_MCLK_RATE,
-					       SNDRV_PCM_STREAM_PLAYBACK);
-
-			rval = snd_soc_component_set_jack(codec_dai->component,
-							  &pdata->jack, NULL);
-			if (rval != 0 && rval != -ENOTSUPP) {
-				dev_warn(card->dev, "Failed to set jack: %d\n", rval);
-				return rval;
+			for_each_rtd_codec_dais(rtd, i, codec_dai) {
+				rval = snd_soc_component_set_jack(codec_dai->component,
+								  &pdata->jack, NULL);
+				if (rval != 0 && rval != -ENOTSUPP) {
+					dev_warn(card->dev, "Failed to set jack: %d\n", rval);
+					return rval;
+				}
 			}
+			break;
+		default:
+			break;
 		}
-
-		pdata->slim_port_setup = true;
 
 		break;
 	default:
