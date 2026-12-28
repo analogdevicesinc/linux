@@ -2073,7 +2073,12 @@ static __le32 deassemble_neg_contexts(struct ksmbd_conn *conn,
 		} else if (pctx->ContextType == SMB2_POSIX_EXTENSIONS_AVAILABLE) {
 			ksmbd_debug(SMB,
 				    "deassemble SMB2_POSIX_EXTENSIONS_AVAILABLE context\n");
-			if (posix_ctxt_seen || clen != POSIX_CTXT_DATA_LEN) {
+			/*
+			 * The tag can be followed by more data in 16 byte
+			 * units, like the optional capabilities.
+			 */
+			if (posix_ctxt_seen || clen < POSIX_CTXT_DATA_LEN ||
+			    clen % POSIX_CTXT_DATA_LEN) {
 				status = STATUS_INVALID_PARAMETER;
 				break;
 			}
