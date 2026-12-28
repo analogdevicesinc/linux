@@ -5267,8 +5267,7 @@ resolve_path:
 		goto err_out;
 	}
 
-	if (file_present &&
-	    (supersede || !(req->CreateOptions & FILE_DELETE_ON_CLOSE_LE))) {
+	if (file_present) {
 		rc = smb_check_perm_dacl(conn, &path, &daccess,
 					 req->DesiredAccess,
 					 sess->user->uid,
