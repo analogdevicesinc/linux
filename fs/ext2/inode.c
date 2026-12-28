@@ -73,7 +73,9 @@ void ext2_evict_inode(struct inode * inode)
 	struct ext2_block_alloc_info *rsv;
 	int want_delete = 0;
 
-	if (!inode->i_nlink && !is_bad_inode(inode)) {
+	/* After an error made us read-only the inode is left to e2fsck. */
+	if (!inode->i_nlink && !is_bad_inode(inode) &&
+	    !sb_emergency_ro(inode->i_sb)) {
 		want_delete = 1;
 		dquot_initialize(inode);
 	} else {
@@ -1259,9 +1261,9 @@ static int ext2_setsize(struct inode *inode, loff_t newsize)
 	inode_set_mtime_to_ts(inode, inode_set_ctime_current(inode));
 	mark_inode_dirty(inode);
 	if (inode_needs_sync(inode))
-		sync_inode_metadata(inode, 1);
+		error = sync_inode_metadata(inode, 1);
 
-	return 0;
+	return error;
 }
 
 /*

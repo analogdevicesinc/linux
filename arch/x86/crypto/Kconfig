@@ -2,43 +2,6 @@
 
 menu "Accelerated Cryptographic Algorithms for CPU (x86)"
 
-config CRYPTO_AES_NI_INTEL
-	tristate "Ciphers: AES, modes: GCM (AES-NI/VAES)"
-	depends on 64BIT
-	select CRYPTO_AEAD
-	select CRYPTO_LIB_AES
-	select CRYPTO_LIB_GF128MUL
-	select CRYPTO_SKCIPHER
-	select CRYPTO_AES
-	select CRYPTO_CBC
-	select CRYPTO_XTS
-	help
-	  AEAD cipher: AES with GCM
-
-	  Architecture: x86_64 using:
-	  - AES-NI (AES new instructions)
-	  - VAES (Vector AES)
-
-	  The module controlled by this option (aesni-intel.ko) no longer
-	  directly provides the accelerated ECB, CBC, CBC-CTS, CTR, XCTR, and
-	  XTS code.  Those are now provided by CRYPTO_AES (aes.ko) when the
-	  corresponding mode option (CRYPTO_XTS, CRYPTO_CBC, etc.) is enabled.
-
-	  To ensure dm-crypt continues to work in kconfigs with only this option
-	  set, this option selects CRYPTO_AES, CRYPTO_CBC, and CRYPTO_XTS.
-
-config CRYPTO_BLOWFISH_X86_64
-	tristate "Ciphers: Blowfish, modes: ECB, CBC"
-	depends on 64BIT
-	select CRYPTO_SKCIPHER
-	select CRYPTO_BLOWFISH_COMMON
-	imply CRYPTO_CTR
-	help
-	  Block cipher: Blowfish cipher algorithm
-	  Length-preserving ciphers: Blowfish with ECB and CBC modes
-
-	  Architecture: x86_64
-
 config CRYPTO_CAMELLIA_X86_64
 	tristate "Ciphers: Camellia with modes: ECB, CBC"
 	depends on 64BIT
@@ -318,6 +281,7 @@ config CRYPTO_AEGIS128_AESNI_SSE2
 	tristate "AEAD ciphers: AEGIS-128 (AES-NI/SSE4.1)"
 	depends on 64BIT
 	select CRYPTO_AEAD
+	select CRYPTO_SKCIPHER
 	help
 	  AEGIS-128 AEAD algorithm
 

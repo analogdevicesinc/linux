@@ -61,6 +61,7 @@
 #include <linux/debugfs.h>
 #include <linux/execmem.h>
 #include <linux/error-injection.h>
+#include <linux/kthread.h>
 #include <uapi/linux/module.h>
 #include "internal.h"
 
@@ -965,9 +966,9 @@ void module_put(struct module *module)
 	int ret;
 
 	if (module) {
+		trace_module_put(module, _RET_IP_);
 		ret = atomic_dec_if_positive(&module->refcnt);
 		WARN_ON(ret < 0);	/* Failed to put refcount */
-		trace_module_put(module, _RET_IP_);
 	}
 }
 EXPORT_SYMBOL(module_put);
@@ -2421,24 +2422,33 @@ static int elf_validity_cache_strtab(struct load_info *info)
 }
 
 /*
- * Check userspace passed ELF module against our expectations, and cache
- * useful variables for further processing as we go.
+ * Check the ELF module passed in from userspace against our expectations, and
+ * cache useful variables for further processing as we go.
  *
- * This does basic validity checks against section offsets and sizes, the
- * section name string table, and the indices used for it (sh_name).
+ * Loading a module is a privileged operation. The ELF metadata can normally be
+ * trusted, just as the module code itself is expected to be correct. These
+ * checks are intended to catch accidental corruption and basic violations of
+ * the ELF format, rather than to provide exhaustive validation. The only
+ * requirement is that enough of the ELF data is validated for the module loader
+ * to safely reach the blacklist check without crashing on a corrupted module
+ * file. This allows a broken module to be blacklisted and prevented from
+ * loading.
  *
- * As a last step, since we're already checking the ELF sections we cache
- * useful variables which will be used later for our convenience:
+ * The checks cover the ELF header, section offsets and sizes, section-name and
+ * symbol string tables, offsets into those tables, and selected
+ * section-specific constraints.
  *
- * 	o pointers to section headers
- * 	o cache the modinfo symbol section
- * 	o cache the string symbol section
- * 	o cache the module section
+ * While validating, cache the following for later use:
  *
- * As a last step we set info->mod to the temporary copy of the module in
- * info->hdr. The final one will be allocated in move_module(). Any
- * modifications we make to our copy of the module will be carried over
- * to the final minted module.
+ * * pointers to the section headers and section-name string table
+ * * indices of relevant sections, including .modinfo, the symbol table, the
+ *   symbol string table, the module section, and version sections
+ * * a pointer to the symbol string table
+ *
+ * Finally, set info->mod to point to the temporary module struct within
+ * info->hdr. The final copy of the module struct will be allocated in
+ * move_module(). Any modifications to the temporary copy will be carried over
+ * to the final one.
  */
 static int elf_validity_cache_copy(struct load_info *info, int flags)
 {
@@ -2739,6 +2749,19 @@ static int find_module_sections(struct module *mod, struct load_info *info)
 	mod->btf_inline_data = any_section_objs(info, ".BTF.inline", 1,
 						&mod->btf_inline_data_size);
 #endif
+#ifdef CONFIG_KALLSYMS_LINEINFO_MODULES
+	/*
+	 * Use section_objs() (not any_section_objs) — both blobs carry an
+	 * ELF anchor relocation that the module loader resolves via its
+	 * standard apply_relocations() pass, which only walks SHF_ALLOC
+	 * sections.  Picking up a non-ALLOC section here would also leave
+	 * the pointer dangling into the temporary load image once freed.
+	 */
+	mod->lineinfo_data = section_objs(info, ".mod_lineinfo", 1,
+					  &mod->lineinfo_data_size);
+	mod->init_lineinfo_data = section_objs(info, ".init.mod_lineinfo", 1,
+					       &mod->init_lineinfo_data_size);
+#endif
 #ifdef CONFIG_JUMP_LABEL
 	mod->jump_entries = section_objs(info, "__jump_table",
 					sizeof(*mod->jump_entries),
@@ -2751,11 +2774,18 @@ static int find_module_sections(struct module *mod, struct load_info *info)
 	mod->trace_evals = section_objs(info, "_ftrace_eval_map",
 					sizeof(*mod->trace_evals),
 					&mod->num_trace_evals);
+	mod->trace_sym_defs = section_objs(info, "_ftrace_sym_defs",
+					   sizeof(*mod->trace_sym_defs),
+					   &mod->num_trace_sym_defs);
 #endif
 #ifdef CONFIG_TRACING
 	mod->trace_bprintk_fmt_start = section_objs(info, "__trace_printk_fmt",
 					 sizeof(*mod->trace_bprintk_fmt_start),
 					 &mod->num_trace_bprintk_fmt);
+	mod->tracepoint_strings_start =
+		section_objs(info, "__tracepoint_str",
+			     sizeof(*mod->tracepoint_strings_start),
+			     &mod->num_tracepoint_strings);
 #endif
 #ifdef CONFIG_DYNAMIC_FTRACE
 	/* sechdrs[0].sh_size is always zero */
@@ -3195,6 +3225,19 @@ static noinline int do_init_module(struct module *mod)
 #endif
 #if IS_ENABLED(CONFIG_DEBUG_INFO_BTF_INLINE)
 	mod->btf_inline_data = NULL;
+#endif
+#ifdef CONFIG_KALLSYMS_LINEINFO_MODULES
+	/*
+	 * .init.mod_lineinfo lives in MOD_INIT_RODATA which do_free_init() is
+	 * about to release.  Clear the pointer so concurrent stack-trace
+	 * lookups stop dereferencing it; do_free_init()'s synchronize_rcu()
+	 * then waits out any reader that already captured the old pointer.
+	 * WRITE_ONCE pairs with the READ_ONCE inside module_init_lineinfo_data()
+	 * so the compiler can't tear or reorder the revocation across the
+	 * llist_add() that follows.
+	 */
+	WRITE_ONCE(mod->init_lineinfo_data, NULL);
+	WRITE_ONCE(mod->init_lineinfo_data_size, 0);
 #endif
 	/*
 	 * We want to free module_init, but be aware that kallsyms may be

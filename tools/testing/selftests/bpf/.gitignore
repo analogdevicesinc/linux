@@ -36,10 +36,9 @@ test_cpp
 /uprobe_multi
 *.ko
 *.tmp
-xskxceiver
+*.profraw
 xdp_redirect_multi
 xdp_synproxy
-xdp_hw_metadata
 xdp_features
 verification_cert.h
 *.BTF

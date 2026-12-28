@@ -112,9 +112,11 @@ static bool ext2_check_folio(struct folio *folio, int quiet, char *kaddr)
 		limit = offset_in_folio(folio, dir->i_size);
 		if (limit & (chunk_size - 1))
 			goto Ebadsize;
-		if (!limit)
+		if (!limit && folio_pos(folio))
 			goto out;
 	}
+	if (!limit)
+		goto bad_dot;
 	for (offs = 0; offs <= limit - EXT2_DIR_REC_LEN(1); offs += rec_len) {
 		p = (ext2_dirent *)(kaddr + offs);
 		rec_len = ext2_rec_len_from_disk(p->rec_len);
@@ -132,6 +134,24 @@ static bool ext2_check_folio(struct folio *folio, int quiet, char *kaddr)
 	}
 	if (offs != limit)
 		goto Eend;
+	if (!folio_pos(folio)) {
+		unsigned int dot_len, dotdot_len;
+
+		p = (ext2_dirent *)kaddr;
+		dot_len = ext2_rec_len_from_disk(p->rec_len);
+		if (p->name_len != 1 || p->name[0] != '.' ||
+		    le32_to_cpu(p->inode) != dir->i_ino ||
+		    dot_len > chunk_size - EXT2_DIR_REC_LEN(2))
+			goto bad_dot;
+
+		p = (ext2_dirent *)(kaddr + dot_len);
+		dotdot_len = ext2_rec_len_from_disk(p->rec_len);
+		if (p->name_len != 2 || p->name[0] != '.' || p->name[1] != '.' ||
+		    !le32_to_cpu(p->inode) ||
+		    dotdot_len < EXT2_DIR_REC_LEN(2) ||
+		    dotdot_len > chunk_size - dot_len)
+			goto bad_dot;
+	}
 out:
 	folio_set_checked(folio);
 	return true;
@@ -175,6 +195,12 @@ Eend:
 			dir->i_ino, folio_pos(folio) + offs,
 			(unsigned long) le32_to_cpu(p->inode));
 	}
+	goto fail;
+bad_dot:
+	if (!quiet)
+		ext2_error(sb, __func__,
+			   "directory #%llu has invalid '.' or '..' entry",
+			   dir->i_ino);
 fail:
 	return false;
 }
@@ -267,8 +293,10 @@ ext2_readdir(struct file *file, struct dir_context *ctx)
 	bool need_revalidate = !inode_eq_iversion(inode, *(u64 *)file->private_data);
 	bool has_filetype;
 
-	if (pos > inode->i_size - EXT2_DIR_REC_LEN(1))
+	if (pos > inode->i_size - EXT2_DIR_REC_LEN(1)) {
+		ctx->eof = true;
 		return 0;
+	}
 
 	has_filetype =
 		EXT2_HAS_INCOMPAT_FEATURE(sb, EXT2_FEATURE_INCOMPAT_FILETYPE);
@@ -320,6 +348,7 @@ ext2_readdir(struct file *file, struct dir_context *ctx)
 		}
 		folio_release_kmap(folio, kaddr);
 	}
+	ctx->eof = true;
 	return 0;
 }
 
@@ -728,6 +757,7 @@ static loff_t ext2_dir_llseek(struct file *file, loff_t offset, int whence)
 }
 
 const struct file_operations ext2_dir_operations = {
+	.fop_flags	= FOP_DIR_EOF,
 	.open		= ext2_dir_open,
 	.release	= ext2_dir_release,
 	.llseek		= ext2_dir_llseek,

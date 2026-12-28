@@ -32,9 +32,14 @@ unsigned long *crst_table_alloc_noprof(struct mm_struct *mm)
 
 void crst_table_free(struct mm_struct *mm, unsigned long *table)
 {
+	struct ptdesc *ptdesc;
+
 	if (!table)
 		return;
-	pagetable_free(virt_to_ptdesc(table));
+	ptdesc = virt_to_ptdesc(table);
+	if (pagetable_is_reserved(ptdesc))
+		return free_reserved_pages(ptdesc_page(ptdesc), CRST_ALLOC_ORDER);
+	pagetable_free(ptdesc);
 }
 
 static void __crst_table_upgrade(void *arg)
@@ -125,7 +130,7 @@ void page_table_free(struct mm_struct *mm, unsigned long *table)
 
 	if (pagetable_is_reserved(ptdesc))
 		return free_reserved_ptdesc(ptdesc);
-	pagetable_dtor_free(ptdesc);
+	pagetable_free(ptdesc);
 }
 
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
@@ -133,7 +138,7 @@ static void pte_free_now(struct rcu_head *head)
 {
 	struct ptdesc *ptdesc = container_of(head, struct ptdesc, pt_rcu_head);
 
-	pagetable_dtor_free(ptdesc);
+	pagetable_free(ptdesc);
 }
 
 void pte_free_defer(struct mm_struct *mm, pgtable_t pgtable)

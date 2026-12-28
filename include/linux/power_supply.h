@@ -73,6 +73,7 @@ enum {
 	POWER_SUPPLY_HEALTH_NO_BATTERY,
 	POWER_SUPPLY_HEALTH_BLOWN_FUSE,
 	POWER_SUPPLY_HEALTH_CELL_IMBALANCE,
+	POWER_SUPPLY_HEALTH_LIQUID_DETECTED,
 };
 
 enum {
@@ -110,6 +111,13 @@ enum {
 	POWER_SUPPLY_LOAD_SWITCH_OFF,
 	POWER_SUPPLY_LOAD_SWITCH_STANDBY,
 	POWER_SUPPLY_LOAD_SWITCH_SHIP,
+};
+
+enum {
+	POWER_SUPPLY_LIQUID_DETECTION_CONTROL_UNKNOWN = 0,
+	POWER_SUPPLY_LIQUID_DETECTION_CONTROL_OFF,
+	POWER_SUPPLY_LIQUID_DETECTION_CONTROL_AUTO,
+	POWER_SUPPLY_LIQUID_DETECTION_CONTROL_ONCE,
 };
 
 enum power_supply_property {
@@ -191,6 +199,7 @@ enum power_supply_property {
 	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
 	POWER_SUPPLY_PROP_LOAD_SWITCH,
+	POWER_SUPPLY_PROP_LIQUID_DETECTION_CONTROL,
 	/* Properties of type `const char *' */
 	POWER_SUPPLY_PROP_MODEL_NAME,
 	POWER_SUPPLY_PROP_MANUFACTURER,
@@ -318,7 +327,7 @@ struct power_supply_desc {
 };
 
 struct power_supply_ext {
-	const char *const name;
+	const char *name;
 	u8 charge_behaviours;
 	u32 charge_types;
 	const enum power_supply_property *properties;
@@ -937,6 +946,7 @@ extern int power_supply_is_system_supplied(void);
 static inline int power_supply_is_system_supplied(void) { return -ENOSYS; }
 #endif
 
+bool power_supply_has_property_direct(struct power_supply *psy, enum power_supply_property psp);
 extern int power_supply_get_property(struct power_supply *psy,
 			    enum power_supply_property psp,
 			    union power_supply_propval *val);

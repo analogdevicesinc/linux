@@ -15,7 +15,7 @@
 #include <linux/sched/signal.h>
 #include <linux/sched/mm.h>
 #include <linux/sched/task_stack.h>
-#include <linux/sched/cputime.h>
+#include <linux/resource.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/smp.h>
@@ -103,8 +103,8 @@ struct osf_dirent {
 
 struct osf_dirent_callback {
 	struct dir_context ctx;
-	struct osf_dirent __user *dirent;
-	long __user *basep;
+	struct osf_dirent *dirent;
+	long *basep;
 	unsigned int count;
 	int error;
 };
@@ -113,7 +113,7 @@ static bool
 osf_filldir(struct dir_context *ctx, const char *name, int namlen,
 	    loff_t offset, u64 ino, unsigned int d_type)
 {
-	struct osf_dirent __user *dirent;
+	struct osf_dirent *dirent;
 	struct osf_dirent_callback *buf =
 		container_of(ctx, struct osf_dirent_callback, ctx);
 	unsigned int reclen = ALIGN(NAME_OFFSET + namlen + 1, sizeof(u32));
@@ -128,49 +128,64 @@ osf_filldir(struct dir_context *ctx, const char *name, int namlen,
 		return false;
 	}
 	if (buf->basep) {
-		if (put_user(offset, buf->basep))
-			goto Efault;
+		*buf->basep = offset;
 		buf->basep = NULL;
 	}
 	dirent = buf->dirent;
-	if (put_user(d_ino, &dirent->d_ino) ||
-	    put_user(namlen, &dirent->d_namlen) ||
-	    put_user(reclen, &dirent->d_reclen) ||
-	    copy_to_user(dirent->d_name, name, namlen) ||
-	    put_user(0, dirent->d_name + namlen))
-		goto Efault;
-	dirent = (void __user *)dirent + reclen;
-	buf->dirent = dirent;
+
+	// Clear the padding and update for the next entry
+	void *end = (void *)dirent + reclen;
+	memset(end - sizeof(u32), 0, sizeof(u32));
+	buf->dirent = end;
 	buf->count -= reclen;
+
+	*dirent = (struct osf_dirent) {
+		.d_ino = d_ino,
+		.d_reclen = reclen,
+		.d_namlen = namlen,
+	};
+	memcpy(dirent->d_name, name, namlen);
 	return true;
-Efault:
-	buf->error = -EFAULT;
-	return false;
 }
 
 SYSCALL_DEFINE4(osf_getdirentries, unsigned int, fd,
 		struct osf_dirent __user *, dirent, unsigned int, count,
 		long __user *, basep)
 {
-	int error;
 	CLASS(fd_pos, arg)(fd);
-	struct osf_dirent_callback buf = {
-		.ctx.actor = osf_filldir,
-		.dirent = dirent,
-		.basep = basep,
-		.count = count
-	};
+	long base;
 
 	if (fd_empty(arg))
 		return -EBADF;
 
-	error = iterate_dir(fd_file(arg), &buf.ctx);
+	if (count > PAGE_SIZE)
+		count = PAGE_SIZE;
+	void *kbuf __free(kfree) = kmalloc(count, GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+
+	struct osf_dirent_callback buf = {
+		.ctx.actor = osf_filldir,
+		.ctx.atomic = true,
+		.dirent = kbuf,
+		.basep = &base,
+		.count = count,
+		.error = 0,
+	};
+
+	int error = iterate_dir(fd_file(arg), &buf.ctx);
 	if (error >= 0)
 		error = buf.error;
-	if (count != buf.count)
-		error = count - buf.count;
 
-	return error;
+	count -= buf.count;
+	if (!count)
+		return error;
+
+	if (basep && put_user(base, basep))
+		return -EFAULT;
+	if (copy_to_user(dirent, kbuf, count))
+		return -EFAULT;
+	return count;
 }
 
 #undef NAME_OFFSET
@@ -960,13 +975,6 @@ put_tv_to_tv32(struct timeval32 __user *o, struct __kernel_old_timeval *i)
 			    sizeof(struct timeval32));
 }
 
-static inline void
-jiffies_to_timeval32(unsigned long jiffies, struct timeval32 *value)
-{
-	value->tv_usec = (jiffies % HZ) * (1000000L / HZ);
-	value->tv_sec = jiffies / HZ;
-}
-
 SYSCALL_DEFINE2(osf_gettimeofday, struct timeval32 __user *, tv,
 		struct timezone __user *, tz)
 {
@@ -1062,37 +1070,27 @@ struct rusage32 {
 	long	ru_nivcsw;		/* involuntary " */
 };
 
+static int put_rusage32(struct rusage32 __user *ru, struct rusage *r)
+{
+	if (put_tv_to_tv32(&ru->ru_utime, &r->ru_utime))
+		return -EFAULT;
+	if (put_tv_to_tv32(&ru->ru_stime, &r->ru_stime))
+		return -EFAULT;
+	if (copy_to_user(&ru->ru_maxrss, &r->ru_maxrss,
+			 sizeof(*ru) - offsetof(struct rusage32, ru_maxrss)))
+		return -EFAULT;
+	return 0;
+}
+
 SYSCALL_DEFINE2(osf_getrusage, int, who, struct rusage32 __user *, ru)
 {
-	struct rusage32 r;
-	u64 utime, stime;
-	unsigned long utime_jiffies, stime_jiffies;
+	struct rusage r;
 
 	if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN)
 		return -EINVAL;
 
-	memset(&r, 0, sizeof(r));
-	switch (who) {
-	case RUSAGE_SELF:
-		task_cputime(current, &utime, &stime);
-		utime_jiffies = nsecs_to_jiffies(utime);
-		stime_jiffies = nsecs_to_jiffies(stime);
-		jiffies_to_timeval32(utime_jiffies, &r.ru_utime);
-		jiffies_to_timeval32(stime_jiffies, &r.ru_stime);
-		r.ru_minflt = current->min_flt;
-		r.ru_majflt = current->maj_flt;
-		break;
-	case RUSAGE_CHILDREN:
-		utime_jiffies = nsecs_to_jiffies(current->signal->cutime);
-		stime_jiffies = nsecs_to_jiffies(current->signal->cstime);
-		jiffies_to_timeval32(utime_jiffies, &r.ru_utime);
-		jiffies_to_timeval32(stime_jiffies, &r.ru_stime);
-		r.ru_minflt = current->signal->cmin_flt;
-		r.ru_majflt = current->signal->cmaj_flt;
-		break;
-	}
-
-	return copy_to_user(ru, &r, sizeof(r)) ? -EFAULT : 0;
+	getrusage(current, who, &r);
+	return put_rusage32(ru, &r);
 }
 
 SYSCALL_DEFINE4(osf_wait4, pid_t, pid, int __user *, ustatus, int, options,
@@ -1104,12 +1102,7 @@ SYSCALL_DEFINE4(osf_wait4, pid_t, pid, int __user *, ustatus, int, options,
 		return err;
 	if (!ur)
 		return err;
-	if (put_tv_to_tv32(&ur->ru_utime, &r.ru_utime))
-		return -EFAULT;
-	if (put_tv_to_tv32(&ur->ru_stime, &r.ru_stime))
-		return -EFAULT;
-	if (copy_to_user(&ur->ru_maxrss, &r.ru_maxrss,
-	      sizeof(struct rusage32) - offsetof(struct rusage32, ru_maxrss)))
+	if (put_rusage32(ur, &r))
 		return -EFAULT;
 	return err;
 }

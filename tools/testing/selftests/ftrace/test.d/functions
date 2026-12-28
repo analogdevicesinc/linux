@@ -84,6 +84,8 @@ clear_synthetic_events() { # reset all current synthetic events
 }
 
 clear_dynamic_events() { # reset all current dynamic events
+    [ -f dynamic_events ] || return 0
+
     again=1
     stop=1
     # loop mulitple times as some events require other to be removed first
@@ -145,6 +147,7 @@ check_requires() { # Check required files and tracers
 	p=${i%:program}
         r=${i%:README}
         t=${i%:tracer}
+	d=${i%:debugfs}
 	if [ "$p" != "$i" ]; then
 	    if ! which "$p" ; then
                 echo "Required program $p is not found."
@@ -166,6 +169,15 @@ check_requires() { # Check required files and tracers
                 echo "Required feature pattern \"$r\" is not in README."
                 exit_unsupported
             fi
+	elif [ "$d" != "$i" ]; then
+	    DEBUGFS_DIR=$(awk '$3 == "debugfs" { print $2; exit }' /proc/mounts)
+	    if [ -z "$DEBUGFS_DIR" ]; then
+		echo "Required filesystem debugfs is not mounted."
+		exit_unsupported
+	    elif [ ! -e "$DEBUGFS_DIR/$d" ]; then
+		echo "Required debugfs interface $d doesn't exist."
+		exit_unsupported
+	    fi
         elif [ ! -e "$i" ]; then
             echo "Required feature interface $i doesn't exist."
             exit_unsupported
@@ -191,9 +203,11 @@ FUNCTION_FORK=`(if grep '\bkernel_clone\b' /proc/kallsyms > /dev/null; then
                 echo kernel_clone; else echo '_do_fork'; fi)`
 
 # Since probe event command may include backslash, explicitly use printf "%s"
-# to NOT interpret it.
+# to NOT interpret it. Multiple '^' markers may be specified when older and
+# newer kernels report different error positions; matching any one succeeds.
 ftrace_errlog_check() { # err-prefix command-with-error-pos-by-^ command-file
-    pos=$(printf "%s" "${2%^*}" | wc -c) # error position
+    local command rest head pos N
+
     command=$(printf "%s" "$2" | tr -d ^)
     echo "Test command: $command"
     echo > error_log
@@ -201,7 +215,21 @@ ftrace_errlog_check() { # err-prefix command-with-error-pos-by-^ command-file
     grep "$1: error:" -A 3 error_log
     N=$(tail -n 1 error_log | wc -c)
     # "  Command: " and "^\n" => 13
-    test $(expr 13 + $pos) -eq $N
+
+    rest="$2"
+    pos=0
+    while true; do
+        case "$rest" in
+            *^*) ;;
+            *) return 1 ;;
+        esac
+        head=${rest%%^*}
+        rest=${rest#*^}
+        pos=$((pos + ${#head}))
+        if [ $((13 + pos)) -eq "$N" ]; then
+            return 0
+        fi
+    done
 }
 
 # Helper to get the tracefs mount point

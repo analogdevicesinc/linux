@@ -20,6 +20,7 @@
 #include <linux/seqlock.h>
 #include <linux/percpu_counter.h>
 #include <linux/types.h>
+#include <linux/unroll.h>
 #include <linux/futex_types.h>
 #include <linux/rseq_types.h>
 #include <linux/bitmap.h>
@@ -207,18 +208,6 @@ struct page {
 
 #ifdef LAST_CPUPID_NOT_IN_PAGE_FLAGS
 	int _last_cpupid;
-#endif
-
-#ifdef CONFIG_KMSAN
-	/*
-	 * KMSAN metadata for this page:
-	 *  - shadow page: every bit indicates whether the corresponding
-	 *    bit of the original page is initialized (0) or not (1);
-	 *  - origin page: every 4 bytes contain an id of the stack trace
-	 *    where the uninitialized value was created.
-	 */
-	struct page *kmsan_shadow;
-	struct page *kmsan_origin;
 #endif
 } _struct_page_alignment;
 
@@ -904,6 +893,11 @@ struct mmap_action {
  * accessed via vma_flags_xxx() helper functions.
  */
 #define NUM_VMA_FLAG_BITS BITS_PER_LONG
+#define NUM_VMA_FLAG_WORDS BITS_TO_LONGS(NUM_VMA_FLAG_BITS)
+/* Iterate over VMA flag system words, unrolled to permit constant-folding. */
+#define for_each_vma_flag_word(i) \
+	unrolled_full \
+	for (i = 0; i < NUM_VMA_FLAG_WORDS; i++)
 typedef struct {
 	DECLARE_BITMAP(__vma_flags, NUM_VMA_FLAG_BITS);
 } vma_flags_t;
@@ -915,7 +909,12 @@ static __always_inline bool vma_flags_empty(const vma_flags_t *flags)
 {
 	const unsigned long *bitmap = flags->__vma_flags;
 
-	return bitmap_empty(bitmap, NUM_VMA_FLAG_BITS);
+	unsigned long acc = 0;
+	int i;
+
+	for_each_vma_flag_word(i)
+		acc |= bitmap[i];
+	return !acc;
 }
 
 /*
@@ -1224,8 +1223,11 @@ struct mm_struct {
 			 *
 			 * Use mmgrab()/mmdrop() to modify. When this drops to
 			 * 0, the &struct mm_struct is freed.
+			 *
+			 * User space can take more references than fit in an
+			 * int, for example by opening files in /proc/<pid>/.
 			 */
-			atomic_t mm_count;
+			atomic_long_t mm_count;
 		} ____cacheline_aligned_in_smp;
 
 		struct maple_tree mm_mt;
@@ -1260,6 +1262,16 @@ struct mm_struct {
 		 * @mm_count also drops to 0).
 		 */
 		atomic_t mm_users;
+
+		/**
+		 * @mm_procs: The number of processes this mm belongs to.
+		 *
+		 * That's every process that runs on it apart from a vfork()
+		 * child which only borrows the mm until it execs or exits. A
+		 * process isn't counted anymore once its last thread has
+		 * started to exit.
+		 */
+		atomic_t mm_procs;
 
 		/* MM CID related storage */
 		struct mm_mm_cid mm_cid;
@@ -1625,14 +1637,14 @@ static inline unsigned long *mm_cidmask(struct mm_struct *mm)
 	return (unsigned long *)cid_bitmap;
 }
 
-void mm_init_cid(struct mm_struct *mm, struct task_struct *p);
+void mm_init_cid(struct mm_struct *mm);
 
-static inline int mm_alloc_cid_noprof(struct mm_struct *mm, struct task_struct *p)
+static inline int mm_alloc_cid_noprof(struct mm_struct *mm)
 {
 	mm->mm_cid.pcpu = alloc_percpu_noprof(struct mm_cid_pcpu);
 	if (!mm->mm_cid.pcpu)
 		return -ENOMEM;
-	mm_init_cid(mm, p);
+	mm_init_cid(mm);
 	return 0;
 }
 # define mm_alloc_cid(...)	alloc_hooks(mm_alloc_cid_noprof(__VA_ARGS__))
@@ -1652,8 +1664,7 @@ static inline unsigned int mm_cid_size(void)
 /* Use 2 * NR_CPUS as worse case for static allocation. */
 # define MM_CID_STATIC_SIZE	(2 * sizeof(cpumask_t))
 #else /* CONFIG_SCHED_MM_CID */
-static inline void mm_init_cid(struct mm_struct *mm, struct task_struct *p) { }
-static inline int mm_alloc_cid(struct mm_struct *mm, struct task_struct *p) { return 0; }
+static inline int mm_alloc_cid(struct mm_struct *mm) { return 0; }
 static inline void mm_destroy_cid(struct mm_struct *mm) { }
 static inline unsigned int mm_cid_size(void)
 {
@@ -2030,6 +2041,8 @@ enum {
 
 #define MMF_TOPDOWN		31	/* mm searches top down by default */
 #define MMF_TOPDOWN_MASK	BIT(MMF_TOPDOWN)
+
+#define MMF_OOM_VICTIM		32	/* mm is the oom victim */
 
 #define MMF_INIT_LEGACY_MASK	(MMF_DUMP_FILTER_MASK |\
 				 MMF_DISABLE_THP_MASK | MMF_HAS_MDWE_MASK |\

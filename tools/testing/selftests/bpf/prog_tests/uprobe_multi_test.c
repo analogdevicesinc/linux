@@ -3,6 +3,10 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <fcntl.h>
+#include <sched.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
 #include <test_progs.h>
 #include "uprobe_multi.skel.h"
 #include "uprobe_multi_bench.skel.h"
@@ -572,6 +576,156 @@ static void test_attach_api_fails(void)
 cleanup:
 	if (link_fd >= 0)
 		close(link_fd);
+	uprobe_multi__destroy(skel);
+}
+
+enum ovl_no_data_stage {
+	OVL_NO_DATA_SETUP,
+	OVL_NO_DATA_MOUNT,
+	OVL_NO_DATA_ATTACH,
+};
+
+struct ovl_no_data_result {
+	enum ovl_no_data_stage stage;
+	int err;
+	int open_err;
+};
+
+/*
+ * Runs in a child in its own mount namespace. Create an overlayfs with a
+ * metacopy file whose redirect into a data-only layer points at nothing
+ * and try to attach to it.
+ */
+static void ovl_no_data_child(int prog_fd, const char *dir, int wfd)
+{
+	struct ovl_no_data_result res = { .stage = OVL_NO_DATA_SETUP };
+	LIBBPF_OPTS(bpf_link_create_opts, opts);
+	char path[PATH_MAX], data[PATH_MAX * 2 + 32];
+	unsigned long offset = 0;
+	int fd;
+
+	if (unshare(CLONE_NEWNS) ||
+	    mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) ||
+	    mount("tmpfs", dir, "tmpfs", 0, NULL))
+		goto out_errno;
+
+	snprintf(path, sizeof(path), "%s/lower", dir);
+	if (mkdir(path, 0755))
+		goto out_errno;
+	snprintf(path, sizeof(path), "%s/data", dir);
+	if (mkdir(path, 0755))
+		goto out_errno;
+	snprintf(path, sizeof(path), "%s/merged", dir);
+	if (mkdir(path, 0755))
+		goto out_errno;
+
+	snprintf(path, sizeof(path), "%s/lower/f", dir);
+	fd = open(path, O_CREAT | O_WRONLY, 0755);
+	if (fd < 0)
+		goto out_errno;
+	close(fd);
+	if (setxattr(path, "trusted.overlay.metacopy", "", 0, 0) ||
+	    setxattr(path, "trusted.overlay.redirect", "/missing",
+		     strlen("/missing"), 0))
+		goto out_errno;
+
+	snprintf(data, sizeof(data), "lowerdir=%s/lower::%s/data", dir, dir);
+	snprintf(path, sizeof(path), "%s/merged", dir);
+	if (mount("overlay", path, "overlay", 0, data)) {
+		res.stage = OVL_NO_DATA_MOUNT;
+		goto out_errno;
+	}
+
+	snprintf(path, sizeof(path), "%s/merged/f", dir);
+	/* Check that the overlay entry exists without resolving its lowerdata. */
+	fd = open(path, O_PATH);
+	if (fd < 0)
+		goto out_errno;
+	close(fd);
+
+	res.stage = OVL_NO_DATA_ATTACH;
+	opts.uprobe_multi.path = path;
+	opts.uprobe_multi.offsets = &offset;
+	opts.uprobe_multi.cnt = 1;
+	res.err = bpf_link_create(prog_fd, 0, BPF_TRACE_UPROBE_MULTI, &opts);
+	if (res.err >= 0)
+		close(res.err);
+
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		res.open_err = -errno;
+	else
+		close(fd);
+	goto out;
+
+out_errno:
+	res.err = -errno;
+out:
+	if (write(wfd, &res, sizeof(res)) != sizeof(res))
+		_exit(1);
+	_exit(0);
+}
+
+/*
+ * Opening a metacopy file and attaching a uprobe both resolve its lowerdata
+ * lazily. Attaching must report the same lookup error as open().
+ */
+static void test_attach_api_fails_ovl_no_data(void)
+{
+	struct ovl_no_data_result res = {};
+	char dir[] = "/tmp/uprobe_multi_ovl.XXXXXX";
+	struct uprobe_multi *skel = NULL;
+	int pipefd[2] = { -1, -1 };
+	int status, prog_fd;
+	ssize_t n;
+	pid_t pid;
+
+	skel = uprobe_multi__open_and_load();
+	if (!ASSERT_OK_PTR(skel, "uprobe_multi__open_and_load"))
+		return;
+	prog_fd = bpf_program__fd(skel->progs.uprobe_extra);
+
+	if (!ASSERT_OK_PTR(mkdtemp(dir), "mkdtemp"))
+		goto cleanup;
+	if (!ASSERT_OK(pipe(pipefd), "pipe"))
+		goto cleanup_dir;
+
+	pid = fork();
+	if (!ASSERT_GE(pid, 0, "fork"))
+		goto cleanup_pipe;
+	if (pid == 0) {
+		close(pipefd[0]);
+		ovl_no_data_child(prog_fd, dir, pipefd[1]);
+	}
+
+	close(pipefd[1]);
+	pipefd[1] = -1;
+	n = read(pipefd[0], &res, sizeof(res));
+	if (!ASSERT_EQ(waitpid(pid, &status, 0), pid, "waitpid"))
+		goto cleanup_pipe;
+	if (!ASSERT_EQ(n, sizeof(res), "read result"))
+		goto cleanup_pipe;
+
+	if (res.stage == OVL_NO_DATA_MOUNT) {
+		printf("%s:SKIP: overlayfs with data-only layers not available (%d)\n",
+		       __func__, res.err);
+		test__skip();
+		goto cleanup_pipe;
+	}
+	if (!ASSERT_EQ(res.stage, OVL_NO_DATA_ATTACH, "setup"))
+		goto cleanup_pipe;
+	if (!ASSERT_TRUE(res.open_err == -ENOENT || res.open_err == -EIO, "open_errno"))
+		goto cleanup_pipe;
+	ASSERT_EQ(res.err, res.open_err, "link_create");
+
+cleanup_pipe:
+	if (pipefd[0] >= 0)
+		close(pipefd[0]);
+	if (pipefd[1] >= 0)
+		close(pipefd[1]);
+cleanup_dir:
+	rmdir(dir);
+cleanup:
 	uprobe_multi__destroy(skel);
 }
 
@@ -1212,6 +1366,295 @@ static void test_pid_filter_process(bool clone_vm)
 	uprobe_multi_pid_filter__destroy(skel);
 }
 
+/*
+ * Other tests attach to uprobe_multi_func_*() without a pid, which would
+ * install the breakpoint in the target regardless of the filter.
+ */
+noinline void uprobe_filter_leader_exit(void)
+{
+	asm volatile ("");
+}
+
+/* The leader has exited once it shows as a zombie. */
+static bool leader_is_zombie(void)
+{
+	char path[64], buf[512], *state;
+	bool zombie = false;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "/proc/self/task/%d/stat", getpid());
+	f = fopen(path, "r");
+	if (!f)
+		return false;
+	if (fgets(buf, sizeof(buf), f)) {
+		/* the state follows the command name in parentheses */
+		state = strrchr(buf, ')');
+		zombie = state && !strncmp(state, ") Z", 3);
+	}
+	fclose(f);
+	return zombie;
+}
+
+static void *leader_exit_thread(void *arg)
+{
+	struct child *child = arg;
+	char c = 0;
+	int i;
+
+	/* wait for the leader to exit */
+	for (i = 0; !leader_is_zombie(); i++) {
+		if (i == 5000)
+			_exit(1);
+		usleep(1000);
+	}
+
+	/* let parent know we are ready */
+	if (write(child->c2p[1], &c, 1) != 1)
+		_exit(1);
+
+	/* wait for parent's kick */
+	if (read(child->go[0], &c, 1) != 1)
+		_exit(1);
+
+	uprobe_filter_leader_exit();
+	_exit(0);
+}
+
+/* Forks a child whose leader exits, while another thread carries on. */
+static int spawn_leader_exit(struct child *child)
+{
+	pthread_t thread;
+	char c;
+
+	/* pipe to notify child to hit the probe */
+	if (pipe(child->go))
+		return -1;
+	/* pipe to notify parent that the leader has exited */
+	if (pipe(child->c2p)) {
+		close(child->go[0]);
+		close(child->go[1]);
+		return -1;
+	}
+
+	child->pid = fork();
+	if (child->pid < 0) {
+		release_child(child);
+		return -1;
+	}
+
+	if (child->pid == 0) {
+		close(child->go[1]);
+		close(child->c2p[0]);
+		if (pthread_create(&thread, NULL, leader_exit_thread, child))
+			_exit(1);
+		pthread_exit(NULL);
+	}
+
+	/* so that read() sees EOF if the child exits before it is ready */
+	close(child->c2p[1]);
+	child->c2p[1] = -1;
+
+	if (read(child->c2p[0], &c, 1) != 1) {
+		release_child(child);
+		return -1;
+	}
+	return 0;
+}
+
+static void test_pid_filter_leader_exit(void)
+{
+	struct uprobe_multi_pid_filter *skel = NULL;
+	struct bpf_link *link = NULL;
+	static struct child child;
+
+	if (!ASSERT_OK(spawn_leader_exit(&child), "spawn_leader_exit"))
+		return;
+
+	skel = uprobe_multi_pid_filter__open_and_load();
+	if (!ASSERT_OK_PTR(skel, "uprobe_multi_pid_filter__open_and_load"))
+		goto cleanup;
+
+	skel->bss->pids[0] = child.pid;
+	link = bpf_program__attach_uprobe_multi(skel->progs.uprobe_multi_0,
+						child.pid, "/proc/self/exe",
+						"uprobe_filter_leader_exit",
+						NULL);
+	if (!ASSERT_OK_PTR(link, "bpf_program__attach_uprobe_multi"))
+		goto cleanup;
+
+	kick_child(&child);
+
+	ASSERT_EQ(skel->bss->test[0][0], 1, "pid");
+	ASSERT_EQ(skel->bss->test[0][1], 0, "unknown");
+
+cleanup:
+	bpf_link__destroy(link);
+	release_child(&child);
+	uprobe_multi_pid_filter__destroy(skel);
+}
+
+/*
+ * Like uprobe_filter_leader_exit(), probed by one test only: a consumer
+ * without a pid would keep the breakpoint in a forked child.
+ */
+noinline void uprobe_filter_fork(void)
+{
+	asm volatile ("");
+}
+
+/* uprobe_filter_fork()'s first bytes, copied before the attach */
+static char fork_insn[4];
+
+static bool fork_probe_armed(void)
+{
+	return memcmp((void *)uprobe_filter_fork, fork_insn, sizeof(fork_insn));
+}
+
+struct fork_result {
+	bool child_removed;	/* the forked child's bytes match the copy */
+	bool target_armed;	/* the target's don't */
+};
+
+static void *fork_remove_thread(void *arg)
+{
+	struct child *child = arg;
+	struct fork_result res;
+	int status, i;
+	pid_t pid;
+
+	/* wait for the leader to exit */
+	for (i = 0; !leader_is_zombie(); i++) {
+		if (i == 5000)
+			_exit(1);
+		usleep(1000);
+	}
+
+	/* a forked child mustn't keep the breakpoint after its first hit */
+	pid = fork();
+	if (pid < 0)
+		_exit(1);
+	if (pid == 0) {
+		uprobe_filter_fork();
+		_exit(fork_probe_armed());
+	}
+	if (waitpid(pid, &status, 0) != pid)
+		_exit(1);
+	res.child_removed = status == 0;
+
+	/* a vfork() child's hit must leave the shared breakpoint in place */
+	pid = vfork();
+	if (pid < 0)
+		_exit(1);
+	if (pid == 0) {
+		uprobe_filter_fork();
+		_exit(0);
+	}
+	waitpid(pid, NULL, 0);
+
+	/* the target still traps, and the program runs */
+	uprobe_filter_fork();
+	res.target_armed = fork_probe_armed();
+
+	/* let parent know the results */
+	if (write(child->c2p[1], &res, sizeof(res)) != sizeof(res))
+		_exit(1);
+	_exit(0);
+}
+
+/*
+ * Forks a child whose leader exits once the parent has attached, while
+ * another thread carries on.
+ */
+static int spawn_fork_remove(struct child *child)
+{
+	pthread_t thread;
+	char c = 0;
+
+	/* pipe to notify child that the parent has attached */
+	if (pipe(child->go))
+		return -1;
+	/* pipe to notify parent that child is ready, then of the results */
+	if (pipe(child->c2p)) {
+		close(child->go[0]);
+		close(child->go[1]);
+		return -1;
+	}
+
+	child->pid = fork();
+	if (child->pid < 0) {
+		release_child(child);
+		return -1;
+	}
+
+	if (child->pid == 0) {
+		close(child->go[1]);
+		close(child->c2p[0]);
+
+		/* let parent know we are ready */
+		if (write(child->c2p[1], &c, 1) != 1)
+			_exit(1);
+
+		/* wait for parent's kick */
+		if (read(child->go[0], &c, 1) != 1)
+			_exit(1);
+
+		if (pthread_create(&thread, NULL, fork_remove_thread, child))
+			_exit(1);
+		pthread_exit(NULL);
+	}
+
+	/* so that read() sees EOF if the child exits before it writes */
+	close(child->c2p[1]);
+	child->c2p[1] = -1;
+
+	if (read(child->c2p[0], &c, 1) != 1) {
+		release_child(child);
+		return -1;
+	}
+	return 0;
+}
+
+static void test_pid_filter_fork_remove(void)
+{
+	struct uprobe_multi_pid_filter *skel = NULL;
+	struct bpf_link *link = NULL;
+	static struct child child;
+	struct fork_result res;
+	char c = 1;
+
+	memcpy(fork_insn, (void *)uprobe_filter_fork, sizeof(fork_insn));
+
+	if (!ASSERT_OK(spawn_fork_remove(&child), "spawn_fork_remove"))
+		return;
+
+	skel = uprobe_multi_pid_filter__open_and_load();
+	if (!ASSERT_OK_PTR(skel, "uprobe_multi_pid_filter__open_and_load"))
+		goto cleanup;
+
+	skel->bss->pids[0] = child.pid;
+	link = bpf_program__attach_uprobe_multi(skel->progs.uprobe_multi_0,
+						child.pid, "/proc/self/exe",
+						"uprobe_filter_fork", NULL);
+	if (!ASSERT_OK_PTR(link, "bpf_program__attach_uprobe_multi"))
+		goto cleanup;
+
+	if (!ASSERT_EQ(write(child.go[1], &c, 1), 1, "kick"))
+		goto cleanup;
+	if (!ASSERT_EQ(read(child.c2p[0], &res, sizeof(res)), sizeof(res),
+		       "results"))
+		goto cleanup;
+
+	ASSERT_TRUE(res.child_removed, "child_removed");
+	ASSERT_TRUE(res.target_armed, "target_armed");
+	ASSERT_EQ(skel->bss->test[0][0], 1, "pid");
+	ASSERT_EQ(skel->bss->test[0][1], 0, "unknown");
+
+cleanup:
+	bpf_link__destroy(link);
+	release_child(&child);
+	uprobe_multi_pid_filter__destroy(skel);
+}
+
 static void test_session_skel_api(void)
 {
 	struct uprobe_multi_session *skel = NULL;
@@ -1452,6 +1895,8 @@ void test_uprobe_multi_test(void)
 		test_bench_attach_usdt();
 	if (test__start_subtest("attach_api_fails"))
 		test_attach_api_fails();
+	if (test__start_subtest("attach_api_fails_ovl_no_data"))
+		test_attach_api_fails_ovl_no_data();
 	if (test__start_subtest("attach_uprobe_fails"))
 		test_attach_uprobe_fails();
 	if (test__start_subtest("consumers"))
@@ -1460,6 +1905,10 @@ void test_uprobe_multi_test(void)
 		test_pid_filter_process(false);
 	if (test__start_subtest("filter_clone_vm"))
 		test_pid_filter_process(true);
+	if (test__start_subtest("filter_leader_exit"))
+		test_pid_filter_leader_exit();
+	if (test__start_subtest("filter_fork_remove"))
+		test_pid_filter_fork_remove();
 	if (test__start_subtest("session"))
 		test_session_skel_api();
 	if (test__start_subtest("session_single"))

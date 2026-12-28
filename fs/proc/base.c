@@ -182,6 +182,10 @@ struct pid_entry {
 	NOD(NAME, (S_IFREG|(MODE)),			\
 		NULL, &proc_single_file_operations,	\
 		{ .proc_show = show } )
+#define ONE_EXEC(NAME, MODE, show)			\
+	NOD(NAME, (S_IFREG|(MODE)),			\
+		NULL, &proc_single_exec_file_operations,	\
+		{ .proc_show = show } )
 #define ATTR(LSMID, NAME, MODE)				\
 	NOD(NAME, (S_IFREG|(MODE)),			\
 		NULL, &proc_pid_attr_operations,	\
@@ -206,31 +210,10 @@ static unsigned int __init pid_entry_nlink(const struct pid_entry *entries,
 	return count;
 }
 
-static int get_task_root(struct task_struct *task, struct path *root)
-{
-	int result = -ENOENT;
-
-	task_lock(task);
-	if (task->real_fs) {
-		get_fs_root(task->real_fs, root);
-		result = 0;
-	}
-	task_unlock(task);
-	return result;
-}
-
 static int proc_cwd_link(struct dentry *dentry, struct path *path,
 			 struct task_struct *task)
 {
-	int result = -ENOENT;
-
-	task_lock(task);
-	if (task->real_fs) {
-		get_fs_pwd(task->real_fs, path);
-		result = 0;
-	}
-	task_unlock(task);
-	return result;
+	return get_task_pwd(task, path);
 }
 
 static int proc_root_link(struct dentry *dentry, struct path *path,
@@ -780,7 +763,7 @@ static const struct inode_operations proc_def_inode_operations = {
 
 static int proc_single_show(struct seq_file *m, void *v)
 {
-	struct inode *inode = m->private;
+	struct inode *inode = file_inode(m->file);
 	struct pid_namespace *ns = proc_pid_ns(inode->i_sb);
 	struct pid *pid = proc_pid(inode);
 	struct task_struct *task;
@@ -798,7 +781,7 @@ static int proc_single_show(struct seq_file *m, void *v)
 
 static int proc_single_open(struct inode *inode, struct file *filp)
 {
-	return single_open(filp, proc_single_show, inode);
+	return single_open(filp, proc_single_show, NULL);
 }
 
 static const struct file_operations proc_single_file_operations = {
@@ -848,15 +831,35 @@ static int __mem_open(struct inode *inode, struct file *file, unsigned int mode)
 	return 0;
 }
 
+/* private_data for proc_mem_operations */
+struct mem_private {
+	struct mm_struct *mm;
+	/*
+	 * Was the ptrace access check on open bypassed because the opener used
+	 * the same MM (introspection)?
+	 */
+	bool opened_by_owner;
+};
+
 static int mem_open(struct inode *inode, struct file *file)
 {
+	struct mem_private *priv __free(kfree) = kmalloc_obj(struct mem_private);
+
+	if (!priv)
+		return -ENOMEM;
 	if (WARN_ON_ONCE(!(file->f_op->fop_flags & FOP_UNSIGNED_OFFSET)))
 		return -EINVAL;
-	return __mem_open(inode, file, PTRACE_MODE_ATTACH);
+	priv->mm = proc_mem_open(inode, PTRACE_MODE_ATTACH);
+	if (IS_ERR_OR_NULL(priv->mm))
+		return priv->mm ? PTR_ERR(priv->mm) : -ESRCH;
+	priv->opened_by_owner = priv->mm == current->mm;
+	file->private_data = no_free_ptr(priv);
+	return 0;
 }
 
 static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm)
 {
+	struct mem_private *priv = file->private_data;
 	struct task_struct *task;
 	bool ptrace_active = false;
 
@@ -871,16 +874,20 @@ static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm)
 					READ_ONCE(task->parent) == current;
 			put_task_struct(task);
 		}
-		return ptrace_active;
+		if (!ptrace_active)
+			return false;
+		break;
 	default:
-		return true;
+		break;
 	}
+	return security_mem_foll_force(file->f_cred, priv->opened_by_owner) == 0;
 }
 
 static ssize_t mem_rw(struct file *file, char __user *buf,
 			size_t count, loff_t *ppos, int write)
 {
-	struct mm_struct *mm = file->private_data;
+	struct mem_private *priv = file->private_data;
+	struct mm_struct *mm = priv->mm;
 	unsigned long addr = *ppos;
 	ssize_t copied;
 	char *page;
@@ -970,12 +977,21 @@ static int mem_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+static int mem_release_with_private(struct inode *inode, struct file *file)
+{
+	struct mem_private *priv = file->private_data;
+
+	mmdrop(priv->mm);
+	kfree(priv);
+	return 0;
+}
+
 static const struct file_operations proc_mem_operations = {
 	.llseek		= mem_lseek,
 	.read		= mem_read,
 	.write		= mem_write,
 	.open		= mem_open,
-	.release	= mem_release,
+	.release	= mem_release_with_private,
 	.fop_flags	= FOP_UNSIGNED_OFFSET,
 };
 
@@ -1137,10 +1153,11 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 
 	/*
 	 * Make sure we will check other processes sharing the mm if this is
-	 * not vfrok which wants its own oom_score_adj.
+	 * not vfork which wants its own oom_score_adj. A kernel thread only
+	 * borrows the mm it may be on.
 	 * pin the mm so it doesn't go away and get reused after task_unlock
 	 */
-	if (!task->vfork_done) {
+	if (!task->signal->vfork_child && !(task->flags & PF_KTHREAD)) {
 		struct task_struct *p = find_lock_task_mm(task);
 
 		if (p) {
@@ -1170,7 +1187,7 @@ static int __set_oom_adj(struct file *file, int oom_adj, bool legacy)
 				continue;
 
 			task_lock(p);
-			if (!p->vfork_done && process_shares_mm(p, mm)) {
+			if (!p->signal->vfork_child && process_shares_mm(p, mm)) {
 				p->signal->oom_score_adj = oom_adj;
 				if (!legacy && has_capability_noaudit(current, CAP_SYS_RESOURCE))
 					p->signal->oom_score_adj_min = (short)oom_adj;
@@ -1761,16 +1778,7 @@ static const struct file_operations proc_pid_set_comm_operations = {
 static int proc_exe_link(struct dentry *dentry, struct path *exe_path,
 			 struct task_struct *task)
 {
-	struct file *exe_file;
-
-	exe_file = get_task_exe_file(task);
-	if (exe_file) {
-		*exe_path = exe_file->f_path;
-		path_get(&exe_file->f_path);
-		fput(exe_file);
-		return 0;
-	} else
-		return -ENOENT;
+	return get_task_exe_path(task, exe_path);
 }
 
 static int call_proc_get_link(struct dentry *dentry, struct inode *inode, struct path *path_out)
@@ -1973,20 +1981,28 @@ out_unlock:
  * thread exiting situation: Any one of threads should invalidate its
  * '/proc/<tgid>/task/<pid>' dentry before released.
  */
-static struct inode *proc_pid_make_base_inode(struct super_block *sb,
+static struct inode *proc_pid_make_base_inode(struct dentry *dentry,
 				struct task_struct *task, umode_t mode)
 {
 	struct inode *inode;
 	struct proc_inode *ei;
 	struct pid *pid;
 
-	inode = proc_pid_make_inode(sb, task, mode);
+	inode = proc_pid_make_inode(dentry->d_sb, task, mode);
 	if (!inode)
 		return NULL;
 
-	/* Let proc_flush_pid find this directory inode */
 	ei = PROC_I(inode);
 	pid = ei->pid;
+
+	/* de_thread() can have given @task another pid since it was found */
+	if (pid_nr_ns(pid, proc_pid_ns(dentry->d_sb)) !=
+	    name_to_int(&dentry->d_name)) {
+		iput(inode);
+		return NULL;
+	}
+
+	/* Let proc_flush_pid find this directory inode */
 	spin_lock(&pid->lock);
 	hlist_add_head_rcu(&ei->sibling_inodes, &pid->inodes);
 	spin_unlock(&pid->lock);
@@ -2036,6 +2052,143 @@ void pid_update_inode(struct task_struct *task, struct inode *inode)
 }
 
 /*
+ * For files that check access when they're opened but look at the task whenever
+ * they're used. ->self_exec_id names the program: execve() bumps it under
+ * exec_update_lock and all threads share it, also the two that de_thread()
+ * swaps the pid between, so it doesn't matter which task get_proc_task()
+ * returns.
+ */
+
+/* Would the opener of @file be allowed to open it now? */
+static int proc_exec_id_permission(const struct file *file,
+				   struct task_struct *task)
+{
+	struct inode *inode = file_inode(file);
+	int mask = 0;
+
+	if (file->f_mode & FMODE_READ)
+		mask |= MAY_READ;
+	if (file->f_mode & FMODE_WRITE)
+		mask |= MAY_WRITE;
+
+	pid_update_inode(task, inode);
+	scoped_with_creds(file->f_cred)
+		return inode_permission(&nop_mnt_idmap, inode, mask);
+}
+
+/* For ->open(). ->permission() ran without exec_update_lock, so check again. */
+static u64 *proc_exec_id_open(struct inode *inode, struct file *file)
+{
+	struct task_struct *task __free(put_task) = NULL;
+	u64 *exec_id __free(kfree) = NULL;
+	int err;
+
+	exec_id = kzalloc_obj(*exec_id, GFP_KERNEL_ACCOUNT);
+	if (!exec_id)
+		return ERR_PTR(-ENOMEM);
+
+	/* The file won't find the task either, it never comes back. */
+	task = get_proc_task(inode);
+	if (!task)
+		return no_free_ptr(exec_id);
+
+	/* See proc_exec_id_lock(). */
+	if (same_thread_group(task, current)) {
+		*exec_id = task->self_exec_id;
+		return no_free_ptr(exec_id);
+	}
+
+	err = down_read_killable(&task->signal->exec_update_lock);
+	if (err)
+		return ERR_PTR(err);
+	*exec_id = task->self_exec_id;
+	err = proc_exec_id_permission(file, task);
+	up_read(&task->signal->exec_update_lock);
+	if (err)
+		return ERR_PTR(err);
+	return no_free_ptr(exec_id);
+}
+
+int proc_exec_id_single_open(struct inode *inode, struct file *file,
+			     int (*show)(struct seq_file *, void *))
+{
+	u64 *exec_id __free(kfree) = NULL;
+	int err;
+
+	exec_id = proc_exec_id_open(inode, file);
+	if (IS_ERR(exec_id))
+		return PTR_ERR(exec_id);
+
+	err = single_open(file, show, exec_id);
+	if (err)
+		return err;
+
+	retain_and_null_ptr(exec_id);
+	return 0;
+}
+
+int proc_exec_id_single_release(struct inode *inode, struct file *file)
+{
+	struct seq_file *m = file->private_data;
+
+	kfree(m->private);
+	return single_release(inode, file);
+}
+
+int proc_exec_id_dir_open(struct inode *inode, struct file *file)
+{
+	u64 *exec_id = proc_exec_id_open(inode, file);
+
+	if (IS_ERR(exec_id))
+		return PTR_ERR(exec_id);
+
+	file->private_data = exec_id;
+	return 0;
+}
+
+int proc_exec_id_dir_release(struct inode *inode, struct file *file)
+{
+	kfree(file->private_data);
+	return 0;
+}
+
+/*
+ * Pins the task's program until proc_exec_id_unlock(). If it changed since the
+ * open, the file only keeps working if its opener would be allowed to open it
+ * now. Whoever uses the file doesn't count. Our own threads need no lock,
+ * de_thread() waits for them before exec_update_lock is taken.
+ */
+int proc_exec_id_lock(const struct file *file, struct task_struct *task,
+		      u64 *exec_id)
+{
+	int err;
+
+	if (!same_thread_group(task, current)) {
+		err = down_read_killable(&task->signal->exec_update_lock);
+		if (err)
+			return err;
+	}
+
+	if (task->self_exec_id == READ_ONCE(*exec_id))
+		return 0;
+
+	err = proc_exec_id_permission(file, task);
+	if (err) {
+		proc_exec_id_unlock(task);
+		return err;
+	}
+
+	WRITE_ONCE(*exec_id, task->self_exec_id);
+	return 0;
+}
+
+void proc_exec_id_unlock(struct task_struct *task)
+{
+	if (!same_thread_group(task, current))
+		up_read(&task->signal->exec_update_lock);
+}
+
+/*
  * Rewrite the inode's ownerships here because the owning task may have
  * performed a setuid(), etc.
  *
@@ -2064,7 +2217,7 @@ out:
 
 static inline bool proc_inode_is_dead(struct inode *inode)
 {
-	return !proc_pid(inode)->tasks[PIDTYPE_PID].first;
+	return !pid_has_task(proc_pid(inode), PIDTYPE_PID);
 }
 
 int pid_delete_dentry(const struct dentry *dentry)
@@ -3222,12 +3375,42 @@ static int proc_pid_patch_state(struct seq_file *m, struct pid_namespace *ns,
 #endif /* CONFIG_LIVEPATCH */
 
 #ifdef CONFIG_KSM
+/* Like proc_single_file_operations, but the file keeps the exec id. */
+static int proc_single_exec_open(struct inode *inode, struct file *filp)
+{
+	return proc_exec_id_single_open(inode, filp, proc_single_show);
+}
+
+static const struct file_operations proc_single_exec_file_operations = {
+	.open		= proc_single_exec_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= proc_exec_id_single_release,
+};
+
+/* get_task_mm(), unless the task now runs a program the opener can't see */
+static struct mm_struct *proc_single_exec_mm(struct seq_file *m,
+					     struct task_struct *task)
+{
+	struct mm_struct *mm;
+	int err;
+
+	err = proc_exec_id_lock(m->file, task, m->private);
+	if (err)
+		return ERR_PTR(err);
+	mm = get_task_mm(task);
+	proc_exec_id_unlock(task);
+	return mm;
+}
+
 static int proc_pid_ksm_merging_pages(struct seq_file *m, struct pid_namespace *ns,
 				struct pid *pid, struct task_struct *task)
 {
 	struct mm_struct *mm;
 
-	mm = get_task_mm(task);
+	mm = proc_single_exec_mm(m, task);
+	if (IS_ERR(mm))
+		return PTR_ERR(mm);
 	if (mm) {
 		seq_printf(m, "%lu\n", mm->ksm_merging_pages);
 		mmput(mm);
@@ -3241,7 +3424,9 @@ static int proc_pid_ksm_stat(struct seq_file *m, struct pid_namespace *ns,
 	struct mm_struct *mm;
 	int ret = 0;
 
-	mm = get_task_mm(task);
+	mm = proc_single_exec_mm(m, task);
+	if (IS_ERR(mm))
+		return PTR_ERR(mm);
 	if (mm) {
 		seq_printf(m, "ksm_rmap_items %lu\n", mm->ksm_rmap_items);
 		seq_printf(m, "ksm_zero_pages %ld\n", mm_ksm_zero_pages(mm));
@@ -3394,8 +3579,8 @@ static const struct pid_entry tgid_base_stuff[] = {
 	ONE("seccomp_cache", S_IRUSR, proc_pid_seccomp_cache),
 #endif
 #ifdef CONFIG_KSM
-	ONE("ksm_merging_pages",  S_IRUSR, proc_pid_ksm_merging_pages),
-	ONE("ksm_stat",  S_IRUSR, proc_pid_ksm_stat),
+	ONE_EXEC("ksm_merging_pages",  S_IRUSR, proc_pid_ksm_merging_pages),
+	ONE_EXEC("ksm_stat",  S_IRUSR, proc_pid_ksm_stat),
 #endif
 };
 
@@ -3462,7 +3647,7 @@ static struct dentry *proc_pid_instantiate(struct dentry * dentry,
 {
 	struct inode *inode;
 
-	inode = proc_pid_make_base_inode(dentry->d_sb, task,
+	inode = proc_pid_make_base_inode(dentry, task,
 					 S_IFDIR | S_IRUGO | S_IXUGO);
 	if (!inode)
 		return ERR_PTR(-ENOENT);
@@ -3566,8 +3751,10 @@ int proc_pid_readdir(struct file *file, struct dir_context *ctx)
 	struct pid_namespace *pid_ns = proc_pid_ns(file_inode(file)->i_sb);
 	loff_t pos = ctx->pos;
 
-	if (pos >= PID_MAX_LIMIT + TGID_OFFSET)
+	if (pos >= PID_MAX_LIMIT + TGID_OFFSET) {
+		ctx->eof = true;
 		return 0;
+	}
 
 	if (pos == TGID_OFFSET - 2) {
 		if (!dir_emit(ctx, "self", 4, self_inum, DT_LNK))
@@ -3598,6 +3785,7 @@ int proc_pid_readdir(struct file *file, struct dir_context *ctx)
 		}
 	}
 	ctx->pos = PID_MAX_LIMIT + TGID_OFFSET;
+	ctx->eof = true;
 	return 0;
 }
 
@@ -3739,8 +3927,8 @@ static const struct pid_entry tid_base_stuff[] = {
 	ONE("seccomp_cache", S_IRUSR, proc_pid_seccomp_cache),
 #endif
 #ifdef CONFIG_KSM
-	ONE("ksm_merging_pages",  S_IRUSR, proc_pid_ksm_merging_pages),
-	ONE("ksm_stat",  S_IRUSR, proc_pid_ksm_stat),
+	ONE_EXEC("ksm_merging_pages",  S_IRUSR, proc_pid_ksm_merging_pages),
+	ONE_EXEC("ksm_stat",  S_IRUSR, proc_pid_ksm_stat),
 #endif
 };
 
@@ -3773,7 +3961,7 @@ static struct dentry *proc_task_instantiate(struct dentry *dentry,
 	struct task_struct *task, const void *ptr)
 {
 	struct inode *inode;
-	inode = proc_pid_make_base_inode(dentry->d_sb, task,
+	inode = proc_pid_make_base_inode(dentry, task,
 					 S_IFDIR | S_IRUGO | S_IXUGO);
 	if (!inode)
 		return ERR_PTR(-ENOENT);

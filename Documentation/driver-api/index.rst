@@ -79,13 +79,14 @@ Subsystem-specific APIs
 
    80211/index
    acpi/index
+   attestation
    backlight/lp855x-driver.rst
    clk
-   coco/index
    console
    crypto/index
    dmaengine/index
    dpll
+   dpllsim
    edac
    extcon
    firmware/index

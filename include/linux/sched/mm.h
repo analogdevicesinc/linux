@@ -34,7 +34,7 @@ extern struct mm_struct *mm_alloc(void);
  */
 static inline void mmgrab(struct mm_struct *mm)
 {
-	atomic_inc(&mm->mm_count);
+	atomic_long_inc(&mm->mm_count);
 }
 
 static inline void smp_mb__after_mmgrab(void)
@@ -47,11 +47,11 @@ extern void __mmdrop(struct mm_struct *mm);
 static inline void mmdrop(struct mm_struct *mm)
 {
 	/*
-	 * The implicit full barrier implied by atomic_dec_and_test() is
+	 * The implicit full barrier implied by atomic_long_dec_and_test() is
 	 * required by the membarrier system call before returning to
 	 * user-space, after storing to rq->curr.
 	 */
-	if (unlikely(atomic_dec_and_test(&mm->mm_count)))
+	if (unlikely(atomic_long_dec_and_test(&mm->mm_count)))
 		__mmdrop(mm);
 }
 
@@ -74,7 +74,7 @@ static inline void __mmdrop_delayed(struct rcu_head *rhp)
 static inline void mmdrop_sched(struct mm_struct *mm)
 {
 	/* Provides a full memory barrier. See mmdrop() */
-	if (atomic_dec_and_test(&mm->mm_count))
+	if (atomic_long_dec_and_test(&mm->mm_count))
 		call_rcu(&mm->delayed_drop, __mmdrop_delayed);
 }
 #else
@@ -211,33 +211,6 @@ generic_get_unmapped_area_topdown(struct file *filp, unsigned long addr,
 static inline void arch_pick_mmap_layout(struct mm_struct *mm,
 					 const struct rlimit *rlim_stack) {}
 #endif
-
-static inline bool in_vfork(struct task_struct *tsk)
-{
-	bool ret;
-
-	/*
-	 * need RCU to access ->real_parent if CLONE_VM was used along with
-	 * CLONE_PARENT.
-	 *
-	 * We check real_parent->mm == tsk->mm because CLONE_VFORK does not
-	 * imply CLONE_VM
-	 *
-	 * CLONE_VFORK can be used with CLONE_PARENT/CLONE_THREAD and thus
-	 * ->real_parent is not necessarily the task doing vfork(), so in
-	 * theory we can't rely on task_lock() if we want to dereference it.
-	 *
-	 * And in this case we can't trust the real_parent->mm == tsk->mm
-	 * check, it can be false negative. But we do not care, if init or
-	 * another oom-unkillable task does this it should blame itself.
-	 */
-	rcu_read_lock();
-	ret = tsk->vfork_done &&
-			rcu_dereference(tsk->real_parent)->mm == tsk->mm;
-	rcu_read_unlock();
-
-	return ret;
-}
 
 /*
  * Applies per-task gfp context to the given allocation flags.

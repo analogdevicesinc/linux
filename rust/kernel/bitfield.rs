@@ -78,7 +78,8 @@
 //! every value assigned to a field. This ensures that data is never accidentally truncated.
 //!
 //! The macro generates the bitfield type, [`From`] and [`Into`] implementations for its storage
-//! type, as well as [`Debug`] and [`Zeroable`](pin_init::Zeroable) implementations.
+//! type and for any [`Bounded`] with the same number of bits as its storage type, as well as
+//! [`Debug`] and [`Zeroable`](pin_init::Zeroable) implementations.
 //!
 //! For each field, it also generates:
 //!
@@ -249,6 +250,37 @@
 //! assert_eq!(Config::from(0b11).mode(), Err(3));
 //! ```
 //!
+//! ## Nested bitfields
+//!
+//! A bitfield type can be converted from and into any [`Bounded`] with exactly as many bits as
+//! its storage type. Thus, it can be used with `=>` as the type of a field of the same width in
+//! another bitfield:
+//!
+//! ```rust
+//! use kernel::bitfield;
+//!
+//! bitfield! {
+//!     pub struct Version(u8) {
+//!         7:4 major;
+//!         3:0 minor;
+//!     }
+//! }
+//!
+//! bitfield! {
+//!     pub struct Id(u16) {
+//!         15:8 vendor;
+//!         7:0 version => Version;
+//!     }
+//! }
+//!
+//! let id = Id::from_raw(0x10_42);
+//! assert_eq!(id.version().major(), 0x4);
+//! assert_eq!(id.version().minor(), 0x2);
+//!
+//! let id = id.with_version(Version::zeroed().with_const_major::<0x1>());
+//! assert_eq!(id.into_raw(), 0x10_10);
+//! ```
+//!
 //! # Bits outside of declared fields
 //!
 //! Bits of the storage type that are not part of any declared field are preserved by the setter
@@ -346,6 +378,31 @@ macro_rules! bitfield {
             }
         }
 
+        // Conversions from/to any `Bounded` with the exact same width as `$storage`, to allow
+        // infallible nested bitfields.
+
+        impl<T> ::core::convert::From<$crate::num::Bounded<T, { <$storage>::BITS }>> for $name
+        where
+            T: $crate::num::Integer,
+            $storage: ::core::convert::From<$crate::num::Bounded<T, { <$storage>::BITS }>>,
+        {
+            #[inline(always)]
+            fn from(val: $crate::num::Bounded<T, { <$storage>::BITS }>) -> $name {
+                Self::from_raw(val.into())
+            }
+        }
+
+        impl<T> ::core::convert::From<$name> for $crate::num::Bounded<T, { <$storage>::BITS }>
+        where
+            T: $crate::num::Integer,
+            Self: ::core::convert::From<$storage>,
+        {
+            #[inline(always)]
+            fn from(val: $name) -> Self {
+                val.into_raw().into()
+            }
+        }
+
         // SAFETY: `$name` is transparent over `$storage` and `$storage` has no interior mutability.
         unsafe impl $crate::mem::AsRepr for $name {
             // Normalize `$storage` to the canonical repr type in case it is signed.
@@ -386,9 +443,12 @@ macro_rules! bitfield {
         @private_field_accessors $vis:vis $name:ident $storage:ty : $hi:tt:$lo:tt $field:ident
     ) => {
         ::kernel::macros::paste!(
+        #[doc = concat!("Bit range of the `", stringify!($field), "` field.")]
         $vis const [<$field:upper _RANGE>]: ::core::ops::RangeInclusive<u8> = $lo..=$hi;
+        #[doc = concat!("Bit mask of the `", stringify!($field), "` field.")]
         $vis const [<$field:upper _MASK>]: $storage =
             ((((1 << $hi) - 1) << 1) + 1) - ((1 << $lo) - 1);
+        #[doc = concat!("Bit shift of the `", stringify!($field), "` field.")]
         $vis const [<$field:upper _SHIFT>]: u32 = $lo;
         );
 
@@ -653,6 +713,14 @@ mod tests {
         }
     }
 
+    bitfield! {
+        struct TestNested(u32) {
+            31:16     field_31_16 => TestU16;
+            15:8      field_15_8;
+            7:0       field_7_0 => TestU8;
+        }
+    }
+
     // Single and multi-bit fields basic access.
     #[test]
     fn test_basic_access() {
@@ -768,6 +836,21 @@ mod tests {
         // `field_15_12` is 4 bits wide (0-15); `MemoryType` only covers 0-3, so 4-15 return `Err`.
         let raw = (val.into_raw() & !::kernel::bits::genmask_u64(12..=15)) | (0x7 << 12);
         assert_eq!(TestU64::from_raw(raw).field_15_12(), Err(0x7));
+    }
+
+    // `=>` conversion from/to another bitfield with the same width as the field.
+    #[test]
+    fn test_nested_bitfield() {
+        let val = TestNested::from_raw(0x42AB_00AF);
+        assert_eq!(val.field_31_16(), TestU16::from_raw(0x42AB));
+        assert_eq!(val.field_31_16().field_15_8(), 0x42);
+        assert_eq!(val.field_7_0(), TestU8::from_raw(0xAF));
+        assert_eq!(val.field_7_0().field_7_4(), 0xA);
+
+        let val = val
+            .with_field_31_16(TestU16::zeroed().with_const_field_3_1::<0x5>())
+            .with_field_7_0(TestU8::zeroed().with_field_0(true));
+        assert_eq!(val.into_raw(), 0x000A_0001);
     }
 
     // Test that setting an overlapping field affects the overlapped one as expected.

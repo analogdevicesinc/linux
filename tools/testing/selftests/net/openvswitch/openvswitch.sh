@@ -68,6 +68,24 @@ ovs_wait() {
 	return 1
 }
 
+# Called indirectly by ovs_wait during namespace cleanup.
+# shellcheck disable=SC2329
+ovs_netns_pids_gone() {
+	[ -z "$(ip netns pids "$1" 2>/dev/null)" ]
+}
+
+# Registered as a deferred command by ovs_add_netns_and_veths.
+# shellcheck disable=SC2329
+ovs_cleanup_netns() {
+	local netns=$1
+	local pid
+
+	for pid in $(ip netns pids "$netns" 2>/dev/null); do
+		kill -TERM "$pid" 2>/dev/null || true
+	done
+	ovs_wait ovs_netns_pids_gone "$netns" || true
+}
+
 ovs_base=`pwd`
 sbxs=
 sbx_add () {
@@ -160,10 +178,12 @@ ovs_spawn_daemon() {
 	ovs_netns_spawn_daemon $sbx "_default" $*
 }
 
+# Called by test functions dispatched indirectly by run_test.
+# shellcheck disable=SC2329
 ovs_add_netns_and_veths () {
 	info "Adding netns attached: sbx:$1 dp:$2 {$3, $4, $5}"
 	ovs_sbx "$1" ip netns add "$3" || return 1
-	on_exit "ovs_sbx $1 ip netns del $3"
+	on_exit "ovs_sbx $1 ovs_cleanup_netns $3; ovs_sbx $1 ip netns del $3"
 	ovs_sbx "$1" ip link add "$4" type veth peer name "$5" || return 1
 	on_exit "ovs_sbx $1 ip link del $4 >/dev/null 2>&1"
 	ovs_sbx "$1" ip link set "$4" up || return 1
@@ -236,7 +256,7 @@ ovs_drop_reason_count()
 	local reason=$1
 
 	local perf_output=`perf script -i ${ovs_dir}/perf.data -F trace:event,trace`
-	local pattern="skb:kfree_skb:.*reason: $reason"
+	local pattern="skb:kfree_skb:.*reason: $reason$"
 
 	return `echo "$perf_output" | grep "$pattern" | wc -l`
 }
@@ -900,15 +920,6 @@ test_psample() {
 # - drop packets and verify the right drop reason is reported
 test_drop_reason() {
 	which perf >/dev/null 2>&1 || return $ksft_skip
-	which pahole >/dev/null 2>&1 || return $ksft_skip
-
-	ovs_drop_subsys=$(pahole -C skb_drop_reason_subsys |
-			      awk '/OPENVSWITCH/ { print $3; }' |
-			      tr -d ,)
-	if [ -z "$ovs_drop_subsys" ]; then
-		info "failed to get OVS drop subsys ID"
-		return $ksft_skip
-	fi
 
 	sbx_add "test_drop_reason" || return $?
 
@@ -952,7 +963,7 @@ test_drop_reason() {
 		"in_port(2),eth(),eth_type(0x0800),ipv4(src=172.31.110.20,proto=1),icmp()" 'drop'
 
 	ovs_drop_record_and_run "test_drop_reason" ip netns exec client ping -c 2 172.31.110.20
-	ovs_drop_reason_count 0x${ovs_drop_subsys}0001 # OVS_DROP_FLOW_ACTION
+	ovs_drop_reason_count OVS_DROP_LAST_ACTION
 	if [[ "$?" -ne "2" ]]; then
 		info "Did not detect expected drops: $?"
 		return 1
@@ -969,7 +980,7 @@ test_drop_reason() {
 
 	ovs_drop_record_and_run \
             "test_drop_reason" ip netns exec client nc -i 1 -zuv 172.31.110.20 6000
-	ovs_drop_reason_count 0x${ovs_drop_subsys}0004 # OVS_DROP_EXPLICIT_ACTION_ERROR
+	ovs_drop_reason_count OVS_DROP_EXPLICIT_WITH_ERROR
 	if [[ "$?" -ne "1" ]]; then
 		info "Did not detect expected explicit error drops: $?"
 		return 1
@@ -977,7 +988,7 @@ test_drop_reason() {
 
 	ovs_drop_record_and_run \
             "test_drop_reason" ip netns exec client nc -i 1 -zuv 172.31.110.20 7000
-	ovs_drop_reason_count 0x${ovs_drop_subsys}0003 # OVS_DROP_EXPLICIT_ACTION
+	ovs_drop_reason_count OVS_DROP_EXPLICIT
 	if [[ "$?" -ne "1" ]]; then
 		info "Did not detect expected explicit drops: $?"
 		return 1

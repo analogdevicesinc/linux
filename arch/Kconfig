@@ -291,6 +291,12 @@ config HAVE_OPTPROBES
 config HAVE_KPROBES_ON_FTRACE
 	bool
 
+config HAVE_ARCH_TRAMPOLINE_KPROBE
+	bool
+	help
+	  Select this if the architecture implements a kretprobe or rethook
+	  trampoline using a kprobe and provides arch_trampoline_kprobe().
+
 config ARCH_CORRECT_STACKTRACE_ON_KRETPROBE
 	bool
 	help
@@ -1079,6 +1085,14 @@ config HAVE_IRQ_TIME_ACCOUNTING
 
 config HAVE_PV_STEAL_CLOCK_GEN
 	bool
+
+config HAVE_CPUTIME_STEAL
+	bool
+	default y if HAVE_PV_STEAL_CLOCK_GEN
+	help
+	  Selected directly by config PARAVIRT through HAVE_PV_STEAL_CLOCK_GEN
+	  or directly by architectures that have their own CPUTIME_STEAL
+	  accounting.
 
 config HAVE_MOVE_PUD
 	bool

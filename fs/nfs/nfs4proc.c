@@ -1292,14 +1292,14 @@ static bool nfs4_clear_cap_atomic_open_v1(struct nfs_server *server,
 
 static fmode_t _nfs4_ctx_to_accessmode(const struct nfs_open_context *ctx)
 {
-	 return ctx->mode & (FMODE_READ|FMODE_WRITE|FMODE_EXEC);
+	return ctx->mode & (FMODE_READ|FMODE_WRITE|NFS_FMODE_EXEC);
 }
 
 static fmode_t _nfs4_ctx_to_openmode(const struct nfs_open_context *ctx)
 {
 	fmode_t ret = ctx->mode & (FMODE_READ|FMODE_WRITE);
 
-	return (ctx->mode & FMODE_EXEC) ? FMODE_READ | ret : ret;
+	return (ctx->mode & NFS_FMODE_EXEC) ? FMODE_READ | ret : ret;
 }
 
 static u32
@@ -2702,7 +2702,7 @@ static int nfs4_opendata_access(const struct cred *cred,
 		return 0;
 
 	mask = 0;
-	if (fmode & FMODE_EXEC) {
+	if (fmode & NFS_FMODE_EXEC) {
 		/* ONLY check for exec rights */
 		if (S_ISDIR(state->inode->i_mode))
 			mask = NFS4_ACCESS_LOOKUP;
@@ -6674,9 +6674,16 @@ int nfs4_proc_setclientid(struct nfs_client *clp, u32 program,
 
 	status = nfs4_call_sync_custom(&task_setup_data);
 	if (setclientid.sc_cred) {
-		kfree(clp->cl_acceptor);
-		clp->cl_acceptor = rpcauth_stringify_acceptor(setclientid.sc_cred);
+		char *acceptor, *old;
+
+		acceptor = rpcauth_stringify_acceptor(setclientid.sc_cred);
 		put_rpccred(setclientid.sc_cred);
+		/* Serialize updates to cl_acceptor */
+		spin_lock(&clp->cl_lock);
+		old = rcu_replace_pointer(clp->cl_acceptor, acceptor,
+					  lockdep_is_held(&clp->cl_lock));
+		spin_unlock(&clp->cl_lock);
+		kfree_rcu_mightsleep(old);
 	}
 
 	if (status == 0)
@@ -10170,6 +10177,7 @@ nfs4_proc_layoutcommit(struct nfs4_layoutcommit_data *data, bool sync)
 			return -EAGAIN;
 		}
 		task_setup_data.flags = RPC_TASK_ASYNC;
+		task_setup_data.workqueue = nfsiod_workqueue;
 	}
 	nfs4_init_sequence(NFS_SERVER(data->args.inode)->nfs_client,
 			   &data->args.seq_args, &data->res.seq_res, 1, 0);
@@ -10180,7 +10188,11 @@ nfs4_proc_layoutcommit(struct nfs4_layoutcommit_data *data, bool sync)
 		status = task->tk_status;
 	trace_nfs4_layoutcommit(data->args.inode, &data->args.stateid, status);
 	dprintk("%s: status %d\n", __func__, status);
-	rpc_put_task(task);
+	/* An asynchronous caller may be writeback: don't run rpc_release() here */
+	if (sync)
+		rpc_put_task(task);
+	else
+		rpc_put_task_async(task);
 	return status;
 }
 

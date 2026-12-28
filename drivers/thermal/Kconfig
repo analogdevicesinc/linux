@@ -362,6 +362,7 @@ config SUN8I_THERMAL
 	depends on NVMEM
 	depends on OF
 	depends on RESET_CONTROLLER
+	select REGMAP_MMIO
 	help
 	  Support for the sun8i thermal sensor driver into the Linux thermal
 	  framework.
@@ -391,7 +392,7 @@ config KIRKWOOD_THERMAL
 
 config DOVE_THERMAL
 	tristate "Temperature sensor on Marvell Dove SoCs"
-	depends on ARCH_DOVE || MACH_DOVE || COMPILE_TEST
+	depends on MACH_DOVE || COMPILE_TEST
 	depends on HAS_IOMEM
 	depends on OF
 	help
@@ -413,6 +414,7 @@ config ARMADA_THERMAL
 	depends on ARCH_MVEBU || COMPILE_TEST
 	depends on HAS_IOMEM
 	depends on OF
+	select REGMAP_MMIO
 	help
 	  Enable this option if you want to have support for thermal management
 	  controller present in Marvell EBU Armada SoCs (370,375,XP,38x,7K,8K).

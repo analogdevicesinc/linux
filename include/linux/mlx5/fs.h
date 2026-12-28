@@ -115,6 +115,7 @@ enum mlx5_flow_namespace_type {
 	MLX5_FLOW_NAMESPACE_RDMA_TX_MACSEC,
 	MLX5_FLOW_NAMESPACE_RDMA_TRANSPORT_RX,
 	MLX5_FLOW_NAMESPACE_RDMA_TRANSPORT_TX,
+	MLX5_FLOW_NAMESPACE_NIC_RX_CLASS,
 };
 
 enum {
@@ -145,7 +146,8 @@ enum fs_flow_table_type {
 	FS_FT_FDB_TX		= 0xb,
 	FS_FT_RDMA_TRANSPORT_RX	= 0xd,
 	FS_FT_RDMA_TRANSPORT_TX	= 0xe,
-	FS_FT_MAX_TYPE = FS_FT_RDMA_TRANSPORT_TX,
+	FS_FT_NIC_RX_CLASS	= 0xf,
+	FS_FT_MAX_TYPE = FS_FT_NIC_RX_CLASS,
 };
 
 struct mlx5_pkt_reformat;
@@ -256,6 +258,27 @@ struct mlx5_flow_table *
 mlx5_create_lag_demux_flow_table(struct mlx5_flow_namespace *ns,
 				 struct mlx5_flow_table_attr *ft_attr);
 int mlx5_destroy_flow_table(struct mlx5_flow_table *ft);
+
+#ifdef CONFIG_MLX5_CORE_EN
+struct mlx5_flow_table *
+mlx5_create_dest_alias_ft(struct mlx5_flow_namespace *ns,
+			  struct mlx5_flow_table_attr *ft_attr,
+			  struct mlx5_flow_table *remote_ft, u32 *alias_id);
+void mlx5_destroy_dest_alias_ft(struct mlx5_flow_table *ft, u32 alias_id);
+#else
+static inline struct mlx5_flow_table *
+mlx5_create_dest_alias_ft(struct mlx5_flow_namespace *ns,
+			  struct mlx5_flow_table_attr *ft_attr,
+			  struct mlx5_flow_table *remote_ft, u32 *alias_id)
+{
+	return ERR_PTR(-EOPNOTSUPP);
+}
+
+static inline void mlx5_destroy_dest_alias_ft(struct mlx5_flow_table *ft,
+					      u32 alias_id)
+{
+}
+#endif
 
 /* inbox should be set with the following values:
  * start_flow_index

@@ -247,6 +247,18 @@ static void zonefs_inode_update_mode(struct inode *inode)
 	z->z_mode = inode->i_mode;
 }
 
+/*
+ * Refuse writes after an error. SB_RDONLY needs s_umount and a remount, set on
+ * a frozen file system it makes thaw_super() leave s_writers locked.
+ */
+void zonefs_set_emergency_ro(struct super_block *sb)
+{
+	if (sb_rdonly(sb) || !sb_set_emergency_ro(sb))
+		return;
+
+	zonefs_warn(sb, "remounting filesystem read-only\n");
+}
+
 static int zonefs_io_error_cb(struct blk_zone *zone, unsigned int idx,
 			      void *data)
 {
@@ -339,13 +351,11 @@ static void zonefs_handle_io_error(struct inode *inode, struct blk_zone *zone,
 		z->z_flags &= ~ZONEFS_ZONE_OPEN;
 
 	/*
-	 * If error=remount-ro was specified, any error result in remounting
-	 * the volume as read-only.
+	 * If error=remount-ro was specified, any error makes the volume
+	 * read-only.
 	 */
-	if ((sbi->s_mount_opts & ZONEFS_MNTOPT_ERRORS_RO) && !sb_rdonly(sb)) {
-		zonefs_warn(sb, "remounting filesystem read-only\n");
-		sb->s_flags |= SB_RDONLY;
-	}
+	if (sbi->s_mount_opts & ZONEFS_MNTOPT_ERRORS_RO)
+		zonefs_set_emergency_ro(sb);
 
 	/*
 	 * Update block usage stats and the inode size  to prevent access to
@@ -404,8 +414,7 @@ void __zonefs_io_error(struct inode *inode, bool write)
 	if (ret != 1) {
 		zonefs_err(sb, "Get inode %llu zone information failed %d\n",
 			   inode->i_ino, ret);
-		zonefs_warn(sb, "remounting filesystem read-only\n");
-		sb->s_flags |= SB_RDONLY;
+		zonefs_set_emergency_ro(sb);
 		return;
 	}
 
@@ -529,6 +538,8 @@ static int zonefs_show_options(struct seq_file *seq, struct dentry *root)
 		seq_puts(seq, ",errors=zone-offline");
 	if (sbi->s_mount_opts & ZONEFS_MNTOPT_ERRORS_REPAIR)
 		seq_puts(seq, ",errors=repair");
+	if (sbi->s_mount_opts & ZONEFS_MNTOPT_EXPLICIT_OPEN)
+		seq_puts(seq, ",explicit-open");
 
 	return 0;
 }
@@ -1173,6 +1184,7 @@ static int zonefs_read_super(struct super_block *sb)
 	}
 
 	import_uuid(&sbi->s_uuid, super->s_uuid);
+	super_set_uuid(sb, super->s_uuid, ZONEFS_UUID_SIZE);
 	ret = 0;
 
 free_super:
@@ -1395,7 +1407,10 @@ static int zonefs_init_fs_context(struct fs_context *fc)
 	ctx = kzalloc_obj(struct zonefs_context);
 	if (!ctx)
 		return -ENOMEM;
-	ctx->s_mount_opts = ZONEFS_MNTOPT_ERRORS_RO;
+	if (fc->purpose == FS_CONTEXT_FOR_RECONFIGURE)
+		ctx->s_mount_opts = ZONEFS_SB(fc->root->d_sb)->s_mount_opts;
+	else
+		ctx->s_mount_opts = ZONEFS_MNTOPT_ERRORS_RO;
 	fc->ops = &zonefs_context_ops;
 	fc->fs_private = ctx;
 

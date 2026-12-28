@@ -1364,8 +1364,8 @@ static int i2s_create_secondary_device(struct samsung_i2s_priv *priv)
 
 	ret = device_attach(&pdev_sec->dev);
 	if (ret <= 0) {
-		platform_device_unregister(priv->pdev_sec);
 		dev_info(&pdev_sec->dev, "device_attach() failed\n");
+		platform_device_unregister(pdev_sec);
 		return ret;
 	}
 
@@ -1740,6 +1740,7 @@ static struct platform_driver samsung_i2s_driver = {
 		.name = "samsung-i2s",
 		.of_match_table = of_match_ptr(exynos_i2s_match),
 		.pm = pm_ptr(&samsung_i2s_pm),
+		.support_driver_override = true,
 	},
 };
 

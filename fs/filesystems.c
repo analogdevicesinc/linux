@@ -247,7 +247,7 @@ static void invalidate_filesystems_string(void)
 
 	lockdep_assert_held_write(&file_systems_lock);
 	file_systems_gen++;
-	old = rcu_replace_pointer(file_systems_string, NULL,
+	old = rcu_replace_pointer(file_systems_string, (struct file_systems_string *)NULL,
 			   lockdep_is_held(&file_systems_lock));
 	if (old)
 		kfree_rcu(old, rcu);
@@ -283,7 +283,8 @@ retry:
 	new->string[newlen] = '\0';
 
 	spin_lock(&file_systems_lock);
-	old = file_systems_string;
+	old = rcu_dereference_protected(file_systems_string,
+					lockdep_is_held(&file_systems_lock));
 
 	/*
 	 * Did someone beat us to it?
@@ -370,10 +371,10 @@ static int __init proc_filesystems_init(void)
 {
 	struct proc_dir_entry *pde;
 
-	pde = proc_create_single("filesystems", 0, NULL, filesystems_proc_show);
+	pde = proc_create_single_permanent("filesystems", 0, NULL,
+					   filesystems_proc_show);
 	if (!pde)
 		return -ENOMEM;
-	proc_make_permanent(pde);
 	return 0;
 }
 module_init(proc_filesystems_init);

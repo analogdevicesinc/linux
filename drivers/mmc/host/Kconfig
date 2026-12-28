@@ -330,7 +330,7 @@ config MMC_SDHCI_ESDHC_IMX
 
 config MMC_SDHCI_DOVE
 	tristate "SDHCI support on Marvell's Dove SoC"
-	depends on ARCH_DOVE || MACH_DOVE || COMPILE_TEST
+	depends on MACH_DOVE || COMPILE_TEST
 	depends on MMC_SDHCI_PLTFM
 	select MMC_SDHCI_IO_ACCESSORS
 	help
@@ -504,6 +504,7 @@ config MMC_MESON_MX_SDHC
 	depends on (ARM && ARCH_MESON) || COMPILE_TEST
 	depends on COMMON_CLK
 	depends on OF
+	select REGMAP_MMIO
 	help
 	  This selects support for the SDHC Host Controller on
 	  Amlogic Meson6, Meson8, Meson8b and Meson8m2 SoCs.
@@ -692,7 +693,7 @@ config MMC_SPI
 
 config MMC_SDRICOH_CS
 	tristate "MMC/SD driver for Ricoh Bay1Controllers"
-	depends on PCI && PCMCIA
+	depends on PCI && PCMCIA && CARDBUS
 	help
 	  Say Y here if your Notebook reports a Ricoh Bay1Controller PCMCIA
 	  card whenever you insert a MMC or SD card into the card slot.
@@ -941,13 +942,6 @@ config MMC_WMT
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called wmt-sdmmc.
-
-config MMC_USDHI6ROL0
-	tristate "Renesas USDHI6ROL0 SD/SDIO Host Controller support"
-	depends on HAS_DMA
-	help
-	  This selects support for the Renesas USDHI6ROL0 SD/SDIO
-	  Host Controller
 
 config MMC_REALTEK_PCI
 	tristate "Realtek PCI-E SD/MMC Card Interface Driver"

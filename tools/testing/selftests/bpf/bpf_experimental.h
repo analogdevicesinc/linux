@@ -26,21 +26,21 @@ extern void bpf_iter_task_vma_destroy(struct bpf_iter_task_vma *it) __ksym;
 /* Description
  *	Throw a BPF exception from the program, immediately terminating its
  *	execution and unwinding the stack. The supplied 'cookie' parameter
- *	will be the return value of the program when an exception is thrown,
- *	and the default exception callback is used. Otherwise, if an exception
- *	callback is set using the '__exception_cb(callback)' declaration tag
- *	on the main program, the 'cookie' parameter will be the callback's only
- *	input argument.
+ *	will be the return value of the program when an exception is thrown.
+ *	Otherwise, if an exception callback is set using the
+ *	'__exception_cb(callback)' declaration tag on the main program, the
+ *	'cookie' parameter will be the callback's only input argument.
  *
- *	Thus, in case of default exception callback, 'cookie' is subjected to
+ *	Thus, without an exception callback, 'cookie' is subjected to
  *	constraints on the program's return value (as with R0 on exit).
  *	Otherwise, the return value of the marked exception callback will be
  *	subjected to the same checks.
+ *	A throw in an async callback ends that callback alone. A throw in the
+ *	exception callback ends the program with 'cookie', checked like R0.
  *
- *	Note that throwing an exception with lingering resources (locks,
- *	references, etc.) will lead to a verification error.
- *
- *	Note that callbacks *cannot* call this helper.
+ *	Each frame releases the resources that it holds (locks, references,
+ *	etc.) on the way, in a landing pad that the verifier emits. If it
+ *	cannot tell what a frame holds there is a verification error.
  * Returns
  *	Never.
  * Throws
@@ -367,11 +367,16 @@ extern int bpf_cgroup_read_xattr(struct cgroup *cgroup, const char *name__str,
 extern int bpf_sock_read_xattr(struct socket *sock, const char *name__str,
 			       struct bpf_dynptr *value_p) __weak __ksym;
 
+extern bool CONFIG_HAS_SEPARATE_PREEMPT_RESCHED_BITS __kconfig __weak;
+
+/* A trivial macro to make NMI_BITS exactly the same as in <linux/preempt.h> */
+#define IS_ENABLED(cfg)	((cfg) ? 1 : 0)
+
 #define PREEMPT_BITS	8
 #define SOFTIRQ_BITS	8
 #define HARDIRQ_DISABLE_BITS	8
 #define HARDIRQ_BITS	4
-#define NMI_BITS	1
+#define NMI_BITS	(1 + 3*IS_ENABLED(CONFIG_HAS_SEPARATE_PREEMPT_RESCHED_BITS))
 
 #define PREEMPT_SHIFT	0
 #define SOFTIRQ_SHIFT	(PREEMPT_SHIFT + PREEMPT_BITS)

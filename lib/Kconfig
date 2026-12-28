@@ -349,19 +349,16 @@ config XARRAY_MULTI
 	  Support entries which occupy multiple consecutive indices in the
 	  XArray.
 
-config ASSOCIATIVE_ARRAY
-	bool
+config XARRAY_RUST
+	bool "Rust XArray (EXPERIMENTAL)"
+	depends on RUST
+	depends on EXPERT
 	help
-	  Generic associative array.  Can be searched and iterated over whilst
-	  it is being modified.  It is also reasonably quick to search and
-	  modify.  The algorithms are non-recursive, and the trees are highly
-	  capacious.
+	  This builds the Rust implementation of the XArray (kernel::rxarray).
+	  It is an experimental reference implementation under evaluation and does
+	  not yet cover every feature of the C XArray.
 
-	  See:
-
-		Documentation/core-api/assoc_array.rst
-
-	  for more information.
+	  If unsure, say N.
 
 config CLOSURES
 	bool
@@ -457,15 +454,6 @@ config MPILIB
 	  Multiprecision maths library from GnuPG.
 	  It is used to implement RSA digital signature verification,
 	  which is used by IMA/EVM digital signature extension.
-
-config SIGNATURE
-	tristate
-	depends on KEYS
-	select CRYPTO_LIB_SHA1
-	select MPILIB
-	help
-	  Digital signature verification. Currently only RSA is supported.
-	  Implementation is done using GnuPG MPI library
 
 config DIMLIB
 	tristate
@@ -609,6 +597,21 @@ config GENERIC_LIB_CMPDI2
 	bool
 
 config GENERIC_LIB_UCMPDI2
+	bool
+
+config GENERIC_LIB_DIVSI3
+	bool
+
+config GENERIC_LIB_MODSI3
+	bool
+
+config GENERIC_LIB_UDIVSI3
+	bool
+
+config GENERIC_LIB_UMODSI3
+	bool
+
+config GENERIC_LIB_MULSI3
 	bool
 
 config GENERIC_LIB_DEVMEM_IS_ALLOWED

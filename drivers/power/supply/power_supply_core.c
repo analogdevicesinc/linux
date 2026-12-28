@@ -901,7 +901,7 @@ int power_supply_get_battery_info(struct power_supply *psy,
 			goto out_put_node;
 		}
 		proplen = fwnode_property_count_u32(fwnode, propname);
-		if (proplen < 0 || proplen % 2 != 0) {
+		if (proplen <= 0 || proplen % 2 != 0) {
 			dev_err(&psy->dev, "failed to get %s\n", propname);
 			power_supply_put_battery_info(psy, info);
 			err = -EINVAL;
@@ -1373,15 +1373,36 @@ bool power_supply_ext_has_property(const struct power_supply_ext *psy_ext,
 	return false;
 }
 
-bool power_supply_has_property(struct power_supply *psy,
-			       enum power_supply_property psp)
+/**
+ * power_supply_has_property_direct - Check if a power supply property exists
+ *				      without checking for extensions
+ * @psy: The power supply
+ * @psp: The power supply property to check
+ *
+ * Check if a given power supply supports a given power supply property without
+ * taking into account any power supply extensions registered on said power supply.
+ * This is mostly useful for determining if a power supply extension should be
+ * registered for the power supply or not.
+ *
+ * Return: True if the given property exists or false if not.
+ */
+bool power_supply_has_property_direct(struct power_supply *psy, enum power_supply_property psp)
 {
-	struct power_supply_ext_registration *reg;
-
 	if (psy_desc_has_property(psy->desc, psp))
 		return true;
 
 	if (power_supply_battery_info_has_prop(psy->battery_info, psp))
+		return true;
+
+	return false;
+}
+EXPORT_SYMBOL_GPL(power_supply_has_property_direct);
+
+bool power_supply_has_property(struct power_supply *psy, enum power_supply_property psp)
+{
+	struct power_supply_ext_registration *reg;
+
+	if (power_supply_has_property_direct(psy, psp))
 		return true;
 
 	power_supply_for_each_extension(reg, psy) {
@@ -1966,8 +1987,8 @@ void power_supply_unregister(struct power_supply *psy)
 	scoped_guard(rwsem_write, &psy->epc_sem)
 		psy->removing = true;
 
-	cancel_work_sync(&psy->changed_work);
 	cancel_delayed_work_sync(&psy->deferred_register_work);
+	cancel_work_sync(&psy->changed_work);
 	sysfs_remove_link(&psy->dev.kobj, "powers");
 	power_supply_remove_hwmon_sysfs(psy);
 	power_supply_remove_triggers(psy);

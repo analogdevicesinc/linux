@@ -18,8 +18,6 @@
 #define IONIC_ADMIN_BUSY_RETRY_COUNT	2000
 #define IONIC_ADMIN_BUSY_RETRY_MS	1
 
-/* admin queue will be considered failed if a command takes longer */
-#define IONIC_ADMIN_TIMEOUT	(HZ * 2)
 #define IONIC_ADMIN_WARN	(HZ / 8)
 
 /* will poll for admin cq to tolerate and report from missed event */
@@ -27,6 +25,11 @@
 
 /* work queue for polling the event queue and admin cq */
 struct workqueue_struct *ionic_evt_workq;
+
+static unsigned long ionic_admin_timeout(struct ionic_ibdev *dev)
+{
+	return HZ * ionic_cmd_timeout(dev->lif_cfg.lif);
+}
 
 static void ionic_admin_timedout(struct ionic_aq *aq)
 {
@@ -294,7 +297,7 @@ static void ionic_admin_dwork(struct work_struct *ws)
 		}
 
 		if (time_is_after_eq_jiffies(aq->stamp +
-					     IONIC_ADMIN_TIMEOUT)) {
+					     ionic_admin_timeout(dev))) {
 			/* Timeout threshold not met */
 			ibdev_dbg(&dev->ibdev, "no progress after %ums\n",
 				  (u32)jiffies_to_msecs(jiffies - aq->stamp));
@@ -702,8 +705,8 @@ static void ionic_flush_qs(struct ionic_ibdev *dev)
 
 	list_for_each_entry_safe(qp, qp_tmp, &flush_list, ibkill_flush_ent) {
 		ionic_flush_qp(dev, qp);
-		kref_put(&qp->qp_kref, ionic_qp_complete);
 		list_del(&qp->ibkill_flush_ent);
+		kref_put(&qp->qp_kref, ionic_qp_complete);
 	}
 
 	/* Notify completions */
@@ -716,8 +719,8 @@ static void ionic_flush_qs(struct ionic_ibdev *dev)
 
 	list_for_each_entry_safe(cq, cq_tmp, &flush_list, ibkill_flush_ent) {
 		ionic_notify_flush_cq(cq);
-		kref_put(&cq->cq_kref, ionic_cq_complete);
 		list_del(&cq->ibkill_flush_ent);
+		kref_put(&cq->cq_kref, ionic_cq_complete);
 	}
 }
 
@@ -763,7 +766,7 @@ static void ionic_kill_ibdev(struct ionic_ibdev *dev, bool fatal_path)
 	atomic_set(&dev->admin_state, IONIC_ADMIN_KILLED);
 }
 
-void ionic_kill_rdma_admin(struct ionic_ibdev *dev, bool fatal_path)
+static void __ionic_kill_rdma_admin(struct ionic_ibdev *dev, bool fatal_path)
 {
 	enum ionic_admin_state old_state;
 	unsigned long irqflags = 0;
@@ -810,12 +813,18 @@ void ionic_kill_rdma_admin(struct ionic_ibdev *dev, bool fatal_path)
 	ionic_kill_ibdev(dev, fatal_path);
 }
 
+void ionic_kill_rdma_admin(struct ionic_ibdev *dev, bool fatal_path)
+{
+	__ionic_kill_rdma_admin(dev, fatal_path);
+	cancel_work_sync(&dev->reset_work);
+}
+
 static void ionic_reset_work(struct work_struct *ws)
 {
 	struct ionic_ibdev *dev =
 		container_of(ws, struct ionic_ibdev, reset_work);
 
-	ionic_kill_rdma_admin(dev, true);
+	__ionic_kill_rdma_admin(dev, true);
 }
 
 static bool ionic_next_eqe(struct ionic_eq *eq, struct ionic_v1_eqe *eqe)
@@ -1140,7 +1149,7 @@ static struct ionic_eq *ionic_create_eq(struct ionic_ibdev *dev, int eqid)
 err_cmd:
 	eq->enable = false;
 	free_irq(eq->irq, eq);
-	flush_work(&eq->work);
+	cancel_work_sync(&eq->work);
 err_irq:
 	ionic_intr_free(dev->lif_cfg.lif, eq->intr);
 err_intr:
@@ -1157,7 +1166,7 @@ static void ionic_destroy_eq(struct ionic_eq *eq)
 
 	eq->enable = false;
 	free_irq(eq->irq, eq);
-	flush_work(&eq->work);
+	cancel_work_sync(&eq->work);
 
 	ionic_intr_free(dev->lif_cfg.lif, eq->intr);
 	ionic_queue_destroy(&eq->q, dev->lif_cfg.hwdev);
@@ -1307,9 +1316,9 @@ void ionic_destroy_rdma_admin(struct ionic_ibdev *dev)
 
 			cancel_work_sync(&aq->work);
 
-			__ionic_destroy_rdma_adminq(dev, aq);
 			if (vcq)
 				ionic_destroy_rdma_admincq(dev, vcq);
+			__ionic_destroy_rdma_adminq(dev, aq);
 		}
 
 		kfree(dev->aq_vec);
