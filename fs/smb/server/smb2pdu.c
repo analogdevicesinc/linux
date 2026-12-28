@@ -9308,7 +9308,7 @@ static int smb2_create_link(struct ksmbd_work *work,
 	} else {
 		if (file_info->ReplaceIfExists) {
 			rc = ksmbd_vfs_remove_file(work, &path);
-			if (rc) {
+			if (rc && rc != -EACCES && rc != -ENOMEM) {
 				rc = -EINVAL;
 				ksmbd_debug(SMB, "cannot delete %s\n",
 					    link_name);

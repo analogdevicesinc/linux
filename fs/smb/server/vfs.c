@@ -649,6 +649,18 @@ int ksmbd_vfs_fsync(struct ksmbd_work *work, u64 fid, u64 p_id)
 	return err;
 }
 
+static int ksmbd_vfs_check_delete_access(struct ksmbd_work *work,
+					 const struct path *path)
+{
+	struct ksmbd_user *user = work->sess->user;
+	__le32 daccess = FILE_DELETE_LE;
+
+	/* The parent can grant DELETE through FILE_DELETE_CHILD. */
+	return smb_check_perm_dacl(work->conn, path, &daccess, FILE_DELETE_LE,
+				   user->uid, ksmbd_user_authenticated(user),
+				   false);
+}
+
 /**
  * ksmbd_vfs_remove_file() - vfs helper for smb rmdir or unlink
  * @work:	work
@@ -669,6 +681,10 @@ int ksmbd_vfs_remove_file(struct ksmbd_work *work, const struct path *path)
 		err = -ENOENT;
 		goto out_err;
 	}
+
+	err = ksmbd_vfs_check_delete_access(work, path);
+	if (err)
+		goto out_err;
 
 	idmap = mnt_idmap(path->mnt);
 	if (S_ISDIR(d_inode(path->dentry)->i_mode)) {
@@ -814,31 +830,30 @@ retry:
 		goto out3;
 	}
 
-	/*
-	 * See MS-FSA 2.1.5.15.12.
-	 * An overwrite rename must fail with STATUS_ACCESS_DENIED if the
-	 * existing target still has a non-POSIX open.
-	 */
+	/* Renames to the same file need no target check (MS-FSA 2.1.5.15.12). */
 	if (!(flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) &&
 	    d_inode(rd.new_dentry) &&
-	    d_inode(rd.new_dentry) != d_inode(old_child) &&
-	    ksmbd_has_other_nonposix_open(rd.new_dentry)) {
-		err = -EACCES;
-		goto out3;
-	}
+	    d_inode(rd.new_dentry) != d_inode(old_child)) {
+		struct path target = {
+			.mnt = new_path.mnt,
+			.dentry = rd.new_dentry,
+		};
 
-	/*
-	 * An overwrite rename does not replace a directory or a read-only
-	 * file. A POSIX rename follows the POSIX rules instead.
-	 */
-	if (!old_fp->is_posix_ctxt &&
-	    !(flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) &&
-	    d_inode(rd.new_dentry) &&
-	    d_inode(rd.new_dentry) != d_inode(old_child) &&
-	    (d_is_dir(rd.new_dentry) ||
-	     ksmbd_vfs_is_readonly(work, rd.mnt_idmap, rd.new_dentry))) {
-		err = -EACCES;
-		goto out3;
+		if (ksmbd_has_other_nonposix_open(target.dentry)) {
+			err = -EACCES;
+			goto out3;
+		}
+
+		if (!old_fp->is_posix_ctxt &&
+		    (d_is_dir(target.dentry) ||
+		     ksmbd_vfs_is_readonly(work, rd.mnt_idmap, target.dentry))) {
+			err = -EACCES;
+			goto out3;
+		}
+
+		err = ksmbd_vfs_check_delete_access(work, &target);
+		if (err)
+			goto out3;
 	}
 
 	err = ksmbd_vfs_check_rename_share(old_path);
