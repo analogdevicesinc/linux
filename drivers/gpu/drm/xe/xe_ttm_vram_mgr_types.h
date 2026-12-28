@@ -69,8 +69,6 @@ struct xe_ttm_vram_mgr_zone {
 struct xe_ttm_vram_mgr {
 	/** @manager: Base TTM resource manager */
 	struct ttm_resource_manager manager;
-	/** @mm: DRM buddy allocator which manages the VRAM */
-	struct gpu_buddy mm;
 	/** @zones: Zones the VRAM region is split into */
 	struct xe_ttm_vram_mgr_zone zones[XE_TTM_VRAM_MGR_MAX_ZONES];
 	/** @num_zones: Number of valid entries in @zones */
