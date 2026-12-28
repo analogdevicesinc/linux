@@ -661,7 +661,7 @@ static int pf_check_profile_sizes(struct xe_device *xe, const struct xe_vgpu_pro
 		return 0;
 
 	for_each_tile(tile, xe, id)
-		vram += xe_vram_region_usable_size(tile->mem.vram);
+		vram += xe_vram_pool_usable_size(tile->mem.vram);
 	if (profile->vf.vram_size > div_u64(vram, profile->num_vfs))
 		return -E2BIG;
 
