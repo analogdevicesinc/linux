@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Analog Devices AD9084 on the ADSY1100 VU11P, rev B-1, 204C_M4_L4_NP16_20p0_4x4
+ *
+ * Copyright (C) 2026 Analog Devices Inc.
+ */
+/dts-v1/;
+/plugin/;
+
+#define DEVICE_PROFILE_NAME     "ad9088/204C_M4_L4_NP16_20p0_4x4.bin"
+#define WITH_AION		0
+
+#include "vu11p-ad9084-vpx-revb1.dtso"
