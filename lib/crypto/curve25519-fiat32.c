@@ -102,6 +102,7 @@ subborrow_u26(u8 /*bool*/ c, u32 a, u32 b, u32 *low)
 static __always_inline u32 cmovznz32(u32 t, u32 z, u32 nz)
 {
 	t = -!!t; /* all set if nonzero, 0 if 0 */
+	OPTIMIZER_HIDE_VAR(t);
 	return (t&nz) | ((~t)&z);
 }
 

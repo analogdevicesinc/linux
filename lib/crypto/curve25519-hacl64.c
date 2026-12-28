@@ -21,6 +21,8 @@ static __always_inline u64 u64_eq_mask(u64 a, u64 b)
 	u64 x_or_minus_x = x | minus_x;
 	u64 xnx = x_or_minus_x >> (u32)63U;
 	u64 c = xnx - (u64)1U;
+
+	OPTIMIZER_HIDE_VAR(c);
 	return c;
 }
 
@@ -35,6 +37,8 @@ static __always_inline u64 u64_gte_mask(u64 a, u64 b)
 	u64 x_xor_q = x ^ q;
 	u64 x_xor_q_ = x_xor_q >> (u32)63U;
 	u64 c = x_xor_q_ - (u64)1U;
+
+	OPTIMIZER_HIDE_VAR(c);
 	return c;
 }
 
