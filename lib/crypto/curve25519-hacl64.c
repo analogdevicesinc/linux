@@ -464,6 +464,8 @@ static __always_inline void point_swap_conditional5(u64 *a, u64 *b, u64 swap1)
 static __always_inline void point_swap_conditional(u64 *a, u64 *b, u64 iswap)
 {
 	u64 swap1 = 0 - iswap;
+
+	OPTIMIZER_HIDE_VAR(swap1);
 	point_swap_conditional5(a, b, swap1);
 	point_swap_conditional5(a + 5, b + 5, swap1);
 }
