@@ -7575,7 +7575,8 @@ static int log_all_new_ancestors(struct btrfs_trans_handle *trans,
 	 * link, unlink or rename in the current transaction, since the dentry
 	 * used for the fsync may then be an unlinked one.
 	 */
-	if (inode->vfs_inode.i_nlink < 2 && inode->last_unlink_trans < trans->transid) {
+	if (inode->vfs_inode.i_nlink < 2 &&
+	    inode->last_unlink_trans < trans->transid) {
 		ret = log_new_ancestors_fast(trans, inode, parent, ctx);
 		goto out;
 	}
