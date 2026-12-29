@@ -613,14 +613,14 @@ static int aml_sfc_raw_io_op(struct aml_sfc *sfc, const struct spi_mem_op *op)
 	if (is_datain)
 		aml_sfc_check_ecc_pages_valid(sfc, 1);
 
+	aml_sfc_dma_buffer_release(sfc, op->data.nbytes,
+				   is_datain ? ECC_PER_INFO_BYTE : 0,
+				   is_datain ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
+
 	if (op->data.dir == SPI_MEM_DATA_IN)
 		aml_sfc_put_dma_safe_input_buf(op, buf);
 	else if (op->data.dir == SPI_MEM_DATA_OUT)
 		aml_sfc_put_dma_safe_output_buf(op, buf);
-
-	aml_sfc_dma_buffer_release(sfc, op->data.nbytes,
-				   is_datain ? ECC_PER_INFO_BYTE : 0,
-				   is_datain ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
 
 end_xfer:
 	return aml_sfc_end_transfer(sfc, CS_HOLD_CYCLE);

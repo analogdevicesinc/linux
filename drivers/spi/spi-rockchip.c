@@ -681,6 +681,43 @@ out:
 	return 0;
 }
 
+static void rockchip_spi_preset_mode(struct rockchip_spi *rs,
+				     struct spi_device *spi)
+{
+	u32 cr0, new_cr0;
+
+	cr0 = readl_relaxed(rs->regs + ROCKCHIP_SPI_CTRLR0);
+	new_cr0 = cr0 & ~(SPI_MODE_X_MASK << CR0_SCPH_OFFSET);
+	new_cr0 |= (spi->mode & SPI_MODE_X_MASK) << CR0_SCPH_OFFSET;
+
+	if (rs->cs_high_supported && !spi_get_csgpiod(spi, 0)) {
+		u8 cs = spi_get_chipselect(spi, 0);
+
+		if (cs < ROCKCHIP_SPI_MAX_NATIVE_CS_NUM) {
+			if (spi->mode & SPI_CS_HIGH)
+				new_cr0 |= BIT(cs) << CR0_SOI_OFFSET;
+			else
+				new_cr0 &= ~(BIT(cs) << CR0_SOI_OFFSET);
+		}
+	}
+
+	if (new_cr0 != cr0) {
+		writel_relaxed(new_cr0, rs->regs + ROCKCHIP_SPI_CTRLR0);
+		/* Ensure the CTRLR0 update lands before asserting a GPIO CS */
+		readl(rs->regs + ROCKCHIP_SPI_CTRLR0);
+	}
+}
+
+static int rockchip_spi_prepare_message(struct spi_controller *ctlr,
+					struct spi_message *msg)
+{
+	struct rockchip_spi *rs = spi_controller_get_devdata(ctlr);
+
+	rockchip_spi_preset_mode(rs, msg->spi);
+
+	return 0;
+}
+
 static int rockchip_spi_transfer_one(
 		struct spi_controller *ctlr,
 		struct spi_device *spi,
@@ -748,6 +785,8 @@ static int rockchip_spi_transfer_atomic(struct spi_device *spi, struct spi_messa
 		dev_err(rs->dev, "Failed to do atomic SPI transfer due to runtime suspend\n");
 		return -EIO;
 	}
+
+	rockchip_spi_preset_mode(rs, spi);
 
 	spi_set_cs(spi, true, false);
 
@@ -954,8 +993,9 @@ static int rockchip_spi_probe(struct platform_device *pdev)
 	ctlr->max_transfer_size = rockchip_spi_max_transfer_size;
 	ctlr->handle_err = rockchip_spi_handle_err;
 
-	/* Only register atomic transfer in host-mode */
+	/* Only register atomic transfer and prepare_message in host-mode */
 	if (!target_mode) {
+		ctlr->prepare_message = rockchip_spi_prepare_message;
 		ctlr->transfer_atomic = rockchip_spi_transfer_atomic;
 
 		ret = devm_register_sys_off_handler(&pdev->dev,

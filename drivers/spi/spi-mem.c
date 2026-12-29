@@ -321,6 +321,20 @@ static int spi_mem_access_start(struct spi_mem *mem)
 	mutex_lock(&ctlr->bus_lock_mutex);
 	mutex_lock(&ctlr->io_mutex);
 
+	/*
+	 * spi_controller_suspend() marks the controller suspended under
+	 * bus_lock_mutex. Refuse new operations once that has happened, like
+	 * __spi_sync() does for regular messages, so that they cannot race
+	 * with the controller driver's system suspend.
+	 */
+	if (ctlr->flags & SPI_CONTROLLER_SUSPENDED) {
+		mutex_unlock(&ctlr->io_mutex);
+		mutex_unlock(&ctlr->bus_lock_mutex);
+		if (ctlr->auto_runtime_pm)
+			pm_runtime_put(ctlr->dev.parent);
+		return -ESHUTDOWN;
+	}
+
 	return 0;
 }
 

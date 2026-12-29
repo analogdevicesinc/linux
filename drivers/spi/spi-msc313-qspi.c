@@ -22,7 +22,6 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/minmax.h>
-#include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/spi/spi.h>
@@ -147,14 +146,21 @@ static int msc313_qspi_fsp_exec(struct msc313_qspi *qspi,
 	msc313_qspi_fsp_set_wbuf(qspi, buf, wlen);
 	writew(wlen, qspi->base + FSP_WSIZE);
 	writew(rlen, qspi->base + FSP_RSIZE);
+	writew(FSP_CLEAR_DONE, qspi->base + FSP_CLEAR);
 	writew(FSP_TRIGGER_GO, qspi->base + FSP_TRIGGER);
 
 	ret = readw_poll_timeout(qspi->base + FSP_DONE, val,
 				 val & FSP_DONE_FLAG, 0,
 				 MSC313_QSPI_TIMEOUT_US);
-	writew(FSP_CLEAR_DONE, qspi->base + FSP_CLEAR);
-	if (ret)
+	if (ret) {
+		/* Stop the command, so that it cannot end later */
+		writew(FSP_CTRL_EN, qspi->base + FSP_CTRL);
+		writew(FSP_CTRL_EN | FSP_CTRL_NRESET, qspi->base + FSP_CTRL);
+		writew(FSP_CLEAR_DONE, qspi->base + FSP_CLEAR);
 		return ret;
+	}
+
+	writew(FSP_CLEAR_DONE, qspi->base + FSP_CLEAR);
 
 	if (rlen)
 		msc313_qspi_fsp_get_rbuf(qspi, op->data.buf.in, rlen);
@@ -175,19 +181,32 @@ static u64 msc313_qspi_window_end(struct msc313_qspi *qspi,
  * Each CPU access sends a new command, so a read cannot rely on the chip
  * select staying asserted.
  */
-static bool msc313_qspi_is_window_op(struct msc313_qspi *qspi,
-				     const struct spi_mem_op *op)
+static bool msc313_qspi_window_can_send(const struct spi_mem_op *op)
 {
-	if (op->data.dir != SPI_MEM_DATA_IN || !op->data.nbytes)
+	if (op->data.dir != SPI_MEM_DATA_IN)
 		return false;
 
 	if (op->addr.nbytes != 2 && op->addr.nbytes != 3)
 		return false;
 
-	if (op->addr.val >= msc313_qspi_window_end(qspi, op))
-		return false;
-
 	return op->dummy.nbytes == 1;
+}
+
+static bool msc313_qspi_is_window_op(struct msc313_qspi *qspi,
+				     const struct spi_mem_op *op)
+{
+	return op->data.nbytes && msc313_qspi_window_can_send(op) &&
+	       op->addr.val < msc313_qspi_window_end(qspi, op);
+}
+
+/*
+ * Only the window reads on 2 or 4 lines: it must then reach every
+ * address, as the FSP cannot take over past its end.
+ */
+static bool msc313_qspi_window_covers(struct msc313_qspi *qspi,
+				      const struct spi_mem_op *op)
+{
+	return qspi->window_size >= BIT_ULL(8 * op->addr.nbytes);
 }
 
 static void msc313_qspi_update_bits(struct msc313_qspi *qspi,
@@ -225,6 +244,8 @@ static void msc313_qspi_window_read(struct msc313_qspi *qspi,
 
 	writew(func, qspi->base + QSPI_FUNC);
 	writew(mode, qspi->base + QSPI_MODE_SEL);
+	/* The window is another region: the setup must land first */
+	readw(qspi->base + QSPI_MODE_SEL);
 
 	memcpy_fromio(op->data.buf.in, qspi->window + op->addr.val,
 		      op->data.nbytes);
@@ -240,12 +261,19 @@ static bool msc313_qspi_supports_op(struct spi_mem *mem,
 	if (!spi_mem_default_supports_op(mem, op))
 		return false;
 
+	/* Also for templates with no length, as dirmap checks them */
+	if (op->data.dir == SPI_MEM_DATA_IN && op->data.buswidth != 1) {
+		if (!msc313_qspi_window_can_send(op) ||
+		    !msc313_qspi_window_covers(qspi, op))
+			return false;
+
+		return op->addr.val + op->data.nbytes <=
+		       msc313_qspi_window_end(qspi, op);
+	}
+
 	if (msc313_qspi_is_window_op(qspi, op))
 		return op->addr.val + op->data.nbytes <=
 		       msc313_qspi_window_end(qspi, op);
-
-	if (op->data.nbytes && op->data.buswidth != 1)
-		return false;
 
 	if (op->data.dir == SPI_MEM_DATA_OUT)
 		return hdr + op->data.nbytes <= FSP_WRITE_MAX;
@@ -269,7 +297,7 @@ static int msc313_qspi_adjust_op_size(struct spi_mem *mem,
 		return 0;
 	}
 
-	if (hdr > FSP_WRITE_MAX ||
+	if (hdr > FSP_WRITE_MAX || op->data.buswidth > 1 ||
 	    (op->data.dir == SPI_MEM_DATA_OUT && hdr == FSP_WRITE_MAX))
 		return -EOPNOTSUPP;
 
