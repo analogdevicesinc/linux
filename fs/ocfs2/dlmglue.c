@@ -1755,7 +1755,7 @@ bail:
 	return ret;
 }
 
-int ocfs2_rw_lock(struct inode *inode, int write)
+int ocfs2_rw_lock_nested(struct inode *inode, int write, int subclass)
 {
 	int status, level;
 	struct ocfs2_lock_res *lockres;
@@ -1772,7 +1772,8 @@ int ocfs2_rw_lock(struct inode *inode, int write)
 
 	level = write ? DLM_LOCK_EX : DLM_LOCK_PR;
 
-	status = ocfs2_cluster_lock(osb, lockres, level, 0, 0);
+	status = __ocfs2_cluster_lock(osb, lockres, level, 0, 0, subclass,
+				      _RET_IP_);
 	if (status < 0)
 		mlog_errno(status);
 

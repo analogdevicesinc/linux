@@ -103,6 +103,7 @@ struct sem {
 	 */
 	struct pid *sempid;
 	spinlock_t	lock;	/* spinlock for fine-grained semtimedop */
+	bool		scanned; /* do_smart_update() did update_queue() */
 	struct list_head pending_alter; /* pending single-sop operations */
 					/* that alter the semaphore */
 	struct list_head pending_const; /* pending single-sop operations */
@@ -1073,13 +1074,22 @@ static void do_smart_update(struct sem_array *sma, struct sembuf *sops, int nsop
 			 *   semaphore ops won't be able to run: If the
 			 *   previous value was too small, then the new
 			 *   value will be too small, too.
+			 *
+			 * Scan each of them once, however many operations
+			 * name it: a rescan cannot wake anyone, and it
+			 * walks all the sleepers with the array locked.
 			 */
 			for (i = 0; i < nsops; i++) {
-				if (sops[i].sem_op > 0) {
+				struct sem *sem = &sma->sems[sops[i].sem_num];
+
+				if (sops[i].sem_op > 0 && !sem->scanned) {
+					sem->scanned = true;
 					otime |= update_queue(sma,
 							      sops[i].sem_num, wake_q);
 				}
 			}
+			for (i = 0; i < nsops; i++)
+				sma->sems[sops[i].sem_num].scanned = false;
 		}
 	}
 	if (otime)

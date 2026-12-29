@@ -1851,7 +1851,7 @@ static int ocfs2_symlink(const struct mnt_idmap *idmap,
 	status = dquot_initialize(dir);
 	if (status) {
 		mlog_errno(status);
-		goto bail;
+		return status;
 	}
 
 	sb = dir->i_sb;

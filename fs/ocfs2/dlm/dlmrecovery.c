@@ -1718,6 +1718,13 @@ int dlm_master_requery_handler(struct o2net_msg *msg, u32 len, void *data,
 		return master;
 	}
 
+	if (req->namelen > DLM_LOCKID_NAME_MAX) {
+		mlog(ML_ERROR, "%s: invalid name length %u in master requery\n",
+		     dlm->name, req->namelen);
+		dlm_put(dlm);
+		return master;
+	}
+
 	hash = dlm_lockid_hash(req->name, req->namelen);
 
 	spin_lock(&dlm->spinlock);
@@ -2081,6 +2088,9 @@ void dlm_move_lockres_to_recovery_list(struct dlm_ctxt *dlm,
 				     res->lockname.len, res->lockname.name);
 				dlm_revert_pending_convert(res, lock);
 				lock->convert_pending = 0;
+			} else if (lock->lock_pending &&
+				   i == DLM_GRANTED_LIST) {
+				lock->lock_pending = 0;
 			} else if (lock->lock_pending) {
 				/* remove pending lock requests completely */
 				BUG_ON(i != DLM_BLOCKED_LIST);

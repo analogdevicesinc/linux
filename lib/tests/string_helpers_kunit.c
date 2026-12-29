@@ -8,11 +8,13 @@
 
 #include <linux/array_size.h>
 #include <linux/bug.h>
+#include <linux/errno.h>
 #include <linux/limits.h>
 #include <linux/module.h>
 #include <linux/random.h>
 #include <linux/slab.h>
 #include <linux/sprintf.h>
+#include <linux/string.h>
 #include <linux/string_helpers.h>
 #include <linux/types.h>
 
@@ -621,11 +623,25 @@ static void test_escape(struct kunit *test)
 		test_string_escape(test, "escape 1", escape1, i, TEST_STRING_2_DICT_1);
 }
 
+static void test_sysfs_match_string(struct kunit *test)
+{
+	static const char * const names[] = { "red", "blue", NULL, "green" };
+
+	KUNIT_EXPECT_EQ(test, sysfs_match_string(names, "blue\n"), 1);
+	KUNIT_EXPECT_EQ(test, sysfs_match_string(names, "blue\n\n"), -EINVAL);
+
+	/* Neither the explicit count nor the first NULL may be crossed. */
+	KUNIT_EXPECT_EQ(test, __sysfs_match_string(names, 1, "blue"), -EINVAL);
+	KUNIT_EXPECT_EQ(test, __sysfs_match_string(names, 2, "blue"), 1);
+	KUNIT_EXPECT_EQ(test, sysfs_match_string(names, "green"), -EINVAL);
+}
+
 static struct kunit_case string_helpers_test_cases[] = {
 	KUNIT_CASE(test_get_size),
 	KUNIT_CASE(test_upper_lower),
 	KUNIT_CASE(test_unescape),
 	KUNIT_CASE(test_escape),
+	KUNIT_CASE(test_sysfs_match_string),
 	{}
 };
 

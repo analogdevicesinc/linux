@@ -42,7 +42,8 @@ static u64 dlm_next_cookie = 1;
 
 static enum dlm_status dlm_send_remote_lock_request(struct dlm_ctxt *dlm,
 					       struct dlm_lock_resource *res,
-					       struct dlm_lock *lock, int flags);
+					       struct dlm_lock *lock, int flags,
+					       bool *reply_lost);
 static void dlm_init_lock(struct dlm_lock *newlock, int type,
 			  u8 node, u64 cookie);
 static void dlm_lock_release(struct kref *kref);
@@ -204,6 +205,7 @@ static enum dlm_status dlmlock_remote(struct dlm_ctxt *dlm,
 {
 	enum dlm_status status = DLM_DENIED;
 	int lockres_changed = 1;
+	bool reply_lost = false;
 
 	mlog(0, "type=%d, lockres %.*s, flags = 0x%x\n",
 	     lock->ml.type, res->lockname.len,
@@ -229,10 +231,19 @@ static enum dlm_status dlmlock_remote(struct dlm_ctxt *dlm,
 
 	/* spec seems to say that you will get DLM_NORMAL when the lock
 	 * has been queued, meaning we need to wait for a reply here. */
-	status = dlm_send_remote_lock_request(dlm, res, lock, flags);
+	status = dlm_send_remote_lock_request(dlm, res, lock, flags,
+					      &reply_lost);
 
 	spin_lock(&res->spinlock);
 	res->state &= ~DLM_LOCK_RES_IN_PROGRESS;
+	/*
+	 * The proxy AST can grant the lock before the reply comes.  Keep
+	 * that grant if the reply was then lost, or if recovery already
+	 * kept the lock as granted and cleared lock_pending.
+	 */
+	if ((reply_lost || !lock->lock_pending) &&
+	    dlm_lock_on_list(&res->granted, lock))
+		status = DLM_NORMAL;
 	lock->lock_pending = 0;
 	if (status != DLM_NORMAL) {
 		if (status == DLM_RECOVERING &&
@@ -286,7 +297,8 @@ static enum dlm_status dlmlock_remote(struct dlm_ctxt *dlm,
  */
 static enum dlm_status dlm_send_remote_lock_request(struct dlm_ctxt *dlm,
 					       struct dlm_lock_resource *res,
-					       struct dlm_lock *lock, int flags)
+					       struct dlm_lock *lock, int flags,
+					       bool *reply_lost)
 {
 	struct dlm_create_lock create;
 	int tmpret, status = 0;
@@ -320,6 +332,8 @@ static enum dlm_status dlm_send_remote_lock_request(struct dlm_ctxt *dlm,
 			ret = DLM_RECOVERING;
 		else
 			ret = dlm_err_to_dlm_status(tmpret);
+		/* the only error after which the master may have granted it */
+		*reply_lost = tmpret == -EHOSTDOWN;
 	}
 
 	return ret;

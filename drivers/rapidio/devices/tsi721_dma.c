@@ -832,11 +832,22 @@ struct dma_async_tx_descriptor *tsi721_prep_rio_sg(struct dma_chan *dchan,
 	struct rio_dma_ext *rext = tinfo;
 	enum dma_rtype rtype;
 	struct dma_async_tx_descriptor *txd = NULL;
+	struct scatterlist *sg;
+	unsigned int i;
 
 	if (!sgl || !sg_len) {
 		tsi_err(&dchan->dev->device, "DMAC%d No SG list",
 			bdma_chan->id);
 		return ERR_PTR(-EINVAL);
+	}
+
+	for_each_sg(sgl, sg, sg_len, i) {
+		if (sg_dma_len(sg) > TSI721_BDMA_MAX_BCOUNT) {
+			tsi_err(&dchan->dev->device,
+				"DMAC%d SG entry %d is too large",
+				bdma_chan->id, i);
+			return ERR_PTR(-EINVAL);
+		}
 	}
 
 	tsi_debug(DMA, &dchan->dev->device, "DMAC%d %s", bdma_chan->id,
@@ -894,7 +905,7 @@ struct dma_async_tx_descriptor *tsi721_prep_rio_sg(struct dma_chan *dchan,
 static int tsi721_terminate_all(struct dma_chan *dchan)
 {
 	struct tsi721_bdma_chan *bdma_chan = to_tsi721_chan(dchan);
-	struct tsi721_tx_desc *desc, *_d;
+	struct tsi721_tx_desc *desc;
 	LIST_HEAD(list);
 
 	tsi_debug(DMA, &dchan->dev->device, "DMAC%d", bdma_chan->id);
@@ -921,10 +932,17 @@ static int tsi721_terminate_all(struct dma_chan *dchan)
 	if (bdma_chan->active_tx)
 		list_add(&bdma_chan->active_tx->desc_node, &list);
 	list_splice_init(&bdma_chan->queue, &list);
+	bdma_chan->active_tx = NULL;
 
-	list_for_each_entry_safe(desc, _d, &list, desc_node)
-		tsi721_dma_tx_err(bdma_chan, desc);
+	spin_unlock_bh(&bdma_chan->lock);
 
+	list_for_each_entry(desc, &list, desc_node) {
+		if (desc->txd.callback)
+			desc->txd.callback(desc->txd.callback_param);
+	}
+
+	spin_lock_bh(&bdma_chan->lock);
+	list_splice(&list, &bdma_chan->free_list);
 	spin_unlock_bh(&bdma_chan->lock);
 
 	return 0;

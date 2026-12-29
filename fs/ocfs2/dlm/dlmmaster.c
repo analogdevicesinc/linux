@@ -266,6 +266,7 @@ static void dlm_init_mle(struct dlm_master_list_entry *mle,
 	bitmap_zero(mle->response_map, O2NM_MAX_NODES);
 	mle->master = O2NM_MAX_NODES;
 	mle->new_master = O2NM_MAX_NODES;
+	mle->node_gone = 0;
 	mle->inuse = 0;
 
 	BUG_ON(mle->type != DLM_MLE_BLOCK &&
@@ -361,10 +362,13 @@ static void dlm_mle_node_down(struct dlm_ctxt *dlm,
 {
 	spin_lock(&mle->spinlock);
 
-	if (!test_bit(idx, mle->node_map))
+	if (!test_bit(idx, mle->node_map)) {
 		mlog(0, "node %u already removed from nodemap!\n", idx);
-	else
+	} else {
 		clear_bit(idx, mle->node_map);
+		if (mle->type == DLM_MLE_MASTER)
+			mle->node_gone = 1;
+	}
 
 	spin_unlock(&mle->spinlock);
 }
@@ -1036,7 +1040,8 @@ recheck:
 	spin_lock(&mle->spinlock);
 	m = mle->master;
 	map_changed = !bitmap_equal(mle->vote_map, mle->node_map,
-				    O2NM_MAX_NODES);
+				    O2NM_MAX_NODES) ||
+		      (mle->node_gone && m == O2NM_MAX_NODES);
 	voting_done = bitmap_equal(mle->vote_map, mle->response_map,
 				   O2NM_MAX_NODES);
 
@@ -1201,6 +1206,26 @@ static int dlm_bitmap_diff_iter_next(struct dlm_bitmap_diff_iter *iter,
 	return bit;
 }
 
+static void dlm_mle_reset_votes(struct dlm_ctxt *dlm,
+				struct dlm_master_list_entry *mle)
+{
+	bitmap_zero(mle->maybe_map, O2NM_MAX_NODES);
+	bitmap_zero(mle->response_map, O2NM_MAX_NODES);
+	bitmap_copy(mle->vote_map, mle->node_map, O2NM_MAX_NODES);
+	if (mle->type != DLM_MLE_BLOCK)
+		set_bit(dlm->node_num, mle->maybe_map);
+}
+
+static void dlm_mle_block_to_master(struct dlm_ctxt *dlm,
+				    struct dlm_master_list_entry *mle)
+{
+	if (mle->type != DLM_MLE_BLOCK)
+		return;
+
+	atomic_dec(&dlm->mle_cur_count[DLM_MLE_BLOCK]);
+	atomic_inc(&dlm->mle_cur_count[DLM_MLE_MASTER]);
+	mle->type = DLM_MLE_MASTER;
+}
 
 static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 				    struct dlm_lock_resource *res,
@@ -1268,7 +1293,7 @@ static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 						     dlm->name,
 						     res->lockname.len,
 						     res->lockname.name);
-						mle->type = DLM_MLE_MASTER;
+						dlm_mle_block_to_master(dlm, mle);
 						mle->mleres = res;
 					}
 				}
@@ -1276,17 +1301,16 @@ static int dlm_restart_lock_mastery(struct dlm_ctxt *dlm,
 
 			/* now blank out everything, as if we had never
 			 * contacted anyone */
-			bitmap_zero(mle->maybe_map, O2NM_MAX_NODES);
-			bitmap_zero(mle->response_map, O2NM_MAX_NODES);
-			/* reset the vote_map to the current node_map */
-			bitmap_copy(mle->vote_map, mle->node_map,
-				    O2NM_MAX_NODES);
-			/* put myself into the maybe map */
-			if (mle->type != DLM_MLE_BLOCK)
-				set_bit(dlm->node_num, mle->maybe_map);
+			dlm_mle_reset_votes(dlm, mle);
 		}
 		ret = -EAGAIN;
 		node = dlm_bitmap_diff_iter_next(&bdi, &sc);
+	}
+
+	if (mle->node_gone) {
+		mle->node_gone = 0;
+		dlm_mle_reset_votes(dlm, mle);
+		ret = -EAGAIN;
 	}
 	return ret;
 }
@@ -3303,13 +3327,20 @@ static struct dlm_lock_resource *dlm_reset_mleres_owner(struct dlm_ctxt *dlm,
 	struct dlm_lock_resource *res;
 
 	/* Find the lockres associated to the mle and set its owner to UNK */
-	res = __dlm_lookup_lockres(dlm, mle->mname, mle->mnamelen,
-				   mle->mnamehash);
+	res = __dlm_lookup_lockres_full(dlm, mle->mname, mle->mnamelen,
+					mle->mnamehash);
 	if (res) {
 		spin_unlock(&dlm->master_lock);
 
-		/* move lockres onto recovery list */
 		spin_lock(&res->spinlock);
+		if (res->state & DLM_LOCK_RES_DROPPING_REF) {
+			spin_unlock(&res->spinlock);
+			dlm_lockres_put(res);
+			spin_lock(&dlm->master_lock);
+			return NULL;
+		}
+
+		/* move lockres onto recovery list */
 		dlm_set_lockres_owner(dlm, res, DLM_LOCK_RES_OWNER_UNKNOWN);
 		dlm_move_lockres_to_recovery_list(dlm, res);
 		spin_unlock(&res->spinlock);
@@ -3354,17 +3385,24 @@ static void dlm_clean_block_mle(struct dlm_ctxt *dlm,
 		     "master\n", dead_node);
 		spin_unlock(&mle->spinlock);
 	} else {
-		/* Must drop the refcount by one since the assert_master will
-		 * never arrive. This may result in the mle being unlinked and
-		 * freed, but there may still be a process waiting in the
-		 * dlmlock path which is fine. */
+		/*
+		 * The base ref of a BLOCK mle belongs to the assert_master
+		 * of the expected master, which will never arrive. Drop it
+		 * together with the BLOCK entry. A local waiter keeps the
+		 * mle as a MASTER mle, still attached to heartbeat events so
+		 * that it sees the node down and restarts mastery.
+		 */
 		mlog(0, "node %u was expected master\n", dead_node);
+		if (mle->inuse)
+			dlm_mle_block_to_master(dlm, mle);
 		atomic_set(&mle->woken, 1);
 		spin_unlock(&mle->spinlock);
 		wake_up(&mle->wq);
 
-		/* Do not need events any longer, so detach from heartbeat */
-		__dlm_mle_detach_hb_events(dlm, mle);
+		if (!mle->inuse) {
+			__dlm_unlink_mle(dlm, mle);
+			__dlm_mle_detach_hb_events(dlm, mle);
+		}
 		__dlm_put_mle(mle);
 	}
 }
@@ -3436,11 +3474,7 @@ top:
 			     "%u to %u!\n", dlm->name, dead_node, mle->master,
 			     mle->new_master);
 
-			/* If we find a lockres associated with the mle, we've
-			 * hit this rare case that messes up our lock ordering.
-			 * If so, we need to drop the master lock so that we can
-			 * take the lockres lock, meaning that we will have to
-			 * restart from the head of list. */
+			/* if a lockres was reset, the mle has been put */
 			res = dlm_reset_mleres_owner(dlm, mle);
 			if (res)
 				/* restart */

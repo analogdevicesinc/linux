@@ -100,6 +100,8 @@ enum {
 	OI_LS_RENAME1,
 	OI_LS_RENAME2,
 	OI_LS_REFLINK_TARGET,
+	OI_LS_REMAP1,
+	OI_LS_REMAP2,
 };
 
 int ocfs2_dlm_init(struct ocfs2_super *osb);
@@ -123,7 +125,8 @@ void ocfs2_refcount_lock_res_init(struct ocfs2_lock_res *lockres,
 void ocfs2_lock_res_free(struct ocfs2_lock_res *res);
 int ocfs2_create_new_inode_locks(struct inode *inode);
 int ocfs2_drop_inode_locks(struct inode *inode);
-int ocfs2_rw_lock(struct inode *inode, int write);
+int ocfs2_rw_lock_nested(struct inode *inode, int write, int subclass);
+#define ocfs2_rw_lock(i, w) ocfs2_rw_lock_nested(i, w, 0)
 int ocfs2_try_rw_lock(struct inode *inode, int write);
 void ocfs2_rw_unlock(struct inode *inode, int write);
 int ocfs2_open_lock(struct inode *inode);

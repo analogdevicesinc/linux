@@ -38,10 +38,10 @@ static struct posix_acl *ocfs2_acl_from_xattr(const void *value, size_t size)
 
 	if (!value)
 		return NULL;
-	if (size < sizeof(struct posix_acl_entry))
+	if (size < sizeof(struct ocfs2_acl_entry))
 		return ERR_PTR(-EINVAL);
 
-	count = size / sizeof(struct posix_acl_entry);
+	count = size / sizeof(struct ocfs2_acl_entry);
 
 	acl = posix_acl_alloc(count, GFP_NOFS);
 	if (!acl)
@@ -66,7 +66,7 @@ static struct posix_acl *ocfs2_acl_from_xattr(const void *value, size_t size)
 		default:
 			break;
 		}
-		value += sizeof(struct posix_acl_entry);
+		value += sizeof(struct ocfs2_acl_entry);
 
 	}
 	return acl;
@@ -81,7 +81,7 @@ static void *ocfs2_acl_to_xattr(const struct posix_acl *acl, size_t *size)
 	char *ocfs2_acl;
 	size_t n;
 
-	*size = acl->a_count * sizeof(struct posix_acl_entry);
+	*size = acl->a_count * sizeof(struct ocfs2_acl_entry);
 
 	ocfs2_acl = kmalloc(*size, GFP_NOFS);
 	if (!ocfs2_acl)
