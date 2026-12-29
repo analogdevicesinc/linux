@@ -178,9 +178,11 @@ static int ntfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
 		}
 		break;
 	case Opt_mft_zone_multiplier:
-		if (vol->mft_zone_multiplier && vol->mft_zone_multiplier !=
+		if (fc->purpose == FS_CONTEXT_FOR_RECONFIGURE &&
+		    NTFS_SB(fc->root->d_sb)->mft_zone_multiplier !=
 				result.int_32) {
-			ntfs_error(vol->sb, "Cannot change mft_zone_multiplier on remount.");
+			ntfs_warning(fc->root->d_sb,
+				     "Cannot change mft_zone_multiplier on remount.");
 			return -EINVAL;
 		}
 		if (result.int_32 < 1 || result.int_32 > 4) {
@@ -297,6 +299,70 @@ static int ntfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
 
 static int ntfs_sync_volume_dirty_state(struct ntfs_volume *vol);
 
+static int ntfs_commit_volume_flags(struct ntfs_volume *vol, bool flush_on_error)
+{
+	struct super_block *sb = vol->sb;
+	int err, flush_err;
+
+	/* ntfs_commit_inode() would discard the error. */
+	err = __ntfs_write_inode(vol->vol_ino, 1);
+	if (err) {
+		ntfs_warning(sb,
+			     "Failed to commit volume information flags.  Run chkdsk.");
+	} else if (NInoDirty(NTFS_I(vol->vol_ino))) {
+		ntfs_warning(sb,
+			     "Volume information flags remain dirty after commit.  Run chkdsk.");
+		err = -EIO;
+	}
+	if (err && !flush_on_error)
+		return err;
+
+	/* The $MFT write may have succeeded even if $MFTMirr failed. */
+	flush_err = blkdev_issue_flush(sb->s_bdev);
+	if (flush_err)
+		ntfs_warning(sb,
+			     "Failed to flush volume information flags.  Run chkdsk.");
+	return err ?: flush_err;
+}
+
+static int ntfs_start_logfile_reset(struct ntfs_volume *vol,
+				    bool bitmap_repaired)
+{
+	bool defer_panic, submitted;
+	int err;
+
+	if (NVolLogFileEmpty(vol))
+		return 0;
+
+	/* Defer panic so we can mark the volume dirty on failure. */
+	defer_panic = !sb_rdonly(vol->sb) && vol->on_errors == ON_ERRORS_PANIC;
+	if (defer_panic)
+		vol->on_errors = ON_ERRORS_CONTINUE;
+
+	err = ntfs_empty_logfile(vol->logfile_ino, &submitted);
+	if (err) {
+		NVolSetErrors(vol);
+
+		/* A read-only unmount skips the dirty bit update. */
+		if (submitted || bitmap_repaired) {
+			if (ntfs_sync_volume_dirty_state(vol))
+				ntfs_warning(vol->sb,
+					     "Failed to mark the volume dirty.");
+			else
+				ntfs_commit_volume_flags(vol, true);
+		}
+	}
+	if (defer_panic)
+		vol->on_errors = ON_ERRORS_PANIC;
+	if (err) {
+		ntfs_error(vol->sb, "Failed to reset LogFile (%d). Run chkdsk.",
+			   err);
+		return -EROFS;
+	}
+	NVolSetLogFileEmpty(vol);
+	return 0;
+}
+
 static int ntfs_reconfigure(struct fs_context *fc)
 {
 	struct super_block *sb = fc->root->d_sb;
@@ -315,13 +381,13 @@ static int ntfs_reconfigure(struct fs_context *fc)
 			return err;
 	}
 
+	if (!(fc->sb_flags_mask & SB_RDONLY))
+		return 0;
+
 	/*
 	 * For the read-write compiled driver, if we are remounting read-write,
 	 * make sure there are no volume errors and that no unsupported volume
-	 * flags are set.  Also, empty the logfile journal as it would become
-	 * stale as soon as something is written to the volume and mark the
-	 * volume dirty so that chkdsk is run if the volume is not umounted
-	 * cleanly.
+	 * flags are set.
 	 *
 	 * When remounting read-only, mark the volume clean if no volume errors
 	 * have occurred.
@@ -336,7 +402,7 @@ static int ntfs_reconfigure(struct fs_context *fc)
 				   es);
 			return -EROFS;
 		}
-		if (NVolErrors(vol)) {
+		if (NVolErrors(vol) || NVolShutdown(vol)) {
 			ntfs_error(sb, "Volume has errors and is read-only%s",
 					es);
 			return -EROFS;
@@ -354,12 +420,7 @@ static int ntfs_reconfigure(struct fs_context *fc)
 					le16_to_cpu(vol->vol_flags), es);
 			return -EROFS;
 		}
-		if (vol->logfile_ino && !ntfs_empty_logfile(vol->logfile_ino)) {
-			ntfs_error(sb, "Failed to empty journal LogFile%s",
-					es);
-			NVolSetErrors(vol);
-			return -EROFS;
-		}
+		return ntfs_start_logfile_reset(vol, false);
 	} else if (!sb_rdonly(sb) && (fc->sb_flags & SB_RDONLY)) {
 		/* Remounting read-only. */
 		/*
@@ -392,28 +453,9 @@ static int ntfs_reconfigure(struct fs_context *fc)
 			}
 		}
 		if (NInoDirty(NTFS_I(vol->vol_ino))) {
-			/* ntfs_commit_inode() would discard the error. */
-			err = __ntfs_write_inode(vol->vol_ino, 1);
-			if (err) {
-				ntfs_warning(sb,
-					"Failed to commit volume information flags.  Run chkdsk.");
+			err = ntfs_commit_volume_flags(vol, false);
+			if (err)
 				return err;
-			}
-			/*
-			 * write_mft_record() redirties the record on
-			 * -ENOMEM and still reports success.
-			 */
-			if (NInoDirty(NTFS_I(vol->vol_ino))) {
-				ntfs_warning(sb,
-					"Volume information flags remain dirty after commit.  Run chkdsk.");
-				return -EIO;
-			}
-			err = blkdev_issue_flush(sb->s_bdev);
-			if (err) {
-				ntfs_warning(sb,
-					"Failed to flush volume information flags.  Run chkdsk.");
-				return err;
-			}
 		}
 	}
 
@@ -572,12 +614,9 @@ int ntfs_set_volume_flags(struct ntfs_volume *vol, __le16 flags)
  * and every persistence point re-derives the on-disk bit from it; the
  * last one, ntfs_put_super(), runs after evict_inodes() on a quiesced
  * filesystem, so a volume that is read-write at unmount time cannot
- * unmount clean.  A volume that is already read-only when the error is
- * recorded (an earlier remount-ro) has no persistence point left and
- * keeps whatever on-disk bit it had; that behaviour is unchanged.  The
- * residual window is a crash between the error and the next
- * persistence point.  errors=remount-ro keeps the superblock read-write
- * and ntfs_error_work() persists the error state right away.
+ * unmount clean.  Runtime errors on SB_RDONLY mounts stay in memory.
+ * With errors=remount-ro, ntfs_error_work() marks the volume dirty
+ * in the emergency read-only state.
  *
  * This is the single point that persists the in-memory error state to disk.
  * The runtime error paths only record NVolErrors() because they run under a
@@ -995,7 +1034,8 @@ static bool parse_ntfs_boot_sector(struct ntfs_volume *vol,
 	 * Windows currently only uses 32 bits to save the clusters so we do
 	 * the same as it is much faster on 32-bit CPUs.
 	 */
-	ll = le64_to_cpu(b->number_of_sectors) >> sectors_per_cluster_bits;
+	vol->nr_sectors = le64_to_cpu(b->number_of_sectors);
+	ll = vol->nr_sectors >> sectors_per_cluster_bits;
 	if (ll >= 1ULL << 32) {
 		ntfs_error(vol->sb, "Cannot handle 64-bit clusters.");
 		return false;
@@ -1627,8 +1667,8 @@ upcase_failed:
 	return false;
 }
 
-static int ntfs_validate_badclus(struct ntfs_volume *vol,
-		const struct runlist *runlist, s64 *bad_clusters)
+static int ntfs_validate_badclus(const struct runlist *runlist, s64 clusters,
+				 s64 *bad_clusters)
 {
 	const struct runlist_element *rl = runlist->rl;
 	s64 next_vcn = 0, bad = 0;
@@ -1640,15 +1680,15 @@ static int ntfs_validate_badclus(struct ntfs_volume *vol,
 	for (i = 0; i < runlist->count; i++) {
 		if (!rl[i].length) {
 			if (i != runlist->count - 1 ||
-			    rl[i].vcn != vol->nr_clusters ||
+			    rl[i].vcn != clusters ||
 			    rl[i].lcn != LCN_ENOENT ||
-			    next_vcn != vol->nr_clusters)
+			    next_vcn != clusters)
 				return -EIO;
 			*bad_clusters = bad;
 			return 0;
 		}
 		if (rl[i].vcn != next_vcn || rl[i].length < 0 ||
-		    rl[i].length > vol->nr_clusters - next_vcn)
+		    rl[i].length > clusters - next_vcn)
 			return -EIO;
 		if (rl[i].lcn != LCN_HOLE) {
 			/* Each bad cluster is mapped to its own volume offset. */
@@ -1667,7 +1707,8 @@ static int ntfs_validate_badclus(struct ntfs_volume *vol,
  * before repairing $Bitmap, and let the later free-space scan account for
  * the reservations without subtracting the bad-cluster count again.
  */
-static int load_and_check_badclus(struct ntfs_volume *vol)
+static int load_and_check_badclus(struct ntfs_volume *vol,
+				  bool *bitmap_repaired)
 {
 	static __le16 bad_name[] = {
 		cpu_to_le16('$'), cpu_to_le16('B'),
@@ -1678,6 +1719,8 @@ static int load_and_check_badclus(struct ntfs_volume *vol)
 	struct ntfs_inode *ni;
 	s64 free_bits = 0;
 	u64 size = ntfs_cluster_to_bytes(vol, vol->nr_clusters);
+	u64 volume_size = vol->nr_sectors << vol->sector_size_bits;
+	s64 clusters = vol->nr_clusters;
 	size_t i;
 	int err;
 
@@ -1695,17 +1738,30 @@ static int load_and_check_badclus(struct ntfs_volume *vol)
 		goto iput_base;
 	}
 	ni = NTFS_I(bad_ino);
-	if (!NInoNonResident(ni) || NInoCompressed(ni) || NInoEncrypted(ni) ||
-	    ni->data_size != size || ni->allocated_size != size) {
+	if (!NInoNonResident(ni) || NInoCompressed(ni) || NInoEncrypted(ni)) {
 		err = -EIO;
 		goto iput_bad;
+	}
+	if (ni->data_size != size || ni->allocated_size != size) {
+		/*
+		 * Windows sizes $Bad to the volume in bytes, so with a final
+		 * partial cluster $Bad covers one cluster more than the volume
+		 * holds, and its allocation is rounded up to that cluster.  The
+		 * extra cluster lies beyond the volume, so it is always a hole.
+		 */
+		if (volume_size == size || ni->data_size != volume_size ||
+		    ni->allocated_size != size + vol->cluster_size) {
+			err = -EIO;
+			goto iput_bad;
+		}
+		clusters++;
 	}
 
 	down_write(&ni->runlist.lock);
 	err = ntfs_attr_map_whole_runlist(ni);
 	if (err)
 		goto unlock;
-	err = ntfs_validate_badclus(vol, &ni->runlist, &vol->bad_clusters);
+	err = ntfs_validate_badclus(&ni->runlist, clusters, &vol->bad_clusters);
 	if (err)
 		goto unlock;
 	for (i = 0; i < ni->runlist.count - 1; i++) {
@@ -1736,6 +1792,7 @@ iput_base:
 		err = blkdev_issue_flush(sb->s_bdev);
 		if (err)
 			return err;
+		*bitmap_repaired = true;
 		ntfs_warning(sb,
 			     "Marked %lld bad clusters as used in $Bitmap.",
 			     free_bits);
@@ -1772,6 +1829,7 @@ static int load_system_files(struct ntfs_volume *vol)
 	struct restart_page_header *rp;
 	int err, ret = -EINVAL;
 	u8 saved_on_errors;
+	bool bitmap_repaired = false;
 
 	ntfs_debug("Entering.");
 	/* Get mft mirror inode compare the contents of $MFT and $MFTMirr. */
@@ -1990,7 +2048,7 @@ get_ctx_vol_failed:
 	saved_on_errors = vol->on_errors;
 	if (saved_on_errors == ON_ERRORS_PANIC)
 		vol->on_errors = ON_ERRORS_REMOUNT_RO;
-	err = load_and_check_badclus(vol);
+	err = load_and_check_badclus(vol, &bitmap_repaired);
 	vol->on_errors = saved_on_errors;
 	if (err == -ENOMEM) {
 		ret = err;
@@ -2005,18 +2063,9 @@ get_ctx_vol_failed:
 			   err);
 	}
 
-	/* If (still) a read-write mount, empty the logfile. */
-	if (!sb_rdonly(sb) &&
-	    vol->logfile_ino && !ntfs_empty_logfile(vol->logfile_ino) &&
-	    vol->on_errors == ON_ERRORS_REMOUNT_RO) {
-		static const char *es1 = "Failed to empty LogFile";
-		static const char *es2 = ".  Mount in Windows.";
-
-		/* Convert to a read-only mount. */
-		ntfs_error(sb, "%s.  Mounting read-only%s", es1, es2);
+	if (!sb_rdonly(sb) && ntfs_start_logfile_reset(vol, bitmap_repaired))
 		sb->s_flags |= SB_RDONLY;
-		NVolSetErrors(vol);
-	}
+
 	/* If on NTFS versions before 3.0, we are done. */
 	if (unlikely(vol->major_ver < 3))
 		return 0;

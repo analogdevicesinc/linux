@@ -90,15 +90,26 @@ static int ntfs_collate_ntofs_ulongs(struct ntfs_volume *vol,
  * ntfs_collate_file_name - Which of two filenames should be listed first
  * @vol: ntfs volume
  * @data1: first filename to collate
- * @data1_len: length in bytes of @data1(unused)
+ * @data1_len: length in bytes of @data1
  * @data2: second filename to collate
- * @data2_len: length in bytes of @data2(unused)
+ * @data2_len: length in bytes of @data2
  */
 static int ntfs_collate_file_name(struct ntfs_volume *vol,
 		const void *data1, const u32 data1_len,
 		const void *data2, const u32 data2_len)
 {
+	const struct file_name_attr *fn1 = data1;
+	const struct file_name_attr *fn2 = data2;
 	int rc;
+
+	if (data1_len < offsetof(struct file_name_attr, file_name) ||
+	    data2_len < offsetof(struct file_name_attr, file_name))
+		return -EINVAL;
+	if (fn1->file_name_length * sizeof(__le16) >
+	    data1_len - offsetof(struct file_name_attr, file_name) ||
+	    fn2->file_name_length * sizeof(__le16) >
+	    data2_len - offsetof(struct file_name_attr, file_name))
+		return -EINVAL;
 
 	rc = ntfs_file_compare_values(data1, data2,
 				      true, IGNORE_CASE, vol->upcase, vol->upcase_len);

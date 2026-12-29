@@ -79,6 +79,15 @@ static struct ntfs_index_context *open_object_id_index(struct ntfs_volume *vol)
 	if (IS_ERR(vi))
 		goto put_dir_vi;
 
+	if (NTFS_I(vi)->type != AT_INDEX_ROOT ||
+	    NTFS_I(vi)->name != objid_index_name ||
+	    NTFS_I(vi)->name_len != 2 ||
+	    NTFS_I(vi)->itype.index.collation_rule != COLLATION_NTOFS_ULONGS) {
+		ntfs_error(vol->sb, "$ObjId inode is not a valid view index.");
+		iput(vi);
+		goto put_dir_vi;
+	}
+
 	xo = ntfs_index_ctx_get(NTFS_I(vi), objid_index_name, 2);
 	if (!xo)
 		iput(vi);

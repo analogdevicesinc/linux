@@ -627,155 +627,143 @@ err_out:
 	return false;
 }
 
+struct ntfs_logfile_io {
+	struct completion done;
+	atomic_t pending;
+	int error;
+};
+
+static void ntfs_logfile_end_io(struct bio *bio)
+{
+	struct ntfs_logfile_io *io = bio->bi_private;
+
+	if (bio->bi_status)
+		cmpxchg(&io->error, 0, blk_status_to_errno(bio->bi_status));
+	bio_put(bio);
+	if (atomic_dec_and_test(&io->pending))
+		complete(&io->done);
+}
+
+static int ntfs_reset_logfile_run(struct block_device *bdev, struct page *page,
+				  loff_t start, u64 bytes, bool *submitted)
+{
+	const u64 cache_max = ((u64)ULONG_MAX << PAGE_SHIFT) | (PAGE_SIZE - 1);
+	u64 cache_end = min(start + bytes - 1, cache_max);
+	u64 first = (u64)start >> PAGE_SHIFT;
+	u64 last = cache_end >> PAGE_SHIFT;
+	struct ntfs_logfile_io io = { .pending = ATOMIC_INIT(1) };
+	int err = 0, invalidate_err;
+
+	/*
+	 * Only the cache range is limited by pgoff_t on 32-bit.
+	 * Boundary folios may contain dirty data outside the log.
+	 */
+	if (first <= last) {
+		err = sync_blockdev_range(bdev, start, cache_end);
+		if (err)
+			return err;
+		err = invalidate_inode_pages2_range(bdev->bd_mapping, first, last);
+		if (err)
+			return err;
+	}
+
+	init_completion(&io.done);
+	while (bytes && !READ_ONCE(io.error)) {
+		unsigned int len = min_t(u64, bytes, BIO_MAX_VECS * PAGE_SIZE);
+		struct bio *bio;
+
+		bio = bio_alloc(bdev, DIV_ROUND_UP(len, PAGE_SIZE),
+				REQ_OP_WRITE | REQ_META, GFP_NOFS);
+		bio->bi_private = &io;
+		bio->bi_end_io = ntfs_logfile_end_io;
+		bio->bi_iter.bi_sector = ntfs_bytes_to_bio_sector(start);
+		start += len;
+		bytes -= len;
+		while (len) {
+			unsigned int n = min_t(unsigned int, len, PAGE_SIZE);
+
+			__bio_add_page(bio, page, n, 0);
+			len -= n;
+		}
+		atomic_inc(&io.pending);
+		*submitted = true;
+		submit_bio(bio);
+		cond_resched();
+	}
+
+	/* The submitter holds the initial reference. */
+	if (!atomic_dec_and_test(&io.pending))
+		wait_for_completion_io(&io.done);
+	err = io.error;
+
+	/* Compressed reads can repopulate boundary folios during I/O. */
+	if (first > last)
+		return err;
+	invalidate_err = invalidate_inode_pages2_range(bdev->bd_mapping, first, last);
+	return err ?: invalidate_err;
+}
+
 /*
  * ntfs_empty_logfile - empty the contents of the LogFile journal
  * @log_vi:	struct inode of loaded journal LogFile to empty
+ * @submitted:	true if any write bio was submitted
  *
- * Empty the contents of the LogFile journal @log_vi and return 'true' on
- * success and 'false' on error.
- *
- * This function assumes that the LogFile journal has already been consistency
- * checked by a call to ntfs_check_logfile() and that ntfs_is_logfile_clean()
- * has been used to ensure that the LogFile is clean.
+ * The caller must check the log and rule out hibernation first.
  */
-bool ntfs_empty_logfile(struct inode *log_vi)
+int ntfs_empty_logfile(struct inode *log_vi, bool *submitted)
 {
-	s64 vcn, end_vcn;
 	struct ntfs_inode *log_ni = NTFS_I(log_vi);
 	struct ntfs_volume *vol = log_ni->vol;
-	struct super_block *sb = vol->sb;
-	struct runlist_element *rl;
+	struct block_device *bdev = vol->sb->s_bdev;
+	struct page *page;
 	unsigned long flags;
-	int err;
-	bool should_wait = true;
-	char *empty_buf = NULL;
-	struct file_ra_state *ra = NULL;
+	s64 vcn, end_vcn;
+	int err = 0;
 
-	ntfs_debug("Entering.");
-	if (NVolLogFileEmpty(vol)) {
-		ntfs_debug("Done.");
-		return true;
-	}
+	*submitted = false;
+	page = alloc_page(GFP_NOFS);
+	if (!page)
+		return -ENOMEM;
+	memset(page_address(page), 0xff, PAGE_SIZE);
 
-	/*
-	 * We cannot use ntfs_attr_set() because we may be still in the middle
-	 * of a mount operation.  Thus we do the emptying by hand by first
-	 * zapping the page cache pages for the LogFile/DATA attribute and
-	 * then emptying each of the buffers in each of the clusters specified
-	 * by the runlist by hand.
-	 */
-	vcn = 0;
 	read_lock_irqsave(&log_ni->size_lock, flags);
 	end_vcn = (log_ni->initialized_size + vol->cluster_size_mask) >>
 			vol->cluster_size_bits;
 	read_unlock_irqrestore(&log_ni->size_lock, flags);
+
+	filemap_invalidate_lock(log_vi->i_mapping);
 	truncate_inode_pages(log_vi->i_mapping, 0);
 	down_write(&log_ni->runlist.lock);
-	rl = log_ni->runlist.rl;
-	if (unlikely(!rl || vcn < rl->vcn || !rl->length)) {
-map_vcn:
-		err = ntfs_map_runlist_nolock(log_ni, vcn, NULL);
-		if (err) {
-			ntfs_error(sb, "Failed to map runlist fragment (error %d).", -err);
-			goto err;
+	for (vcn = 0; vcn < end_vcn; ) {
+		struct runlist_element *rl;
+		s64 offset, len, lcn;
+
+		rl = ntfs_attr_find_vcn_nolock(log_ni, vcn, NULL);
+		if (IS_ERR(rl)) {
+			err = PTR_ERR(rl);
+			break;
 		}
-		rl = log_ni->runlist.rl;
-	}
-	/* Seek to the runlist element containing @vcn. */
-	while (rl->length && vcn >= rl[1].vcn)
-		rl++;
-
-	err = -ENOMEM;
-	empty_buf = kvzalloc(vol->cluster_size, GFP_NOFS);
-	if (!empty_buf)
-		goto err;
-
-	memset(empty_buf, 0xff, vol->cluster_size);
-
-	ra = kzalloc_obj(*ra, GFP_NOFS);
-	if (!ra)
-		goto err;
-
-	file_ra_state_init(ra, sb->s_bdev->bd_mapping);
-	do {
-		s64 lcn;
-		loff_t start, end;
-		s64 len;
-
-		/*
-		 * If this run is not mapped map it now and start again as the
-		 * runlist will have been updated.
-		 */
-		lcn = rl->lcn;
-		if (unlikely(lcn == LCN_RL_NOT_MAPPED)) {
-			vcn = rl->vcn;
-			kvfree(empty_buf);
-			empty_buf = NULL;
-			kfree(ra);
-			ra = NULL;
-			goto map_vcn;
-		}
-		/* If this run is not valid abort with an error. */
-		if (unlikely(!rl->length || lcn < LCN_HOLE))
-			goto rl_err;
-		/* Skip holes. */
-		if (lcn == LCN_HOLE)
+		/* Mapping an extent can merge runs across vcn. */
+		offset = vcn - rl->vcn;
+		len = min(rl->length - offset, end_vcn - vcn);
+		vcn += len;
+		if (rl->lcn == LCN_HOLE)
 			continue;
-		start = NTFS_CLU_TO_B(vol, lcn);
-		len = rl->length;
-		if (rl[1].vcn > end_vcn)
-			len = end_vcn - rl->vcn;
-		end = NTFS_CLU_TO_B(vol, lcn + len);
+		if (rl->lcn < 0) {
+			err = -EIO;
+			break;
+		}
 
-		page_cache_sync_readahead(sb->s_bdev->bd_mapping, ra, NULL,
-			start >> PAGE_SHIFT, (end - start) >> PAGE_SHIFT);
-
-		do {
-			err = ntfs_bdev_write(sb, empty_buf, start,
-						  vol->cluster_size);
-			if (err) {
-				ntfs_error(sb, "ntfs_dev_write failed, err : %d\n", err);
-				goto io_err;
-			}
-
-			/*
-			 * Submit the buffer and wait for i/o to complete but
-			 * only for the first buffer so we do not miss really
-			 * serious i/o errors.  Once the first buffer has
-			 * completed ignore errors afterwards as we can assume
-			 * that if one buffer worked all of them will work.
-			 */
-			if (should_wait) {
-				should_wait = false;
-				err = filemap_write_and_wait_range(sb->s_bdev->bd_mapping,
-						start, start + vol->cluster_size);
-				if (err)
-					goto io_err;
-			}
-			start += vol->cluster_size;
-		} while (start < end);
-	} while ((++rl)->vcn < end_vcn);
+		lcn = rl->lcn + offset;
+		err = ntfs_reset_logfile_run(bdev, page,
+					     ntfs_cluster_to_bytes(vol, lcn),
+					     ntfs_cluster_to_bytes(vol, len),
+					     submitted);
+		if (err)
+			break;
+	}
 	up_write(&log_ni->runlist.lock);
-	kvfree(empty_buf);
-	kfree(ra);
-	truncate_inode_pages(log_vi->i_mapping, 0);
-	/* Set the flag so we do not have to do it again on remount. */
-	NVolSetLogFileEmpty(vol);
-	ntfs_debug("Done.");
-	return true;
-io_err:
-	ntfs_error(sb, "Failed to write buffer.  Unmount and run chkdsk.");
-	goto dirty_err;
-rl_err:
-	ntfs_error(sb, "Runlist is corrupt.  Unmount and run chkdsk.");
-dirty_err:
-	NVolSetErrors(vol);
-	err = -EIO;
-err:
-	kvfree(empty_buf);
-	kfree(ra);
-	up_write(&log_ni->runlist.lock);
-	ntfs_error(sb, "Failed to fill LogFile with 0xff bytes (error %d).",
-			-err);
-	return false;
+	filemap_invalidate_unlock(log_vi->i_mapping);
+	__free_page(page);
+	return err ?: blkdev_issue_flush(bdev);
 }

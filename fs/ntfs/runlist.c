@@ -805,6 +805,7 @@ struct runlist_element *ntfs_mapping_pairs_decompress(const struct ntfs_volume *
 	u16 rlpos;		/* Current runlist position in units of struct runlist_elements. */
 	u8 b;			/* Current byte offset in buf. */
 	u64 lowest_vcn;		/* Raw on-disk lowest_vcn. */
+	bool empty;		/* The attribute has no clusters. */
 
 #ifdef DEBUG
 	/* Make sure attr exists and is non-resident. */
@@ -833,19 +834,20 @@ struct runlist_element *ntfs_mapping_pairs_decompress(const struct ntfs_volume *
 
 	/*
 	 * An empty mapping-pairs array is valid only for a zero-length
-	 * attribute.
+	 * attribute.  The array of such an attribute need not be empty: ntfs3
+	 * leaves the old mapping pairs in place when it truncates a file to
+	 * zero.  Ignore them, as their clusters can belong to other files by now.
 	 */
-	if (!*buf &&
-	    (vcn ||
-	     le64_to_cpu(attr->data.non_resident.highest_vcn) !=
-		     (u64)(vcn - 1) ||
-	     le64_to_cpu(attr->data.non_resident.allocated_size) ||
-	     le64_to_cpu(attr->data.non_resident.data_size) ||
-	     le64_to_cpu(attr->data.non_resident.initialized_size))) {
+	empty = !vcn &&
+		le64_to_cpu(attr->data.non_resident.highest_vcn) == (u64)-1 &&
+		!attr->data.non_resident.allocated_size &&
+		!attr->data.non_resident.data_size &&
+		!attr->data.non_resident.initialized_size;
+	if (!*buf && !empty) {
 		ntfs_error(vol->sb, "Invalid empty mapping pairs array.");
 		return ERR_PTR(-EIO);
 	}
-	if (!vcn && !*buf && old_runlist && old_runlist->rl) {
+	if (empty && old_runlist && old_runlist->rl) {
 		*new_rl_count = old_runlist->count;
 		return old_runlist->rl;
 	}
@@ -863,7 +865,7 @@ struct runlist_element *ntfs_mapping_pairs_decompress(const struct ntfs_volume *
 		rl->length = vcn;
 		rlpos++;
 	}
-	while (buf < attr_end && *buf) {
+	while (!empty && buf < attr_end && *buf) {
 		/*
 		 * Allocate more memory if needed, including space for the
 		 * not-mapped and terminator elements. kvzalloc()
@@ -1018,10 +1020,11 @@ struct runlist_element *ntfs_mapping_pairs_decompress(const struct ntfs_volume *
 		goto io_error;
 	/*
 	 * If there is a highest_vcn specified, it must be equal to the final
-	 * vcn in the runlist - 1, or something has gone badly wrong.
+	 * vcn in the runlist - 1, or something has gone badly wrong.  Only the
+	 * first extent can have a highest_vcn of zero.
 	 */
 	deltaxcn = le64_to_cpu(attr->data.non_resident.highest_vcn);
-	if (unlikely(deltaxcn && vcn - 1 != deltaxcn)) {
+	if (unlikely((deltaxcn || lowest_vcn) && vcn - 1 != deltaxcn)) {
 mpa_err:
 		ntfs_error(vol->sb, "Corrupt mapping pairs array in non-resident attribute.");
 		goto err_out;
@@ -1034,10 +1037,13 @@ mpa_err:
 				vol->cluster_size - 1) >>
 				vol->cluster_size_bits) - 1;
 		/*
-		 * A highest_vcn of zero means this is a single extent
-		 * attribute so simply terminate the runlist with LCN_ENOENT).
+		 * A highest_vcn of zero means that it is not set, or that this
+		 * extent has a single cluster.  More extents can follow in the
+		 * second case, and the allocated size tells.  In the first case
+		 * this is the only extent, so it has to cover the allocated
+		 * size: simply terminate the runlist with LCN_ENOENT.
 		 */
-		if (deltaxcn) {
+		if (deltaxcn || (vcn == 1 && max_cluster > 0)) {
 			/*
 			 * If there is a difference between the highest_vcn and
 			 * the highest cluster, the runlist is either corrupt
@@ -1058,6 +1064,8 @@ mpa_err:
 					   deltaxcn, max_cluster);
 				goto mpa_err;
 			}
+		} else if (unlikely(vcn <= max_cluster)) {
+			goto mpa_err;
 		}
 		rl[rlpos].lcn = LCN_ENOENT;
 	} else /* Not the base extent. There may be more extents to follow. */

@@ -48,6 +48,7 @@
  * @index_record_size: in bytes
  * @index_record_size_mask: index_record_size - 1
  * @index_record_size_bits: log2(index_record_size)
+ * @nr_sectors: Volume size in sectors, as recorded in the boot sector.
  * @nr_clusters: Volume size in clusters == number of bits in lcn bitmap.
  * @mft_lcn: Cluster location of mft data.
  * @mftmirr_lcn: Cluster location of copy of mft.
@@ -125,6 +126,7 @@ struct ntfs_volume {
 	u32 index_record_size;
 	u32 index_record_size_mask;
 	u8 index_record_size_bits;
+	u64 nr_sectors;
 	s64 nr_clusters;
 	s64 bad_clusters;
 	s64 mft_lcn;
