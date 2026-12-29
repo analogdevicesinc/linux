@@ -66,7 +66,7 @@ EXPORT_SYMBOL_GPL(st95hf_spi_send);
 
 /* Function to Receive command Response */
 int st95hf_spi_recv_response(struct st95hf_spi_context *spicontext,
-			     unsigned char *receivebuff)
+			     unsigned char *receivebuff, size_t buf_len)
 {
 	int len = 0;
 	struct spi_transfer tx_takedata;
@@ -77,8 +77,10 @@ int st95hf_spi_recv_response(struct st95hf_spi_context *spicontext,
 		{.tx_buf = &readdata_cmd, .len = 1,},
 		{.rx_buf = receivebuff, .len = 2, .cs_change = 1,},
 	};
-
 	int ret = 0;
+
+	if (buf_len < 2)
+		return -EINVAL;
 
 	memset(&tx_takedata, 0x0, sizeof(struct spi_transfer));
 
@@ -105,6 +107,18 @@ int st95hf_spi_recv_response(struct st95hf_spi_context *spicontext,
 		len += (((receivebuff[0] & 0x60) >> 5) << 8) | receivebuff[1];
 	else
 		len += receivebuff[1];
+
+	if (len > buf_len) {
+		dev_err(&spidev->dev,
+			"spi_recv_resp, data length %d exceeds buffer %zu\n",
+			len, buf_len);
+		/* De-assert CS left active by the header transfer */
+		spi_message_init(&m);
+		spi_message_add_tail(&tx_takedata, &m);
+		spi_sync(spidev, &m);
+		mutex_unlock(&spicontext->spi_lock);
+		return -EMSGSIZE;
+	}
 
 	/* Now make a transfer to read only relevant bytes */
 	tx_takedata.rx_buf = &receivebuff[2];
