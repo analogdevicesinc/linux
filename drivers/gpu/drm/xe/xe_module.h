@@ -18,6 +18,7 @@ struct xe_modparam {
 	char *guc_firmware_path;
 	char *huc_firmware_path;
 	char *gsc_firmware_path;
+	char *ocode_firmware_path;
 	char *force_probe;
 #ifdef CONFIG_PCI_IOV
 	unsigned int max_vfs;

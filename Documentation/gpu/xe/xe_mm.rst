@@ -22,6 +22,12 @@ GGTT Internal API
 .. kernel-doc:: drivers/gpu/drm/xe/xe_ggtt.c
    :internal:
 
+VRAM
+====
+
+.. kernel-doc:: drivers/gpu/drm/xe/xe_vram_types.h
+   :doc: VRAM regions, pools and zones
+
 Pagetable building
 ==================
 

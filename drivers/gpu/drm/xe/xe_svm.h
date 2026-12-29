@@ -80,6 +80,7 @@ static inline void xe_svm_range_put(struct xe_svm_range *range)
  * @peer: Used for pagemap owner computation.
  * @hpa_base: The host physical address base for the managemd memory.
  * @vr: Backpointer to the xe_vram region.
+ * @xe: Backpointer to the xe device.
  */
 struct xe_pagemap {
 	struct dev_pagemap pagemap;
@@ -88,6 +89,7 @@ struct xe_pagemap {
 	struct drm_pagemap_peer peer;
 	resource_size_t hpa_base;
 	struct xe_vram_region *vr;
+	struct xe_device *xe;
 };
 
 /**

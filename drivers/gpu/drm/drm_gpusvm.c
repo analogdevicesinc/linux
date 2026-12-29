@@ -1829,7 +1829,7 @@ retry:
 			goto set_seqno;
 	}
 
-	pfns = kvmalloc_objs(*pfns, npages);
+	pfns = kvmalloc_objs(*pfns, npages, GFP_KERNEL | __GFP_NOWARN);
 	if (!pfns)
 		return -ENOMEM;
 
@@ -1849,7 +1849,8 @@ retry:
 			if (drm_gpusvm_pages_first_dma(&svm_pages[p], NULL))
 				continue;
 			svm_pages[p].dma_addr =
-				kvzalloc_objs(*svm_pages[p].dma_addr, npages);
+				kvzalloc_objs(*svm_pages[p].dma_addr, npages,
+					      GFP_KERNEL | __GFP_NOWARN);
 			if (!svm_pages[p].dma_addr) {
 				err = -ENOMEM;
 				goto err_free;

@@ -1340,6 +1340,7 @@ guc_exec_queue_run_job(struct drm_sched_job *drm_job)
 			register_exec_queue(q, GUC_CONTEXT_NORMAL);
 		if (!job->restore_replay)
 			q->ring_ops->emit_job(job);
+		job->held_off_since = 0;
 		submit_exec_queue(q, job);
 		job->restore_replay = false;
 	}
@@ -1374,6 +1375,15 @@ static void handle_deregister_done(struct xe_guc *guc, struct xe_exec_queue *q);
 		GUC_CONTEXT_##enable_disable,				\
 	}
 
+/* GuC may take up to the preempt timeout to ack a schedule disable */
+static long sched_disable_wait_timeout(struct xe_exec_queue *q)
+{
+	struct xe_exec_queue *primary = xe_exec_queue_multi_queue_primary(q);
+
+	return HZ * 5 +
+		usecs_to_jiffies(READ_ONCE(primary->sched_props.preempt_timeout_us));
+}
+
 static void disable_scheduling_deregister(struct xe_guc *guc,
 					  struct xe_exec_queue *q)
 {
@@ -1389,7 +1399,7 @@ static void disable_scheduling_deregister(struct xe_guc *guc,
 				  !exec_queue_pending_disable(q)) ||
 					 xe_guc_read_stopped(guc) ||
 					 vf_recovery(guc),
-				 HZ * 5);
+				 sched_disable_wait_timeout(q));
 	if (!ret && !vf_recovery(guc)) {
 		struct xe_gpu_scheduler *sched = &q->guc->sched;
 
@@ -1476,6 +1486,23 @@ static bool guc_submit_hint_wedged(struct xe_guc *guc)
 
 #define ADJUST_FIVE_PERCENT(__t)	mul_u64_u32_div(__t, 105, 100)
 
+static bool job_held_off_by_preemption(struct xe_exec_queue *q,
+				       struct xe_sched_job *job, u32 timeout_ms)
+{
+	ktime_t now = ktime_get();
+
+	/* A zero job timeout would rearm the TDR back to back */
+	if (!timeout_ms)
+		return false;
+
+	/* The job had already waited timeout_ms when its TDR first fired */
+	if (!job->held_off_since)
+		job->held_off_since = ktime_sub(now, ms_to_ktime(timeout_ms));
+
+	return ktime_us_delta(now, job->held_off_since) <
+	       (s64)xe_exec_queue_preempt_hold_off_us(q);
+}
+
 static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
 {
 	struct xe_gt *gt = guc_to_gt(exec_queue_to_guc(q));
@@ -1485,6 +1512,9 @@ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
 	u64 running_time_ms;
 
 	if (!xe_sched_job_started(job)) {
+		if (job_held_off_by_preemption(q, job, timeout_ms))
+			return false;
+
 		xe_gt_warn(gt, "Check job timeout: seqno=%u, lrc_seqno=%u, guc_id=%d, not started",
 			   xe_sched_job_seqno(job), xe_sched_job_lrc_seqno(job),
 			   q->guc->id);
@@ -1495,6 +1525,9 @@ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
 
 	ctx_timestamp = lower_32_bits(xe_lrc_timestamp(q->lrc[0]));
 	if (ctx_timestamp == job->sample_timestamp) {
+		if (job_held_off_by_preemption(q, job, timeout_ms))
+			return false;
+
 		if (IS_SRIOV_VF(gt_to_xe(gt)))
 			xe_gt_notice(gt, "Check job timeout: seqno=%u, lrc_seqno=%u, guc_id=%d, timestamp stuck",
 				     xe_sched_job_seqno(job),
@@ -1507,6 +1540,7 @@ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
 		return xe_sched_invalidate_job(job, 0);
 	}
 
+	job->held_off_since = 0;
 	job->sample_timestamp = ctx_timestamp;
 	ctx_job_timestamp = xe_lrc_ctx_job_timestamp(q->lrc[0]);
 
@@ -1709,13 +1743,15 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 						 (!exec_queue_pending_enable(primary) &&
 						  !exec_queue_pending_disable(primary)) ||
 						 xe_guc_read_stopped(guc) ||
-						 vf_recovery(guc), HZ * 5);
+						 vf_recovery(guc),
+						 sched_disable_wait_timeout(primary));
 			if (vf_recovery(guc))
 				goto handle_vf_resume;
 			if (!ret || xe_guc_read_stopped(guc))
 				goto trigger_reset;
 
-			disable_scheduling(primary, skip_timeout_check);
+			/* The minimum preempt timeout sticks, keep it off a reusable primary */
+			disable_scheduling(primary, skip_timeout_check || q == primary);
 		}
 
 		/*
@@ -1731,7 +1767,8 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 					 !xe_uc_fw_is_running(&guc->fw) ||
 					 !exec_queue_pending_disable(primary) ||
 					 xe_guc_read_stopped(guc) ||
-					 vf_recovery(guc), HZ * 5);
+					 vf_recovery(guc),
+					 sched_disable_wait_timeout(primary));
 		if (vf_recovery(guc))
 			goto handle_vf_resume;
 		if (!ret || xe_guc_read_stopped(guc)) {

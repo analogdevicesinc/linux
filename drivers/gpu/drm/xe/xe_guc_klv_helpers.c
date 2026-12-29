@@ -17,7 +17,15 @@
 static bool is_group_key(u16 key)
 {
 	KUNIT_STATIC_STUB_REDIRECT(is_group_key, key);
-	return false;
+
+	switch (key) {
+	case XE_KLV_VGPU_PROFILE_KEY:
+	case XE_KLV_VGPU_PF_CONFIG_KEY:
+	case XE_KLV_VGPU_VF_CONFIG_KEY:
+		return true;
+	default:
+		return false;
+	}
 }
 
 static bool is_reserved_key(u16 key)
@@ -92,6 +100,24 @@ const char *xe_guc_klv_key_to_string(u16 key)
 	case MIGRATION_KLV_DEVICE_REVID_KEY:
 		return "migration_revid";
 
+	/* VGPU profile KLVs */
+	case XE_KLV_VGPU_PROFILE_KEY:
+		return "vgpu_profile";
+	case XE_KLV_VGPU_NAME_ID_KEY:
+		return "vgpu_name_id";
+	case XE_KLV_VGPU_NUM_VFS_KEY:
+		return "vgpu_num_vfs";
+	case XE_KLV_VGPU_DESCRIPTION_KEY:
+		return "vgpu_description";
+	case XE_KLV_VGPU_PF_CONFIG_KEY:
+		return "vgpu_pf_config";
+	case XE_KLV_VGPU_VF_CONFIG_KEY:
+		return "vgpu_vf_config";
+	case XE_KLV_VGPU_BLOB_VERSION_KEY:
+		return "vgpu_blob_version";
+	case XE_KLV_VGPU_DEVIDS_KEY:
+		return "vgpu_devids";
+
 	default:
 		if (is_reserved_key(key))
 			return "(reserved)";
@@ -99,27 +125,25 @@ const char *xe_guc_klv_key_to_string(u16 key)
 	}
 }
 
-/**
- * xe_guc_klv_print_one() - Print single `GuC KLV`_.
- * @key: KLV key
- * @len: KLV length (in u32 dwords) of the KLV @value
- * @value: KLV value (as array of @len u32 dwords)
- * @p: the &drm_printer
- *
- * The buffer may contain more than one KLV.
- */
-void xe_guc_klv_print_one(u16 key, u16 len, const u32 *value, struct drm_printer *p)
+/* KLVs to print may come from the user, don't let nested groups exhaust the stack */
+#define KLV_PRINT_MAX_DEPTH	4
+
+static void klv_print(const u32 *klvs, u32 num_dwords, struct drm_printer *p,
+		      unsigned int depth);
+
+static void klv_print_one(u16 key, u16 len, const u32 *value, struct drm_printer *p,
+			  unsigned int depth)
 {
 	const char *name = xe_guc_klv_key_to_string(key);
 
-	if (is_group_key(key)) {
+	if (is_group_key(key) && depth < KLV_PRINT_MAX_DEPTH) {
 		struct drm_printer gp = drm_line_printer(p, name, 0);
 
 		drm_printf(p, "{ key %#06x : group %u dwords } # %s\n",
 			   key, len, name);
 
 		/* print group recursively */
-		xe_guc_klv_print(value, len, &gp);
+		klv_print(value, len, &gp, depth + 1);
 		return;
 	}
 
@@ -143,15 +167,8 @@ void xe_guc_klv_print_one(u16 key, u16 len, const u32 *value, struct drm_printer
 	}
 }
 
-/**
- * xe_guc_klv_print - Print content of the buffer with `GuC KLV`_.
- * @klvs: the buffer with KLVs
- * @num_dwords: number of dwords (u32) available in the buffer
- * @p: the &drm_printer
- *
- * The buffer may contain more than one KLV.
- */
-void xe_guc_klv_print(const u32 *klvs, u32 num_dwords, struct drm_printer *p)
+static void klv_print(const u32 *klvs, u32 num_dwords, struct drm_printer *p,
+		      unsigned int depth)
 {
 	while (num_dwords >= GUC_KLV_LEN_MIN) {
 		u32 key = FIELD_GET(GUC_KLV_0_KEY, klvs[0]);
@@ -168,7 +185,7 @@ void xe_guc_klv_print(const u32 *klvs, u32 num_dwords, struct drm_printer *p)
 			return;
 		}
 
-		xe_guc_klv_print_one(key, len, klvs, p);
+		klv_print_one(key, len, klvs, p, depth);
 
 		klvs += len;
 		num_dwords -= len;
@@ -176,6 +193,33 @@ void xe_guc_klv_print(const u32 *klvs, u32 num_dwords, struct drm_printer *p)
 
 	/* we don't expect any leftovers, fix if KLV header is ever changed */
 	BUILD_BUG_ON(GUC_KLV_LEN_MIN > 1);
+}
+
+/**
+ * xe_guc_klv_print_one() - Print single `GuC KLV`_.
+ * @key: KLV key
+ * @len: KLV length (in u32 dwords) of the KLV @value
+ * @value: KLV value (as array of @len u32 dwords)
+ * @p: the &drm_printer
+ *
+ * The buffer may contain more than one KLV.
+ */
+void xe_guc_klv_print_one(u16 key, u16 len, const u32 *value, struct drm_printer *p)
+{
+	klv_print_one(key, len, value, p, 0);
+}
+
+/**
+ * xe_guc_klv_print - Print content of the buffer with `GuC KLV`_.
+ * @klvs: the buffer with KLVs
+ * @num_dwords: number of dwords (u32) available in the buffer
+ * @p: the &drm_printer
+ *
+ * The buffer may contain more than one KLV.
+ */
+void xe_guc_klv_print(const u32 *klvs, u32 num_dwords, struct drm_printer *p)
+{
+	klv_print(klvs, num_dwords, p, 0);
 }
 
 /**

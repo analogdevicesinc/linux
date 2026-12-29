@@ -4,7 +4,9 @@
  */
 
 #include <linux/bitops.h>
+#include <linux/delay.h>
 #include <linux/pci.h>
+#include <linux/sched/signal.h>
 
 #include "regs/xe_bars.h"
 #include "xe_assert.h"
@@ -19,6 +21,7 @@
 #include "xe_sriov_pf.h"
 #include "xe_sriov_pf_control.h"
 #include "xe_sriov_pf_helpers.h"
+#include "xe_sriov_pf_profiles.h"
 #include "xe_sriov_pf_provision.h"
 #include "xe_sriov_pf_sysfs.h"
 #include "xe_sriov_printk.h"
@@ -221,6 +224,41 @@ failed:
 	return ret;
 }
 
+static int pf_enable_profile(struct xe_device *xe, const char *profile_name)
+{
+	int name_len = strchrnul(profile_name, '\n') - profile_name;
+	int num_vfs, ret;
+
+	xe_sriov_dbg(xe, "enabling VGPU profile %.*s\n", name_len, profile_name);
+
+	ret = pf_enable_vfs_prepare(xe);
+	if (ret < 0)
+		goto failed;
+
+	ret = xe_sriov_pf_provision_profile(xe, profile_name);
+	if (ret < 0)
+		goto revert;
+	num_vfs = ret;
+
+	ret = pf_enable_vfs_commit(xe, num_vfs);
+	if (ret < 0)
+		goto unprovision;
+
+	xe_sriov_info(xe, "Enabled profile %.*s with %d VF%s\n",
+		      name_len, profile_name, ret, str_plural(ret));
+	return 0;
+
+unprovision:
+	xe_sriov_pf_reprovision_default(xe);
+	xe_sriov_pf_unprovision_vfs(xe, num_vfs);
+revert:
+	pf_enable_vfs_revert(xe);
+failed:
+	xe_sriov_notice(xe, "Failed to enable profile %.*s (%pe)\n",
+			name_len, profile_name, ERR_PTR(ret));
+	return ret;
+}
+
 static int pf_disable_vfs(struct xe_device *xe)
 {
 	struct device *dev = xe->drm.dev;
@@ -284,6 +322,70 @@ int xe_pci_sriov_configure(struct pci_dev *pdev, int num_vfs)
 		return pf_enable_vfs(xe, num_vfs);
 	else
 		return pf_disable_vfs(xe);
+}
+
+/**
+ * xe_pci_sriov_reconfigure() - Configure SR-IOV using a VGPU profile name.
+ * @pdev: the Xe PF &pci_dev
+ * @profile_name: the VGPU profile name to use
+ *
+ * Replace any current SR-IOV configuration with the VGPU profile settings.
+ * Any already enabled VFs will be disabled first, unless they are assigned
+ * or the VGPU profile is unknown.
+ *
+ * This function is intended to be called from the sysfs or debugfs attributes,
+ * as it may restart the syscall if the device lock is contended.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_pci_sriov_reconfigure(struct pci_dev *pdev, const char *profile_name)
+{
+	struct xe_device *xe = pdev_to_xe_device(pdev);
+	int err;
+
+	xe_assert(xe, IS_SRIOV_PF(xe));
+	xe_assert(xe, profile_name);
+
+	/*
+	 * Don't disable the VFs if we can't enable them using the profile,
+	 * and don't let the profile go away until we use it.
+	 */
+	err = xe_sriov_pf_profiles_hold(xe, profile_name);
+	if (err)
+		return err;
+
+	/*
+	 * We are called from sysfs and debugfs attributes, which are removed
+	 * during the driver unbind with the device lock held, and that removal
+	 * waits for us to complete. Like lock_device_hotplug_sysfs() does, don't
+	 * wait for the device lock, but restart the syscall instead.
+	 */
+	if (!device_trylock(&pdev->dev)) {
+		xe_sriov_pf_profiles_release(xe);
+		usleep_range(5000, 10000);
+		return restart_syscall();
+	}
+
+	if (pci_vfs_assigned(pdev)) {
+		err = -EBUSY;
+	} else {
+		/*
+		 * Same locking as in sriov_numvfs_store(): the device lock first,
+		 * then the PCI rescan/remove lock around the VFs (re)configuration.
+		 */
+		pci_lock_rescan_remove();
+		scoped_guard(xe_pm_runtime, xe) {
+			err = pf_disable_vfs(xe);
+			if (err)
+				break;
+			err = pf_enable_profile(xe, profile_name);
+		}
+		pci_unlock_rescan_remove();
+	}
+
+	device_unlock(&pdev->dev);
+	xe_sriov_pf_profiles_release(xe);
+	return err;
 }
 
 /**

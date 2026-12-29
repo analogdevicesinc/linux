@@ -3,16 +3,21 @@
  * Copyright © 2025 Intel Corporation
  */
 
+#include "regs/xe_gtt_defs.h"
+
 #include "xe_assert.h"
 #include "xe_device.h"
 #include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_policy.h"
 #include "xe_lmtt.h"
 #include "xe_sriov.h"
+#include "xe_sriov_pf.h"
 #include "xe_sriov_pf_helpers.h"
+#include "xe_sriov_pf_profiles.h"
 #include "xe_sriov_pf_provision.h"
 #include "xe_sriov_pf_provision_types.h"
 #include "xe_sriov_printk.h"
+#include "xe_vram.h"
 
 static const char *mode_to_string(enum xe_sriov_provisioning_mode mode)
 {
@@ -21,6 +26,8 @@ static const char *mode_to_string(enum xe_sriov_provisioning_mode mode)
 		return "auto";
 	case XE_SRIOV_PROVISIONING_MODE_CUSTOM:
 		return "custom";
+	case XE_SRIOV_PROVISIONING_MODE_PROFILE:
+		return "profile";
 	default:
 		return "<invalid>";
 	}
@@ -31,6 +38,20 @@ static bool pf_auto_provisioning_mode(struct xe_device *xe)
 	xe_assert(xe, IS_SRIOV_PF(xe));
 
 	return xe->sriov.pf.provision.mode == XE_SRIOV_PROVISIONING_MODE_AUTO;
+}
+
+static bool pf_custom_provisioning_mode(struct xe_device *xe)
+{
+	xe_assert(xe, IS_SRIOV_PF(xe));
+
+	return xe->sriov.pf.provision.mode == XE_SRIOV_PROVISIONING_MODE_CUSTOM;
+}
+
+static bool pf_profile_provisioning_mode(struct xe_device *xe)
+{
+	xe_assert(xe, IS_SRIOV_PF(xe));
+
+	return xe->sriov.pf.provision.mode == XE_SRIOV_PROVISIONING_MODE_PROFILE;
 }
 
 static int pf_provision_vfs(struct xe_device *xe, unsigned int num_vfs)
@@ -92,10 +113,11 @@ int xe_sriov_pf_provision_vfs(struct xe_device *xe, unsigned int num_vfs)
 }
 
 /**
- * xe_sriov_pf_unprovision_vfs() - Unprovision VFs in auto-mode.
+ * xe_sriov_pf_unprovision_vfs() - Unprovision VFs in auto or profile mode.
  * @xe: the PF &xe_device
  * @num_vfs: the number of VFs to unprovision
  *
+ * In the profile mode, this also changes the mode back to the auto mode.
  * This function can only be called on PF.
  *
  * Return: 0 on success or a negative error code on failure.
@@ -106,10 +128,24 @@ int xe_sriov_pf_unprovision_vfs(struct xe_device *xe, unsigned int num_vfs)
 
 	guard(mutex)(xe_sriov_pf_master_mutex(xe));
 
-	if (!pf_auto_provisioning_mode(xe))
+	if (pf_custom_provisioning_mode(xe))
 		return 0;
 
 	pf_unprovision_vfs(xe, num_vfs);
+
+	/*
+	 * The VGPU profile only lasts until its VFs are unprovisioned.
+	 * The PF EQ, PT and scheduling priority are expected to be already
+	 * restored to defaults by the xe_sriov_pf_reprovision_default().
+	 */
+	if (pf_profile_provisioning_mode(xe)) {
+		xe_sriov_dbg(xe, "mode %s changed to %s\n",
+			     mode_to_string(XE_SRIOV_PROVISIONING_MODE_PROFILE),
+			     mode_to_string(XE_SRIOV_PROVISIONING_MODE_AUTO));
+		xe->sriov.pf.provision.mode = XE_SRIOV_PROVISIONING_MODE_AUTO;
+		xe->sriov.pf.provision.profile = NULL;
+	}
+
 	return 0;
 }
 
@@ -135,7 +171,7 @@ static int pf_reprovision_default(struct xe_device *xe)
 }
 
 /**
- * xe_sriov_pf_reprovision_default() - Reprovision default PF in auto-mode.
+ * xe_sriov_pf_reprovision_default() - Reprovision default PF in auto or profile mode.
  * @xe: the PF &xe_device
  *
  * This function can only be called on PF.
@@ -148,7 +184,7 @@ int xe_sriov_pf_reprovision_default(struct xe_device *xe)
 
 	guard(mutex)(xe_sriov_pf_master_mutex(xe));
 
-	if (!pf_auto_provisioning_mode(xe))
+	if (pf_custom_provisioning_mode(xe))
 		return 0;
 
 	return pf_reprovision_default(xe);
@@ -168,6 +204,18 @@ static int pf_reset_provisioning(struct xe_device *xe)
 	return pf_reprovision_default(xe);
 }
 
+static void pf_set_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode mode, void *who)
+{
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+
+	if (mode != xe->sriov.pf.provision.mode)
+		xe_sriov_dbg(xe, "mode %s changed to %s by %ps\n",
+			     mode_to_string(xe->sriov.pf.provision.mode),
+			     mode_to_string(mode), who);
+	xe->sriov.pf.provision.mode = mode;
+	xe->sriov.pf.provision.profile = NULL;
+}
+
 static int pf_change_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode mode, void *who)
 {
 	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
@@ -183,10 +231,7 @@ static int pf_change_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode 
 			return err;
 	}
 
-	xe_sriov_dbg(xe, "mode %s changed to %s by %ps\n",
-		     mode_to_string(xe->sriov.pf.provision.mode),
-		     mode_to_string(mode), who);
-	xe->sriov.pf.provision.mode = mode;
+	pf_set_mode(xe, mode, who);
 	return 0;
 }
 
@@ -195,12 +240,14 @@ static int pf_change_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode 
  * @xe: the PF &xe_device
  * @mode: the new VFs provisioning mode
  *
- * When changing from AUTO to CUSTOM mode, any already allocated VFs resources
+ * When changing to CUSTOM mode, any already allocated VFs resources
  * will remain allocated and will not be released upon VFs disabling.
  *
  * When changing back to AUTO mode, if VFs are not enabled, already allocated
- * VFs resources will be immediately released. If VFs are still enabled, such
- * mode change is rejected.
+ * VFs resources will be immediately released. If VFs are still enabled, or
+ * are being enabled, such mode change is rejected.
+ *
+ * The PROFILE mode can't be selected here, use xe_sriov_pf_provision_profile().
  *
  * This function can only be called on PF.
  *
@@ -208,11 +255,95 @@ static int pf_change_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode 
  */
 int xe_sriov_pf_provision_set_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode mode)
 {
+	int err;
+
+	xe_assert(xe, IS_SRIOV_PF(xe));
+	xe_assert(xe, mode != XE_SRIOV_PROVISIONING_MODE_PROFILE);
+
+	/* switching to auto releases VFs resources, don't race with VFs enabling */
+	if (mode == XE_SRIOV_PROVISIONING_MODE_AUTO) {
+		err = xe_sriov_pf_lockdown(xe);
+		if (err)
+			return err;
+	}
+
+	scoped_guard(mutex, xe_sriov_pf_master_mutex(xe))
+		err = pf_change_mode(xe, mode, __builtin_return_address(0));
+
+	if (mode == XE_SRIOV_PROVISIONING_MODE_AUTO)
+		xe_sriov_pf_end_lockdown(xe);
+
+	return err;
+}
+
+static size_t pf_enum_modes(struct xe_device *xe, const char *names[], size_t size)
+{
+	size_t count = 0;
+
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+
+	/* auto is always available */
+	if (count < size)
+		names[count] = mode_to_string(XE_SRIOV_PROVISIONING_MODE_AUTO);
+	count++;
+
+	/* custom is always available, as it can be selected explicitly */
+	if (count < size)
+		names[count] = mode_to_string(XE_SRIOV_PROVISIONING_MODE_CUSTOM);
+	count++;
+
+	count += xe_sriov_pf_profiles_enum_locked(xe, names ? names + count : NULL,
+						  size > count ? size - count : 0);
+
+	return count;
+}
+
+/**
+ * xe_sriov_pf_provision_query_modes() - Query available and active provisioning modes.
+ * @xe: the PF &xe_device
+ * @names: where to store the allocated array with the provisioning mode names
+ * @active: where to store the index of the active mode in the @names array
+ *
+ * The provisioning mode names include the names of the available VGPU profiles.
+ * All names are copied, as the profiles could be deleted at any time.
+ * The caller must release the @names array using kfree().
+ * This function can only be called on PF.
+ *
+ * Return: number of the provisioning modes in @names or a negative error code.
+ */
+int xe_sriov_pf_provision_query_modes(struct xe_device *xe, const char ***names, int *active)
+{
+	const size_t name_size = XE_SRIOV_PF_PROFILE_NAME_SIZE;
+	const char *active_name;
+	const char **array;
+	size_t count, n;
+	char *buf;
+
 	xe_assert(xe, IS_SRIOV_PF(xe));
 
 	guard(mutex)(xe_sriov_pf_master_mutex(xe));
 
-	return pf_change_mode(xe, mode, __builtin_return_address(0));
+	count = pf_enum_modes(xe, NULL, 0);
+	array = kcalloc(count, sizeof(*array) + name_size, GFP_KERNEL);
+	if (!array)
+		return -ENOMEM;
+	pf_enum_modes(xe, array, count);
+
+	/* names are stored right after the array of pointers */
+	buf = (char *)(array + count);
+	for (n = 0; n < count; n++, buf += name_size) {
+		strscpy(buf, array[n], name_size);
+		array[n] = buf;
+	}
+
+	xe_assert(xe, !pf_profile_provisioning_mode(xe) || xe->sriov.pf.provision.profile);
+	active_name = pf_profile_provisioning_mode(xe) ?
+		      xe->sriov.pf.provision.profile->name :
+		      mode_to_string(xe->sriov.pf.provision.mode);
+
+	*active = match_string(array, count, active_name);
+	*names = array;
+	return count;
 }
 
 /**
@@ -515,6 +646,150 @@ static u64 vram_per_tile(struct xe_tile *tile, u64 total)
 
 	total = round_up(total, tcount * alignment);
 	return div_u64(total, tcount);
+}
+
+static int pf_check_profile_sizes(struct xe_device *xe, const struct xe_vgpu_profile *profile)
+{
+	struct xe_tile *tile;
+	u64 vram = 0;
+	unsigned int id;
+
+	if (profile->vf.ggtt_size > div_u64(GUC_GGTT_TOP, profile->num_vfs))
+		return -E2BIG;
+
+	if (!xe_device_has_lmtt(xe))
+		return 0;
+
+	for_each_tile(tile, xe, id)
+		vram += xe_vram_pool_usable_size(tile->mem.vram);
+	if (profile->vf.vram_size > div_u64(vram, profile->num_vfs))
+		return -E2BIG;
+
+	return 0;
+}
+
+static int pf_provision_profile(struct xe_device *xe, const struct xe_vgpu_profile *profile)
+{
+	struct xe_gt *gt;
+	unsigned int id;
+	u64 vram;
+	int result = 0;
+	int err;
+
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+	xe_sriov_dbg(xe, "provisioning %u VF%s using profile %s\n",
+		     profile->num_vfs, str_plural(profile->num_vfs), profile->name);
+
+	err = pf_check_profile_sizes(xe, profile);
+	if (err)
+		return err;
+
+	for_each_gt_with_type(gt, xe, id, BIT(XE_GT_TYPE_MAIN)) {
+		err = xe_gt_sriov_pf_config_bulk_set_ggtt_locked(gt, VFID(1), profile->num_vfs,
+								 profile->vf.ggtt_size);
+		result = result ?: err;
+
+		if (!xe_device_has_lmtt(xe))
+			continue;
+
+		/* the profile VRAM size is the total size, split between tiles */
+		vram = vram_per_tile(gt->tile, profile->vf.vram_size);
+		err = xe_gt_sriov_pf_config_bulk_set_lmem_locked(gt, VFID(1), profile->num_vfs,
+								 vram);
+		result = result ?: err;
+	}
+
+	for_each_gt(gt, xe, id) {
+		err = xe_gt_sriov_pf_config_bulk_set_ctxs_locked(gt, VFID(1), profile->num_vfs,
+								 profile->vf.num_ctxs);
+		result = result ?: err;
+		err = xe_gt_sriov_pf_config_bulk_set_dbs_locked(gt, VFID(1), profile->num_vfs,
+								profile->vf.num_dbs);
+		result = result ?: err;
+		err = xe_gt_sriov_pf_config_bulk_set_vfs_exec_quantum_locked(gt, VFID(1),
+									     profile->num_vfs,
+									     profile->vf.eq);
+		result = result ?: err;
+		err = xe_gt_sriov_pf_config_bulk_set_vfs_preempt_timeout_locked(gt, VFID(1),
+										profile->num_vfs,
+										profile->vf.pt);
+		result = result ?: err;
+	}
+
+	/*
+	 * As of today, this is the only way to change the VFs priority.
+	 * It also impacts the PF priority, but it is set right below.
+	 */
+	err = pf_bulk_apply_priority(xe, profile->vf.priority);
+	result = result ?: err;
+
+	for_each_gt(gt, xe, id) {
+		err = xe_gt_sriov_pf_config_set_sched_priority_locked(gt, PFID,
+								      profile->pf.priority);
+		result = result ?: err;
+		err = xe_gt_sriov_pf_config_set_exec_quantum_locked(gt, PFID, profile->pf.eq);
+		result = result ?: err;
+		err = xe_gt_sriov_pf_config_set_preempt_timeout_locked(gt, PFID, profile->pf.pt);
+		result = result ?: err;
+	}
+
+	if (result) {
+		xe_assert(xe, result < 0);
+		return result;
+	}
+
+	return profile->num_vfs;
+}
+
+/**
+ * xe_sriov_pf_provision_profile() - Provision VFs using a VGPU profile.
+ * @xe: the PF &xe_device
+ * @name: name of the VGPU profile to apply
+ *
+ * The VFs must be disabled. Any existing VFs provisioning is released and the
+ * provisioning mode is changed to the profile mode. It is changed back to the
+ * auto mode once VFs are unprovisioned, see xe_sriov_pf_unprovision_vfs(),
+ * or if the provisioning using the profile fails.
+ *
+ * Return: number of the VFs in the profile on success,
+ *         -EBUSY if VFs are enabled, or other negative error code on failure.
+ */
+int xe_sriov_pf_provision_profile(struct xe_device *xe, const char *name)
+{
+	const struct xe_vgpu_profile *profile;
+	int ret;
+
+	xe_assert(xe, IS_SRIOV_PF(xe));
+
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	profile = xe_sriov_pf_profiles_find_locked(xe, name);
+	if (!profile)
+		return -EINVAL;
+
+	/*
+	 * Start from a clean state, even if we are already in the auto mode,
+	 * as VFs could be provisioned using sysfs.
+	 */
+	ret = pf_reset_provisioning(xe);
+	if (ret)
+		return ret;
+
+	ret = pf_provision_profile(xe, profile);
+	if (ret < 0) {
+		/*
+		 * Don't leave partially applied profile, VFs are still disabled.
+		 * Even if the reset fails, VFs resources are already released,
+		 * so switch to the auto mode anyway.
+		 */
+		pf_reset_provisioning(xe);
+		pf_set_mode(xe, XE_SRIOV_PROVISIONING_MODE_AUTO, __builtin_return_address(0));
+		return ret;
+	}
+
+	pf_set_mode(xe, XE_SRIOV_PROVISIONING_MODE_PROFILE, __builtin_return_address(0));
+	xe->sriov.pf.provision.profile = profile;
+	return ret;
 }
 
 /**

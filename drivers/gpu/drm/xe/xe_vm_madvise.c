@@ -327,7 +327,7 @@ static int xe_vm_invalidate_madvise_range(struct xe_vm *vm, u64 start, u64 end)
 	xe_device_wmb(vm->xe);
 
 	err = xe_tlb_inval_range_tilemask_submit(vm->xe, vm->usm.asid, start, end,
-						 tile_mask, &batch);
+						 tile_mask, vm->tlb_inval_mask, &batch);
 	if (!err)
 		xe_tlb_inval_batch_wait(&batch);
 

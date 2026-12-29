@@ -28,11 +28,13 @@ int xe_sriov_pf_provision_bulk_apply_vram(struct xe_device *xe, u64 size);
 int xe_sriov_pf_provision_apply_vf_vram(struct xe_device *xe, unsigned int vfid, u64 size);
 int xe_sriov_pf_provision_query_vf_vram(struct xe_device *xe, unsigned int vfid, u64 *size);
 
+int xe_sriov_pf_provision_profile(struct xe_device *xe, const char *name);
 int xe_sriov_pf_provision_vfs(struct xe_device *xe, unsigned int num_vfs);
 int xe_sriov_pf_unprovision_vfs(struct xe_device *xe, unsigned int num_vfs);
 int xe_sriov_pf_reprovision_default(struct xe_device *xe);
 
 int xe_sriov_pf_provision_set_mode(struct xe_device *xe, enum xe_sriov_provisioning_mode mode);
+int xe_sriov_pf_provision_query_modes(struct xe_device *xe, const char ***names, int *active);
 
 /**
  * xe_sriov_pf_provision_set_custom_mode() - Change VFs provision mode to custom.

@@ -289,7 +289,7 @@ static void xe_svm_invalidate(struct drm_gpusvm *gpusvm,
 	xe_device_wmb(xe);
 
 	err = xe_tlb_inval_range_tilemask_submit(xe, vm->usm.asid, adj_start, adj_end,
-						 tile_mask, &batch);
+						 tile_mask, vm->tlb_inval_mask, &batch);
 	if (!WARN_ON_ONCE(err))
 		xe_tlb_inval_batch_wait(&batch);
 
@@ -804,28 +804,22 @@ static u64 block_offset_to_pfn(struct drm_pagemap *dpagemap, u64 offset)
 	return PHYS_PFN(offset + xpagemap->hpa_base);
 }
 
-static struct gpu_buddy *vram_to_buddy(struct xe_vram_region *vram)
-{
-	return &vram->ttm.mm;
-}
-
 static int xe_svm_populate_devmem_pfn(struct drm_pagemap_devmem *devmem_allocation,
 				      unsigned long npages, unsigned long *pfn)
 {
 	struct xe_bo *bo = to_xe_bo(devmem_allocation);
 	struct ttm_resource *res = bo->ttm.resource;
-	struct list_head *blocks = &to_xe_ttm_vram_mgr_resource(res)->blocks;
-	struct xe_vram_region *vr = xe_map_resource_to_region(res);
-	struct gpu_buddy *buddy = vram_to_buddy(vr);
+	struct xe_ttm_vram_mgr_resource *vres = to_xe_ttm_vram_mgr_resource(res);
 	struct gpu_buddy_block *block;
 	int j = 0;
 
-	list_for_each_entry(block, blocks, link) {
+	list_for_each_entry(block, &vres->blocks, link) {
+		u64 offset = xe_ttm_vram_mgr_block_offset(vres->zone, block);
 		u64 block_pfn = block_offset_to_pfn(devmem_allocation->dpagemap,
-						    gpu_buddy_block_offset(block));
+						    offset);
 		int i;
 
-		for (i = 0; i < gpu_buddy_block_size(buddy, block) >> PAGE_SHIFT; ++i)
+		for (i = 0; i < xe_ttm_vram_mgr_block_size(vres->zone, block) >> PAGE_SHIFT; ++i)
 			pfn[j++] = block_pfn + i;
 	}
 
@@ -881,7 +875,7 @@ static void xe_svm_put_pagemaps(struct xe_vm *vm)
 static struct device *xe_peer_to_dev(struct drm_pagemap_peer *peer)
 {
 	if (peer->private == XE_PEER_PAGEMAP)
-		return container_of(peer, struct xe_pagemap, peer)->dpagemap.drm->dev;
+		return container_of(peer, struct xe_pagemap, peer)->xe->drm.dev;
 
 	return container_of(peer, struct xe_vm, svm.peer)->xe->drm.dev;
 }
@@ -1394,10 +1388,14 @@ get_pages:
 			range_debug(range, "PAGE FAULT - RETRY PAGES");
 			goto retry;
 		} else {
-			xe_log_err(gt, PAGEFAULT, err,
-				   "Get pages failed, retry count exceeded, ASID=%u, GPUVM=%s\n",
-				   vm->usm.asid, vm->svm.gpusvm.name);
+			drm_dbg(&vm->xe->drm,
+				"Get pages failed, retry count exceeded, asid=%u, gpusvm=%p, errno=%pe\n",
+				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
+			xe_pagefault_set_error(pf,
+					       XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED);
 		}
+	} else if (err) {
+		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_SVM_GET_PAGES);
 	}
 	if (err) {
 		range_debug(range, "PAGE FAULT - FAIL PAGE COLLECT");
@@ -1963,17 +1961,14 @@ static struct xe_pagemap *xe_pagemap_create(struct xe_device *xe, struct xe_vram
 	dpagemap = &xpagemap->dpagemap;
 	INIT_WORK(&xpagemap->destroy_work, xe_pagemap_destroy_work);
 	xpagemap->vr = vr;
+	xpagemap->xe = xe;
 	xpagemap->peer.private = XE_PEER_PAGEMAP;
-
-	err = drm_pagemap_init(dpagemap, pagemap, &xe->drm, &xe_drm_pagemap_ops);
-	if (err)
-		goto out_no_dpagemap;
 
 	res = devm_request_free_mem_region(dev, &iomem_resource,
 					   vr->usable_size);
 	if (IS_ERR(res)) {
 		err = PTR_ERR(res);
-		goto out_err;
+		goto out_free;
 	}
 
 	err = drm_pagemap_acquire_owner(&xpagemap->peer, &xe_owner_list,
@@ -1992,18 +1987,21 @@ static struct xe_pagemap *xe_pagemap_create(struct xe_device *xe, struct xe_vram
 		err = PTR_ERR(addr);
 		goto out_no_pages;
 	}
+
+	err = drm_pagemap_init(dpagemap, pagemap, &xe->drm, &xe_drm_pagemap_ops);
+	if (err)
+		goto out_no_dpagemap;
+
 	xpagemap->hpa_base = res->start;
 	return xpagemap;
 
+out_no_dpagemap:
+	devm_memunmap_pages(dev, pagemap);
 out_no_pages:
 	drm_pagemap_release_owner(&xpagemap->peer);
 out_no_owner:
 	devm_release_mem_region(dev, res->start, res->end - res->start + 1);
-out_err:
-	drm_pagemap_put(dpagemap);
-	return ERR_PTR(err);
-
-out_no_dpagemap:
+out_free:
 	kfree(xpagemap);
 	return ERR_PTR(err);
 }
@@ -2116,7 +2114,7 @@ int xe_pagemap_cache_create(struct xe_tile *tile)
 		if (IS_ERR(cache))
 			return PTR_ERR(cache);
 
-		tile->mem.vram->dpagemap_cache = cache;
+		tile->mem.vram->region->dpagemap_cache = cache;
 	}
 
 	return 0;

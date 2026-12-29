@@ -10,6 +10,7 @@
 
 #include <drm/gpu_scheduler.h>
 
+#include "xe_device_types.h"
 #include "xe_gpu_scheduler_types.h"
 #include "xe_hw_engine_types.h"
 #include "xe_hw_fence_types.h"
@@ -219,10 +220,7 @@ struct xe_exec_queue {
 		bool suspended;
 	} lr;
 
-#define XE_EXEC_QUEUE_TLB_INVAL_PRIMARY_GT	0
-#define XE_EXEC_QUEUE_TLB_INVAL_MEDIA_GT	1
-#define XE_EXEC_QUEUE_TLB_INVAL_COUNT	\
-	((XE_EXEC_QUEUE_TLB_INVAL_MEDIA_GT + 1) * 2)
+#define XE_EXEC_QUEUE_TLB_INVAL_COUNT	XE_MAX_TLB_INVAL
 
 	/** @tlb_inval: TLB invalidations exec queue state */
 	struct {

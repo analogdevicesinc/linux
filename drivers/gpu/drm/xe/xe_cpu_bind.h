@@ -8,6 +8,8 @@
 
 #include <linux/types.h>
 
+#include "xe_device_types.h"
+
 struct dma_fence;
 struct iosys_map;
 struct xe_cpu_bind;
@@ -76,7 +78,7 @@ struct xe_cpu_bind_pt_update {
 	/**
 	 * @ijobs: The TLB invalidation jobs, individual instances can be NULL
 	 */
-#define XE_CPU_BIND_INVAL_JOB_COUNT	4
+#define XE_CPU_BIND_INVAL_JOB_COUNT	XE_MAX_TLB_INVAL
 	struct xe_tlb_inval_job *ijobs[XE_CPU_BIND_INVAL_JOB_COUNT];
 };
 

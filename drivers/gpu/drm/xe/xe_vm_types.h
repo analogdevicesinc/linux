@@ -444,6 +444,11 @@ struct xe_vm {
 	u64 tlb_flush_seqno;
 	/** @batch_invalidate_tlb: Always invalidate TLB before batch start */
 	bool batch_invalidate_tlb;
+	/**
+	 * @tlb_inval_mask: Mask of the TLB invalidations caching the page
+	 * tables, fixed at creation
+	 */
+	u32 tlb_inval_mask;
 	/** @xef: Xe file handle for tracking this VM's drm client */
 	struct xe_file *xef;
 };

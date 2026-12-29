@@ -19,6 +19,7 @@
 #include "xe_pagefault_types.h"
 #include "xe_pm.h"
 #include "xe_svm.h"
+#include "xe_tile.h"
 #include "xe_trace_bo.h"
 #include "xe_vm.h"
 
@@ -207,7 +208,7 @@ static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
 		drm_exec_until_all_locked(&exec) {
 			struct xe_bo *bo = xe_vma_bo(vma);
 
-			err = xe_pagefault_begin(&exec, vma, tile->mem.vram,
+			err = xe_pagefault_begin(&exec, vma, xe_tile_to_vr(tile),
 						 needs_vram == 1);
 			drm_exec_retry_on_contention(&exec);
 			xe_validation_retry_on_oom(&ctx, &err);
@@ -616,6 +617,10 @@ static const char *xe_pagefault_error_to_str(enum xe_pagefault_error error)
 		return "SVM_GARBAGE_COLLECTOR";
 	case XE_PAGEFAULT_ERROR_SVM_RANGE_NOT_FOUND:
 		return "SVM_RANGE_NOT_FOUND";
+	case XE_PAGEFAULT_ERROR_SVM_GET_PAGES:
+		return "SVM_GET_PAGES";
+	case XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED:
+		return "SVM_GET_PAGES_RETRY_EXHAUSTED";
 	case XE_PAGEFAULT_ERROR_SVM_REBIND:
 		return "SVM_REBIND";
 	case XE_PAGEFAULT_ERROR_SVM_NEEDS_VRAM_CHECK:

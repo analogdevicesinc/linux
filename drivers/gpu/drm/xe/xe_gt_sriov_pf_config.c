@@ -1278,7 +1278,7 @@ static int pf_set_spare_dbs(struct xe_gt *gt, u32 spare)
 	xe_gt_assert(gt, IS_SRIOV_PF(gt_to_xe(gt)));
 	lockdep_assert_held(xe_gt_sriov_pf_master_mutex(gt));
 
-	if (spare > GUC_NUM_DOORBELLS)
+	if (spare > xe_guc_db_mgr_max_shareable(&gt->uc.guc.dbm))
 		return -EINVAL;
 
 	if (spare && spare < pf_get_min_spare_dbs(gt))
@@ -1294,7 +1294,7 @@ static int pf_reserve_dbs(struct xe_gt *gt, u32 num)
 	struct xe_guc_db_mgr *dbm = &gt->uc.guc.dbm;
 	unsigned int spare = pf_get_spare_dbs(gt);
 
-	return xe_guc_db_mgr_reserve_range(dbm, num, spare);
+	return xe_guc_db_mgr_reserve_shareable(dbm, num, spare);
 }
 
 static void pf_release_dbs(struct xe_gt *gt, u32 start, u32 num)
@@ -1302,7 +1302,7 @@ static void pf_release_dbs(struct xe_gt *gt, u32 start, u32 num)
 	struct xe_guc_db_mgr *dbm = &gt->uc.guc.dbm;
 
 	if (num)
-		xe_guc_db_mgr_release_range(dbm, start, num);
+		xe_gt_WARN_ON(gt, xe_guc_db_mgr_release_shareable(dbm, start, num));
 }
 
 static void pf_release_config_dbs(struct xe_gt *gt, struct xe_gt_sriov_config *config)
@@ -1321,7 +1321,7 @@ static int pf_provision_vf_dbs(struct xe_gt *gt, unsigned int vfid, u32 num_dbs)
 
 	xe_gt_assert(gt, vfid);
 
-	if (num_dbs > GUC_NUM_DOORBELLS)
+	if (num_dbs > xe_guc_db_mgr_max_shareable(&gt->uc.guc.dbm))
 		return -EINVAL;
 
 	if (config->num_dbs) {
@@ -1475,27 +1475,34 @@ int xe_gt_sriov_pf_config_bulk_set_dbs(struct xe_gt *gt, unsigned int vfid,
 
 static u32 pf_profile_fair_dbs(struct xe_gt *gt, unsigned int num_vfs)
 {
+	u32 max_shareable = xe_guc_db_mgr_max_shareable(&gt->uc.guc.dbm);
 	bool admin_only_pf = xe_sriov_pf_admin_only(gt_to_xe(gt));
 
 	/* XXX: preliminary */
 	if (admin_only_pf && num_vfs == 1)
-		return GUC_NUM_DOORBELLS - SZ_16;
+		return max_shareable > SZ_16 ? max_shareable - SZ_16 : 0;
 
-	return rounddown_pow_of_two(GUC_NUM_DOORBELLS / (num_vfs + 1));
+	return rounddown_pow_of_two(max_shareable / (num_vfs + 1));
 }
 
 static u32 pf_estimate_fair_dbs(struct xe_gt *gt, unsigned int num_vfs)
 {
 	struct xe_guc_db_mgr *dbm = &gt->uc.guc.dbm;
+	u32 max_shareable = xe_guc_db_mgr_max_shareable(dbm);
 	u32 spare = pf_get_spare_dbs(gt);
-	u32 fair = (GUC_NUM_DOORBELLS - spare) / num_vfs;
+	u32 fair;
 	int ret;
 
+	if (max_shareable <= spare)
+		return 0;
+
+	fair = (max_shareable - spare) / num_vfs;
+
 	for (; fair; --fair) {
-		ret = xe_guc_db_mgr_reserve_range(dbm, fair * num_vfs, spare);
+		ret = xe_guc_db_mgr_reserve_shareable(dbm, fair * num_vfs, spare);
 		if (ret < 0)
 			continue;
-		xe_guc_db_mgr_release_range(dbm, ret, fair * num_vfs);
+		xe_gt_WARN_ON(gt, xe_guc_db_mgr_release_shareable(dbm, ret, fair * num_vfs));
 		break;
 	}
 
@@ -1740,7 +1747,7 @@ static int pf_provision_vf_lmem(struct xe_gt *gt, unsigned int vfid, u64 size)
 	bo = xe_bo_create_pin_range_novm(xe, tile,
 					 ALIGN(size, PAGE_SIZE), 0, ~0ull,
 					 ttm_bo_type_kernel,
-					 XE_BO_FLAG_VRAM(tile->mem.vram) |
+					 XE_BO_FLAG_VRAM(tile->mem.vram->region) |
 					 (alignment == SZ_2M ? XE_BO_FLAG_NEEDS_2M : 0) |
 					 XE_BO_FLAG_PINNED |
 					 XE_BO_FLAG_PINNED_LATE_RESTORE |
@@ -1951,7 +1958,8 @@ static u64 pf_query_free_lmem(struct xe_gt *gt)
 {
 	struct xe_tile *tile = gt->tile;
 
-	return xe_ttm_vram_get_avail(&tile->mem.vram->ttm.manager);
+	/* Only the general-purpose pool can back VF LMEM, see pf_provision_vf_lmem() */
+	return xe_ttm_vram_get_pool_avail(tile->mem.vram);
 }
 
 static u64 pf_query_max_lmem(struct xe_gt *gt)
@@ -1992,7 +2000,7 @@ static u64 pf_profile_fair_lmem(struct xe_gt *gt, unsigned int num_vfs)
 {
 	struct xe_tile *tile = gt_to_tile(gt);
 	bool admin_only_pf = xe_sriov_pf_admin_only(tile->xe);
-	u64 usable = xe_vram_region_usable_size(tile->mem.vram);
+	u64 usable = xe_vram_pool_usable_size(tile->mem.vram);
 	u64 spare = pf_get_min_spare_lmem(gt);
 	u64 available = usable > spare ? usable - spare : 0;
 	u64 shareable = ALIGN_DOWN(available, SZ_1G);

@@ -16,7 +16,8 @@ config DRM_XE_JOB_TIMEOUT_MIN
 	  job_timeout_ms knob, regardless of privileges.
 
 	  Note: the job timeout default (5000 ms) is hardcoded in the driver
-	  and is not configurable here. Use the sysfs job_timeout_ms knob at
+	  and is not configurable here, except for engine classes using
+	  DRM_XE_PREEMPT_TIMEOUT_CCS. Use the sysfs job_timeout_ms knob at
 	  runtime to change the engine-class default.
 config DRM_XE_TIMESLICE_MAX
 	int "Hard upper limit for timeslice duration (us)"
@@ -52,6 +53,29 @@ config DRM_XE_PREEMPT_TIMEOUT
 
 	  The range userspace may write via sysfs is bounded by
 	  DRM_XE_PREEMPT_TIMEOUT_MIN and DRM_XE_PREEMPT_TIMEOUT_MAX.
+config DRM_XE_PREEMPT_TIMEOUT_CCS
+	int "Default preempt timeout for compute engines (us, jiffy granularity)"
+	default 7500000 # microseconds
+	range DRM_XE_PREEMPT_TIMEOUT_MIN DRM_XE_PREEMPT_TIMEOUT_MAX
+	help
+	  Initial preemption timeout (in microseconds) for the compute engine
+	  class, and for the render engine class on GTs without compute
+	  engines, used instead of DRM_XE_PREEMPT_TIMEOUT.
+
+	  Compute contexts using thread-group preemption can only be
+	  preempted once the dispatched thread groups complete, so a short
+	  timeout resets well behaved compute work under concurrency.
+
+	  The default job timeout of these engine classes is this value plus
+	  1s, but no less than 5000 ms and no more than DRM_XE_JOB_TIMEOUT_MAX.
+
+	  On GTs with both render and compute engines, GuC may run them one
+	  at a time, so this value also bounds how long the render TDR waits
+	  for a job that has not started before escalating to a GT reset.
+
+	  It can be changed at runtime via the sysfs preempt_timeout_us knob
+	  and must be within DRM_XE_PREEMPT_TIMEOUT_MIN and
+	  DRM_XE_PREEMPT_TIMEOUT_MAX.
 config DRM_XE_PREEMPT_TIMEOUT_MAX
 	int "Hard upper limit for preempt timeout (us)"
 	default 10000000 # microseconds

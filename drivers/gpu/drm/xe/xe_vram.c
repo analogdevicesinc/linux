@@ -28,6 +28,32 @@
 #include "xe_vram.h"
 #include "xe_vram_types.h"
 
+static const char *stringify_vram_binding(enum xe_vram_binding binding)
+{
+	switch (binding) {
+	case XE_VRAM_BINDING_NONE:
+		return "None";
+	case XE_VRAM_BINDING_DEVICE:
+		return "Device";
+	case XE_VRAM_BINDING_TILE:
+		return "Tile";
+	}
+
+	return "Unknown";
+}
+
+static const char *stringify_vram_pool_type(enum xe_vram_pool_type type)
+{
+	switch (type) {
+	case XE_VRAM_POOL_GENERAL:
+		return "General";
+	case XE_VRAM_POOL_KERNEL:
+		return "Kernel";
+	}
+
+	return "Unknown";
+}
+
 static bool resource_is_valid(struct pci_dev *pdev, int bar)
 {
 	if (!pci_resource_flags(pdev, bar))
@@ -200,19 +226,21 @@ static void vram_fini(void *arg)
 
 	xe_assert(xe, !xe->mem.vram->mapping);
 
-	for_each_tile(tile, xe, id) {
-		tile->mem.vram->mapping = NULL;
-		if (tile->mem.kernel_vram)
-			tile->mem.kernel_vram->mapping = NULL;
-	}
+	for_each_tile(tile, xe, id)
+		tile->mem.vram->region->mapping = NULL;
 }
 
-struct xe_vram_region *xe_vram_region_alloc(struct xe_device *xe, u8 id, u32 placement)
+static struct xe_vram_region *vram_region_alloc(struct xe_device *xe,
+						enum xe_vram_binding binding,
+						u8 id, u32 placement)
 {
 	struct xe_vram_region *vram;
 	struct drm_device *drm = &xe->drm;
+	bool tile_bound = binding != XE_VRAM_BINDING_DEVICE;
 
-	xe_assert(xe, id < xe->info.tile_count);
+	xe_assert(xe, binding != XE_VRAM_BINDING_NONE);
+	xe_assert(xe, !tile_bound || id < xe->info.tile_count);
+	xe_assert(xe, !tile_bound || placement >= XE_PL_VRAM0);
 
 	vram = drmm_kzalloc(drm, sizeof(*vram), GFP_KERNEL);
 	if (!vram)
@@ -221,10 +249,90 @@ struct xe_vram_region *xe_vram_region_alloc(struct xe_device *xe, u8 id, u32 pla
 	vram->xe = xe;
 	vram->id = id;
 	vram->placement = placement;
+	vram->binding = binding;
 #if defined(CONFIG_DRM_XE_PAGEMAP)
-	vram->migrate = xe->tiles[id].migrate;
+	if (tile_bound)
+		vram->migrate = xe->tiles[id].migrate;
 #endif
 	return vram;
+}
+
+/**
+ * xe_vram_region_alloc_device - Allocate the device level VRAM region
+ * @xe: the &xe_device
+ *
+ * The device level region only aggregates the sizes and ranges of all tile
+ * VRAM regions, it is not backed by any TTM resource manager.
+ *
+ * Return: the allocated region, or NULL on failure.
+ */
+struct xe_vram_region *xe_vram_region_alloc_device(struct xe_device *xe)
+{
+	return vram_region_alloc(xe, XE_VRAM_BINDING_DEVICE, 0, 0);
+}
+
+/**
+ * xe_vram_region_alloc_tile - Allocate a general-purpose tile VRAM region
+ * @xe: the &xe_device
+ * @id: tile id
+ *
+ * Return: the allocated region, or NULL on failure.
+ */
+struct xe_vram_region *xe_vram_region_alloc_tile(struct xe_device *xe, u8 id)
+{
+	return vram_region_alloc(xe, XE_VRAM_BINDING_TILE, id, XE_PL_VRAM0 + id);
+}
+
+static struct xe_vram_pool *vram_pool_alloc(struct xe_vram_region *vram,
+					    enum xe_vram_pool_type type,
+					    struct xe_ttm_vram_mgr_zone *zone)
+{
+	struct xe_vram_pool *pool;
+
+	pool = drmm_kzalloc(&vram->xe->drm, sizeof(*pool), GFP_KERNEL);
+	if (!pool)
+		return NULL;
+
+	pool->region = vram;
+	pool->zone = zone;
+	pool->type = type;
+
+	return pool;
+}
+
+/**
+ * xe_vram_region_alloc_general_pool - Allocate the general pool of a region
+ * @vram: the tile VRAM region
+ *
+ * The general pool uses zone 0 of the region manager. Until the region is
+ * split, zone 0 spans the whole usable range of the region.
+ *
+ * Return: the new pool, or NULL on failure.
+ */
+struct xe_vram_pool *xe_vram_region_alloc_general_pool(struct xe_vram_region *vram)
+{
+	xe_assert(vram->xe, vram->binding == XE_VRAM_BINDING_TILE);
+
+	return vram_pool_alloc(vram, XE_VRAM_POOL_GENERAL, &vram->ttm.zones[0]);
+}
+
+/**
+ * xe_vram_tile_alloc_kernel - Initialize the kernel VRAM pool of a tile
+ * @tile: the &xe_tile, with its general purpose VRAM pool already allocated
+ *
+ * Kernel allocations use the general pool by default. A kernel only pool with
+ * a zone of its own can be created with xe_vram_pool_create().
+ *
+ * Return: 0 on success, negative error code on failure.
+ */
+int xe_vram_tile_alloc_kernel(struct xe_tile *tile)
+{
+	if (tile->mem.kernel_vram)
+		return 0;
+
+	tile->mem.kernel_vram = tile->mem.vram;
+
+	return 0;
 }
 
 static void print_vram_region_info(struct xe_device *xe, struct xe_vram_region *vram)
@@ -233,18 +341,22 @@ static void print_vram_region_info(struct xe_device *xe, struct xe_vram_region *
 		xe_log_info(xe, VRAM, "Small BAR device\n");
 
 	xe_log_info(xe, VRAM,
-		    "[%u]: Actual physical size %pa, usable size exclude stolen %pa, CPU accessible size %pa\n",
-		    vram->id, &vram->actual_physical_size, &vram->usable_size, &vram->io_size);
-	xe_log_info(xe, VRAM, "[%u]: DPA range: [%pa-%llx], io range: [%pa-%llx]\n",
-		    vram->id, &vram->dpa_base, vram->dpa_base + (u64)vram->actual_physical_size,
-		    &vram->io_start, vram->io_start + (u64)vram->io_size);
+		    "%s[%u]: Actual physical size %pa, usable size exclude stolen %pa, CPU accessible size %pa\n",
+		    stringify_vram_binding(vram->binding), vram->id, &vram->actual_physical_size,
+		    &vram->usable_size, &vram->io_size);
+	xe_log_info(xe, VRAM, "%s[%u]: DPA range: [%pa-%llx], io range: [%pa-%llx]\n",
+		    stringify_vram_binding(vram->binding), vram->id, &vram->dpa_base,
+		    vram->dpa_base + (u64)vram->actual_physical_size, &vram->io_start,
+		    vram->io_start + (u64)vram->io_size);
 }
 
 static int vram_region_init(struct xe_device *xe, struct xe_vram_region *vram,
 			    struct xe_vram_region *lmem_bar, u64 offset, u64 usable_size,
 			    u64 region_size, resource_size_t remain_io_size)
 {
-	struct xe_tile *tile = vram != xe->mem.vram ? &xe->tiles[vram->id] : NULL;
+	struct xe_tile *tile = vram->binding == XE_VRAM_BINDING_TILE ? &xe->tiles[vram->id] : NULL;
+
+	xe_assert(xe, vram->binding != XE_VRAM_BINDING_NONE);
 
 	/* Check if VRAM region is already initialized */
 	if (vram->mapping)
@@ -274,9 +386,140 @@ static int vram_region_init(struct xe_device *xe, struct xe_vram_region *vram,
 	vram->dpa_base = lmem_bar->dpa_base + offset;
 	vram->usable_size = usable_size;
 
+	/* Nothing is allocated from the device aggregate, so it has no zones */
+	if (vram->binding == XE_VRAM_BINDING_TILE)
+		xe_ttm_vram_mgr_setup_zones(&vram->ttm, usable_size);
+
 	print_vram_region_info(xe, vram);
 
 	return 0;
+}
+
+/**
+ * xe_vram_pool_create - Create a VRAM pool backed by a dedicated zone
+ * @vram: the tile VRAM region
+ * @type: what allocations from the new pool are for
+ * @size: size of the new pool
+ *
+ * Carve a zone of @size out of @vram, see xe_ttm_vram_mgr_add_zone(), and
+ * create a pool backed by it. Only possible before the region manager is
+ * initialized.
+ *
+ * The new zone is carved out of the top of the region, so the general pool
+ * keeps starting at 0 and its blocks stay aligned for 1G pages, see
+ * %XE_TTM_VRAM_MGR_ZONE_ALIGN.
+ *
+ * On small BAR, the BAR maps the region from its bottom, so only the general
+ * pool, which spans the rest of the region, may cross the end of the CPU
+ * visible range. The new zone is carved out of the bottom of the region, has
+ * to fit in the CPU visible range and leave some of it to the general pool.
+ * This keeps a kernel pool CPU visible, as kernel allocations need CPU access,
+ * but the general pool no longer starts at 0 and can't use 1G pages.
+ *
+ * The general pool always exists, so only a kernel pool can be created.
+ *
+ * The caller has to publish the pool in the tile, e.g. in
+ * &xe_tile.mem.kernel_vram for a kernel-only pool, before any allocation
+ * uses it.
+ *
+ * Return: the new pool, or NULL if it cannot be created.
+ */
+struct xe_vram_pool *xe_vram_pool_create(struct xe_vram_region *vram,
+					 enum xe_vram_pool_type type, u64 size)
+{
+	struct xe_ttm_vram_mgr_zone *zone0 = &vram->ttm.zones[0];
+	struct xe_device *xe = vram->xe;
+	struct xe_ttm_vram_mgr_zone *zone;
+	struct xe_vram_pool *pool;
+	bool small_bar;
+
+	switch (type) {
+	case XE_VRAM_POOL_KERNEL:
+		break;
+	default:
+		xe_log_err(xe, VRAM, -EINVAL, "%s[%u]: cannot create a %s VRAM pool\n",
+			   stringify_vram_binding(vram->binding), vram->id,
+			   stringify_vram_pool_type(type));
+		return NULL;
+	}
+
+	/* Rejected by xe_ttm_vram_mgr_add_zone() as well, checked first for the math below */
+	if (!vram->ttm.num_zones || !size || size >= zone0->size)
+		return NULL;
+
+	/* On small BAR, only the general pool may cross the end of the CPU visible range */
+	small_bar = vram->io_size < vram->usable_size;
+	if (small_bar && zone0->offset + size >= vram->io_size) {
+		xe_log_err(xe, VRAM, -ENOSPC,
+			   "%s[%u]: no room for a %s VRAM pool of 0x%llx bytes in the CPU visible range\n",
+			   stringify_vram_binding(vram->binding), vram->id,
+			   stringify_vram_pool_type(type), size);
+		return NULL;
+	}
+
+	pool = vram_pool_alloc(vram, type, NULL);
+	if (!pool)
+		return NULL;
+
+	zone = xe_ttm_vram_mgr_add_zone(&vram->ttm, size, !small_bar);
+	if (!zone) {
+		drmm_kfree(&xe->drm, pool);
+		return NULL;
+	}
+	pool->zone = zone;
+
+	xe_log_info(xe, VRAM,
+		    "%s[%u]: created %s VRAM pool in zone %u: offset=0x%llx size=0x%llx\n",
+		    stringify_vram_binding(vram->binding), vram->id,
+		    stringify_vram_pool_type(type),
+		    (unsigned int)(zone - vram->ttm.zones), zone->offset, zone->size);
+
+	return pool;
+}
+
+/**
+ * xe_vram_pool_place - Fill in the TTM placement of a pool
+ * @pool: the VRAM pool
+ * @place: the placement to fill in
+ *
+ * Set the memory type of the region backing @pool and, if the zone of @pool
+ * does not span the whole region, clamp fpfn/lpfn to that zone. The range is
+ * never widened, so a range already set by the caller (e.g. the CPU visible
+ * range on small BAR) is preserved.
+ */
+void xe_vram_pool_place(const struct xe_vram_pool *pool, struct ttm_place *place)
+{
+	const struct xe_ttm_vram_mgr_zone *zone = pool->zone;
+	u64 fpfn, lpfn;
+
+	place->mem_type = pool->region->placement;
+
+	if (zone->offset == 0 && zone->size == pool->region->usable_size)
+		return;
+
+	xe_assert(pool->region->xe, IS_ALIGNED(zone->offset, PAGE_SIZE));
+	xe_assert(pool->region->xe, IS_ALIGNED(zone->size, PAGE_SIZE));
+
+	fpfn = zone->offset >> PAGE_SHIFT;
+	lpfn = (zone->offset + zone->size) >> PAGE_SHIFT;
+
+	place->fpfn = max_t(u64, place->fpfn, fpfn);
+	place->lpfn = place->lpfn ? min_t(u64, place->lpfn, lpfn) : lpfn;
+}
+
+/**
+ * xe_vram_pool_usable_size - Usable size of a pool
+ * @pool: the VRAM pool
+ *
+ * Unlike xe_vram_region_usable_size(), which reports the whole region, this
+ * reports only the size of the zone serving @pool, e.g. how much VRAM can be
+ * given to userspace.
+ *
+ * Return: the usable size of @pool.
+ */
+resource_size_t xe_vram_pool_usable_size(const struct xe_vram_pool *pool)
+{
+	return pool->zone->size;
 }
 
 /**
@@ -330,6 +573,7 @@ int xe_vram_probe(struct xe_device *xe)
 	remain_io_size = lmem_bar.io_size;
 
 	for_each_tile(tile, xe, id) {
+		struct xe_vram_region *tile_region;
 		u64 region_size;
 		u64 usable_size;
 		u64 tile_offset;
@@ -341,7 +585,8 @@ int xe_vram_probe(struct xe_device *xe)
 		total_size += region_size;
 		available_size += usable_size;
 
-		err = vram_region_init(xe, tile->mem.vram, &lmem_bar, tile_offset, usable_size,
+		tile_region = tile->mem.vram->region;
+		err = vram_region_init(xe, tile_region, &lmem_bar, tile_offset, usable_size,
 				       region_size, remain_io_size);
 		if (err)
 			return err;
@@ -352,7 +597,7 @@ int xe_vram_probe(struct xe_device *xe)
 				    total_size, (u64)lmem_bar.io_size);
 		}
 
-		remain_io_size -= min_t(u64, tile->mem.vram->actual_physical_size, remain_io_size);
+		remain_io_size -= min_t(u64, tile_region->actual_physical_size, remain_io_size);
 	}
 
 	err = vram_region_init(xe, xe->mem.vram, &lmem_bar, 0, available_size, total_size,
@@ -419,6 +664,10 @@ resource_size_t xe_vram_region_actual_physical_size(const struct xe_vram_region 
 }
 EXPORT_SYMBOL_IF_KUNIT(xe_vram_region_actual_physical_size);
 
+#if IS_BUILTIN(CONFIG_DRM_XE_KUNIT_TEST)
+#include "tests/xe_vram_kunit.c"
+#endif
+
 #if IS_ENABLED(CONFIG_DRM_XE_DEBUG_MEM)
 static void memtest_bo_cleanup(void *arg)
 {
@@ -441,14 +690,14 @@ int xe_vram_reserve_memtest_bo(struct xe_device *xe)
 		if (!tile->mem.vram)
 			continue;
 
-		if (tile->mem.vram->io_size < tile->mem.vram->usable_size) {
+		if (tile->mem.vram->region->io_size < tile->mem.vram->region->usable_size) {
 			drm_info(&xe->drm,
 				 "Tile %d: Small-BAR system detected, skipping VRAM memtest\n",
 				 id);
 			continue;
 		}
 
-		vram_size = tile->mem.vram->usable_size;
+		vram_size = tile->mem.vram->region->usable_size;
 
 		tile->mem.memtest_bo = xe_bo_create_pin_map_at_novm(xe, tile, SZ_64K,
 								    vram_size - SZ_64K,

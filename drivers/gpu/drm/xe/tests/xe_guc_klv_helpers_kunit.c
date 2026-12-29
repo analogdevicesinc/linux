@@ -707,8 +707,27 @@ static void test_print(struct kunit *test)
 	xe_guc_klv_print(klvs, ARRAY_SIZE(klvs), &p);
 }
 
+static void test_print_nested(struct kunit *test)
+{
+	struct drm_printer p = drm_kunit_printer();
+	const unsigned int depth = 1000;
+	unsigned int n;
+	u32 *klvs;
+
+	klvs = kunit_kcalloc(test, depth, sizeof(u32), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, klvs);
+
+	/* deeply nested groups must not exhaust the stack */
+	for (n = 0; n < depth; n++)
+		klvs[n] = PREP_GUC_KLV(TEST_GROUP_KEY, depth - n - 1);
+
+	kunit_activate_static_stub(test, is_group_key, fake_is_group_key);
+	xe_guc_klv_print(klvs, depth, &p);
+}
+
 static struct kunit_case guc_klv_helpers_test_cases[] = {
 	KUNIT_CASE(test_count),
+	KUNIT_CASE(test_print_nested),
 	KUNIT_CASE(test_encode_u32),
 	KUNIT_CASE(test_encode_u64),
 	KUNIT_CASE(test_encode_string),

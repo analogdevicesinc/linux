@@ -21,6 +21,11 @@
  */
 #define MAX_FAULTS_SAVED_PER_VM	50
 
+/* Iterate over the ids of the TLB invalidations of @vm__ */
+#define for_each_vm_tlb_inval(vm__, id__) \
+	for ((id__) = 0; (id__) < XE_MAX_TLB_INVAL; (id__)++) \
+		for_each_if((vm__)->tlb_inval_mask & BIT(id__))
+
 struct drm_device;
 struct drm_printer;
 struct drm_file;

@@ -33,6 +33,7 @@
 #include "xe_sysctrl_types.h"
 #include "xe_tile_types.h"
 #include "xe_validation.h"
+#include "xe_vsec.h"
 #include "xe_wedge_types.h"
 
 #if IS_ENABLED(CONFIG_DRM_XE_DEBUG)
@@ -48,6 +49,7 @@ struct xe_i2c;
 struct xe_mmio_gem;
 struct xe_pat_ops;
 struct xe_pxp;
+struct xe_tlb_inval;
 struct xe_ttm_stolen_mgr;
 struct xe_vram_region;
 
@@ -86,6 +88,9 @@ enum xe_page_size_alloc_ctrl_mode {
  * structures should use the per-platform xe->info.max_gt_per_tile instead.
  */
 #define XE_MAX_GT_PER_TILE 2
+
+/* Most TLB invalidations of a device: one per GT */
+#define XE_MAX_TLB_INVAL	(XE_MAX_TILES_PER_DEVICE * XE_MAX_GT_PER_TILE)
 
 #define XE_MAX_ASID	(BIT(20))
 
@@ -303,7 +308,7 @@ struct xe_device {
 
 	/** @mem: memory info for device */
 	struct {
-		/** @mem.vram: VRAM info for device */
+		/** @mem.vram: device level VRAM region aggregating all tiles */
 		struct xe_vram_region *vram;
 		/** @mem.sys_mgr: system TTM manager */
 		struct ttm_resource_manager sys_mgr;
@@ -509,10 +514,10 @@ struct xe_device {
 		struct delayed_work work;
 		/** @pmt.retry_count: late-bind probe retry */
 		u32 retry_count;
-		/** @pmt.punit_guid_cache: cache of the PUNIT GUID */
-		u32 punit_guid_cache;
 		/** @pmt.survivability_mode: cache of survivability mode state */
 		bool survivability_mode;
+		/** @pmt.telem_guid: cache of the telemetry GUID of each PMT record */
+		u32 telem_guid[XE_PMT_RECORD_MAX];
 	} pmt;
 
 	/** @soc_remapper: SoC remapper object */
@@ -611,6 +616,14 @@ struct xe_device {
 
 	/** @cpu_bind: CPU bind object */
 	struct xe_cpu_bind *cpu_bind;
+
+	/** @tlb_inval: TLB invalidations of the device */
+	struct {
+		/** @tlb_inval.list: The TLB invalidations, indexed by their id */
+		struct xe_tlb_inval *list[XE_MAX_TLB_INVAL];
+		/** @tlb_inval.count: Number of TLB invalidations */
+		u8 count;
+	} tlb_inval;
 
 	/** @atomic_svm_timeslice_ms: Atomic SVM fault timeslice MS */
 	u32 atomic_svm_timeslice_ms;

@@ -5,7 +5,7 @@
 
 #include <drm/drm_managed.h>
 
-#include "xe_devcoredump.h"
+#include "xe_device.h"
 #include "xe_device_types.h"
 #include "xe_force_wake.h"
 #include "xe_gt_stats.h"
@@ -30,12 +30,6 @@
  */
 
 #define FENCE_STACK_BIT		DMA_FENCE_FLAG_USER_BITS
-
-/* The frontend is only ever embedded in a GT */
-static struct xe_gt *tlb_inval_to_gt(struct xe_tlb_inval *tlb_inval)
-{
-	return container_of(tlb_inval, struct xe_gt, tlb_inval);
-}
 
 static void xe_tlb_inval_fence_fini(struct xe_tlb_inval_fence *fence)
 {
@@ -126,16 +120,11 @@ static void xe_tlb_inval_fence_timeout(struct work_struct *work)
 	seqno_recv = tlb_inval->seqno_recv;
 	spin_unlock_irq(&tlb_inval->pending_lock);
 
-	/*
-	 * Capture the GuC log and CT state so the firmware side of the hang
-	 * can be inspected; there is no queue or job to blame here. Must be
-	 * outside pending_lock as the capture takes sleeping locks, hence
-	 * @seqno_recv is sampled above while the lock is still held.
-	 */
+	/* The backend may sleep, hence @seqno_recv sampled under pending_lock */
 	if (timedout_seqno) {
-		xe_devcoredump_gt(tlb_inval_to_gt(tlb_inval),
-				  "TLB invalidation fence timeout, seqno=%d recv=%d",
-				  timedout_seqno, seqno_recv);
+		if (tlb_inval->ops->timeout)
+			tlb_inval->ops->timeout(tlb_inval, timedout_seqno,
+						seqno_recv);
 		xe_pm_runtime_put(xe);
 	}
 }
@@ -166,19 +155,24 @@ static void primelockdep(struct xe_tlb_inval *tlb_inval)
 }
 
 /**
- * xe_gt_tlb_inval_init_early() - Initialize TLB invalidation state
- * @gt: GT structure
+ * xe_tlb_inval_init_common() - Initialize TLB invalidation state
+ * @tlb_inval: TLB invalidation state, its backend @ops and @private set
+ * @xe: The xe device
+ * @timeout_wq: Workqueue for the fence timeouts
+ * @job_wq_name: Name of its job workqueue
  *
- * Initialize TLB invalidation state, purely software initialization, should
- * be called once during driver load.
+ * Initialize the software state required for TLB invalidation.
+ * Must be called before the CPU bind queue is created.
  *
- * Return: 0 on success, negative error code on error.
+ * Return: 0 on success, negative error code on failure.
  */
-int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
+int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *xe,
+			     struct workqueue_struct *timeout_wq,
+			     const char *job_wq_name)
 {
-	struct xe_device *xe = gt_to_xe(gt);
-	struct xe_tlb_inval *tlb_inval = &gt->tlb_inval;
 	int err;
+
+	xe_assert(xe, tlb_inval->ops);
 
 	tlb_inval->xe = xe;
 	tlb_inval->seqno = 1;
@@ -194,19 +188,72 @@ int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
 	primelockdep(tlb_inval);
 
 	tlb_inval->job_wq = drmm_alloc_ordered_workqueue(&xe->drm,
-							 "gt-tbl-inval-job-wq",
+							 job_wq_name,
 							 WQ_MEM_RECLAIM);
 	if (IS_ERR(tlb_inval->job_wq))
 		return PTR_ERR(tlb_inval->job_wq);
 
-	tlb_inval->timeout_wq = gt->ordered_wq;
+	tlb_inval->timeout_wq = timeout_wq;
 	if (IS_ERR(tlb_inval->timeout_wq))
 		return PTR_ERR(tlb_inval->timeout_wq);
+
+	/* The CPU bind queue takes those existing at its creation */
+	xe_assert(xe, !xe->cpu_bind);
+
+	xe_assert(xe, xe->tlb_inval.count < ARRAY_SIZE(xe->tlb_inval.list));
+	tlb_inval->id = xe->tlb_inval.count;
+	xe->tlb_inval.list[xe->tlb_inval.count++] = tlb_inval;
+
+	return drmm_add_action_or_reset(&xe->drm, tlb_inval_fini, tlb_inval);
+}
+
+/**
+ * xe_gt_tlb_inval_init_early() - Initialize TLB invalidation state
+ * @gt: GT structure
+ *
+ * Initialize TLB invalidation state, purely software initialization, should
+ * be called once during driver load.
+ *
+ * Return: 0 on success, negative error code on error.
+ */
+int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
+{
+	struct xe_tlb_inval *tlb_inval = &gt->tlb_inval;
 
 	/* XXX: Blindly setting up backend to GuC */
 	xe_guc_tlb_inval_init_early(&gt->uc.guc, tlb_inval);
 
-	return drmm_add_action_or_reset(&xe->drm, tlb_inval_fini, tlb_inval);
+	return xe_tlb_inval_init_common(tlb_inval, gt_to_xe(gt), gt->ordered_wq,
+					 "gt-tlb-inval-job-wq");
+}
+
+/**
+ * xe_tlb_inval_gt_mask() - Mask of the GTs' TLB invalidations
+ * @xe: The xe device
+ *
+ * Return: Mask of the ids of every GT's TLB invalidation.
+ */
+u32 xe_tlb_inval_gt_mask(struct xe_device *xe)
+{
+	u32 tlb_inval_mask = 0;
+	struct xe_gt *gt;
+	u8 id;
+
+	for_each_gt(gt, xe, id)
+		tlb_inval_mask |= BIT(gt->tlb_inval.id);
+
+	return tlb_inval_mask;
+}
+
+/**
+ * xe_tlb_inval_all_mask() - Mask of every TLB invalidation
+ * @xe: The xe device
+ *
+ * Return: Mask of the ids of every TLB invalidation of @xe.
+ */
+u32 xe_tlb_inval_all_mask(struct xe_device *xe)
+{
+	return GENMASK(xe->tlb_inval.count - 1, 0);
 }
 
 /**
@@ -590,6 +637,20 @@ void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch)
 	batch->num_fences = 0;
 }
 
+/* Corresponding tiles to what tlb_inval caches */
+static u8 tlb_inval_tile_mask(struct xe_device *xe, struct xe_tlb_inval *tlb_inval)
+{
+	struct xe_tile *tile;
+	u8 id;
+
+	for_each_tile(tile, xe, id)
+		if ((tile->primary_gt && tlb_inval == &tile->primary_gt->tlb_inval) ||
+		    (tile->media_gt && tlb_inval == &tile->media_gt->tlb_inval))
+			return BIT(id);
+
+	return GENMASK(xe->info.tile_count - 1, 0);
+}
+
 /**
  * xe_tlb_inval_range_tilemask_submit() - Submit TLB invalidations for an
  * address range on a tile mask
@@ -597,10 +658,12 @@ void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch)
  * @asid: Address space ID
  * @start: start address
  * @end: end address
- * @tile_mask: mask for which gt's issue tlb invalidation
+ * @tile_mask: Tiles whose page tables changed
+ * @tlb_inval_mask: Mask of the TLB invalidations caching the page tables
  * @batch: Batch of tlb invalidate fences
  *
- * Issue a range based TLB invalidation for gt's in tilemask
+ * Issue a range based TLB invalidation for each of @tlb_inval_mask
+ * caching a tile of @tile_mask.
  * If the function returns an error, there is no need to call
  * xe_tlb_inval_batch_wait() on @batch.
  *
@@ -608,40 +671,28 @@ void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch)
  */
 int xe_tlb_inval_range_tilemask_submit(struct xe_device *xe, u32 asid,
 				       u64 start, u64 end, u8 tile_mask,
+				       u32 tlb_inval_mask,
 				       struct xe_tlb_inval_batch *batch)
 {
 	struct xe_tlb_inval_fence *fence = &batch->fence[0];
-	struct xe_tile *tile;
 	u32 fence_id = 0;
-	u8 id;
+	unsigned int i;
 	int err = 0;
 
 	batch->num_fences = 0;
 	if (!tile_mask)
 		return 0;
 
-	for_each_tile(tile, xe, id) {
-		if (!(tile_mask & BIT(id)))
+	for (i = 0; i < XE_MAX_TLB_INVAL; i++) {
+		struct xe_tlb_inval *tlb_inval = xe->tlb_inval.list[i];
+
+		if (!(tlb_inval_mask & BIT(i)) ||
+		    !(tlb_inval_tile_mask(xe, tlb_inval) & tile_mask))
 			continue;
 
-		xe_tlb_inval_fence_init(&tile->primary_gt->tlb_inval,
-					&fence[fence_id], true);
+		xe_tlb_inval_fence_init(tlb_inval, &fence[fence_id], true);
 
-		err = xe_tlb_inval_range(&tile->primary_gt->tlb_inval,
-					 &fence[fence_id], start, end,
-					 asid, NULL);
-		if (err)
-			goto wait;
-		++fence_id;
-
-		if (!tile->media_gt)
-			continue;
-
-		xe_tlb_inval_fence_init(&tile->media_gt->tlb_inval,
-					&fence[fence_id], true);
-
-		err = xe_tlb_inval_range(&tile->media_gt->tlb_inval,
-					 &fence[fence_id], start, end,
+		err = xe_tlb_inval_range(tlb_inval, &fence[fence_id], start, end,
 					 asid, NULL);
 		if (err)
 			goto wait;

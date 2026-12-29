@@ -890,6 +890,14 @@ static int vf_guc_init_post_hwconfig(struct xe_guc *guc)
 	return 0;
 }
 
+static int guc_db_mgr_init(struct xe_guc *guc)
+{
+	if (IS_SRIOV_PF(guc_to_xe(guc)))
+		return xe_guc_db_mgr_init_shared(&guc->dbm);
+	else
+		return xe_guc_db_mgr_init(&guc->dbm);
+}
+
 static u32 guc_additional_cache_size(struct xe_device *xe)
 {
 	if (IS_SRIOV_PF(xe) && xe_sriov_pf_migration_supported(xe))
@@ -952,7 +960,7 @@ int xe_guc_init_post_hwconfig(struct xe_guc *guc)
 	if (ret)
 		return ret;
 
-	ret = xe_guc_db_mgr_init(&guc->dbm, ~0);
+	ret = guc_db_mgr_init(guc);
 	if (ret)
 		return ret;
 
@@ -1946,11 +1954,11 @@ bool xe_guc_using_main_gamctrl_queues(struct xe_guc *guc)
 	/*
 	 * For Xe3p media gt (35), the GuC and the CS subunits may be still Xe3
 	 * that lacks the Main GAMCTRL support. Reserved bits from the GMD_ID
-	 * inform the IP version of the subunits.
+	 * inform the IP version of the subunits. Decode them from the value
+	 * stored at probe.
 	 */
 	if (xe_gt_is_media_type(gt) && MEDIA_VER(gt_to_xe(gt)) == 35) {
-		u32 val = xe_mmio_read32(&gt->mmio, GMD_ID);
-		u32 subip = REG_FIELD_GET(GMD_ID_SUBIP_FLAG_MASK, val);
+		u32 subip = REG_FIELD_GET(GMD_ID_SUBIP_FLAG_MASK, gt->info.gmdid);
 
 		if (!subip)
 			return true;

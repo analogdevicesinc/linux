@@ -1757,6 +1757,7 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
 
 	vm->size = 1ull << xe->info.va_bits;
 	vm->flags = flags;
+	vm->tlb_inval_mask = xe_tlb_inval_gt_mask(xe);
 
 	if (xef)
 		vm->xef = xe_file_get(xef);
@@ -1972,7 +1973,7 @@ static void xe_vm_close(struct xe_vm *vm)
 
 	if (!((vm->flags & XE_VM_FLAG_MIGRATION))) {
 		struct xe_tile *tile;
-		struct xe_gt *gt;
+		unsigned int i;
 		u8 id;
 
 		/* Wait for pending binds */
@@ -1985,8 +1986,8 @@ static void xe_vm_close(struct xe_vm *vm)
 				if (vm->pt_root[id])
 					xe_pt_clear(xe, vm->pt_root[id]);
 
-			for_each_gt(gt, xe, id)
-				xe_tlb_inval_vm(&gt->tlb_inval, vm);
+			for_each_vm_tlb_inval(vm, i)
+				xe_tlb_inval_vm(xe->tlb_inval.list[i], vm);
 		}
 	}
 
@@ -3683,10 +3684,8 @@ static struct dma_fence *ops_execute(struct xe_vm *vm,
 	if (!vm_ops_setup(vm, vops))
 		return ERR_PTR(-ENODATA);
 
-	if (!(vops->flags & XE_VMA_OPS_FLAG_SKIP_TLB_WAIT)) {
-		for_each_tlb_inval(vops->q, i)
-			++n_fence;
-	}
+	if (!(vops->flags & XE_VMA_OPS_FLAG_SKIP_TLB_WAIT))
+		n_fence += hweight32(vm->tlb_inval_mask);
 
 	fences = kzalloc_objs(*fences, n_fence);
 	if (!fences) {
@@ -3715,7 +3714,7 @@ static struct dma_fence *ops_execute(struct xe_vm *vm,
 
 	if (!(vops->flags & XE_VMA_OPS_FLAG_SKIP_TLB_WAIT)) {
 		xe_cpu_bind_job_lock(xe->cpu_bind, vops->q);
-		for_each_tlb_inval(vops->q, i)
+		for_each_vm_tlb_inval(vm, i)
 			fences[current_fence++] =
 				xe_exec_queue_tlb_inval_last_fence_get(vops->q,
 								       vm, i);
@@ -4693,7 +4692,7 @@ int xe_vm_invalidate_vma_submit(struct xe_vma *vma, struct xe_tlb_inval_batch *b
 
 	ret = xe_tlb_inval_range_tilemask_submit(xe, xe_vma_vm(vma)->usm.asid,
 						 xe_vma_start(vma), xe_vma_end(vma),
-						 tile_mask, batch);
+						 tile_mask, vm->tlb_inval_mask, batch);
 
 	/* WRITE_ONCE pairs with READ_ONCE in xe_vm_has_valid_gpu_mapping() */
 	WRITE_ONCE(vma->tile_invalidated, vma->tile_mask);

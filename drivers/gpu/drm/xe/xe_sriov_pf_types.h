@@ -11,6 +11,7 @@
 
 #include "xe_guard.h"
 #include "xe_sriov_pf_migration_types.h"
+#include "xe_sriov_pf_profiles_types.h"
 #include "xe_sriov_pf_provision_types.h"
 #include "xe_sriov_pf_service_types.h"
 
@@ -47,6 +48,9 @@ struct xe_device_pf {
 
 	/** @master_lock: protects all VFs configurations across GTs */
 	struct mutex master_lock;
+
+	/** @profiles: VGPU profiles management. */
+	struct xe_sriov_pf_profiles profiles;
 
 	/** @provision: device level provisioning data. */
 	struct xe_sriov_pf_provision provision;

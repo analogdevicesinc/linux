@@ -21,6 +21,7 @@
 #include "xe_gt.h"
 #include "xe_gt_sriov_pf.h"
 #include "xe_gt_sriov_vf.h"
+#include "xe_hw_engine.h"
 #include "xe_hw_engine_class_sysfs.h"
 #include "xe_hw_engine_group.h"
 #include "xe_irq.h"
@@ -28,6 +29,7 @@
 #include "xe_macros.h"
 #include "xe_migrate.h"
 #include "xe_pm.h"
+#include "xe_tlb_inval.h"
 #include "xe_trace.h"
 #include "xe_uc_fw.h"
 #include "xe_vm.h"
@@ -166,38 +168,27 @@ static void __xe_exec_queue_free(struct xe_exec_queue *q)
 	kfree(q);
 }
 
-static int alloc_dep_schedulers(struct xe_device *xe, struct xe_exec_queue *q)
+static int alloc_dep_schedulers(struct xe_device *xe, struct xe_exec_queue *q,
+				u32 tlb_inval_mask)
 {
-	struct xe_tile *tile;
-	int i = 0, j;
-	u8 id;
+	unsigned int i;
 
-	for_each_tile(tile, xe, id) {
-		for (j = 0; j < (XE_EXEC_QUEUE_TLB_INVAL_MEDIA_GT + 1); ++j, ++i) {
-			struct xe_dep_scheduler *dep_scheduler;
-			struct xe_gt *gt;
-			struct workqueue_struct *wq;
+	for (i = 0; i < XE_EXEC_QUEUE_TLB_INVAL_COUNT; i++) {
+		struct xe_tlb_inval *tlb_inval = xe->tlb_inval.list[i];
+		struct xe_dep_scheduler *dep_scheduler;
 
-			if (j == XE_EXEC_QUEUE_TLB_INVAL_PRIMARY_GT)
-				gt = tile->primary_gt;
-			else
-				gt = tile->media_gt;
-
-			if (!gt)
-				continue;
-
-			wq = gt->tlb_inval.job_wq;
+		if (!(tlb_inval_mask & BIT(i)))
+			continue;
 
 #define MAX_TLB_INVAL_JOBS	16	/* Picking a reasonable value */
-			dep_scheduler = xe_dep_scheduler_create(xe, wq, q->name,
-								MAX_TLB_INVAL_JOBS);
-			if (IS_ERR(dep_scheduler))
-				return PTR_ERR(dep_scheduler);
-
-			q->tlb_inval[i].dep_scheduler = dep_scheduler;
-		}
-	}
+		dep_scheduler = xe_dep_scheduler_create(xe, tlb_inval->job_wq,
+							q->name, MAX_TLB_INVAL_JOBS);
 #undef MAX_TLB_INVAL_JOBS
+		if (IS_ERR(dep_scheduler))
+			return PTR_ERR(dep_scheduler);
+
+		q->tlb_inval[i].dep_scheduler = dep_scheduler;
+	}
 
 	return 0;
 }
@@ -237,17 +228,32 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
 
 	q->sched_props.timeslice_us = hwe->eclass->sched_props.timeslice_us;
 	q->sched_props.preempt_timeout_us =
-				hwe->eclass->sched_props.preempt_timeout_us;
+				READ_ONCE(hwe->eclass->sched_props.preempt_timeout_us);
 	q->sched_props.job_timeout_ms =
-				hwe->eclass->sched_props.job_timeout_ms;
+				READ_ONCE(hwe->eclass->sched_props.job_timeout_ms);
+	if (!(vm && xe_vm_in_lr_mode(vm))) {
+		u32 job_timeout_ms = q->sched_props.job_timeout_ms;
+		u32 margin_ms = min_t(u32, XE_PREEMPT_TIMEOUT_MARGIN_MS,
+				      job_timeout_ms / 2);
+		u64 max_preempt_us = (u64)(job_timeout_ms - margin_ms) *
+				     USEC_PER_MSEC;
+
+		if (q->sched_props.preempt_timeout_us > max_preempt_us) {
+			drm_notice_once(&xe->drm,
+					"%s: preempt_timeout_us %u too close to job_timeout_ms %u, clamping to %llu for non-LR exec queues\n",
+					hwe->name, q->sched_props.preempt_timeout_us,
+					job_timeout_ms, max_preempt_us);
+			q->sched_props.preempt_timeout_us = max_preempt_us;
+		}
+	}
 	if (q->flags & EXEC_QUEUE_FLAG_KERNEL &&
 	    q->flags & EXEC_QUEUE_FLAG_HIGH_PRIORITY)
 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_KERNEL;
 	else
 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_NORMAL;
 
-	if (q->flags & (EXEC_QUEUE_FLAG_MIGRATE | EXEC_QUEUE_FLAG_VM)) {
-		err = alloc_dep_schedulers(xe, q);
+	if (q->flags & EXEC_QUEUE_FLAG_MIGRATE) {
+		err = alloc_dep_schedulers(xe, q, xe_tlb_inval_all_mask(xe));
 		if (err) {
 			__xe_exec_queue_free(q);
 			return ERR_PTR(err);
@@ -654,6 +660,9 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
 		int err = drm_syncobj_create(&q->ufence_syncobj,
 					     DRM_SYNCOBJ_CREATE_SIGNALED,
 					     NULL);
+		/* VM bind queues take their VM's TLB invalidations */
+		if (!err && (flags & EXEC_QUEUE_FLAG_VM))
+			err = alloc_dep_schedulers(xe, q, user_vm->tlb_inval_mask);
 		if (err) {
 			xe_exec_queue_put(q);
 			return ERR_PTR(err);
@@ -1581,6 +1590,35 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q)
 {
 	return q->vm && xe_vm_in_lr_mode(q->vm) &&
 		!(q->flags & EXEC_QUEUE_FLAG_VM);
+}
+
+/**
+ * xe_exec_queue_preempt_hold_off_us() - Longest time GuC may keep a job off the engine
+ * @q: The exec_queue
+ *
+ * GuC may keep a job of @q unscheduled while it preempts another context, which
+ * takes up to that context's preempt timeout plus the time to reset it and run
+ * the job.
+ *
+ * Return: The hold-off bound in microseconds.
+ */
+u64 xe_exec_queue_preempt_hold_off_us(struct xe_exec_queue *q)
+{
+	struct xe_hw_engine_class_intf *eclass = q->gt->eclass;
+	u32 preempt_us = READ_ONCE(q->hwe->eclass->sched_props.preempt_timeout_us);
+
+	/* GuC may serialize RCS and CCS, so either class can hold off the other */
+	if (q->class == XE_ENGINE_CLASS_RENDER ||
+	    q->class == XE_ENGINE_CLASS_COMPUTE) {
+		u32 rcs_us =
+			READ_ONCE(eclass[XE_ENGINE_CLASS_RENDER].sched_props.preempt_timeout_us);
+		u32 ccs_us =
+			READ_ONCE(eclass[XE_ENGINE_CLASS_COMPUTE].sched_props.preempt_timeout_us);
+
+		preempt_us = max3(preempt_us, rcs_us, ccs_us);
+	}
+
+	return (u64)preempt_us + XE_PREEMPT_TIMEOUT_MARGIN_MS * USEC_PER_MSEC;
 }
 
 /**

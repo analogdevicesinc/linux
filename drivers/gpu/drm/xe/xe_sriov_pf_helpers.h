@@ -10,6 +10,7 @@
 #include "xe_assert.h"
 #include "xe_device.h"
 #include "xe_device_types.h"
+#include "xe_pci_sriov.h"
 #include "xe_sriov.h"
 #include "xe_sriov_types.h"
 
@@ -96,6 +97,19 @@ static inline const char *xe_sriov_pf_sched_priority_unit(u32 priority)
 		priority == GUC_SCHED_PRIORITY_NORMAL ? "(normal)" :
 		priority == GUC_SCHED_PRIORITY_HIGH ? "(high)" :
 		"(?)";
+}
+
+/**
+ * xe_sriov_pf_reconfigure() - Configure SR-IOV using a VGPU profile name.
+ * @xe: the PF &xe_device
+ * @profile_name: the VGPU profile name to use
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+static inline int xe_sriov_pf_reconfigure(struct xe_device *xe, const char *profile_name)
+{
+	xe_assert(xe, IS_SRIOV_PF(xe));
+	return xe_pci_sriov_reconfigure(to_pci_dev(xe->drm.dev), profile_name);
 }
 
 static inline struct mutex *xe_sriov_pf_master_mutex(struct xe_device *xe)

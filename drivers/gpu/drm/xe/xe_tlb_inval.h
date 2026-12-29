@@ -10,12 +10,18 @@
 
 #include "xe_tlb_inval_types.h"
 
+struct xe_device;
 struct xe_gt;
 struct xe_guc;
 struct xe_vm;
 
 int xe_gt_tlb_inval_init_early(struct xe_gt *gt);
+u32 xe_tlb_inval_gt_mask(struct xe_device *xe);
+u32 xe_tlb_inval_all_mask(struct xe_device *xe);
 
+int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *xe,
+			     struct workqueue_struct *timeout_wq,
+			     const char *job_wq_name);
 void xe_tlb_inval_reset(struct xe_tlb_inval *tlb_inval);
 int xe_tlb_inval_all(struct xe_tlb_inval *tlb_inval,
 		     struct xe_tlb_inval_fence *fence);
@@ -48,6 +54,7 @@ bool xe_tlb_inval_idle(struct xe_tlb_inval *tlb_inval);
 
 int xe_tlb_inval_range_tilemask_submit(struct xe_device *xe, u32 asid,
 				       u64 start, u64 end, u8 tile_mask,
+				       u32 tlb_inval_mask,
 				       struct xe_tlb_inval_batch *batch);
 
 void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch);

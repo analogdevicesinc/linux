@@ -5,6 +5,7 @@
 
 #include "abi/guc_actions_abi.h"
 
+#include "xe_devcoredump.h"
 #include "xe_device.h"
 #include "xe_exec_queue.h"
 #include "xe_exec_queue_types.h"
@@ -370,6 +371,20 @@ static long tlb_inval_timeout_delay(struct xe_tlb_inval *tlb_inval)
 	return hw_tlb_timeout + 2 * delay;
 }
 
+static void tlb_inval_timeout(struct xe_tlb_inval *tlb_inval, int seqno,
+			      int seqno_recv)
+{
+	struct xe_guc *guc = tlb_inval->private;
+
+	/*
+	 * Capture the GuC log and CT state so the firmware side of the hang
+	 * can be inspected; there is no queue or job to blame here.
+	 */
+	xe_devcoredump_gt(guc_to_gt(guc),
+			  "TLB invalidation fence timeout, seqno=%d recv=%d",
+			  seqno, seqno_recv);
+}
+
 static const struct xe_tlb_inval_ops guc_tlb_inval_asid_ops = {
 	.all = send_tlb_inval_all,
 	.ggtt = send_tlb_inval_ggtt,
@@ -378,6 +393,7 @@ static const struct xe_tlb_inval_ops guc_tlb_inval_asid_ops = {
 	.initialized = tlb_inval_initialized,
 	.flush = tlb_inval_flush,
 	.timeout_delay = tlb_inval_timeout_delay,
+	.timeout = tlb_inval_timeout,
 };
 
 static const struct xe_tlb_inval_ops guc_tlb_inval_ctx_ops = {
@@ -388,6 +404,7 @@ static const struct xe_tlb_inval_ops guc_tlb_inval_ctx_ops = {
 	.initialized = tlb_inval_initialized,
 	.flush = tlb_inval_flush,
 	.timeout_delay = tlb_inval_timeout_delay,
+	.timeout = tlb_inval_timeout,
 };
 
 /**
