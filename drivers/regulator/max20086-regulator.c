@@ -262,9 +262,12 @@ static int max20086_i2c_probe(struct i2c_client *i2c)
 	 * avoid disabling outputs that may have been turned on by the boot
 	 * loader. Otherwise, request it with a low state to enter lower-power
 	 * shutdown.
+	 *
+	 * Do not use devm_* here: the regulator core takes over the lifecycle
+	 * management of the GPIO descriptor.
 	 */
 	flags = boot_on ? GPIOD_OUT_HIGH : GPIOD_OUT_LOW;
-	chip->ena_gpiod = devm_gpiod_get_optional(chip->dev, "enable", flags);
+	chip->ena_gpiod = gpiod_get_optional(chip->dev, "enable", flags);
 	if (IS_ERR(chip->ena_gpiod)) {
 		ret = PTR_ERR(chip->ena_gpiod);
 		dev_err(chip->dev, "Failed to get enable GPIO: %d\n", ret);
