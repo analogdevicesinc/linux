@@ -84,7 +84,7 @@ static int simple_parse_dai(struct simple_util_priv *priv,
 	 */
 	ret = of_parse_phandle_with_args(node, DAI, CELL, 0, &args);
 	if (ret)
-		goto end;
+		return simple_ret(priv, ret);
 
 	/*
 	 * Try to find from DAI args
@@ -107,10 +107,8 @@ static int simple_parse_dai(struct simple_util_priv *priv,
 			fallback_dai_name = devm_kstrdup_const(dev, fallback_dai_name,
 							       GFP_KERNEL);
 			ret = -ENOMEM;
-			if (!fallback_dai_name) {
-				of_node_put(resolved_dlc.of_node);
+			if (!fallback_dai_name)
 				goto end;
-			}
 		}
 
 		dlc->of_node = resolved_dlc.of_node;
@@ -122,6 +120,8 @@ static int simple_parse_dai(struct simple_util_priv *priv,
 		*is_single_link = !args.args_count;
 	ret = 0;
 end:
+	if (ret < 0)
+		of_node_put(args.np);
 	return simple_ret(priv, ret);
 }
 

@@ -66,9 +66,6 @@ allOf:
         compatible:
           const: awinic,aw88461
     then:
-      required:
-        - reset-gpios
-        - firmware-name
       properties:
         awinic,sync-flag: false
   - if:
@@ -90,7 +87,15 @@ allOf:
     then:
       required:
         - dvdd-supply
-    else:
+  - if:
+      not:
+        properties:
+          compatible:
+            contains:
+              enum:
+                - awinic,aw88261
+                - awinic,aw88461
+    then:
       properties:
         dvdd-supply: false
 

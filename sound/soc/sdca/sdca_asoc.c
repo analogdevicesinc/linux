@@ -855,15 +855,21 @@ int sdca_asoc_populate_dapm(struct device *dev, struct sdca_function_data *funct
 }
 EXPORT_SYMBOL_NS(sdca_asoc_populate_dapm, "SND_SOC_SDCA");
 
+static bool q78_validate(struct soc_mixer_control *mc, const long val)
+{
+	if (val < 0 || val > mc->max - mc->min)
+		return false;
+	if (mc->platform_max && val > mc->platform_max)
+		return false;
+	return true;
+}
+
 static int q78_write(struct snd_soc_component *component,
 		     struct soc_mixer_control *mc,
 		     unsigned int reg, const int val)
 {
 	unsigned int mask = GENMASK(mc->sign_bit, 0);
 	unsigned int reg_val;
-
-	if (val < 0 || val > mc->max - mc->min)
-		return -EINVAL;
 
 	reg_val = (val + mc->min) * mc->shift;
 
@@ -876,6 +882,12 @@ int sdca_asoc_q78_put_volsw(struct snd_kcontrol *kcontrol,
 	struct soc_mixer_control *mc = (struct soc_mixer_control *)kcontrol->private_value;
 	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	int ret;
+
+	if (!q78_validate(mc, ucontrol->value.integer.value[0]))
+		return -EINVAL;
+	if (snd_soc_volsw_is_stereo(mc) &&
+	    !q78_validate(mc, ucontrol->value.integer.value[1]))
+		return -EINVAL;
 
 	ret = q78_write(component, mc, mc->reg, ucontrol->value.integer.value[0]);
 	if (ret < 0)

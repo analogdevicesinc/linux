@@ -220,6 +220,7 @@ struct ak4613_interface {
 
 struct ak4613_priv {
 	struct mutex lock;
+	struct regmap *regmap;
 	struct snd_pcm_hw_constraint_list constraint_rates;
 	struct snd_pcm_hw_constraint_list constraint_channels;
 	struct work_struct dummy_write_work;
@@ -792,19 +793,19 @@ static struct snd_soc_dai_driver ak4613_dai = {
 
 static int ak4613_suspend(struct snd_soc_component *component)
 {
-	struct regmap *regmap = dev_get_regmap(component->dev, NULL);
+	struct ak4613_priv *priv = snd_soc_component_get_drvdata(component);
 
-	regcache_cache_only(regmap, true);
-	regcache_mark_dirty(regmap);
+	regcache_cache_only(priv->regmap, true);
+	regcache_mark_dirty(priv->regmap);
 	return 0;
 }
 
 static int ak4613_resume(struct snd_soc_component *component)
 {
-	struct regmap *regmap = dev_get_regmap(component->dev, NULL);
+	struct ak4613_priv *priv = snd_soc_component_get_drvdata(component);
 
-	regcache_cache_only(regmap, false);
-	return regcache_sync(regmap);
+	regcache_cache_only(priv->regmap, false);
+	return regcache_sync(priv->regmap);
 }
 
 static void ak4613_remove(struct snd_soc_component *component)
@@ -906,6 +907,7 @@ static int ak4613_i2c_probe(struct i2c_client *i2c)
 	regmap = devm_regmap_init_i2c(i2c, regmap_cfg);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
+	priv->regmap = regmap;
 
 	return devm_snd_soc_register_component(dev, &soc_component_dev_ak4613,
 				      &ak4613_dai, 1);

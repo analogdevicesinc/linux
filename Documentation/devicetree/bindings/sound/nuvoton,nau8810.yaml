@@ -44,8 +44,8 @@ examples:
         #size-cells = <0>;
 
         codec@1a {
-            #sound-dai-cells = <0>;
             compatible = "nuvoton,nau8810";
             reg = <0x1a>;
+            #sound-dai-cells = <0>;
         };
     };

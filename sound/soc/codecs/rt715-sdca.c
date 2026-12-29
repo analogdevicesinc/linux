@@ -136,26 +136,21 @@ static int rt715_sdca_set_amp_gain_put(struct snd_kcontrol *kcontrol,
 		(struct soc_mixer_control *)kcontrol->private_value;
 	struct rt715_sdca_priv *rt715 = snd_soc_component_get_drvdata(component);
 	unsigned int gain_val, i, k_changed = 0;
+	bool changed;
 	int ret;
 
 	for (i = 0; i < 2; i++) {
-		if (ucontrol->value.integer.value[i] != rt715->kctl_2ch_orig[i]) {
-			k_changed = 1;
-			break;
-		}
-	}
-
-	for (i = 0; i < 2; i++) {
-		rt715->kctl_2ch_orig[i] = ucontrol->value.integer.value[i];
 		gain_val =
 			rt715_sdca_vol_gain(ucontrol->value.integer.value[i], mc->max,
 				mc->shift);
-		ret = regmap_write(rt715->mbq_regmap, mc->reg + i, gain_val);
+		ret = regmap_update_bits_check(rt715->mbq_regmap, mc->reg + i,
+					       0xffff, gain_val, &changed);
 		if (ret != 0) {
 			dev_err(component->dev, "%s: Failed to write 0x%x=0x%x\n",
 				__func__, mc->reg + i, gain_val);
 			return ret;
 		}
+		k_changed |= changed;
 	}
 
 	return k_changed;
@@ -171,27 +166,21 @@ static int rt715_sdca_set_amp_gain_4ch_put(struct snd_kcontrol *kcontrol,
 	unsigned int reg_base = p->reg_base, k_changed = 0;
 	const unsigned int gain_sft = 0x2f;
 	unsigned int gain_val, i;
+	bool changed;
 	int ret;
 
 	for (i = 0; i < 4; i++) {
-		if (ucontrol->value.integer.value[i] != rt715->kctl_4ch_orig[i]) {
-			k_changed = 1;
-			break;
-		}
-	}
-
-	for (i = 0; i < 4; i++) {
-		rt715->kctl_4ch_orig[i] = ucontrol->value.integer.value[i];
 		gain_val =
 			rt715_sdca_vol_gain(ucontrol->value.integer.value[i], p->max,
 				gain_sft);
-		ret = regmap_write(rt715->mbq_regmap, reg_base + i,
-				gain_val);
+		ret = regmap_update_bits_check(rt715->mbq_regmap, reg_base + i,
+					       0xffff, gain_val, &changed);
 		if (ret != 0) {
 			dev_err(component->dev, "%s: Failed to write 0x%x=0x%x\n",
 				__func__, reg_base + i, gain_val);
 			return ret;
 		}
+		k_changed |= changed;
 	}
 
 	return k_changed;
@@ -207,27 +196,22 @@ static int rt715_sdca_set_amp_gain_8ch_put(struct snd_kcontrol *kcontrol,
 	unsigned int reg_base = p->reg_base, i, k_changed = 0;
 	const unsigned int gain_sft = 8;
 	unsigned int gain_val, reg;
+	bool changed;
 	int ret;
 
 	for (i = 0; i < 8; i++) {
-		if (ucontrol->value.integer.value[i] != rt715->kctl_8ch_orig[i]) {
-			k_changed = 1;
-			break;
-		}
-	}
-
-	for (i = 0; i < 8; i++) {
-		rt715->kctl_8ch_orig[i] = ucontrol->value.integer.value[i];
 		gain_val =
 			rt715_sdca_boost_gain(ucontrol->value.integer.value[i], p->max,
 				gain_sft);
 		reg = i < 7 ? reg_base + i : (reg_base - 1) | BIT(15);
-		ret = regmap_write(rt715->mbq_regmap, reg, gain_val);
+		ret = regmap_update_bits_check(rt715->mbq_regmap, reg,
+					       0xffff, gain_val, &changed);
 		if (ret != 0) {
 			dev_err(component->dev, "%s: Failed to write 0x%x=0x%x\n",
 				__func__, reg, gain_val);
 			return ret;
 		}
+		k_changed |= changed;
 	}
 
 	return k_changed;
@@ -349,7 +333,6 @@ static int rt715_sdca_put_volsw(struct snd_kcontrol *kcontrol,
 	struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
-	struct rt715_sdca_priv *rt715 = snd_soc_component_get_drvdata(component);
 	struct rt715_sdca_kcontrol_private *p =
 		(struct rt715_sdca_kcontrol_private *)kcontrol->private_value;
 	unsigned int val[4] = {0}, val_mask, i, k_changed = 0;
@@ -360,23 +343,13 @@ static int rt715_sdca_put_volsw(struct snd_kcontrol *kcontrol,
 	unsigned int invert = p->invert;
 	int err;
 
-	for (i = 0; i < 4; i++) {
-		if (ucontrol->value.integer.value[i] != rt715->kctl_switch_orig[i]) {
-			k_changed = 1;
-			break;
-		}
-	}
-
 	for (i = 0; i < 2; i++) {
-		rt715->kctl_switch_orig[i * 2] = ucontrol->value.integer.value[i * 2];
 		val[i * 2] = ucontrol->value.integer.value[i * 2] & mask;
 		if (invert)
 			val[i * 2] = max - val[i * 2];
 		val_mask = mask << shift;
 		val[i * 2] <<= shift;
 
-		rt715->kctl_switch_orig[i * 2 + 1] =
-			ucontrol->value.integer.value[i * 2 + 1];
 		val[i * 2 + 1] =
 			ucontrol->value.integer.value[i * 2 + 1] & mask;
 		if (invert)
@@ -388,11 +361,13 @@ static int rt715_sdca_put_volsw(struct snd_kcontrol *kcontrol,
 				val[i * 2]);
 		if (err < 0)
 			return err;
+		k_changed |= err;
 
 		err = snd_soc_component_update_bits(component, reg + 1 + i * 2,
 			val_mask, val[i * 2 + 1]);
 		if (err < 0)
 			return err;
+		k_changed |= err;
 	}
 
 	return k_changed;

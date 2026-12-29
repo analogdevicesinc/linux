@@ -73,7 +73,7 @@ static int tas5720_hw_params(struct snd_pcm_substream *substream,
 	}
 
 	ret = snd_soc_component_update_bits(component, TAS5720_DIGITAL_CTRL1_REG,
-				  TAS5720_SSZ_DS, ssz_ds);
+				  TAS5720_SSZ_DS, ssz_ds ? TAS5720_SSZ_DS : 0);
 	if (ret < 0) {
 		dev_err(component->dev, "error setting sample rate: %d\n", ret);
 		return ret;

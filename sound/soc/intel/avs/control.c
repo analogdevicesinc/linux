@@ -21,14 +21,20 @@ static struct avs_dev *avs_get_kcontrol_adev(struct snd_kcontrol *kcontrol)
 	return to_avs_dev(dev);
 }
 
-static struct avs_path_module *avs_get_volume_module(struct avs_dev *adev, u32 id)
+static struct avs_path_module *avs_get_volume_module(struct avs_dev *adev,
+						     struct snd_kcontrol *kctl, u32 id)
 {
+	struct snd_soc_dapm_widget *w = snd_soc_dapm_kcontrol_to_widget(kctl);
 	struct avs_path *path;
 	struct avs_path_pipeline *ppl;
 	struct avs_path_module *mod;
 
 	guard(spinlock)(&adev->path_list_lock);
 	list_for_each_entry(path, &adev->path_list, node) {
+		/* Control ids are valid only within the path template of a widget. */
+		if (path->template->owner != w->priv)
+			continue;
+
 		list_for_each_entry(ppl, &path->ppl_list, node) {
 			list_for_each_entry(mod, &ppl->mod_list, node) {
 				guid_t *type = &mod->template->cfg_ext->type;
@@ -59,7 +65,7 @@ int avs_control_volume_get(struct snd_kcontrol *kctl, struct snd_ctl_elem_value 
 	/* Prevent access to modules while path is being constructed. */
 	guard(mutex)(&adev->path_mutex);
 
-	active_module = avs_get_volume_module(adev, ctl_data->id);
+	active_module = avs_get_volume_module(adev, kctl, ctl_data->id);
 	if (active_module) {
 		ret = avs_ipc_peakvol_get_volume(adev, active_module->module_id,
 						 active_module->instance_id, &dspvols,
@@ -105,7 +111,7 @@ int avs_control_volume_put(struct snd_kcontrol *kctl, struct snd_ctl_elem_value 
 	/* Prevent access to modules while path is being constructed. */
 	guard(mutex)(&adev->path_mutex);
 
-	active_module = avs_get_volume_module(adev, ctl_data->id);
+	active_module = avs_get_volume_module(adev, kctl, ctl_data->id);
 	if (active_module) {
 		ret = avs_peakvol_set_volume(adev, active_module, mc, input);
 		if (ret)
@@ -142,7 +148,7 @@ int avs_control_mute_get(struct snd_kcontrol *kctl, struct snd_ctl_elem_value *u
 	/* Prevent access to modules while path is being constructed. */
 	guard(mutex)(&adev->path_mutex);
 
-	active_module = avs_get_volume_module(adev, ctl_data->id);
+	active_module = avs_get_volume_module(adev, kctl, ctl_data->id);
 	if (active_module) {
 		ret = avs_ipc_peakvol_get_mute(adev, active_module->module_id,
 					       active_module->instance_id, &dspmutes,
@@ -188,7 +194,7 @@ int avs_control_mute_put(struct snd_kcontrol *kctl, struct snd_ctl_elem_value *u
 	/* Prevent access to modules while path is being constructed. */
 	guard(mutex)(&adev->path_mutex);
 
-	active_module = avs_get_volume_module(adev, ctl_data->id);
+	active_module = avs_get_volume_module(adev, kctl, ctl_data->id);
 	if (active_module) {
 		ret = avs_peakvol_set_mute(adev, active_module, mc, input);
 		if (ret)

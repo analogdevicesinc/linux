@@ -1687,7 +1687,8 @@ err:
 
 static int wsa883x_runtime_suspend(struct device *dev)
 {
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct wsa883x_priv *wsa883x = dev_get_drvdata(dev);
+	struct regmap *regmap = wsa883x->regmap;
 
 	regcache_cache_only(regmap, true);
 	regcache_mark_dirty(regmap);
@@ -1697,7 +1698,8 @@ static int wsa883x_runtime_suspend(struct device *dev)
 
 static int wsa883x_runtime_resume(struct device *dev)
 {
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct wsa883x_priv *wsa883x = dev_get_drvdata(dev);
+	struct regmap *regmap = wsa883x->regmap;
 	int ret;
 
 	regcache_cache_only(regmap, false);

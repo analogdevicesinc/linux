@@ -568,6 +568,9 @@ static int nau8810_set_pll(struct snd_soc_dai *codec_dai, int pll_id,
 
 	if (freq_out == 0) {
 		dev_dbg(nau8810->dev, "PLL disabled\n");
+		regmap_update_bits(map, NAU8810_REG_POWER1, NAU8810_PLL_EN, 0);
+		pll_param->freq_in = 0;
+		pll_param->freq_out = 0;
 		return 0;
 	}
 
@@ -581,6 +584,7 @@ static int nau8810_set_pll(struct snd_soc_dai *codec_dai, int pll_id,
 		pll_param->pll_int, pll_param->pll_frac, pll_param->mclk_scaler,
 		pll_param->pre_factor);
 
+	regmap_update_bits(map, NAU8810_REG_POWER1, NAU8810_PLL_EN, 0);
 	regmap_update_bits(map, NAU8810_REG_PLLN,
 		NAU8810_PLLMCLK_DIV2 | NAU8810_PLLN_MASK,
 		(pll_param->pre_factor ? NAU8810_PLLMCLK_DIV2 : 0) |
@@ -597,6 +601,8 @@ static int nau8810_set_pll(struct snd_soc_dai *codec_dai, int pll_id,
 		pll_param->mclk_scaler << NAU8810_MCLKSEL_SFT);
 	regmap_update_bits(map, NAU8810_REG_CLOCK,
 		NAU8810_CLKM_MASK, NAU8810_CLKM_PLL);
+	regmap_update_bits(map, NAU8810_REG_POWER1,
+			   NAU8810_PLL_EN, NAU8810_PLL_EN);
 
 	pll_param->freq_in = freq_in;
 	pll_param->freq_out = freq_out;

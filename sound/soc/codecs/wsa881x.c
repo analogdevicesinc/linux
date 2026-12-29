@@ -1162,8 +1162,8 @@ static int wsa881x_probe(struct sdw_slave *pdev,
 
 static int wsa881x_runtime_suspend(struct device *dev)
 {
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
 	struct wsa881x_priv *wsa881x = dev_get_drvdata(dev);
+	struct regmap *regmap = wsa881x->regmap;
 
 	gpiod_set_value_cansleep(wsa881x->sd_n, 1);
 
@@ -1176,8 +1176,8 @@ static int wsa881x_runtime_suspend(struct device *dev)
 static int wsa881x_runtime_resume(struct device *dev)
 {
 	struct sdw_slave *slave = dev_to_sdw_dev(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
 	struct wsa881x_priv *wsa881x = dev_get_drvdata(dev);
+	struct regmap *regmap = wsa881x->regmap;
 	int ret;
 
 	gpiod_set_value_cansleep(wsa881x->sd_n, 0);

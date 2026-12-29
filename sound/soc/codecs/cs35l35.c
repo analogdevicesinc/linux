@@ -588,26 +588,11 @@ static int cs35l35_hw_params(struct snd_pcm_substream *substream,
 	return ret;
 }
 
-static const unsigned int cs35l35_src_rates[] = {
-	44100, 48000, 88200, 96000, 176400, 192000
-};
-
-static const struct snd_pcm_hw_constraint_list cs35l35_constraints = {
-	.count  = ARRAY_SIZE(cs35l35_src_rates),
-	.list   = cs35l35_src_rates,
-};
-
 static int cs35l35_pcm_startup(struct snd_pcm_substream *substream,
 			       struct snd_soc_dai *dai)
 {
 	struct snd_soc_component *component = dai->component;
 	struct cs35l35_private *cs35l35 = snd_soc_component_get_drvdata(component);
-
-	if (!substream->runtime)
-		return 0;
-
-	snd_pcm_hw_constraint_list(substream->runtime, 0,
-				SNDRV_PCM_HW_PARAM_RATE, &cs35l35_constraints);
 
 	regmap_update_bits(cs35l35->regmap, CS35L35_AMP_INP_DRV_CTL,
 					CS35L35_PDM_MODE_MASK,
@@ -616,27 +601,11 @@ static int cs35l35_pcm_startup(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static const unsigned int cs35l35_pdm_rates[] = {
-	44100, 48000, 88200, 96000
-};
-
-static const struct snd_pcm_hw_constraint_list cs35l35_pdm_constraints = {
-	.count  = ARRAY_SIZE(cs35l35_pdm_rates),
-	.list   = cs35l35_pdm_rates,
-};
-
 static int cs35l35_pdm_startup(struct snd_pcm_substream *substream,
 			       struct snd_soc_dai *dai)
 {
 	struct snd_soc_component *component = dai->component;
 	struct cs35l35_private *cs35l35 = snd_soc_component_get_drvdata(component);
-
-	if (!substream->runtime)
-		return 0;
-
-	snd_pcm_hw_constraint_list(substream->runtime, 0,
-				SNDRV_PCM_HW_PARAM_RATE,
-				&cs35l35_pdm_constraints);
 
 	regmap_update_bits(cs35l35->regmap, CS35L35_AMP_INP_DRV_CTL,
 					CS35L35_PDM_MODE_MASK,
@@ -685,14 +654,14 @@ static struct snd_soc_dai_driver cs35l35_dai[] = {
 			.stream_name = "AMP Playback",
 			.channels_min = 1,
 			.channels_max = 8,
-			.rates = SNDRV_PCM_RATE_KNOT,
+			.rates = CS35L35_RATES,
 			.formats = CS35L35_FORMATS,
 		},
 		.capture = {
 			.stream_name = "AMP Capture",
 			.channels_min = 1,
 			.channels_max = 8,
-			.rates = SNDRV_PCM_RATE_KNOT,
+			.rates = CS35L35_RATES,
 			.formats = CS35L35_FORMATS,
 		},
 		.ops = &cs35l35_ops,
@@ -705,7 +674,7 @@ static struct snd_soc_dai_driver cs35l35_dai[] = {
 			.stream_name = "PDM Playback",
 			.channels_min = 1,
 			.channels_max = 2,
-			.rates = SNDRV_PCM_RATE_KNOT,
+			.rates = CS35L35_PDM_RATES,
 			.formats = CS35L35_FORMATS,
 		},
 		.ops = &cs35l35_pdm_ops,

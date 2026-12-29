@@ -612,6 +612,8 @@ static int snd_cht_mc_probe(struct platform_device *pdev)
 	if (ret_val) {
 		dev_err(dev,
 			"snd_soc_register_card failed %d\n", ret_val);
+		if (drv->quirks & QUIRK_PMC_PLT_CLK_0)
+			clk_disable_unprepare(drv->mclk);
 		return ret_val;
 	}
 	platform_set_drvdata(pdev, &snd_soc_card_cht);

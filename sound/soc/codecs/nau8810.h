@@ -71,6 +71,7 @@
 #define NAU8810_DCBUF_EN		(0x1 << 8)
 #define NAU8810_AUX_EN_SFT		6
 #define NAU8810_PLL_EN_SFT		5
+#define NAU8810_PLL_EN		(0x1 << NAU8810_PLL_EN_SFT)
 #define NAU8810_MICBIAS_EN_SFT	4
 #define NAU8810_ABIAS_EN		(0x1 << 3)
 #define NAU8810_IOBUF_EN		(0x1 << 2)

@@ -77,6 +77,70 @@ static int rt722_sdca_index_update_bits(struct rt722_sdca_priv *rt722,
 	return rt722_sdca_index_write(rt722, nid, reg, tmp);
 }
 
+#define RT722_QUIRK_ACER_SFP14_55	BIT(0)
+
+static const struct dmi_system_id rt722_sdca_quirk_table[] = {
+	{
+		.ident = "Acer Swift Pro SFP14-55",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "SFP14-55"),
+			DMI_MATCH(DMI_BOARD_NAME, "SFP14-55"),
+		},
+		.driver_data = (void *)RT722_QUIRK_ACER_SFP14_55,
+	},
+	{
+		/* Same amp settings (AF04) as the SFP14-55 */
+		.ident = "Acer Swift Neo SFN14-55",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "SFN14-55"),
+			DMI_MATCH(DMI_BOARD_NAME, "SFN14-55"),
+		},
+		.driver_data = (void *)RT722_QUIRK_ACER_SFP14_55,
+	},
+	{}
+};
+
+static void rt722_sdca_acer_sfp14_55_preset(struct rt722_sdca_priv *rt722)
+{
+	/* Amp power domain at entity 0x41 */
+	rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL,
+			       RT722_AMP_PDE_FLOAT_CTL, 0x4141);
+
+	/* Class-D settings */
+	rt722_sdca_index_write(rt722, RT722_VENDOR_REG, RT722_CLSD_CTRL2, 0x890a);
+	rt722_sdca_index_write(rt722, RT722_VENDOR_REG, 0x37, 0xfc15);
+	regmap_write(rt722->regmap, 0x2f03, 0x06);
+
+	/* NID 0x5d block */
+	rt722_sdca_index_write(rt722, 0x5d, 0x10000, 0x99ff);
+	rt722_sdca_index_write(rt722, 0x5d, 0x10002, 0x0000);
+	rt722_sdca_index_write(rt722, 0x5d, 0x10003, 0x0025);
+	rt722_sdca_index_write(rt722, 0x5d, 0x10004, 0x5f5f);
+
+	/* Line3 from Front DAC, power and mute following the amp function */
+	rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, 0x01, 0x0100);
+	rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, 0x3d, 0x1041);
+	rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, 0x20, 0x413e);
+	rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, 0x39, 0x1041);
+	rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, 0x1b, 0x0600);
+
+	/* Pin 11 as EAPD, EAPD controlled by register and low until playback */
+	rt722_sdca_index_write(rt722, RT722_VENDOR_REG, 0x40, 0x8800);
+	rt722_sdca_index_update_bits(rt722, RT722_VENDOR_REG, RT722_AMP_EAPD_CTL,
+				     RT722_EAPD_SEL_REG | RT722_EAPD_OUT_HIGH,
+				     RT722_EAPD_SEL_REG);
+}
+
+static void rt722_sdca_acer_sfp14_55_eapd(struct rt722_sdca_priv *rt722, bool on)
+{
+	rt722_sdca_index_update_bits(rt722, RT722_VENDOR_REG, RT722_AMP_EAPD_CTL,
+				     RT722_EAPD_SEL_REG | RT722_EAPD_OUT_HIGH,
+				     RT722_EAPD_SEL_REG |
+				     (on ? RT722_EAPD_OUT_HIGH : 0));
+}
+
 static int rt722_sdca_btn_type(unsigned char *buffer)
 {
 	if ((*buffer & 0xf0) == 0x10 || (*buffer & 0x0f) == 0x01 || (*(buffer + 1) == 0x01) ||
@@ -1262,20 +1326,29 @@ static int rt722_sdca_pde23_event(struct snd_soc_dapm_widget *w,
 	struct snd_soc_component *component =
 		snd_soc_dapm_to_component(w->dapm);
 	struct rt722_sdca_priv *rt722 = snd_soc_component_get_drvdata(component);
+	bool acer = rt722->quirks & RT722_QUIRK_ACER_SFP14_55;
 	unsigned char ps0 = 0x0, ps3 = 0x3;
 
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
 		regmap_write(rt722->regmap,
-			SDW_SDCA_CTL(FUNC_NUM_AMP, RT722_SDCA_ENT_PDE23,
+			SDW_SDCA_CTL(FUNC_NUM_AMP, rt722->amp_pde,
 				RT722_SDCA_CTL_REQ_POWER_STATE, 0), ps0);
-		rt722_pde_transition_delay(rt722, FUNC_NUM_AMP, RT722_SDCA_ENT_PDE23, ps0);
+		rt722_pde_transition_delay(rt722, FUNC_NUM_AMP, rt722->amp_pde, ps0);
+		if (acer) {
+			/* EAPD high, then let the amp settle before the stream */
+			rt722_sdca_acer_sfp14_55_eapd(rt722, true);
+			msleep(80);
+		}
 		break;
 	case SND_SOC_DAPM_PRE_PMD:
+		/* EAPD low before the amp is powered down, to avoid a pop */
+		if (acer)
+			rt722_sdca_acer_sfp14_55_eapd(rt722, false);
 		regmap_write(rt722->regmap,
-			SDW_SDCA_CTL(FUNC_NUM_AMP, RT722_SDCA_ENT_PDE23,
+			SDW_SDCA_CTL(FUNC_NUM_AMP, rt722->amp_pde,
 				RT722_SDCA_CTL_REQ_POWER_STATE, 0), ps3);
-		rt722_pde_transition_delay(rt722, FUNC_NUM_AMP, RT722_SDCA_ENT_PDE23, ps3);
+		rt722_pde_transition_delay(rt722, FUNC_NUM_AMP, rt722->amp_pde, ps3);
 		break;
 	}
 	return 0;
@@ -1629,6 +1702,7 @@ static struct snd_soc_dai_driver rt722_sdca_dai[] = {
 
 int rt722_sdca_init(struct device *dev, struct regmap *regmap, struct sdw_slave *slave)
 {
+	const struct dmi_system_id *dmi_id;
 	struct rt722_sdca_priv *rt722;
 
 	rt722 = devm_kzalloc_obj(dev, *rt722);
@@ -1661,6 +1735,18 @@ int rt722_sdca_init(struct device *dev, struct regmap *regmap, struct sdw_slave 
 	rt722->fu1e_mixer_mute[0] = rt722->fu1e_mixer_mute[1] =
 		rt722->fu1e_mixer_mute[2] = rt722->fu1e_mixer_mute[3] = true;
 	rt722->cae_update_done = 0;
+
+	dmi_id = dmi_first_match(rt722_sdca_quirk_table);
+	if (dmi_id) {
+		rt722->quirks = (unsigned long)dmi_id->driver_data;
+		dev_info(dev, "%s: applying quirks 0x%lx for %s\n",
+			 __func__, rt722->quirks, dmi_id->ident);
+	}
+
+	if (rt722->quirks & RT722_QUIRK_ACER_SFP14_55)
+		rt722->amp_pde = RT722_SDCA_ENT_PDE41;
+	else
+		rt722->amp_pde = RT722_SDCA_ENT_PDE23;
 
 	return devm_snd_soc_register_component(dev,
 			&soc_sdca_dev_rt722, rt722_sdca_dai, ARRAY_SIZE(rt722_sdca_dai));
@@ -1752,9 +1838,13 @@ static void rt722_sdca_amp_preset(struct rt722_sdca_priv *rt722)
 		/* W1C Trigger Calibration */
 		rt722_sdca_index_write(rt722, RT722_VENDOR_CALI, RT722_DC_CALIB_CTRL,
 			0xf02d);
-		/* Set DAC02/ClassD power entity floating control */
-		rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, RT722_AMP_PDE_FLOAT_CTL,
-			0x2323);
+		if (rt722->quirks & RT722_QUIRK_ACER_SFP14_55) {
+			rt722_sdca_acer_sfp14_55_preset(rt722);
+		} else {
+			/* Set DAC02/ClassD power entity floating control */
+			rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL,
+				RT722_AMP_PDE_FLOAT_CTL, 0x2323);
+		}
 		/* Set EAPD high */
 		rt722_sdca_index_write(rt722, RT722_VENDOR_HDA_CTL, RT722_EAPD_CTL,
 			0x0002);

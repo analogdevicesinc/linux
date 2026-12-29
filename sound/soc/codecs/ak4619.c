@@ -801,19 +801,19 @@ static const struct snd_soc_dai_ops ak4619_dai_ops = {
 
 static int ak4619_suspend(struct snd_soc_component *component)
 {
-	struct regmap *regmap = dev_get_regmap(component->dev, NULL);
+	struct ak4619_priv *ak4619 = snd_soc_component_get_drvdata(component);
 
-	regcache_cache_only(regmap, true);
-	regcache_mark_dirty(regmap);
+	regcache_cache_only(ak4619->regmap, true);
+	regcache_mark_dirty(ak4619->regmap);
 	return 0;
 }
 
 static int ak4619_resume(struct snd_soc_component *component)
 {
-	struct regmap *regmap = dev_get_regmap(component->dev, NULL);
+	struct ak4619_priv *ak4619 = snd_soc_component_get_drvdata(component);
 
-	regcache_cache_only(regmap, false);
-	return regcache_sync(regmap);
+	regcache_cache_only(ak4619->regmap, false);
+	return regcache_sync(ak4619->regmap);
 }
 
 static const struct snd_soc_component_driver soc_component_dev_ak4619 = {

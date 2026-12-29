@@ -2091,7 +2091,7 @@ static void wcd938x_mbhc_get_result_params(struct snd_soc_component *component,
 		usleep_range(5000, 5050);
 
 	if (!c1 || !x1) {
-		dev_err(component->dev, "Impedance detect ramp error, c1=%d, x1=0x%x\n",
+		dev_dbg(component->dev, "Impedance detect ramp error, c1=%d, x1=0x%x\n",
 			c1, x1);
 		goto ramp_down;
 	}

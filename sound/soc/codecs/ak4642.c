@@ -143,6 +143,7 @@ struct ak4642_drvdata {
 struct ak4642_priv {
 	const struct ak4642_drvdata *drvdata;
 	struct clk *mcko;
+	struct regmap *regmap;
 };
 
 /*
@@ -527,19 +528,19 @@ static struct snd_soc_dai_driver ak4642_dai = {
 
 static int ak4642_suspend(struct snd_soc_component *component)
 {
-	struct regmap *regmap = dev_get_regmap(component->dev, NULL);
+	struct ak4642_priv *priv = snd_soc_component_get_drvdata(component);
 
-	regcache_cache_only(regmap, true);
-	regcache_mark_dirty(regmap);
+	regcache_cache_only(priv->regmap, true);
+	regcache_mark_dirty(priv->regmap);
 	return 0;
 }
 
 static int ak4642_resume(struct snd_soc_component *component)
 {
-	struct regmap *regmap = dev_get_regmap(component->dev, NULL);
+	struct ak4642_priv *priv = snd_soc_component_get_drvdata(component);
 
-	regcache_cache_only(regmap, false);
-	return regcache_sync(regmap);
+	regcache_cache_only(priv->regmap, false);
+	return regcache_sync(priv->regmap);
 }
 static int ak4642_probe(struct snd_soc_component *component)
 {
@@ -665,6 +666,7 @@ static int ak4642_i2c_probe(struct i2c_client *i2c)
 	regmap = devm_regmap_init_i2c(i2c, drvdata->regmap_config);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
+	priv->regmap = regmap;
 
 	return devm_snd_soc_register_component(dev,
 				&soc_component_dev_ak4642, &ak4642_dai, 1);

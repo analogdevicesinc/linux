@@ -2089,7 +2089,7 @@ static int rt5682s_hw_params(struct snd_pcm_substream *substream,
 		len_2 |= RT5682S_I2S2_DL_24;
 		break;
 	case 8:
-		len_1 |= RT5682S_I2S2_DL_8;
+		len_1 |= RT5682S_I2S1_DL_8;
 		len_2 |= RT5682S_I2S2_DL_8;
 		break;
 	default:

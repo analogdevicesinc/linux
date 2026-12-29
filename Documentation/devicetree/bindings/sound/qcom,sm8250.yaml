@@ -60,6 +60,7 @@ properties:
           - qcom,sc8280xp-sndcard
           - qcom,sdm660-sndcard
           - qcom,sdm845-sndcard
+          - qcom,seca-sndcard
           - qcom,shikra-cqm-sndcard
           - qcom,shikra-cqs-sndcard
           - qcom,shikra-iqs-sndcard

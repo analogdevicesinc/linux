@@ -849,8 +849,10 @@ static int wov_probe(struct snd_soc_component *component)
 				EC_CODEC_SHM_ID_WOV_LANG,
 				&priv->wov_lang_shm_len,
 				&priv->wov_lang_shm_type);
-		if (!priv->wov_lang_shm_p)
-			return -EFAULT;
+		if (!priv->wov_lang_shm_p) {
+			ret = -EFAULT;
+			goto err_unregister;
+		}
 	}
 
 	if (ec_codec_capable(priv, EC_CODEC_CAP_WOV_AUDIO_SHM)) {
@@ -858,11 +860,23 @@ static int wov_probe(struct snd_soc_component *component)
 				EC_CODEC_SHM_ID_WOV_AUDIO,
 				&priv->wov_audio_shm_len,
 				&priv->wov_audio_shm_type);
-		if (!priv->wov_audio_shm_p)
-			return -EFAULT;
+		if (!priv->wov_audio_shm_p) {
+			ret = -EFAULT;
+			goto err_unregister;
+		}
 	}
 
-	return dmic_probe(component);
+	ret = dmic_probe(component);
+	if (ret)
+		goto err_unregister;
+
+	return 0;
+
+err_unregister:
+	blocking_notifier_chain_unregister(
+		&priv->ec_device->event_notifier, &priv->wov_notifier);
+	cancel_delayed_work_sync(&priv->wov_copy_work);
+	return ret;
 }
 
 static void wov_remove(struct snd_soc_component *component)
@@ -872,6 +886,7 @@ static void wov_remove(struct snd_soc_component *component)
 
 	blocking_notifier_chain_unregister(
 			&priv->ec_device->event_notifier, &priv->wov_notifier);
+	cancel_delayed_work_sync(&priv->wov_copy_work);
 }
 
 static int wov_pcm_open(struct snd_soc_component *component,

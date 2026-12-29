@@ -53,6 +53,7 @@
 
 struct rtq9124_priv {
 	struct gpio_desc *enable;
+	struct regmap *regmap;
 	unsigned int dai_fmt;
 	int tdm_slots;
 	int tdm_slot_width;
@@ -472,6 +473,7 @@ static int rtq9124_probe(struct i2c_client *i2c)
 	regmap = devm_regmap_init(dev, NULL, i2c, &rtq9124_regmap_config);
 	if (IS_ERR(regmap))
 		return dev_err_probe(dev, PTR_ERR(regmap), "Failed to init regmap\n");
+	rtq9124->regmap = regmap;
 
 	ret = regmap_register_patch(regmap, rtq9124_init_regs, ARRAY_SIZE(rtq9124_init_regs));
 	if (ret)
@@ -493,7 +495,7 @@ static int rtq9124_probe(struct i2c_client *i2c)
 static int rtq9124_runtime_suspend(struct device *dev)
 {
 	struct rtq9124_priv *rtq9124 = dev_get_drvdata(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct regmap *regmap = rtq9124->regmap;
 
 	if (rtq9124->enable) {
 		regcache_cache_only(regmap, true);
@@ -507,7 +509,7 @@ static int rtq9124_runtime_suspend(struct device *dev)
 static int rtq9124_runtime_resume(struct device *dev)
 {
 	struct rtq9124_priv *rtq9124 = dev_get_drvdata(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct regmap *regmap = rtq9124->regmap;
 	int ret;
 
 	if (rtq9124->enable) {

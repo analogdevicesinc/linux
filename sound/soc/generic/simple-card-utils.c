@@ -642,6 +642,7 @@ static int simple_init_for_codec2codec(struct simple_util_priv *priv,
 				       struct simple_dai_props *dai_props)
 {
 	struct snd_soc_dai_link *dai_link = rtd->dai_link;
+	struct device *card_dev = simple_priv_to_dev(priv);
 	struct snd_soc_component *component;
 	struct snd_soc_pcm_stream *c2c_params;
 	struct snd_pcm_hardware hw;
@@ -673,8 +674,15 @@ static int simple_init_for_codec2codec(struct simple_util_priv *priv,
 		goto end;
 	}
 
+	/*
+	 * The dai_link is devm allocated against card_dev: see simple_util_init_priv().
+	 * Memory it points to must also be allocated against card_dev so it
+	 * isn't freed while the dai_link is still pointing at it.
+	 * During a card rebind rtd->dev can be removed but the card and
+	 * dai_link memory is preserved.
+	 */
 	ret = -ENOMEM;
-	c2c_params = devm_kzalloc_obj(rtd->dev, *c2c_params);
+	c2c_params = devm_kzalloc_obj(card_dev, *c2c_params);
 	if (!c2c_params)
 		goto end;
 
@@ -1147,10 +1155,13 @@ int graph_util_parse_dai(struct simple_util_priv *priv, struct device_node *ep,
 		dlc->dai_name = dai_name;
 		dlc->dai_args = dai_args;
 	} else {
+		int id = graph_get_dai_id(ep);
+
 		/* Get dai->name */
 		args.np		= node;
-		args.args[0]	= graph_get_dai_id(ep);
-		args.args_count	= (of_graph_get_endpoint_count(node) > 1);
+		args.args[0]	= id;
+		/* a non-zero port/endpoint number selects a DAI even if it is the only endpoint */
+		args.args_count	= (of_graph_get_endpoint_count(node) > 1) || id > 0;
 
 		ret = snd_soc_get_dlc(&args, &resolved_dlc);
 		if (ret < 0)
@@ -1172,7 +1183,8 @@ int graph_util_parse_dai(struct simple_util_priv *priv, struct device_node *ep,
 	}
 
 	if (is_single_link)
-		*is_single_link = of_graph_get_endpoint_count(node) == 1;
+		*is_single_link = of_graph_get_endpoint_count(node) == 1 &&
+				  !args.args_count;
 	ret = 0;
 err:
 	if (ret < 0)

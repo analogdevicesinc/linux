@@ -134,6 +134,15 @@ int wcd_interrupt_callback(struct sdw_slave *slave, struct irq_domain *slave_irq
 	/* A failed read or a stuck status must not hold sdw_dev_lock forever. */
 	for (i = 0; i < WCD_IRQ_MAX_RETRIES; i++) {
 		handle_nested_irq(irq_find_mapping(slave_irq, 0));
+
+		/*
+		 * The RX slave shares these ops but has no regmap; the status
+		 * registers live behind the TX instance and the nested handler
+		 * has already serviced and cleared the interrupt.
+		 */
+		if (!regmap)
+			return IRQ_HANDLED;
+
 		ret = regmap_read(regmap, wcd_intr_status0, &sts1);
 		if (ret)
 			return ret;

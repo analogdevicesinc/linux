@@ -74,6 +74,7 @@ enum rtq9128_chip_model {
 
 struct rtq9128_data {
 	struct gpio_desc *enable;
+	struct regmap *regmap;
 	unsigned int daifmt;
 	int tdm_slots;
 	int tdm_slot_width;
@@ -808,6 +809,7 @@ static int rtq9128_probe(struct i2c_client *i2c)
 	regmap = devm_regmap_init(dev, &rtq9128_regmap_bus, dev, &rtq9128_regmap_config);
 	if (IS_ERR(regmap))
 		return dev_err_probe(dev, PTR_ERR(regmap), "Failed to init regmap\n");
+	data->regmap = regmap;
 
 	ret = regmap_read(regmap, RTQ9128_REG_VENDOR_ID, &veninfo);
 	if (ret)
@@ -841,7 +843,7 @@ static int rtq9128_probe(struct i2c_client *i2c)
 static int rtq9128_pm_runtime_suspend(struct device *dev)
 {
 	struct rtq9128_data *data = dev_get_drvdata(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct regmap *regmap = data->regmap;
 
 	/* If 'enable' gpio not specified, change all channels to ultra low quiescent */
 	if (!data->enable)
@@ -858,7 +860,7 @@ static int rtq9128_pm_runtime_suspend(struct device *dev)
 static int rtq9128_pm_runtime_resume(struct device *dev)
 {
 	struct rtq9128_data *data = dev_get_drvdata(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct regmap *regmap = data->regmap;
 
 	/* If 'enable' gpio not specified, change all channels to default Hi-Z */
 	if (!data->enable)

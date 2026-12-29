@@ -1305,7 +1305,7 @@ static int sof_card_dai_links_create(struct snd_soc_card *card)
 	sof_aux = devm_kzalloc_objs(dev, *sof_aux, num_aux);
 	if (!sof_aux) {
 		ret = -ENOMEM;
-		goto err_dai;
+		goto err_end;
 	}
 
 	ret = asoc_sdw_parse_sdw_endpoints(dev, ctx, sof_aux, sof_dais, sof_ends, &num_confs);

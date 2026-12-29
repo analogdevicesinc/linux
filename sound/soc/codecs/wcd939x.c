@@ -3229,10 +3229,10 @@ static int wcd939x_populate_dt_data(struct wcd939x_priv *wcd939x, struct device 
 
 static int wcd939x_reset(struct wcd939x_priv *wcd939x)
 {
-	gpiod_set_value(wcd939x->reset_gpio, 1);
+	gpiod_set_value_cansleep(wcd939x->reset_gpio, 1);
 	/* 20us sleep required after pulling the reset gpio to LOW */
 	usleep_range(20, 30);
-	gpiod_set_value(wcd939x->reset_gpio, 0);
+	gpiod_set_value_cansleep(wcd939x->reset_gpio, 0);
 	/* 20us sleep required after pulling the reset gpio to HIGH */
 	usleep_range(20, 30);
 

@@ -642,7 +642,11 @@ static void ak4458_reset(struct ak4458_priv *ak4458, bool active)
 			reset_control_assert(ak4458->reset);
 		else
 			reset_control_deassert(ak4458->reset);
-		usleep_range(1000, 2000);
+		/* Allow 10 ms after PDN release before AK4458 register access. */
+		if (!active && ak4458->drvdata->type == AK4458)
+			usleep_range(10000, 11000);
+		else
+			usleep_range(1000, 2000);
 	}
 }
 

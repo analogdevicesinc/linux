@@ -140,6 +140,7 @@ enum audio_device {
 	TAS5828,
 	TAS5830,
 	TAS5832,
+	TAS8501,
 	TAS_OTHERS,
 };
 

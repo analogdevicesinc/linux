@@ -932,7 +932,7 @@ static int tac5xx2_sdca_btn_type(unsigned char *buffer, struct tac5xx2_prv *tac_
 	switch (*buffer) {
 	case 1: /* play pause */
 		return SND_JACK_BTN_0;
-	case 10: /* vol down */
+	case 16: /* vol down */
 		return SND_JACK_BTN_3;
 	case 8: /* vol up */
 		return SND_JACK_BTN_2;

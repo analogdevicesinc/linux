@@ -45,6 +45,7 @@
 
 struct rt9123_priv {
 	struct gpio_desc *enable;
+	struct regmap *regmap;
 	unsigned int dai_fmt;
 	int tdm_slots;
 	int tdm_slot_width;
@@ -428,6 +429,7 @@ static int rt9123_i2c_probe(struct i2c_client *i2c)
 	regmap = devm_regmap_init_i2c(i2c, &rt9123_regmap_config);
 	if (IS_ERR(regmap))
 		return dev_err_probe(dev, PTR_ERR(regmap), "Failed to init regmap\n");
+	rt9123->regmap = regmap;
 
 	i2c_set_clientdata(i2c, rt9123);
 
@@ -445,7 +447,7 @@ static int rt9123_i2c_probe(struct i2c_client *i2c)
 static int rt9123_runtime_suspend(struct device *dev)
 {
 	struct rt9123_priv *rt9123 = dev_get_drvdata(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct regmap *regmap = rt9123->regmap;
 
 	if (rt9123->enable) {
 		regcache_cache_only(regmap, true);
@@ -459,7 +461,7 @@ static int rt9123_runtime_suspend(struct device *dev)
 static int rt9123_runtime_resume(struct device *dev)
 {
 	struct rt9123_priv *rt9123 = dev_get_drvdata(dev);
-	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct regmap *regmap = rt9123->regmap;
 	int ret;
 
 	if (rt9123->enable) {

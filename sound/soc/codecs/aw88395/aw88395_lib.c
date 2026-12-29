@@ -163,6 +163,11 @@ static int aw_parse_one_of_multi_bins(struct aw_device *aw_dev, unsigned int bin
 	unsigned int bin_start_addr;
 	unsigned int valid_data_len;
 
+	if (bin->all_bin_parse_num >= BIN_NUM_MAX) {
+		dev_err(aw_dev->dev, "too many bin headers\n");
+		return -EINVAL;
+	}
+
 	if (bin->info.len < sizeof(struct bin_header_info)) {
 		dev_err(aw_dev->dev, "bin_header_info size[%d] overflow file size[%d]\n",
 				(int)sizeof(struct bin_header_info), bin->info.len);
@@ -193,6 +198,11 @@ static int aw_get_multi_bin_header(struct aw_device *aw_dev, struct aw_bin *bin)
 	int ret;
 
 	bin_num = le32_to_cpup((void *)(bin->p_addr + VALID_DATA_ADDR_OFFSET));
+	if (bin->all_bin_parse_num >= BIN_NUM_MAX ||
+	    bin_num >= BIN_NUM_MAX - bin->all_bin_parse_num) {
+		dev_err(aw_dev->dev, "invalid bin_num %u\n", bin_num);
+		return -EINVAL;
+	}
 	if (bin->multi_bin_parse_num == 1)
 		bin->header_info[bin->all_bin_parse_num].valid_data_addr =
 							VALID_DATA_ADDR_OFFSET;

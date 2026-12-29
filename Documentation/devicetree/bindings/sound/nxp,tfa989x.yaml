@@ -14,10 +14,14 @@ allOf:
 
 properties:
   compatible:
-    enum:
-      - nxp,tfa9890
-      - nxp,tfa9895
-      - nxp,tfa9897
+    oneOf:
+      - enum:
+          - nxp,tfa9890
+          - nxp,tfa9895
+          - nxp,tfa9897
+      - items:
+          - const: nxp,tfa9887
+          - const: nxp,tfa9895
 
   reg:
     maxItems: 1

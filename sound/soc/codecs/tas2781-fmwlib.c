@@ -2625,7 +2625,7 @@ static void tasdev_load_calibrated_data(struct tasdevice_priv *priv, int i)
 	}
 	k++;
 
-	if (priv->chip_id == TAS2781) {
+	if (priv->chip_id == TAS2781 || priv->chip_id == TAS8501) {
 		rc = tas2781_cali_preproc(priv, i);
 		if (rc < 0)
 			return;

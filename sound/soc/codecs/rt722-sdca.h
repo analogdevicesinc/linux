@@ -45,6 +45,8 @@ struct  rt722_sdca_priv {
 	bool fu1e_mixer_mute[4];
 	int hw_vid;
 	int cae_update_done;
+	unsigned long quirks;
+	unsigned char amp_pde;
 };
 
 struct rt722_sdca_dmic_kctrl_priv {
@@ -70,6 +72,7 @@ struct rt722_sdca_dmic_kctrl_priv {
 #define RT722_JD_CTRL1				0x09
 #define RT722_MISC_CTRL2			0x0d
 #define RT722_LDO2_3_CTL1			0x0e
+#define RT722_AMP_EAPD_CTL			0x10
 #define RT722_LDO1_CTL				0x1a
 #define RT722_HP_JD_CTRL			0x24
 #define RT722_CLSD_CTRL2			0x38
@@ -160,6 +163,10 @@ struct rt722_sdca_dmic_kctrl_priv {
 /* DAC DC offset calibration control-1 (0x01)(NID:58h) */
 #define RT722_PDM_DC_CALIB_STATUS (0x1 << 15)
 
+/* AMP EAPD control (0x10)(NID:20h) */
+#define RT722_EAPD_SEL_REG			BIT(9)
+#define RT722_EAPD_OUT_HIGH			BIT(8)
+
 #define RT722_EAPD_HIGH				0x2
 #define RT722_EAPD_LOW				0x0
 
@@ -197,6 +204,7 @@ struct rt722_sdca_dmic_kctrl_priv {
 #define RT722_SDCA_ENT_USER_FU1E		0x1e
 #define RT722_SDCA_ENT_FU15			0x15
 #define RT722_SDCA_ENT_PDE23			0x23
+#define RT722_SDCA_ENT_PDE41			0x41
 #define RT722_SDCA_ENT_PDE40			0x40
 #define RT722_SDCA_ENT_PDE11			0x11
 #define RT722_SDCA_ENT_PDE12			0x12
