@@ -1,0 +1,202 @@
+soc/arm
+	arm/boards
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/soc/soc tags/board-remove-for-7.5
+	frank.li/arm-mach
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-soc-7.5
+	tegra/arm
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-arm-core
+	khilman/omap
+		git://git.kernel.org/pub/scm/linux/kernel/git/khilman/linux-omap tags/omap-for-v7.5/soc-signed
+	mmind/rockchip-arm
+		https://git.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-soc32-1
+
+soc/dt
+	stefandoesinger/zx29-dts
+		https://gitlab.com/stefandoesinger/zx297520-kernel tags/zx29-dts-7.5
+	mmind/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-dts64-1
+	geert/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-dts-for-v7.5-tag1
+	linusw/ux500/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/ux500-pd-v7.5
+	patch
+		arm64: dts: sprd: Add SC2731 FGU calibration resistance
+	qcom/dt32
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm32-for-7.5
+	patch
+		ARM: dts: aspeed: Correct white-space style
+		ARM: dts: mediatek: Correct white-space style
+		arm64: dts: mediatek: Correct white-space style
+	frank.li/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-dt64-7.5-part1
+	frank.li/dt32
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-dt-7.5
+	iwamatsu/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/iwamatsu/linux-visconti tags/visconti-soc-7.5
+	mediatek/dt64
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mediatek/linux tags/mtk-dts64-for-v7.5
+	sudeep.holla/vexpress
+		git://git.kernel.org/pub/scm/linux/kernel/git/sudeep.holla/linux tags/vexpress-updates-7.5
+	qcom/dt-arm64
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-for-7.5
+	tenstorrent/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/tenstorrent/linux tags/tenstorrent-dt-for-v7.5
+	krzk/samsung-dt64
+		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux tags/samsung-dt64-7.5
+	krzk/samsung-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux tags/samsung-dt-7.5
+	amlogic/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/amlogic/linux tags/amlogic-arm-dt-for-v7.5
+	amlogic/arm64-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/amlogic/linux tags/amlogic-arm64-dt-for-v7.5
+	fustini/thead
+		https://git.kernel.org/pub/scm/linux/kernel/git/fustini/linux tags/thead-dt-for-v7.5
+	atorgue/stm32-dt
+		git://git.kernel.org/pub/scm/linux/kernel/git/atorgue/stm32 tags/stm32-dt-for-v7.5-1
+	dinguyen/socfpga-dts
+		git://git.kernel.org/pub/scm/linux/kernel/git/dinguyen/linux tags/socfpga_dts_updates_for_v7.5
+	frank.li/imx-dt-2
+		https://git.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-dt64-7.5-part2
+	tegra/dt-bindings
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-dt-bindings
+	geert/renesas-dt
+		git://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-dts-for-v7.5-tag2
+	xilinx/zymqmp-dt
+		https://github.com/Xilinx/linux-xlnx tags/zynqmp-dt-for-7.5
+	khilman/omap-dt
+		git://git.kernel.org/pub/scm/linux/kernel/git/khilman/linux-omap tags/omap-for-v7.5/dt-signed
+	mmind/rockchip-dts64
+		https://git.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-dts64-2
+	sophgo/dt
+		https://github.com/sophgo/linux tags/riscv-sophgo-dt-for-v7.5
+	spacemit/dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/spacemit/linux tags/spacemit-dt-for-7.5-1
+	linusw/nomadik-ux500-dt
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/ux500-dts-cleanup-v7.5
+	yu_chun/realtek-dt
+		git://git.kernel.org/pub/scm/linux/kernel/git/yu_chun/linux tags/realtek-dt-v7.5
+	tegra/arm32-dt
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-arm-dt
+	sunxi/allwinner-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/sunxi/linux tags/sunxi-dt-for-7.5
+	sunxi/allwinner-dt-2
+		https://git.kernel.org/pub/scm/linux/kernel/git/sunxi/linux tags/sunxi-dt-for-7.5-2
+	tegra/dt64
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-arm64-dt
+	ti/k3-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/ti/linux tags/ti-k3-dt-for-v7.5
+	mmind/rockchip-dt32
+		https://git.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-dts32-1
+	mmind/rockchip-dt64
+		https://git.kernel.org/pub/scm/linux/kernel/git/mmind/linux-rockchip tags/v7.5-rockchip-dts64-3
+	sven/apple-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/sven/linux tags/apple-soc-dt-7.5
+	conor/riscv-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/riscv-dt-for-v7.5
+	qcom/dt32-2
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm32-for-7.5-2
+	gclement/mvebu
+		git://git.kernel.org/pub/scm/linux/kernel/git/gclement/mvebu tags/mvebu-dt-7.5-1
+	gclement/mvebu-dt
+gclement/mvebu-dt64
+		git://git.kernel.org/pub/scm/linux/kernel/git/gclement/mvebu tags/mvebu-dt64-7.5-1
+	aleksapaunovic-htec/mips-dt
+		https://github.com/aleksapaunovic-htec/linux tags/riscv-mips-dt-for-v7.5
+	patch
+		ARM: dts: ux500: Use the HASH1 peripheral clock for HASH1
+	bmc/aspeed-dt
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-7.5-devicetree-0
+	bmc/aspeed-dt-64
+bmc/nuvoton-dt64
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-arm64-7.5-devicetree-0
+	bmc/nuvoton-dt32
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/nuvoton-arm-7.5-devicetree-0
+	bmc/aspeed-maintainer
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-7.5-maintainers-0
+
+soc/drivers
+	linusw/sram-soc
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/sram-soc-v7.5
+	frank.li/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/frank.li/linux tags/imx-drivers-7.5
+	qcom/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5
+	mediatek/drivers
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/mediatek/linux tags/mtk-soc-for-v7.5
+	sudeep.holla/arm-fw
+		git://git.kernel.org/pub/scm/linux/kernel/git/sudeep.holla/linux tags/arm-fw-updates-7.5
+	jenswi/tee
+		git://git.kernel.org/pub/scm/linux/kernel/git/jenswi/linux-tee tags/optee-for-v7.5
+	krzk/samsung-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux tags/samsung-drivers-7.5
+	amlogic/drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/amlogic/linux tags/amlogic-drivers-for-v7.5
+	tegra/soc-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-soc
+	tegra/firmware-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-firmware
+		contains tegra/dt-bindings
+	geert/renesas-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-drivers-for-v7.5-tag1
+	xilinx/soc-drivers
+		https://github.com/Xilinx/linux-xlnx tags/zynqmp-soc-for-7.5
+	khilman/omap-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/khilman/linux-omap tags/omap-for-v7.5/drivers-signed
+	sven/apple-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/sven/linux tags/apple-soc-drivers-7.5
+	pza/reset-drivers
+		git://git.kernel.org/pub/scm/linux/kernel/git/pza/linux tags/reset-for-v7.5
+	conor/riscv-soc-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/riscv-soc-fixes-for-v7.5
+	conor/cache-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/cache-for-v7.5
+	bmc/aspeed-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/bmc/linux tags/aspeed-7.5-drivers-0
+	krzk/memory-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/krzk/linux-mem-ctrl tags/memory-controller-drv-7.5
+	chleroy/fsl-driver
+		https://git.kernel.org/pub/scm/linux/kernel/git/chleroy/linux tags/soc_fsl-7.5-1
+	qcom/drivers-3
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-drivers-for-7.5-3
+	sunxi/allwinner-drivers
+		https://git.kernel.org/pub/scm/linux/kernel/git/sunxi/linux tags/sunxi-drivers-for-7.5
+
+soc/defconfig
+	linusw/teo-arm64-cpuidle
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-integrator tags/soc-v7.5-teo-arm64-cpuidle
+	linusw/teo-arm-cpuidle
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-integrator tags/soc-v7.5-teo-arm-cpuidle
+	patch
+		ARM: multi_v7_defconfig: Enable ARM_SMC_WATCHDOG
+	linusw/u8500-defconfig
+		git://git.kernel.org/pub/scm/linux/kernel/git/linusw/linux-nomadik tags/u8500-defconfig-v7.5-soc
+	patch
+		arm64: defconfig: drop four symbols that no longer exist
+	geert/defconfig
+		https://git.kernel.org/pub/scm/linux/kernel/git/geert/renesas-devel tags/renesas-arm-defconfig-for-v7.5-tag1
+	qcom/defconfig
+		ssh://gitolite.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-defconfig-for-7.5
+	tegra/defconfig
+		git://git.kernel.org/pub/scm/linux/kernel/git/tegra/linux tags/tegra-for-7.5-arm64-defconfig
+	ti/defconfig
+		https://git.kernel.org/pub/scm/linux/kernel/git/ti/linux tags/ti-k3-config-for-v7.5
+	conor/riscv-config
+		https://git.kernel.org/pub/scm/linux/kernel/git/conor/linux tags/riscv-config-for-v7.5
+	broadcom/defconfig
+		https://github.com/Broadcom/stblinux tags/arm-soc/for-7.5/defconfig
+	qcom/arm64-defconfig-3
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-defconfig-for-7.5-3
+
+soc/late
+
+arm/fixes
+	<no branch> (c9ce314711bc587963f3a2d90400df95eb4e4cf0)
+		https://git.kernel.org/pub/scm/linux/kernel/git/qcom/linux tags/qcom-arm64-fixes-for-7.4-2
+	<no branch> (c4ed2d0162282f49aab6763eaa2f857622b0c0ca)
+		git://git.kernel.org/pub/scm/linux/kernel/git/gclement/mvebu tags/mvebu-fixes-7.4-1
+
+soc/newsoc
+	newsoc/ambarella
+		Merge branch 'newsoc/ambarella' into soc/newsoc
+		contains ambarella/common
+
