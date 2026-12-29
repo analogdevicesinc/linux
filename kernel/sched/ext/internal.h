@@ -275,12 +275,23 @@ struct scx_init_task_args {
 	/* the cgroup the task is joining */
 	struct cgroup		*cgroup;
 #endif
+#ifdef CONFIG_64BIT	/* BPF schedulers and BPF arena need a 64-bit kernel */
+	/*
+	 * Out: the value for p->scx.bpf_priv, installed when the task switches
+	 * to the scheduler and handed back to its ops.exit_task().
+	 */
+	u64			bpf_priv;
+#endif
 };
 
 /* argument container for ops.exit_task() */
 struct scx_exit_task_args {
 	/* Whether the task exited before running on sched_ext. */
 	bool cancelled;
+#ifdef CONFIG_64BIT
+	/* What the scheduler's ops.init_task() set in its bpf_priv */
+	u64 bpf_priv;
+#endif
 };
 
 /**

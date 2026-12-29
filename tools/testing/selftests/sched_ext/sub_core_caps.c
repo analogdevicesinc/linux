@@ -27,6 +27,7 @@
 
 #include "cgroup_util.h"
 #include "scx_test.h"
+#include "util.h"
 #include "sub_core_caps_root.bpf.skel.h"
 #include "sub_core_caps_sub.bpf.skel.h"
 
@@ -72,14 +73,6 @@ static pid_t gettid_sys(void)
 	return syscall(SYS_gettid);
 }
 
-static u64 now_ns(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
-}
-
 static int pin_current(int cpu)
 {
 	cpu_set_t set;
@@ -94,27 +87,6 @@ static int switch_pid_to_ext(pid_t pid)
 	struct sched_param sp = { .sched_priority = 0 };
 
 	return sched_setscheduler(pid, SCHED_EXT, &sp);
-}
-
-static u64 get_cgroup_id(const char *path)
-{
-	union {
-		u64 id;
-		unsigned char bytes[8];
-	} id = {};
-	struct file_handle *handle;
-	int mount_id, ret;
-
-	handle = calloc(1, sizeof(*handle) + sizeof(id));
-	if (!handle)
-		return 0;
-	handle->handle_bytes = sizeof(id);
-	ret = name_to_handle_at(AT_FDCWD, path, handle, &mount_id, 0);
-	if (!ret && handle->handle_bytes == sizeof(id))
-		memcpy(id.bytes, handle->f_handle, sizeof(id));
-	free(handle);
-
-	return ret ? 0 : id.id;
 }
 
 static int find_smt_pair(const cpu_set_t *allowed, int *sib0, int *sib1,
@@ -182,33 +154,6 @@ static int find_smt_pair(const cpu_set_t *allowed, int *sib0, int *sib1,
 	return -ENOENT;
 }
 
-static bool wait_pid_sleeping(pid_t pid, u64 timeout_ms)
-{
-	char path[64], buf[256];
-	u64 deadline = now_ns() + timeout_ms * 1000000ULL;
-
-	snprintf(path, sizeof(path), "/proc/%d/stat", pid);
-	while (now_ns() < deadline) {
-		int fd = open(path, O_RDONLY);
-
-		if (fd >= 0) {
-			ssize_t n = read(fd, buf, sizeof(buf) - 1);
-
-			close(fd);
-			if (n > 0) {
-				char *rp;
-
-				buf[n] = '\0';
-				rp = strrchr(buf, ')');
-				if (rp && rp[1] == ' ' && rp[2] == 'S')
-					return true;
-			}
-		}
-		usleep(500);
-	}
-	return false;
-}
-
 static void *root_worker_fn(void *arg)
 {
 	struct worker_arg *wa = arg;
@@ -236,9 +181,9 @@ static void *root_worker_fn(void *arg)
 
 static bool wait_u64_nonzero(u64 *ptr, u64 timeout_ms)
 {
-	u64 deadline = now_ns() + timeout_ms * 1000000ULL;
+	u64 deadline = scx_test_now_ns() + timeout_ms * 1000000ULL;
 
-	while (now_ns() < deadline) {
+	while (scx_test_now_ns() < deadline) {
 		if (__atomic_load_n(ptr, __ATOMIC_ACQUIRE))
 			return true;
 		usleep(1000);
@@ -248,9 +193,9 @@ static bool wait_u64_nonzero(u64 *ptr, u64 timeout_ms)
 
 static bool wait_u32_nonzero(u32 *ptr, u64 timeout_ms)
 {
-	u64 deadline = now_ns() + timeout_ms * 1000000ULL;
+	u64 deadline = scx_test_now_ns() + timeout_ms * 1000000ULL;
 
-	while (now_ns() < deadline) {
+	while (scx_test_now_ns() < deadline) {
 		if (__atomic_load_n(ptr, __ATOMIC_ACQUIRE))
 			return true;
 		usleep(1000);
@@ -327,7 +272,7 @@ static enum scx_test_status setup(void **ctx_ptr)
 	}
 	ctx->cg_created = true;
 
-	ctx->sub_cgid = get_cgroup_id(ctx->sub_cg);
+	ctx->sub_cgid = scx_test_cgroup_id(ctx->sub_cg);
 	if (!ctx->sub_cgid) {
 		cg_destroy(ctx->sub_cg);
 		sched_setaffinity(0, sizeof(ctx->orig_mask), &ctx->orig_mask);
@@ -495,7 +440,7 @@ static enum scx_test_status run(void *ctx_ptr)
 		SCX_ERR("Sub worker handshake failed");
 		goto out;
 	}
-	if (!wait_pid_sleeping(sub_pid, WAIT_TIMEOUT_MS)) {
+	if (!scx_test_wait_pid_sleeping(sub_pid, WAIT_TIMEOUT_MS)) {
 		SCX_ERR("Sub worker did not enter sleep");
 		goto out;
 	}

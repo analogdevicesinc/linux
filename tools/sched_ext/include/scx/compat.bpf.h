@@ -495,6 +495,99 @@ static inline void scx_bpf_task_set_lazy_resched(struct task_struct *p, bool laz
 }
 
 /*
+ * v7.5: Add p->scx.bpf_priv. ops.init_task() sets the value in its args, and
+ * ops.exit_task() gets it back in its args.
+ */
+struct scx_init_task_args___bpf_priv {
+	u64 bpf_priv;
+} __attribute__((preserve_access_index));
+
+struct scx_exit_task_args___bpf_priv {
+	u64 bpf_priv;
+} __attribute__((preserve_access_index));
+
+/* From ops.init_task(), %false on kernels without p->scx.bpf_priv */
+static __always_inline bool
+scx_init_task_args_set_priv(struct scx_init_task_args *args, u64 priv)
+{
+	struct scx_init_task_args___bpf_priv *a = (void *)args;
+
+	if (!bpf_core_field_exists(a->bpf_priv))
+		return false;
+	a->bpf_priv = priv;
+	return true;
+}
+
+/* From ops.exit_task(), 0 on kernels without p->scx.bpf_priv */
+static __always_inline u64
+scx_exit_task_args_priv(const struct scx_exit_task_args *args)
+{
+	const struct scx_exit_task_args___bpf_priv *a = (const void *)args;
+
+	if (bpf_core_field_exists(a->bpf_priv))
+		return a->bpf_priv;
+	return 0;
+}
+
+struct sched_ext_entity___bpf_priv {
+	u64 bpf_priv;
+} __attribute__((preserve_access_index));
+
+/* p->scx.bpf_priv, or 0 on kernels without it */
+static __always_inline u64 scx_bpf_task_priv(const struct task_struct *p)
+{
+	struct sched_ext_entity___bpf_priv *scx = (void *)&p->scx;
+
+	if (bpf_core_field_exists(scx->bpf_priv))
+		return READ_ONCE(scx->bpf_priv);
+	return 0;
+}
+
+/*
+ * v7.5: Add scx_bpf_sched_id(). Ids start at 1, increase monotonically and are
+ * never reused. 0 means no scheduler, including on kernels without the kfunc.
+ */
+u64 scx_bpf_sched_id___new(void) __ksym __weak;
+
+static inline u64 scx_bpf_sched_id(void)
+{
+	if (bpf_ksym_exists(scx_bpf_sched_id___new))
+		return scx_bpf_sched_id___new();
+	return 0;
+}
+
+struct scx_sched___task_id {
+	u64 id;
+} __attribute__((preserve_access_index));
+
+struct sched_ext_entity___task_id {
+	struct scx_sched___task_id *sched;
+} __attribute__((preserve_access_index));
+
+/*
+ * Id of the scheduler that owns @p, see scx_bpf_sched_id(), 0 if none. A
+ * scheduler owns @p from after its ops.init_task() until @p leaves it, whether
+ * or not @p is in the ext class. Unless @p's rq lock or pi_lock is held, @p may
+ * move to another scheduler right after.
+ */
+static __always_inline u64 scx_task_sched_id(const struct task_struct *p)
+{
+	struct sched_ext_entity___task_id *scx = (void *)&p->scx;
+	struct scx_sched___task_id *sch;
+	u64 id;
+
+	if (!bpf_ksym_exists(scx_bpf_sched_id___new))
+		return 0;
+
+	/* Sleepable programs aren't in an RCU read section */
+	bpf_rcu_read_lock();
+	sch = READ_ONCE(scx->sched);
+	id = sch ? sch->id : 0;
+	bpf_rcu_read_unlock();
+	return id;
+}
+
+/*
  * v7.1: New scx_bpf_dsq_reenq() that allows re-enqueues on more DSQs. This
  * will eventually deprecate scx_bpf_reenqueue_local().
  */

@@ -56,6 +56,10 @@ enum scx_consts {
 
 	SCX_REENQ_MAX_REPEAT		= 256,
 
+	/*
+	 * Maximum nesting depth of the sub-scheduler hierarchy, including
+	 * the root. Attaching a sub-scheduler beyond this depth is rejected.
+	 */
 	SCX_SUB_MAX_DEPTH		= 4,
 };
 

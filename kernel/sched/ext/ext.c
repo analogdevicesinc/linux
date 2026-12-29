@@ -133,6 +133,17 @@ DEFINE_STATIC_KEY_FALSE(__scx_enabled);
 DEFINE_PERCPU_RWSEM(scx_fork_rwsem);
 static atomic_t scx_enable_state_var = ATOMIC_INIT(SCX_DISABLED);
 static DEFINE_RAW_SPINLOCK(scx_bypass_lock);
+
+/*
+ * PM bypass state. scx_pm_depth counts the PM cycles in progress, from their
+ * PREPARE to their POST notification. Use a counter because PM cycles can nest.
+ * scx_root is published under scx_pm_mutex, so that the published root holds
+ * the PM bypass iff scx_pm_depth is non-zero, even if the root is replaced
+ * during a PM cycle.
+ */
+static DEFINE_MUTEX(scx_pm_mutex);
+static int scx_pm_depth;
+
 static bool scx_init_task_enabled;
 static bool scx_task_switch_enabled;
 static bool scx_switching_all;
@@ -4650,6 +4661,17 @@ int __scx_init_task(struct scx_sched *sch, struct task_struct *p,
 			ret = scx_ops_sanitize_err(sch, "init_task", ret);
 			return ret;
 		}
+
+#ifdef CONFIG_64BIT
+		/*
+		 * @p may still be on another sched, keep the value until @p
+		 * switches to @sch. Only one init is pending at a time, as
+		 * non-fork inits run under cgroup_mutex, or scx_enable_mutex
+		 * without cgroup support, and fork installs the value right
+		 * away.
+		 */
+		p->scx.bpf_priv_oob = args.bpf_priv;
+#endif
 	}
 
 	if (p->scx.disallow) {
@@ -4824,6 +4846,15 @@ void __scx_disable_and_exit_task(struct scx_sched *sch, struct task_struct *p)
 		return;
 	}
 
+#ifdef CONFIG_64BIT
+	/*
+	 * Hand @sch its value back and clear it first, so that lockless
+	 * readers can't find it once ops.exit_task() frees what it points to.
+	 */
+	args.bpf_priv = p->scx.bpf_priv;
+	WRITE_ONCE(p->scx.bpf_priv, 0);
+#endif
+
 	if (SCX_HAS_OP(sch, exit_task))
 		SCX_CALL_OP_TASK(sch, exit_task, task_rq(p), p, &args);
 
@@ -4845,6 +4876,15 @@ void scx_sub_init_cancel_task(struct scx_sched *sch, struct task_struct *p)
 
 	lockdep_assert_held(&p->pi_lock);
 	lockdep_assert_rq_held(task_rq(p));
+
+#ifdef CONFIG_64BIT
+	/*
+	 * @p won't switch to @sch. Hand @sch the value its ops.init_task() set.
+	 * p->scx.bpf_priv belongs to the sched @p is on.
+	 */
+	args.bpf_priv = p->scx.bpf_priv_oob;
+	p->scx.bpf_priv_oob = 0;
+#endif
 
 	/* @p was never associated with @sch, dispatch on the explicit @sch */
 	if (SCX_HAS_OP(sch, exit_task))
@@ -8825,8 +8865,16 @@ static void scx_root_enable_workfn(struct kthread_work *work)
 	/*
 	 * Make the scheduler instance visible. Must be inside cpus_read_lock().
 	 * See handle_hotplug().
+	 *
+	 * If a PM cycle is in progress, the PREPARE bypass was taken on the
+	 * previous root, if any. Take it on @sch while publishing it under
+	 * scx_pm_mutex, so that the last POST finds it held.
 	 */
-	rcu_assign_pointer(scx_root, sch);
+	scoped_guard (mutex, &scx_pm_mutex) {
+		rcu_assign_pointer(scx_root, sch);
+		if (scx_pm_depth)
+			scx_bypass(sch, true);
+	}
 
 	ret = scx_link_sched(sch);
 	if (ret) {
@@ -9211,6 +9259,9 @@ static s32 scx_enable(struct scx_enable_cmd *cmd, struct bpf_link *link)
 #include <linux/btf.h>
 
 static const struct btf_type *task_struct_type;
+static const struct btf_type *init_task_args_type;
+
+BTF_ID_LIST_SINGLE(scx_init_task_args_btf_ids, struct, scx_init_task_args)
 
 static bool bpf_scx_is_valid_access(int off, int size,
 				    enum bpf_access_type type,
@@ -9227,7 +9278,7 @@ static bool bpf_scx_is_valid_access(int off, int size,
 	return btf_ctx_access(off, size, type, prog, info);
 }
 
-/* common to both forms: only scx.disallow is writable */
+/* common to both forms: scx.disallow and ops.init_task()'s bpf_priv */
 static int bpf_scx_btf_struct_access_common(const struct bpf_reg_state *reg,
 					    int off, int size)
 {
@@ -9238,6 +9289,13 @@ static int bpf_scx_btf_struct_access_common(const struct bpf_reg_state *reg,
 	    off >= offsetof(struct task_struct, scx.disallow) &&
 	    off + size <= offsetofend(struct task_struct, scx.disallow))
 		return SCALAR_VALUE;
+
+#ifdef CONFIG_64BIT
+	if (t == init_task_args_type &&
+	    off >= offsetof(struct scx_init_task_args, bpf_priv) &&
+	    off + size <= offsetofend(struct scx_init_task_args, bpf_priv))
+		return SCALAR_VALUE;
+#endif
 
 	return -EACCES;
 }
@@ -9483,6 +9541,7 @@ static void bpf_scx_unreg(void *kdata, struct bpf_link *link)
 static int bpf_scx_init(struct btf *btf)
 {
 	task_struct_type = btf_type_by_id(btf, btf_tracing_ids[BTF_TRACING_TYPE_TASK]);
+	init_task_args_type = btf_type_by_id(btf, scx_init_task_args_btf_ids[0]);
 
 	return 0;
 }
@@ -9977,28 +10036,34 @@ static int scx_pm_handler(struct notifier_block *nb, unsigned long event, void *
 		break;
 	}
 
-	guard(rcu)();
-
-	sch = rcu_dereference(scx_root);
-	if (!sch)
-		return NOTIFY_OK;
-
 	/*
 	 * SCX schedulers often have userspace components which are sometimes
 	 * involved in critial scheduling paths. PM operations involve freezing
 	 * userspace which can lead to scheduling misbehaviors including stalls.
 	 * Let's bypass while PM operations are in progress.
+	 *
+	 * PM cycles can nest, and the root can be replaced during a PM cycle. A
+	 * root published while scx_pm_depth is non-zero takes the PM bypass in
+	 * scx_root_enable_workfn(), so only the first PREPARE and the last POST
+	 * need to act on the root.
 	 */
+	guard(mutex)(&scx_pm_mutex);
+	guard(rcu)();
+
+	sch = rcu_dereference(scx_root);
+
 	switch (event) {
 	case PM_HIBERNATION_PREPARE:
 	case PM_SUSPEND_PREPARE:
 	case PM_RESTORE_PREPARE:
-		scx_bypass(sch, true);
+		if (!scx_pm_depth++ && sch)
+			scx_bypass(sch, true);
 		break;
 	case PM_POST_HIBERNATION:
 	case PM_POST_SUSPEND:
 	case PM_POST_RESTORE:
-		scx_bypass(sch, false);
+		if (!--scx_pm_depth && sch)
+			scx_bypass(sch, false);
 		break;
 	}
 
@@ -10959,8 +11024,14 @@ void scx_kick_cpu(struct scx_sched *sch, s32 cpu, u64 flags)
 	 * While bypassing for PM ops, IRQ handling may not be online which can
 	 * lead to irq_work_queue() malfunction such as infinite busy wait for
 	 * IRQ status update. Suppress kicking.
+	 *
+	 * scx_kick_cpu() queues kick_cpus_irq_work on the calling CPU. Once
+	 * cpu_online is cleared in __cpu_disable(), the final local
+	 * irq_work_run() in smpcfd_dying_cpu() may no longer consume a newly
+	 * queued kick. Do not queue another one after that point.
 	 */
-	if (scx_bypassing(sch, cpu_of(this_rq)))
+	if (scx_bypassing(sch, cpu_of(this_rq)) ||
+	    unlikely(!cpu_online(cpu_of(this_rq))))
 		goto out;
 
 	/*
@@ -11985,6 +12056,22 @@ __bpf_kfunc s32 scx_bpf_task_cpu(const struct task_struct *p)
 }
 
 /**
+ * scx_bpf_sched_id - Id of the calling scheduler
+ * @aux: implicit BPF argument to access bpf_prog_aux hidden from BPF progs
+ *
+ * Return the calling scheduler's instance id, 0 if there is none. Ids start at
+ * 1, increase monotonically and are never reused.
+ */
+__bpf_kfunc u64 scx_bpf_sched_id(const struct bpf_prog_aux *aux)
+{
+	struct scx_sched *sch;
+
+	guard(rcu)();
+	sch = scx_prog_sched(aux);
+	return sch ? sch->id : 0;
+}
+
+/**
  * scx_bpf_task_cid - cid a task is currently associated with
  * @p: task of interest
  *
@@ -12306,6 +12393,7 @@ BTF_ID_FLAGS(func, scx_bpf_get_online_cpumask, KF_ACQUIRE)
 BTF_ID_FLAGS(func, scx_bpf_put_cpumask, KF_RELEASE)
 BTF_ID_FLAGS(func, scx_bpf_task_running, KF_RCU)
 BTF_ID_FLAGS(func, scx_bpf_task_cpu, KF_RCU)
+BTF_ID_FLAGS(func, scx_bpf_sched_id, KF_IMPLICIT_ARGS)
 BTF_ID_FLAGS(func, scx_bpf_task_cid, KF_RCU)
 BTF_ID_FLAGS(func, scx_bpf_locked_rq, KF_IMPLICIT_ARGS | KF_RET_NULL)
 BTF_ID_FLAGS(func, scx_bpf_cpu_curr, KF_IMPLICIT_ARGS | KF_RET_NULL | KF_RCU_PROTECTED)

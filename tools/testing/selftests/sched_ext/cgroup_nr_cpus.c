@@ -22,6 +22,7 @@
 #include "cgroup_nr_cpus.bpf.skel.h"
 #include "cgroup_util.h"
 #include "scx_test.h"
+#include "util.h"
 
 /*
  * Hierarchy under the cgroup2 root, all with the cpu controller enabled so
@@ -51,27 +52,6 @@ static int join_path(char *dst, size_t dst_size, const char *parent, const char 
 	if (ret < 0 || (size_t)ret >= dst_size)
 		return -ENAMETOOLONG;
 	return 0;
-}
-
-static u64 cgroup_id(const char *path)
-{
-	union {
-		u64 id;
-		unsigned char bytes[8];
-	} id = {};
-	struct file_handle *handle;
-	int mount_id, ret;
-
-	handle = calloc(1, sizeof(*handle) + sizeof(id));
-	if (!handle)
-		return 0;
-	handle->handle_bytes = sizeof(id);
-	ret = name_to_handle_at(AT_FDCWD, path, handle, &mount_id, 0);
-	if (!ret && handle->handle_bytes == sizeof(id))
-		memcpy(id.bytes, handle->f_handle, sizeof(id));
-	free(handle);
-
-	return ret ? 0 : id.id;
 }
 
 /*
@@ -145,7 +125,7 @@ static int kfunc_nr_cpus(struct cgroup_nr_cpus_ctx *ctx, const char *path, s64 *
 	u64 cgid;
 	int err;
 
-	cgid = cgroup_id(path);
+	cgid = scx_test_cgroup_id(path);
 	if (!cgid) {
 		SCX_ERR("Failed to read cgroup ID of %s", path);
 		return -ENOENT;
@@ -334,7 +314,7 @@ static enum scx_test_status run(void *arg)
 		goto out;
 	}
 
-	ctx.skel->bss->init_cgid = cgroup_id(ctx.leaf);
+	ctx.skel->bss->init_cgid = scx_test_cgroup_id(ctx.leaf);
 	if (!ctx.skel->bss->init_cgid) {
 		SCX_ERR("Failed to read cgroup ID of %s", ctx.leaf);
 		goto out;
