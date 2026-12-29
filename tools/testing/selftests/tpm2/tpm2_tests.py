@@ -238,7 +238,7 @@ class SmokeTest(unittest.TestCase):
 
 class SpaceTest(unittest.TestCase):
     def setUp(self):
-        logging.basicConfig(filename='SpaceTest.log', level=logging.DEBUG)
+        logging.basicConfig(filename=f"{os.environ['OUTPUT']}/SpaceTest.log", level=logging.DEBUG)
 
     def test_make_two_spaces(self):
         log = logging.getLogger(__name__)
@@ -306,7 +306,7 @@ class SpaceTest(unittest.TestCase):
 
 class AsyncTest(unittest.TestCase):
     def setUp(self):
-        logging.basicConfig(filename='AsyncTest.log', level=logging.DEBUG)
+        logging.basicConfig(filename=f"{os.environ['OUTPUT']}/AsyncTest.log", level=logging.DEBUG)
 
     def test_async(self):
         log = logging.getLogger(__name__)
