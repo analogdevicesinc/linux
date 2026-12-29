@@ -999,7 +999,6 @@ static int mlx5e_alloc_rq(struct mlx5e_params *params,
 						 MEM_TYPE_XSK_BUFF_POOL, NULL);
 		if (err)
 			goto err_free_by_rq_type;
-		xsk_pool_set_rxq_info(rq->xsk_pool, &rq->xdp_rxq);
 	} else {
 		/* Create a page_pool and register it with rxq */
 		struct page_pool_params pp_params = { 0 };
@@ -7164,6 +7163,7 @@ err_destroy_netdev:
 err_devlink_port_unregister:
 	mlx5e_devlink_port_unregister(mlx5e_dev);
 err_devlink_unregister:
+	auxiliary_set_drvdata(adev, NULL);
 	mlx5e_destroy_devlink(mlx5e_dev);
 	return err;
 }
@@ -7182,9 +7182,11 @@ static int mlx5e_probe(struct auxiliary_device *adev,
 
 	actual_adev = mlx5_sd_get_adev(mdev, adev, edev->idx);
 	if (actual_adev) {
-		err = _mlx5e_probe(actual_adev);
-		if (err)
-			goto sd_cleanup;
+		if (!auxiliary_get_drvdata(actual_adev)) {
+			err = _mlx5e_probe(actual_adev);
+			if (err)
+				goto sd_cleanup;
+		}
 		mlx5_sd_put_adev(actual_adev, adev);
 	}
 	return 0;
@@ -7231,6 +7233,7 @@ static void _mlx5e_remove(struct auxiliary_device *adev)
 		priv->profile->cleanup(priv);
 	mlx5e_destroy_netdev(netdev);
 	mlx5e_devlink_port_unregister(mlx5e_dev);
+	auxiliary_set_drvdata(adev, NULL);
 	mlx5e_destroy_devlink(mlx5e_dev);
 }
 
