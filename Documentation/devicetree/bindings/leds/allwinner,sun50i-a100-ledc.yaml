@@ -22,6 +22,7 @@ properties:
               - allwinner,sun20i-d1-ledc
               - allwinner,sun50i-r329-ledc
               - allwinner,sun55i-a523-ledc
+              - allwinner,sun60i-a733-ledc
           - const: allwinner,sun50i-a100-ledc
 
   reg:

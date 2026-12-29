@@ -75,6 +75,7 @@ config LEDS_88PM860X
 config LEDS_AN30259A
 	tristate "LED support for Panasonic AN30259A"
 	depends on LEDS_CLASS && I2C && OF
+	select REGMAP_I2C
 	help
 	  This option enables support for the AN30259A 3-channel
 	  LED driver.
@@ -135,6 +136,7 @@ config LEDS_AW200XX
 	tristate "LED support for Awinic AW20036/AW20054/AW20072/AW20108"
 	depends on LEDS_CLASS
 	depends on I2C
+	select REGMAP_I2C
 	help
 	  This option enables support for the Awinic AW200XX LED controllers.
 	  It is a matrix LED driver programmed via an I2C interface. Devices have
@@ -617,6 +619,7 @@ config LEDS_PCA995X
 	tristate "LED Support for PCA995x I2C chips"
 	depends on LEDS_CLASS
 	depends on I2C
+	select REGMAP_I2C
 	help
 	  This option enables support for LEDs connected to PCA995x
 	  LED driver chips accessed via the I2C bus. Supported
@@ -813,6 +816,16 @@ config LEDS_MAX77705
 	help
 	  LED driver for MAX77705 PMIC from Maxim Integrated.
 
+config LEDS_MAX8907
+	tristate "LED support for MAX8907 PMIC"
+	depends on LEDS_CLASS && MFD_MAX8907
+	help
+	  This option enables support for on-chip LED drivers on
+	  MAXIM MAX8907 PMIC.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called leds-max8907.
+
 config LEDS_MAX8997
 	tristate "LED support for MAX8997 PMIC"
 	depends on LEDS_CLASS && MFD_MAX8997
@@ -989,6 +1002,7 @@ config LEDS_LM3697
 	tristate "LED driver for LM3697"
 	depends on LEDS_CLASS && I2C && OF
 	select LEDS_TI_LMU_COMMON
+	select REGMAP_I2C
 	help
 	  Say Y to enable the LM3697 LED driver for TI LMU devices.
 	  This supports the LED device LM3697.
