@@ -7,10 +7,13 @@
 
 #include <linux/array_size.h>
 #include <linux/bits.h>
+#include <linux/cache.h>
+#include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/kstrtox.h>
+#include <linux/lockdep.h>
 #include <linux/log2.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -85,6 +88,7 @@ struct eeprom_93xx46_dev {
 	struct nvmem_device *nvmem;
 	int addrlen;
 	int size;
+	u16 cmd_addr ____cacheline_aligned;
 };
 
 static inline bool has_quirk_single_word_read(struct eeprom_93xx46_dev *edev)
@@ -127,28 +131,29 @@ static int eeprom_93xx46_read(void *priv, unsigned int off,
 	while (count) {
 		struct spi_message m;
 		struct spi_transfer t[2] = {};
-		u16 cmd_addr = OP_READ << edev->addrlen;
 		size_t nbytes = count;
 
+		edev->cmd_addr = OP_READ << edev->addrlen;
+
 		if (edev->pdata->flags & EE_ADDR8) {
-			cmd_addr |= off;
+			edev->cmd_addr |= off;
 			if (has_quirk_single_word_read(edev))
 				nbytes = 1;
 		} else {
-			cmd_addr |= (off >> 1);
+			edev->cmd_addr |= (off >> 1);
 			if (has_quirk_single_word_read(edev))
 				nbytes = 2;
 		}
 
 		dev_dbg(&edev->spi->dev, "read cmd 0x%x, %d Hz\n",
-			cmd_addr, edev->spi->max_speed_hz);
+			edev->cmd_addr, edev->spi->max_speed_hz);
 
 		if (has_quirk_extra_read_cycle(edev)) {
-			cmd_addr <<= 1;
+			edev->cmd_addr <<= 1;
 			bits += 1;
 		}
 
-		t[0].tx_buf = (char *)&cmd_addr;
+		t[0].tx_buf = &edev->cmd_addr;
 		t[0].len = 2;
 		t[0].bits_per_word = bits;
 
@@ -185,29 +190,28 @@ static int eeprom_93xx46_ew(struct eeprom_93xx46_dev *edev, int is_on)
 	struct spi_message m;
 	struct spi_transfer t = {};
 	int bits, ret;
-	u16 cmd_addr;
+
+	lockdep_assert_held(&edev->lock);
 
 	/* The opcode in front of the address is three bits. */
 	bits = edev->addrlen + 3;
 
-	cmd_addr = OP_START << edev->addrlen;
-	cmd_addr |= (is_on ? ADDR_EWEN : ADDR_EWDS) << (edev->addrlen - 6);
+	edev->cmd_addr = OP_START << edev->addrlen;
+	edev->cmd_addr |= (is_on ? ADDR_EWEN : ADDR_EWDS) << (edev->addrlen - 6);
 
 	if (has_quirk_instruction_length(edev)) {
-		cmd_addr <<= 2;
+		edev->cmd_addr <<= 2;
 		bits += 2;
 	}
 
 	dev_dbg(&edev->spi->dev, "ew %s cmd 0x%04x, %d bits\n",
-		str_enable_disable(is_on), cmd_addr, bits);
+		str_enable_disable(is_on), edev->cmd_addr, bits);
 
-	t.tx_buf = &cmd_addr;
+	t.tx_buf = &edev->cmd_addr;
 	t.len = 2;
 	t.bits_per_word = bits;
 
 	spi_message_init_with_transfers(&m, &t, 1);
-
-	mutex_lock(&edev->lock);
 
 	gpiod_set_value_cansleep(edev->pdata->select, 1);
 
@@ -220,7 +224,6 @@ static int eeprom_93xx46_ew(struct eeprom_93xx46_dev *edev, int is_on)
 
 	gpiod_set_value_cansleep(edev->pdata->select, 0);
 
-	mutex_unlock(&edev->lock);
 	return ret;
 }
 
@@ -231,7 +234,8 @@ eeprom_93xx46_write_word(struct eeprom_93xx46_dev *edev,
 	struct spi_message m;
 	struct spi_transfer t[2] = {};
 	int bits, data_len, ret;
-	u16 cmd_addr;
+
+	lockdep_assert_held(&edev->lock);
 
 	if (unlikely(off >= edev->size))
 		return -EINVAL;
@@ -239,19 +243,19 @@ eeprom_93xx46_write_word(struct eeprom_93xx46_dev *edev,
 	/* The opcode in front of the address is three bits. */
 	bits = edev->addrlen + 3;
 
-	cmd_addr = OP_WRITE << edev->addrlen;
+	edev->cmd_addr = OP_WRITE << edev->addrlen;
 
 	if (edev->pdata->flags & EE_ADDR8) {
-		cmd_addr |= off;
+		edev->cmd_addr |= off;
 		data_len = 1;
 	} else {
-		cmd_addr |= (off >> 1);
+		edev->cmd_addr |= (off >> 1);
 		data_len = 2;
 	}
 
-	dev_dbg(&edev->spi->dev, "write cmd 0x%x\n", cmd_addr);
+	dev_dbg(&edev->spi->dev, "write cmd 0x%x\n", edev->cmd_addr);
 
-	t[0].tx_buf = (char *)&cmd_addr;
+	t[0].tx_buf = &edev->cmd_addr;
 	t[0].len = 2;
 	t[0].bits_per_word = bits;
 
@@ -282,18 +286,19 @@ static int eeprom_93xx46_write(void *priv, unsigned int off,
 	if (unlikely(!count))
 		return count;
 
-	/* only write even number of bytes on 16-bit devices */
+	/* only write even offsets and counts on 16-bit devices */
 	if (edev->pdata->flags & EE_ADDR16) {
+		if ((off & 1) || (count & 1))
+			return -EINVAL;
 		step = 2;
-		count &= ~1;
 	}
+
+	guard(mutex)(&edev->lock);
 
 	/* erase/write enable */
 	ret = eeprom_93xx46_ew(edev, 1);
 	if (ret)
 		return ret;
-
-	mutex_lock(&edev->lock);
 
 	gpiod_set_value_cansleep(edev->pdata->select, 1);
 
@@ -307,8 +312,6 @@ static int eeprom_93xx46_write(void *priv, unsigned int off,
 
 	gpiod_set_value_cansleep(edev->pdata->select, 0);
 
-	mutex_unlock(&edev->lock);
-
 	/* erase/write disable */
 	eeprom_93xx46_ew(edev, 0);
 	return ret;
@@ -319,28 +322,27 @@ static int eeprom_93xx46_eral(struct eeprom_93xx46_dev *edev)
 	struct spi_message m;
 	struct spi_transfer t = {};
 	int bits, ret;
-	u16 cmd_addr;
+
+	lockdep_assert_held(&edev->lock);
 
 	/* The opcode in front of the address is three bits. */
 	bits = edev->addrlen + 3;
 
-	cmd_addr = OP_START << edev->addrlen;
-	cmd_addr |= ADDR_ERAL << (edev->addrlen - 6);
+	edev->cmd_addr = OP_START << edev->addrlen;
+	edev->cmd_addr |= ADDR_ERAL << (edev->addrlen - 6);
 
 	if (has_quirk_instruction_length(edev)) {
-		cmd_addr <<= 2;
+		edev->cmd_addr <<= 2;
 		bits += 2;
 	}
 
-	dev_dbg(&edev->spi->dev, "eral cmd 0x%04x, %d bits\n", cmd_addr, bits);
+	dev_dbg(&edev->spi->dev, "eral cmd 0x%04x, %d bits\n", edev->cmd_addr, bits);
 
-	t.tx_buf = &cmd_addr;
+	t.tx_buf = &edev->cmd_addr;
 	t.len = 2;
 	t.bits_per_word = bits;
 
 	spi_message_init_with_transfers(&m, &t, 1);
-
-	mutex_lock(&edev->lock);
 
 	gpiod_set_value_cansleep(edev->pdata->select, 1);
 
@@ -352,7 +354,6 @@ static int eeprom_93xx46_eral(struct eeprom_93xx46_dev *edev)
 
 	gpiod_set_value_cansleep(edev->pdata->select, 0);
 
-	mutex_unlock(&edev->lock);
 	return ret;
 }
 
@@ -368,15 +369,19 @@ static ssize_t erase_store(struct device *dev, struct device_attribute *attr,
 		return ret;
 
 	if (erase) {
+		int ewds_ret;
+
+		guard(mutex)(&edev->lock);
+
 		ret = eeprom_93xx46_ew(edev, 1);
 		if (ret)
 			return ret;
 		ret = eeprom_93xx46_eral(edev);
+		ewds_ret = eeprom_93xx46_ew(edev, 0);
 		if (ret)
 			return ret;
-		ret = eeprom_93xx46_ew(edev, 0);
-		if (ret)
-			return ret;
+		if (ewds_ret)
+			return ewds_ret;
 	}
 	return count;
 }
@@ -513,7 +518,7 @@ static int eeprom_93xx46_probe(struct spi_device *spi)
 	edev->nvmem_config.reg_write = eeprom_93xx46_write;
 	edev->nvmem_config.priv = edev;
 	edev->nvmem_config.stride = 4;
-	edev->nvmem_config.word_size = 1;
+	edev->nvmem_config.word_size = (pd->flags & EE_ADDR16) ? 2 : 1;
 	edev->nvmem_config.size = edev->size;
 
 	edev->nvmem = devm_nvmem_register(&spi->dev, &edev->nvmem_config);
