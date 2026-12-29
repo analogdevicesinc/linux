@@ -241,5 +241,5 @@ struct log_client_record {
 
 bool ntfs_check_logfile(struct inode *log_vi,
 		struct restart_page_header **rp);
-bool ntfs_empty_logfile(struct inode *log_vi);
+int ntfs_empty_logfile(struct inode *log_vi, bool *submitted);
 #endif /* _LINUX_NTFS_LOGFILE_H */
