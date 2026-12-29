@@ -2165,27 +2165,21 @@ int iwl_mvm_rm_sta(struct iwl_mvm *mvm,
 
 	lockdep_assert_held(&mvm->mutex);
 
-	ret = iwl_mvm_drain_sta(mvm, mvm_sta, true);
-	if (ret)
-		return ret;
+	iwl_mvm_drain_sta(mvm, mvm_sta, true);
 
 	/* flush its queues here since we are freeing mvm_sta */
-	ret = iwl_mvm_flush_sta(mvm, mvm_sta->deflink.sta_id,
-				mvm_sta->tfd_queue_msk);
-	if (ret)
-		return ret;
+	iwl_mvm_flush_sta(mvm, mvm_sta->deflink.sta_id,
+			  mvm_sta->tfd_queue_msk);
 	if (iwl_mvm_has_new_tx_api(mvm)) {
-		ret = iwl_mvm_wait_sta_queues_empty(mvm, mvm_sta);
+		iwl_mvm_wait_sta_queues_empty(mvm, mvm_sta);
 	} else {
 		u32 q_mask = mvm_sta->tfd_queue_msk;
 
-		ret = iwl_trans_wait_tx_queues_empty(mvm->trans,
-						     q_mask);
+		iwl_trans_wait_tx_queues_empty(mvm->trans,
+					       q_mask);
 	}
-	if (ret)
-		return ret;
 
-	ret = iwl_mvm_drain_sta(mvm, mvm_sta, false);
+	iwl_mvm_drain_sta(mvm, mvm_sta, false);
 
 	iwl_mvm_disable_sta_queues(mvm, vif, sta);
 
@@ -2200,11 +2194,10 @@ int iwl_mvm_rm_sta(struct iwl_mvm *mvm,
 		 * should be manually marked as free again
 		 */
 		status = &mvm->queue_info[reserved_txq].status;
-		if (WARN((*status != IWL_MVM_QUEUE_RESERVED) &&
-			 (*status != IWL_MVM_QUEUE_FREE),
-			 "sta_id %d reserved txq %d status %d",
-			 mvm_sta->deflink.sta_id, reserved_txq, *status))
-			return -EINVAL;
+		WARN((*status != IWL_MVM_QUEUE_RESERVED) &&
+		     (*status != IWL_MVM_QUEUE_FREE),
+		     "sta_id %d reserved txq %d status %d",
+		     mvm_sta->deflink.sta_id, reserved_txq, *status);
 
 		*status = IWL_MVM_QUEUE_FREE;
 	}

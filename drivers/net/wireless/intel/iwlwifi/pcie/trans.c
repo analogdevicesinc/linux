@@ -4126,6 +4126,9 @@ static int map_crf_id(struct iwl_trans *iwl_trans,
 	case REG_CRF_ID_TYPE_PE:
 		info->hw_rf_id = (IWL_CFG_RF_TYPE_PE << 12);
 		break;
+	case REG_CRF_ID_TYPE_EG:
+		info->hw_rf_id = (IWL_CFG_RF_TYPE_EG << 12);
+		break;
 	default:
 		ret = -EIO;
 		IWL_ERR(iwl_trans,

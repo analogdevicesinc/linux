@@ -367,6 +367,7 @@ enum {
 #define CSR_HW_RF_ID_TYPE_FM		(0x00112000)
 #define CSR_HW_RF_ID_TYPE_WP		(0x00113000)
 #define CSR_HW_RF_ID_TYPE_PE		(0x00114000)
+#define CSR_HW_RF_ID_TYPE_EG		(0x00115000)
 
 /* HW_RF CHIP STEP  */
 #define CSR_HW_RF_STEP(_val) (((_val) >> 8) & 0xF)

@@ -1864,6 +1864,9 @@ iwl_mld_set_wowlan_config_cmd(struct iwl_mld *mld,
 	if (iwl_mld_beacon_protection_enabled(mld, link))
 		wowlan_config_cmd->flags |= HAS_BEACON_PROTECTION;
 
+	if (ap_sta->cip)
+		wowlan_config_cmd->flags |= HAS_CTRL_PROTECTION;
+
 	if (wowlan->disconnect)
 		wowlan_config_cmd->wakeup_filter |=
 			cpu_to_le32(IWL_WOWLAN_WAKEUP_BEACON_MISS |

@@ -291,6 +291,10 @@ int iwl_mld_update_nan_mcast_data_sta(struct iwl_mld *mld,
 				      const u8 *ndi_addr,
 				      struct iwl_mld_int_sta *sta);
 
+int iwl_mld_update_nan_bcast_sta(struct iwl_mld *mld,
+				 const struct iwl_mld_int_sta *sta,
+				 u32 link_mask);
+
 void iwl_mld_remove_nan_bcast_sta(struct iwl_mld *mld,
 				  struct iwl_mld_int_sta *sta);
 

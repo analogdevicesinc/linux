@@ -152,6 +152,8 @@ static void iwl_mld_mac_wifi_gen_sta_iter(void *_data,
 			data->support->he_support = 1;
 		if (link_sta->eht_cap.has_eht)
 			data->support->eht_support = 1;
+		if (link_sta->uhr_cap.has_uhr)
+			data->support->uhr_support = 1;
 	}
 }
 
@@ -171,12 +173,14 @@ static void iwl_mld_set_wifi_gen(struct iwl_mld *mld,
 		/* for sniffer, set to HW capabilities */
 		support->he_support = 1;
 		support->eht_support = mld->trans->cfg->eht_supported;
+		support->uhr_support = mld->trans->cfg->uhr_supported;
 		break;
 	case NL80211_IFTYPE_AP:
 		/* for AP set according to the link configs */
 		for_each_vif_active_link(vif, link_conf, link_id) {
 			support->he_ap_support |= link_conf->he_support;
 			support->eht_support |= link_conf->eht_support;
+			support->uhr_support |= link_conf->uhr_support;
 		}
 		break;
 	default:
@@ -502,8 +506,7 @@ static void iwl_mld_mlo_scan_start_wk(struct wiphy *wiphy,
 IWL_MLD_ALLOC_FN_STATIC(vif, vif)
 
 /* Constructor function for struct iwl_mld_vif */
-static void
-iwl_mld_init_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
+void iwl_mld_init_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 {
 	struct iwl_mld_vif *mld_vif = iwl_mld_vif_from_mac80211(vif);
 
@@ -541,8 +544,8 @@ iwl_mld_init_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 	iwl_mld_init_internal_sta(&mld_vif->aux_sta);
 }
 
-static int iwl_mld_update_nan_mac(struct iwl_mld *mld,
-				  struct ieee80211_vif *ndi_being_added)
+int iwl_mld_update_nan_mac(struct iwl_mld *mld,
+			   struct ieee80211_vif *ndi_being_added)
 {
 	struct ieee80211_vif *vif = mld->nan_device_vif;
 	struct iwl_mld_vif *mld_vif;
@@ -566,15 +569,12 @@ int iwl_mld_add_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 
 	lockdep_assert_wiphy(mld->wiphy);
 
-	iwl_mld_init_vif(mld, vif);
+	if (WARN_ON(vif->type == NL80211_IFTYPE_NAN_DATA))
+		return -EINVAL;
 
 	/* NAN MACs are added to FW only when a schedule is set */
 	if (vif->type == NL80211_IFTYPE_NAN)
 		return 0;
-
-	/* NAN_DATA interface type is not known to FW, but we need to update NAN MAC */
-	if (vif->type == NL80211_IFTYPE_NAN_DATA)
-		return iwl_mld_update_nan_mac(mld, vif);
 
 	ret = iwl_mld_allocate_vif_fw_id(mld, &mld_vif->fw_id, vif);
 	if (ret)
@@ -618,10 +618,15 @@ void iwl_mld_rm_vif(struct iwl_mld *mld, struct ieee80211_vif *vif)
 
 	lockdep_assert_wiphy(mld->wiphy);
 
-	if (vif->type == NL80211_IFTYPE_NAN_DATA) {
-		iwl_mld_update_nan_mac(mld, NULL);
+	if (WARN_ON(vif->type == NL80211_IFTYPE_NAN_DATA))
 		return;
-	}
+
+	wiphy_work_cancel(mld->wiphy, &mld_vif->emlsr.unblock_tpt_wk);
+	wiphy_delayed_work_cancel(mld->wiphy, &mld_vif->emlsr.check_tpt_wk);
+	wiphy_delayed_work_cancel(mld->wiphy, &mld_vif->emlsr.prevent_done_wk);
+	wiphy_delayed_work_cancel(mld->wiphy,
+				  &mld_vif->emlsr.tmp_non_bss_done_wk);
+	wiphy_delayed_work_cancel(mld->wiphy, &mld_vif->mlo_scan_start_wk);
 
 	if (!iwl_mld_vif_fw_id_valid(mld_vif))
 		return;

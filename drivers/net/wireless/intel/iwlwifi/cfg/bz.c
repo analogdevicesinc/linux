@@ -10,7 +10,7 @@
 #include "fw/api/txq.h"
 
 /* Highest firmware core release supported */
-#define IWL_BZ_UCODE_CORE_MAX	110
+#define IWL_BZ_UCODE_CORE_MAX	111
 
 /* Lowest firmware core release supported */
 #define IWL_BZ_UCODE_CORE_MIN	107

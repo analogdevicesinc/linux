@@ -1515,6 +1515,18 @@ int iwl_mld_update_nan_mcast_data_sta(struct iwl_mld *mld,
 	return 0;
 }
 
+int iwl_mld_update_nan_bcast_sta(struct iwl_mld *mld,
+				 const struct iwl_mld_int_sta *sta,
+				 u32 link_mask)
+{
+	const u8 bcast_addr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+	if (WARN_ON(sta->sta_type != STATION_TYPE_NAN_BCAST))
+		return -EINVAL;
+
+	return iwl_mld_set_internal_sta_to_fw(mld, sta, link_mask, bcast_addr);
+}
+
 void iwl_mld_remove_nan_bcast_sta(struct iwl_mld *mld,
 				  struct iwl_mld_int_sta *sta)
 {

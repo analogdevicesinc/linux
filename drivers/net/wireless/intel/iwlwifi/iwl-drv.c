@@ -245,8 +245,8 @@ const char *iwl_drv_get_fwname_pre(struct iwl_trans *trans, char *buf)
 	case IWL_CFG_MAC_TYPE_SC2F:
 		mac = "sc2";
 		break;
-	case IWL_CFG_MAC_TYPE_BR:
-		mac = "br";
+	case IWL_CFG_MAC_TYPE_SC3:
+		mac = "sc3";
 		break;
 	case IWL_CFG_MAC_TYPE_DR:
 		mac = "dr";
@@ -280,6 +280,9 @@ const char *iwl_drv_get_fwname_pre(struct iwl_trans *trans, char *buf)
 		break;
 	case IWL_CFG_RF_TYPE_PE:
 		rf = "pe";
+		break;
+	case IWL_CFG_RF_TYPE_EG:
+		rf = "eg";
 		break;
 	default:
 		return "unknown-rf";

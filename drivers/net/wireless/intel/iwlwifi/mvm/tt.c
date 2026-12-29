@@ -224,6 +224,13 @@ static int iwl_mvm_send_temp_cmd(struct iwl_mvm *mvm, bool response, s32 *temp)
 	}
 
 	if (response) {
+		if (iwl_rx_packet_payload_len(cmd.resp_pkt) < sizeof(*resp)) {
+			IWL_ERR(mvm,
+				"Invalid temperature measurement response length %u\n",
+				iwl_rx_packet_payload_len(cmd.resp_pkt));
+			iwl_free_resp(&cmd);
+			return -EINVAL;
+		}
 		resp = (void *)cmd.resp_pkt->data;
 		*temp = le32_to_cpu(resp->temp);
 		IWL_DEBUG_TEMP(mvm,

@@ -162,6 +162,7 @@ struct iwl_mld_emlsr {
  * @nan.mcast_data_sta: internal station used for multicast NAN Data frames.
  * @nan.tx_igtk: TX IGTK key for NAN, tracked separately since NAN does not
  *	use the vif links.
+ * @nan.hb_chan: the 5 GHz NAN channel as configured to the FW, or %NULL
  */
 struct iwl_mld_vif {
 	/* Add here fields that need clean up on restart */
@@ -192,6 +193,7 @@ struct iwl_mld_vif {
 		struct iwl_mld_int_sta mgmt_sta;
 		struct iwl_mld_int_sta mcast_data_sta;
 		struct ieee80211_key_conf *tx_igtk;
+		struct ieee80211_channel *hb_chan;
 	} nan;
 
 	struct iwl_mld_emlsr emlsr;
@@ -273,8 +275,11 @@ iwl_mld_link_from_mac80211(struct ieee80211_bss_conf *bss_conf)
 void iwl_mld_cleanup_vif(void *data, u8 *mac, struct ieee80211_vif *vif);
 int iwl_mld_mac_fw_action(struct iwl_mld *mld, struct ieee80211_vif *vif,
 			  u32 action);
+void iwl_mld_init_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 int iwl_mld_add_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 int iwl_mld_add_nan_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
+int iwl_mld_update_nan_mac(struct iwl_mld *mld,
+			   struct ieee80211_vif *ndi_being_added);
 void iwl_mld_rm_vif(struct iwl_mld *mld, struct ieee80211_vif *vif);
 void iwl_mld_set_vif_associated(struct iwl_mld *mld,
 				struct ieee80211_vif *vif);

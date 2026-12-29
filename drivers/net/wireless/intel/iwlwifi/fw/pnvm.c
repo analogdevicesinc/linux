@@ -68,6 +68,12 @@ static int iwl_pnvm_handle_section(struct iwl_trans *trans, const u8 *data,
 			return -EINVAL;
 		}
 
+		if (ALIGN(tlv_len, 4) > len) {
+			IWL_ERR(trans, "invalid aligned TLV len: %zd/%u\n",
+				len, tlv_len);
+			return -EINVAL;
+		}
+
 		data += sizeof(*tlv);
 
 		switch (tlv_type) {
@@ -110,7 +116,14 @@ static int iwl_pnvm_handle_section(struct iwl_trans *trans, const u8 *data,
 			break;
 		case IWL_UCODE_TLV_SEC_RT: {
 			const struct iwl_pnvm_section *section = (const void *)data;
-			u32 data_len = tlv_len - sizeof(*section);
+			u32 data_len;
+
+			if (tlv_len < sizeof(*section)) {
+				IWL_ERR(trans, "invalid SEC_RT TLV len: %u\n",
+					tlv_len);
+				return -EINVAL;
+			}
+			data_len = tlv_len - sizeof(*section);
 
 			IWL_DEBUG_FW(trans,
 				     "Got IWL_UCODE_TLV_SEC_RT len %d\n",
@@ -194,6 +207,12 @@ static int iwl_pnvm_parse(struct iwl_trans *trans, const u8 *data,
 
 		if (len < tlv_len) {
 			IWL_ERR(trans, "invalid TLV len: %zd/%u\n",
+				len, tlv_len);
+			return -EINVAL;
+		}
+
+		if (ALIGN(tlv_len, 4) > len) {
+			IWL_ERR(trans, "invalid aligned TLV len: %zd/%u\n",
 				len, tlv_len);
 			return -EINVAL;
 		}

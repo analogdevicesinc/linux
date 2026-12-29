@@ -1287,13 +1287,16 @@ struct iwl_nan_band_config {
  *
  * @IWL_NAN_FLAG_DW_END_NOTIF_ENABLED: indicates that the host wants to receive
  *	notifications when a DW ends.
+ * @IWL_NAN_FLAG_INSTANT_COMM_ENABLED: enable Instant Communication (IC) mode.
+ *	Supported starting from version 3 of the NAN config command.
  */
 enum iwl_nan_flags {
 	IWL_NAN_FLAG_DW_END_NOTIF_ENABLED = BIT(0),
+	IWL_NAN_FLAG_INSTANT_COMM_ENABLED = BIT(1),
 };
 
 /**
- * struct iwl_nan_config_cmd - NAN configuration command
+ * struct iwl_nan_config_cmd_v2 - NAN configuration command
  *
  * @action: action to perform, see &enum iwl_ctxt_action
  * @nmi_addr: NAN Management Interface (NMI) address
@@ -1320,7 +1323,7 @@ enum iwl_nan_flags {
  *	(&nan_attr_len) followed by the NAN vendor elements
  *	(&nan_vendor_elems_len).
  */
-struct iwl_nan_config_cmd {
+struct iwl_nan_config_cmd_v2 {
 	__le32 action;
 	u8 nmi_addr[6];
 	__le16 reserved_for_nmi_addr;
@@ -1340,7 +1343,52 @@ struct iwl_nan_config_cmd {
 	__le32 nan_attr_len;
 	__le32 nan_vendor_elems_len;
 	u8 beacon_data[];
-} __packed; /*  NAN_CONFIG_CMD_API_S_VER_1, NAN_CONFIG_CMD_API_S_VER_2 */
+} __packed; /* NAN_CONFIG_CMD_API_S_VER_1, NAN_CONFIG_CMD_API_S_VER_2 */
+
+/**
+ * struct iwl_nan_config_cmd - NAN configuration command
+ *
+ * @action: action to perform, see &enum iwl_ctxt_action
+ * @nmi_addr: NAN Management Interface (NMI) address
+ * @reserved_for_nmi_addr: reserved
+ * @discovery_beacon_interval: discovery beacon interval in TUs
+ * @cluster_id: lower last two bytes of the cluster ID, in case the local
+ *	device starts a cluster
+ * @reserved: reserved
+ * @hb_channel: channel for 5 GHz if the device supports operation on 5 GHz.
+ *	Valid values are 44 and 149, which correspond to the 5 GHz channel, and
+ *	0 which means that NAN operation on the 5 GHz band is disabled.
+ * @master_pref: master preference
+ * @dwell_time: dwell time on the discovery channel during scan (milliseconds).
+ *	If set to 0, the dwell time is determined by the firmware.
+ * @scan_period: scan period in seconds. If set to 0, the scan period is
+ *	determined by the firmware.
+ * @flags: flags for NAN configuration, see &enum iwl_nan_flags
+ * @band_config: band configuration for NAN, one for each band
+ * @nan_attr_len: length of the NAN attributes to be added to the beacon (bytes)
+ * @beacon_data: variable length data that contains the NAN attributes
+ *	(&nan_attr_len)
+ */
+struct iwl_nan_config_cmd {
+	__le32 action;
+	u8 nmi_addr[6];
+	__le16 reserved_for_nmi_addr;
+	__le32 discovery_beacon_interval;
+
+	u8 cluster_id[2];
+	u8 reserved;
+	u8 hb_channel;
+
+	u8 master_pref;
+	u8 dwell_time;
+	u8 scan_period;
+	u8 flags;
+
+	struct iwl_nan_band_config band_config[IWL_NUM_NAN_BANDS];
+
+	__le32 nan_attr_len;
+	u8 beacon_data[];
+} __packed; /* NAN_CONFIG_CMD_API_S_VER_3 */
 
 #define IWL_MAX_AVAILABILITY_ATTR_LEN 54
 

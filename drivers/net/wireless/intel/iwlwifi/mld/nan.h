@@ -27,6 +27,9 @@ static inline void iwl_mld_cleanup_nan_link(struct iwl_mld_nan_link *nan_link)
 }
 
 bool iwl_mld_nan_supported(struct iwl_mld *mld);
+void iwl_mld_nan_link_remove(struct iwl_mld *mld,
+			     struct iwl_mld_nan_link *nan_link,
+			     u32 link_id);
 int iwl_mld_start_nan(struct ieee80211_hw *hw,
 		      struct ieee80211_vif *vif,
 		      struct cfg80211_nan_conf *conf);

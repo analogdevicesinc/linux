@@ -1143,8 +1143,13 @@ iwl_dump_ini_mon_smem_get_size(struct iwl_fw_runtime *fwrt,
 	if (!size)
 		return 0;
 
-	size += sizeof(struct iwl_fw_ini_monitor_dump) +
-		sizeof(struct iwl_fw_ini_error_dump_range);
+	if (check_add_overflow(size,
+			       (u32)sizeof(struct iwl_fw_ini_monitor_dump),
+			       &size) ||
+	    check_add_overflow(size,
+			       (u32)sizeof(struct iwl_fw_ini_error_dump_range),
+			       &size))
+		return 0;
 
 	return size;
 }
@@ -1373,7 +1378,8 @@ static void iwl_dump_ini_mem_prep(struct iwl_fw_runtime *fwrt,
 		return;
 	}
 
-	entry = vzalloc(sizeof(*entry) + sizeof(*tlv) + size);
+	/* size is FW controlled: saturate rather than wrap on 32 bit */
+	entry = vzalloc(size_add(sizeof(*entry) + sizeof(*tlv), size));
 	if (!entry)
 		return;
 

@@ -495,6 +495,8 @@ void iwl_pcie_free_rbs_pool(struct iwl_trans *trans)
 	if (!trans_pcie->rx_pool)
 		return;
 
+	cancel_work_sync(&trans_pcie->rba.rx_alloc);
+
 	for (i = 0; i < RX_POOL_SIZE(trans_pcie->num_rx_bufs); i++) {
 		if (!trans_pcie->rx_pool[i].page)
 			continue;
@@ -1212,7 +1214,6 @@ void iwl_pcie_rx_free(struct iwl_trans *trans)
 {
 	struct iwl_trans_pcie *trans_pcie = IWL_TRANS_GET_PCIE_TRANS(trans);
 	size_t rb_stts_size = iwl_pcie_rb_stts_size(trans);
-	struct iwl_rb_allocator *rba = &trans_pcie->rba;
 	int i;
 
 	/*
@@ -1223,8 +1224,6 @@ void iwl_pcie_rx_free(struct iwl_trans *trans)
 		IWL_DEBUG_INFO(trans, "Free NULL rx context\n");
 		return;
 	}
-
-	cancel_work_sync(&rba->rx_alloc);
 
 	iwl_pcie_free_rbs_pool(trans);
 
