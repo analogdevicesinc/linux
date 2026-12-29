@@ -658,20 +658,24 @@ static int hideep_update_firmware(struct hideep_ts *ts,
 
 static int hideep_power_on(struct hideep_ts *ts)
 {
-	int error = 0;
+	int error;
 
 	error = regulator_enable(ts->vcc_vdd);
-	if (error)
+	if (error) {
 		dev_err(&ts->client->dev,
-			"failed to enable 'vdd' regulator: %d", error);
+			"failed to enable 'vdd' regulator: %d\n", error);
+		return error;
+	}
 
 	usleep_range(999, 1000);
 
 	error = regulator_enable(ts->vcc_vid);
-	if (error)
+	if (error) {
 		dev_err(&ts->client->dev,
-			"failed to enable 'vcc_vid' regulator: %d",
+			"failed to enable 'vcc_vid' regulator: %d\n",
 			error);
+		goto err_disable_vdd;
+	}
 
 	msleep(30);
 
@@ -679,13 +683,21 @@ static int hideep_power_on(struct hideep_ts *ts)
 		gpiod_set_value_cansleep(ts->reset_gpio, 0);
 	} else {
 		error = regmap_write(ts->reg, HIDEEP_RESET_CMD, 0x01);
-		if (error)
+		if (error) {
 			dev_err(&ts->client->dev,
 				"failed to send 'reset' command: %d\n", error);
+			goto err_disable_vid;
+		}
 	}
 
 	msleep(50);
 
+	return 0;
+
+err_disable_vid:
+	regulator_disable(ts->vcc_vid);
+err_disable_vdd:
+	regulator_disable(ts->vcc_vdd);
 	return error;
 }
 

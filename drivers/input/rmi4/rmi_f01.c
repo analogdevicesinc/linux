@@ -5,6 +5,9 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/limits.h>
+#include <linux/math.h>
+#include <linux/minmax.h>
 #include <linux/rmi.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -129,7 +132,6 @@ struct f01_data {
 	u16 doze_holdoff_addr;
 
 	bool suspended;
-	bool old_nosleep;
 
 	unsigned int num_of_irq_regs;
 };
@@ -343,32 +345,34 @@ static int rmi_f01_of_probe(struct device *dev,
 	int retval;
 	u32 val;
 
-	retval = rmi_of_property_read_u32(dev,
-			(u32 *)&pdata->power_management.nosleep,
-			"syna,nosleep-mode", 1);
+	retval = rmi_of_property_read_u32(dev, &val, "syna,nosleep-mode", 1);
 	if (retval)
 		return retval;
+
+	pdata->power_management.nosleep = val;
 
 	retval = rmi_of_property_read_u32(dev, &val,
 			"syna,wakeup-threshold", 1);
 	if (retval)
 		return retval;
 
-	pdata->power_management.wakeup_threshold = val;
+	pdata->power_management.wakeup_threshold = min(val, U8_MAX);
 
 	retval = rmi_of_property_read_u32(dev, &val,
 			"syna,doze-holdoff-ms", 1);
 	if (retval)
 		return retval;
 
-	pdata->power_management.doze_holdoff = val * 100;
+	val = min(val, U8_MAX * 100U);
+	pdata->power_management.doze_holdoff = DIV_ROUND_UP(val, 100);
 
 	retval = rmi_of_property_read_u32(dev, &val,
 			"syna,doze-interval-ms", 1);
 	if (retval)
 		return retval;
 
-	pdata->power_management.doze_interval = val / 10;
+	val = min(val, U8_MAX * 10U);
+	pdata->power_management.doze_interval = DIV_ROUND_UP(val, 10);
 
 	return 0;
 }
@@ -469,57 +473,16 @@ static int rmi_f01_probe(struct rmi_function *fn)
 	ctrl_base_addr++;
 	ctrl_base_addr += f01->num_of_irq_regs;
 
-	/* read control register */
 	if (f01->properties.has_adjustable_doze) {
 		f01->doze_interval_addr = ctrl_base_addr;
 		ctrl_base_addr++;
-
-		if (pdata->power_management.doze_interval) {
-			f01->device_control.doze_interval =
-				pdata->power_management.doze_interval;
-			error = rmi_write(rmi_dev, f01->doze_interval_addr,
-					  f01->device_control.doze_interval);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to configure F01 doze interval register: %d\n",
-					error);
-				return error;
-			}
-		} else {
-			error = rmi_read(rmi_dev, f01->doze_interval_addr,
-					 &f01->device_control.doze_interval);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to read F01 doze interval register: %d\n",
-					error);
-				return error;
-			}
-		}
+		f01->device_control.doze_interval =
+			pdata->power_management.doze_interval;
 
 		f01->wakeup_threshold_addr = ctrl_base_addr;
 		ctrl_base_addr++;
-
-		if (pdata->power_management.wakeup_threshold) {
-			f01->device_control.wakeup_threshold =
-				pdata->power_management.wakeup_threshold;
-			error = rmi_write(rmi_dev, f01->wakeup_threshold_addr,
-					  f01->device_control.wakeup_threshold);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to configure F01 wakeup threshold register: %d\n",
-					error);
-				return error;
-			}
-		} else {
-			error = rmi_read(rmi_dev, f01->wakeup_threshold_addr,
-					 &f01->device_control.wakeup_threshold);
-			if (error < 0) {
-				dev_err(&fn->dev,
-					"Failed to read F01 wakeup threshold register: %d\n",
-					error);
-				return error;
-			}
-		}
+		f01->device_control.wakeup_threshold =
+			pdata->power_management.wakeup_threshold;
 	}
 
 	if (f01->properties.has_lts)
@@ -528,28 +491,8 @@ static int rmi_f01_probe(struct rmi_function *fn)
 	if (f01->properties.has_adjustable_doze_holdoff) {
 		f01->doze_holdoff_addr = ctrl_base_addr;
 		ctrl_base_addr++;
-
-		if (pdata->power_management.doze_holdoff) {
-			f01->device_control.doze_holdoff =
-				pdata->power_management.doze_holdoff;
-			error = rmi_write(rmi_dev, f01->doze_holdoff_addr,
-					  f01->device_control.doze_holdoff);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to configure F01 doze holdoff register: %d\n",
-					error);
-				return error;
-			}
-		} else {
-			error = rmi_read(rmi_dev, f01->doze_holdoff_addr,
-					 &f01->device_control.doze_holdoff);
-			if (error) {
-				dev_err(&fn->dev,
-					"Failed to read F01 doze holdoff register: %d\n",
-					error);
-				return error;
-			}
-		}
+		f01->device_control.doze_holdoff =
+			pdata->power_management.doze_holdoff;
 	}
 
 	error = rmi_read(rmi_dev, fn->fd.data_base_addr, &device_status);
@@ -595,23 +538,27 @@ static int rmi_f01_config(struct rmi_function *fn)
 	}
 
 	if (f01->properties.has_adjustable_doze) {
-		error = rmi_write(fn->rmi_dev, f01->doze_interval_addr,
-				  f01->device_control.doze_interval);
-		if (error) {
-			dev_err(&fn->dev,
-				"Failed to write doze interval: %d\n", error);
-			return error;
+		if (f01->device_control.doze_interval) {
+			error = rmi_write(fn->rmi_dev, f01->doze_interval_addr,
+					  f01->device_control.doze_interval);
+			if (error) {
+				dev_err(&fn->dev,
+					"Failed to write doze interval: %d\n",
+					error);
+				return error;
+			}
 		}
 
-		error = rmi_write_block(fn->rmi_dev,
-					 f01->wakeup_threshold_addr,
-					 &f01->device_control.wakeup_threshold,
-					 sizeof(u8));
-		if (error) {
-			dev_err(&fn->dev,
-				"Failed to write wakeup threshold: %d\n",
-				error);
-			return error;
+		if (f01->device_control.wakeup_threshold) {
+			error = rmi_write(fn->rmi_dev,
+					  f01->wakeup_threshold_addr,
+					  f01->device_control.wakeup_threshold);
+			if (error) {
+				dev_err(&fn->dev,
+					"Failed to write wakeup threshold: %d\n",
+					error);
+				return error;
+			}
 		}
 	}
 
@@ -632,26 +579,18 @@ static int rmi_f01_config(struct rmi_function *fn)
 static int rmi_f01_suspend(struct rmi_function *fn)
 {
 	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
+	u8 ctrl0 = f01->device_control.ctrl0;
 	int error;
 
-	f01->old_nosleep =
-		f01->device_control.ctrl0 & RMI_F01_CTRL0_NOSLEEP_BIT;
-	f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_NOSLEEP_BIT;
-
-	f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_SLEEP_MODE_MASK;
+	ctrl0 &= ~(RMI_F01_CTRL0_NOSLEEP_BIT | RMI_F01_CTRL0_SLEEP_MODE_MASK);
 	if (device_may_wakeup(fn->rmi_dev->xport->dev))
-		f01->device_control.ctrl0 |= RMI_SLEEP_MODE_RESERVED1;
+		ctrl0 |= RMI_SLEEP_MODE_RESERVED1;
 	else
-		f01->device_control.ctrl0 |= RMI_SLEEP_MODE_SENSOR_SLEEP;
+		ctrl0 |= RMI_SLEEP_MODE_SENSOR_SLEEP;
 
-	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr,
-			  f01->device_control.ctrl0);
+	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr, ctrl0);
 	if (error) {
 		dev_err(&fn->dev, "Failed to write sleep mode: %d.\n", error);
-		if (f01->old_nosleep)
-			f01->device_control.ctrl0 |= RMI_F01_CTRL0_NOSLEEP_BIT;
-		f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_SLEEP_MODE_MASK;
-		f01->device_control.ctrl0 |= RMI_SLEEP_MODE_NORMAL;
 		return error;
 	}
 
@@ -662,12 +601,6 @@ static int rmi_f01_resume(struct rmi_function *fn)
 {
 	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
 	int error;
-
-	if (f01->old_nosleep)
-		f01->device_control.ctrl0 |= RMI_F01_CTRL0_NOSLEEP_BIT;
-
-	f01->device_control.ctrl0 &= ~RMI_F01_CTRL0_SLEEP_MODE_MASK;
-	f01->device_control.ctrl0 |= RMI_SLEEP_MODE_NORMAL;
 
 	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr,
 			  f01->device_control.ctrl0);

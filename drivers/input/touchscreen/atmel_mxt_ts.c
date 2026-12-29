@@ -2687,6 +2687,7 @@ static void mxt_debug_init(struct mxt_data *data)
 	struct mxt_info *info = data->info;
 	struct mxt_dbg *dbg = &data->dbg;
 	struct mxt_object *object;
+	size_t page_size;
 	int error;
 
 	object = mxt_get_object(data, MXT_GEN_COMMAND_T6);
@@ -2706,16 +2707,31 @@ static void mxt_debug_init(struct mxt_data *data)
 
 	dbg->t37_address = object->start_address;
 
-	/* Calculate size of data and allocate buffer */
-	dbg->t37_nodes = data->xsize * data->ysize;
+	if (!data->xsize || !data->ysize || data->ysize > info->matrix_ysize) {
+		dev_err(&data->client->dev, "Invalid matrix size\n");
+		goto error;
+	}
 
-	if (info->family_id == MXT_FAMILY_1386)
+	/* Calculate size of data and allocate buffer */
+	page_size = sizeof(dbg->t37_buf->data);
+	if (info->family_id == MXT_FAMILY_1386) {
+		unsigned int col_width = info->matrix_ysize / MXT1386_COLUMNS;
+		size_t col_size = data->xsize * col_width * sizeof(u16);
+		size_t max_col_size = MXT1386_PAGES_PER_COLUMN * page_size;
+
+		if (info->matrix_ysize % MXT1386_COLUMNS || col_size > max_col_size) {
+			dev_err(&data->client->dev, "Invalid matrix size\n");
+			goto error;
+		}
+
 		dbg->t37_pages = MXT1386_COLUMNS * MXT1386_PAGES_PER_COLUMN;
-	else
-		dbg->t37_pages = DIV_ROUND_UP(data->xsize *
-					      info->matrix_ysize *
-					      sizeof(u16),
-					      sizeof(dbg->t37_buf->data));
+	} else {
+		size_t matrix_size = data->xsize * info->matrix_ysize * sizeof(u16);
+
+		dbg->t37_pages = DIV_ROUND_UP(matrix_size, page_size);
+	}
+
+	dbg->t37_nodes = data->xsize * data->ysize;
 
 	dbg->t37_buf = devm_kmalloc_objs(&data->client->dev, struct t37_debug,
 					 dbg->t37_pages);
