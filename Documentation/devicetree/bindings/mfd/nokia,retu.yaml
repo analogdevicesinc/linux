@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mfd/nokia,retu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nokia Retu and Tahvo multi-function device
+
+maintainers:
+  - Aaro Koskinen <aaro.koskinen@iki.fi>
+
+description:
+  Retu and Tahvo are multi-function devices found on Nokia Internet
+  Tablets (770, N800 and N810). The Retu chip provides watchdog timer
+  and power button control functionalities while Tahvo chip provides
+  USB transceiver functionality.
+
+properties:
+  compatible:
+    enum:
+      - nokia,retu
+      - nokia,tahvo
+
+  reg:
+    maxItems: 1
+    description: CBUS slave address of the ASIC chip
+
+  interrupts:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    cbus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        retu: retu@1 {
+            compatible = "nokia,retu";
+            interrupt-parent = <&gpio4>;
+            interrupts = <12 IRQ_TYPE_EDGE_RISING>;
+            reg = <0x1>;
+        };
+    };

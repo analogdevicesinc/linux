@@ -463,6 +463,14 @@ static void palmas_power_off(void)
 				__func__, ret);
 }
 
+static void palmas_clear_power_off(void *data)
+{
+	if (palmas_dev == data) {
+		pm_power_off = NULL;
+		palmas_dev = NULL;
+	}
+}
+
 struct palmas_driver_data {
 	unsigned int features;
 	const struct regmap_irq_chip *irq_chip;
@@ -520,14 +528,14 @@ static int palmas_i2c_probe(struct i2c_client *i2c)
 		if (i == 0)
 			palmas->i2c_clients[i] = i2c;
 		else {
-			palmas->i2c_clients[i] =
-					i2c_new_dummy_device(i2c->adapter,
-							i2c->addr + i);
+			palmas->i2c_clients[i] = devm_i2c_new_dummy_device(&i2c->dev,
+									   i2c->adapter,
+									   i2c->addr + i);
 			if (IS_ERR(palmas->i2c_clients[i])) {
 				dev_err(palmas->dev,
 					"can't attach client %d\n", i);
 				ret = PTR_ERR(palmas->i2c_clients[i]);
-				goto err_i2c;
+				return ret;
 			}
 			palmas->i2c_clients[i]->dev.of_node = of_node_get(node);
 		}
@@ -538,7 +546,7 @@ static int palmas_i2c_probe(struct i2c_client *i2c)
 			dev_err(palmas->dev,
 				"Failed to allocate regmap %d, err: %d\n",
 				i, ret);
-			goto err_i2c;
+			return ret;
 		}
 	}
 
@@ -557,7 +565,7 @@ static int palmas_i2c_probe(struct i2c_client *i2c)
 			reg);
 	if (ret < 0) {
 		dev_err(palmas->dev, "POLARITY_CTRL update failed: %d\n", ret);
-		goto err_i2c;
+		return ret;
 	}
 
 	/* Change IRQ into clear on read mode for efficiency */
@@ -567,11 +575,11 @@ static int palmas_i2c_probe(struct i2c_client *i2c)
 
 	regmap_write(palmas->regmap[slave], addr, reg);
 
-	ret = regmap_add_irq_chip(palmas->regmap[slave], palmas->irq,
-				  IRQF_ONESHOT | pdata->irq_flags, 0,
-				  driver_data->irq_chip, &palmas->irq_data);
+	ret = devm_regmap_add_irq_chip(&i2c->dev, palmas->regmap[slave],
+				       palmas->irq, IRQF_ONESHOT | pdata->irq_flags,
+				       0, driver_data->irq_chip, &palmas->irq_data);
 	if (ret < 0)
-		goto err_i2c;
+		return ret;
 
 no_irq:
 	slave = PALMAS_BASE_TO_SLAVE(PALMAS_PU_PD_OD_BASE);
@@ -582,11 +590,11 @@ no_irq:
 		reg = pdata->pad1;
 		ret = regmap_write(palmas->regmap[slave], addr, reg);
 		if (ret)
-			goto err_irq;
+			return ret;
 	} else {
 		ret = regmap_read(palmas->regmap[slave], addr, &reg);
 		if (ret)
-			goto err_irq;
+			return ret;
 	}
 
 	if (!(reg & PALMAS_PRIMARY_SECONDARY_PAD1_GPIO_0))
@@ -617,11 +625,11 @@ no_irq:
 		reg = pdata->pad2;
 		ret = regmap_write(palmas->regmap[slave], addr, reg);
 		if (ret)
-			goto err_irq;
+			return ret;
 	} else {
 		ret = regmap_read(palmas->regmap[slave], addr, &reg);
 		if (ret)
-			goto err_irq;
+			return ret;
 	}
 
 	if (!(reg & PALMAS_PRIMARY_SECONDARY_PAD2_GPIO_4))
@@ -644,7 +652,7 @@ no_irq:
 
 	ret = regmap_write(palmas->regmap[slave], addr, reg);
 	if (ret)
-		goto err_irq;
+		return ret;
 
 	/*
 	 * If we are probing with DT do this the DT way and return here
@@ -652,42 +660,17 @@ no_irq:
 	 */
 	if (node) {
 		ret = devm_of_platform_populate(&i2c->dev);
-		if (ret < 0) {
-			goto err_irq;
-		} else if (pdata->pm_off && !pm_power_off) {
+		if (ret < 0)
+			return ret;
+		if (pdata->pm_off && !pm_power_off) {
 			palmas_dev = palmas;
 			pm_power_off = palmas_power_off;
+			ret = devm_add_action_or_reset(&i2c->dev,
+						       palmas_clear_power_off, palmas);
 		}
 	}
 
 	return ret;
-
-err_irq:
-	regmap_del_irq_chip(palmas->irq, palmas->irq_data);
-err_i2c:
-	for (i = 1; i < PALMAS_NUM_CLIENTS; i++) {
-		if (palmas->i2c_clients[i])
-			i2c_unregister_device(palmas->i2c_clients[i]);
-	}
-	return ret;
-}
-
-static void palmas_i2c_remove(struct i2c_client *i2c)
-{
-	struct palmas *palmas = i2c_get_clientdata(i2c);
-	int i;
-
-	regmap_del_irq_chip(palmas->irq, palmas->irq_data);
-
-	for (i = 1; i < PALMAS_NUM_CLIENTS; i++) {
-		if (palmas->i2c_clients[i])
-			i2c_unregister_device(palmas->i2c_clients[i]);
-	}
-
-	if (palmas == palmas_dev) {
-		pm_power_off = NULL;
-		palmas_dev = NULL;
-	}
 }
 
 static const struct of_device_id of_palmas_match_tbl[] = {
@@ -699,10 +682,10 @@ static const struct of_device_id of_palmas_match_tbl[] = {
 MODULE_DEVICE_TABLE(of, of_palmas_match_tbl);
 
 static const struct i2c_device_id palmas_i2c_id[] = {
-	{ "palmas", (kernel_ulong_t)&palmas_data },
-	{ "twl6035", (kernel_ulong_t)&palmas_data },
-	{ "twl6037", (kernel_ulong_t)&palmas_data },
-	{ "tps65913", (kernel_ulong_t)&palmas_data },
+	{ .name = "palmas", .driver_data = (kernel_ulong_t)&palmas_data },
+	{ .name = "twl6035", .driver_data = (kernel_ulong_t)&palmas_data },
+	{ .name = "twl6037", .driver_data = (kernel_ulong_t)&palmas_data },
+	{ .name = "tps65913", .driver_data = (kernel_ulong_t)&palmas_data },
 	{ /* end */ }
 };
 MODULE_DEVICE_TABLE(i2c, palmas_i2c_id);
@@ -713,7 +696,6 @@ static struct i2c_driver palmas_i2c_driver = {
 		   .of_match_table = of_palmas_match_tbl,
 	},
 	.probe = palmas_i2c_probe,
-	.remove = palmas_i2c_remove,
 	.id_table = palmas_i2c_id,
 };
 

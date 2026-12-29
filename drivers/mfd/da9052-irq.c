@@ -259,8 +259,6 @@ int da9052_irq_init(struct da9052 *da9052)
 		goto regmap_err;
 	}
 
-	enable_irq_wake(da9052->chip_irq);
-
 	ret = da9052_request_irq(da9052, DA9052_IRQ_ADC_EOM, "adc-irq",
 			    da9052_auxadc_irq, da9052);
 
@@ -268,6 +266,13 @@ int da9052_irq_init(struct da9052 *da9052)
 		dev_err(da9052->dev, "DA9052_IRQ_ADC_EOM failed: %d\n", ret);
 		goto request_irq_err;
 	}
+
+	/*
+	 * Wake is optional: some parent irqchips reject the request, so a
+	 * failure here must not fail the probe. Remember whether the
+	 * reference was taken so it can be dropped again.
+	 */
+	da9052->irq_wake_enabled = !enable_irq_wake(da9052->chip_irq);
 
 	return 0;
 
@@ -281,6 +286,9 @@ regmap_err:
 int da9052_irq_exit(struct da9052 *da9052)
 {
 	da9052_free_irq(da9052, DA9052_IRQ_ADC_EOM, da9052);
+	if (da9052->irq_wake_enabled)
+		disable_irq_wake(da9052->chip_irq);
+
 	regmap_del_irq_chip(da9052->chip_irq, da9052->irq_data);
 
 	return 0;

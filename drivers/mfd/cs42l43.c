@@ -30,7 +30,6 @@
 #define CS42L43_RESET_DELAY_MS			20
 
 #define CS42L43_SDW_ATTACH_TIMEOUT_MS		5000
-#define CS42L43_SDW_DETACH_TIMEOUT_MS		100
 
 #define CS42L43_MCU_BOOT_STAGE1			1
 #define CS42L43_MCU_BOOT_STAGE2			2
@@ -215,6 +214,7 @@ const struct reg_default cs42l43_reg_default[CS42L43_N_DEFAULTS] = {
 	{ CS42L43_ASRC_INT_ENABLES,			0x00000100 },
 	{ CS42L43_ASRC_DEC_ENABLES,			0x00000100 },
 	{ CS42L43_PDNCNTL,				0x00000000 },
+	{ CS42L43_RING_SENSE_CTRL,			0x00000040 },
 	{ CS42L43_RINGSENSE_DEB_CTRL,			0x0000001B },
 	{ CS42L43_TIPSENSE_DEB_CTRL,			0x0000001B },
 	{ CS42L43_HS2,					0x050106F3 },
@@ -358,6 +358,7 @@ bool cs42l43_readable_register(struct device *dev, unsigned int reg)
 	case CS42L43_AMP4MIX_INPUT1 ... CS42L43_AMP4MIX_INPUT4:
 	case CS42L43_ASRC_INT_ENABLES ... CS42L43_ASRC_DEC_ENABLES:
 	case CS42L43_PDNCNTL:
+	case CS42L43_RING_SENSE_CTRL:
 	case CS42L43_RINGSENSE_DEB_CTRL:
 	case CS42L43_TIPSENSE_DEB_CTRL:
 	case CS42L43_TIP_RING_SENSE_INTERRUPT_STATUS:
@@ -534,9 +535,9 @@ static const struct mfd_cell cs42l43_devs[] = {
 };
 
 /*
- * If the device is connected over Soundwire, as well as soft resetting the
- * device, this function will also way for the device to detach from the bus
- * before returning.
+ * If the device is connected over SoundWire, as well as soft resetting the
+ * device, this function will inform the SoundWire core the device is about
+ * to detach from the bus.
  */
 static int cs42l43_soft_reset(struct cs42l43 *cs42l43)
 {
@@ -544,7 +545,7 @@ static int cs42l43_soft_reset(struct cs42l43 *cs42l43)
 		{ CS42L43_SFT_RESET, CS42L43_SFT_RESET_VAL },
 	};
 
-	reinit_completion(&cs42l43->device_detach);
+	sdw_slave_signal_unattach(cs42l43->sdw);
 
 	/*
 	 * Apply cache only because the soft reset will cause the device to
@@ -554,17 +555,6 @@ static int cs42l43_soft_reset(struct cs42l43 *cs42l43)
 	regmap_multi_reg_write_bypassed(cs42l43->regmap, reset, ARRAY_SIZE(reset));
 
 	msleep(CS42L43_RESET_DELAY_MS);
-
-	if (cs42l43->sdw) {
-		unsigned long timeout = msecs_to_jiffies(CS42L43_SDW_DETACH_TIMEOUT_MS);
-		unsigned long time;
-
-		time = wait_for_completion_timeout(&cs42l43->device_detach, timeout);
-		if (!time) {
-			dev_err(cs42l43->dev, "Timed out waiting for device detach\n");
-			return -ETIMEDOUT;
-		}
-	}
 
 	return -EAGAIN;
 }
@@ -1121,7 +1111,6 @@ int cs42l43_dev_probe(struct cs42l43 *cs42l43)
 	dev_set_drvdata(cs42l43->dev, cs42l43);
 
 	mutex_init(&cs42l43->pll_lock);
-	init_completion(&cs42l43->device_detach);
 	init_completion(&cs42l43->firmware_download);
 	INIT_WORK(&cs42l43->boot_work, cs42l43_boot_work);
 
