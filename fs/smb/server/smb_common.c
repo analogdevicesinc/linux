@@ -696,15 +696,18 @@ static void smb_shared_mode_error(int error, struct ksmbd_file *prev_fp,
 }
 
 /*
- * Sharing checks use fp->daccess plus the FILE_WRITE_DATA that MS-FSA
- * grants an open that overwrites data or creates a named stream.
- * fp->daccess keeps the open's own access.
+ * Count writes and deletes implied by CREATE in sharing checks.
+ * Keep only the handle's own rights in fp->daccess.
  */
 __le32 ksmbd_sharing_daccess(const struct ksmbd_file *fp)
 {
+	__le32 access = fp->daccess;
+
 	if (fp->implied_write)
-		return fp->daccess | FILE_WRITE_DATA_LE;
-	return fp->daccess;
+		access |= FILE_WRITE_DATA_LE;
+	if (fp->implied_delete)
+		access |= FILE_DELETE_LE;
+	return access;
 }
 
 int ksmbd_smb_check_shared_mode(struct file *filp, struct ksmbd_file *curr_fp)
@@ -752,7 +755,7 @@ int ksmbd_smb_check_shared_mode(struct file *filp, struct ksmbd_file *curr_fp)
 			continue;
 
 		if (!(prev_fp->saccess & FILE_SHARE_DELETE_LE) &&
-		    curr_fp->daccess & FILE_DELETE_LE) {
+		    curr_access & FILE_DELETE_LE) {
 			smb_shared_mode_error(SHARE_DELETE_ERROR,
 					      prev_fp,
 					      curr_fp);

@@ -385,7 +385,8 @@ static bool smb_sid_equal(const struct smb_sid *a, const struct smb_sid *b)
 static int parse_dacl(const struct mnt_idmap *idmap,
 		      struct ksmbd_sd *sd,
 		      const struct smb_sid *pownersid,
-		      const struct smb_sid *pgrpsid, struct smb_fattr *fattr)
+		      const struct smb_sid *pgrpsid, struct smb_fattr *fattr,
+		      bool strip_nfs_mode)
 {
 	int i, ret;
 	u16 num_aces = 0;
@@ -431,10 +432,12 @@ static int parse_dacl(const struct mnt_idmap *idmap,
 		if (ace->type == ACCESS_ALLOWED &&
 		    ace->sid->num_subauth == 3 &&
 		    !(compare_sids(ace->sid, &sid_unix_NFS_mode))) {
-			fattr->cf_mode =
-				le32_to_cpu(ace->sid->sub_auth[2]);
+			if (!strip_nfs_mode) {
+				fattr->cf_mode =
+					le32_to_cpu(ace->sid->sub_auth[2]);
+				nfs_mode_found = true;
+			}
 			fattr->cf_posix_mode = true;
-			nfs_mode_found = true;
 		} else if (pownersid && smb_sid_equal(ace->sid, pownersid)) {
 			acl_mode = access_flags_to_mode(fattr,
 							cpu_to_le32(ace->mask),
@@ -499,7 +502,38 @@ static int parse_dacl(const struct mnt_idmap *idmap,
 				((acl_mode & 0700) >> 6) | 0004;
 		}
 	}
-	if (fattr->cf_posix_mode) {
+	/*
+	 * On non-POSIX creates, strip NFS mode ACEs from sd so
+	 * ksmbd_sd_encode() does not persist them in security.NTACL.
+	 * Only ACCESS_ALLOWED ACEs with exactly 3 sub-authorities are
+	 * stripped; ACCESS_DENIED NFS mode ACEs used by modefromsid
+	 * clients are left intact.  When stripping removes all ACEs
+	 * and DACL_PROTECTED is not set, mark the DACL absent so
+	 * set_info_sec() returns -ENOENT for inheritance.  When
+	 * DACL_PROTECTED is set, keep the DACL present (empty) so
+	 * the protected empty DACL is stored and inheritance is blocked.
+	 */
+	if (strip_nfs_mode && fattr->cf_posix_mode) {
+		unsigned int j = 0;
+
+		for (i = 0; i < sd->num_aces; i++) {
+			if (sd->aces[i].type == ACCESS_ALLOWED &&
+			    sd->aces[i].sid->num_subauth == 3 &&
+			    !compare_sids(sd->aces[i].sid,
+					  &sid_unix_NFS_mode))
+				continue;
+			if (j != i)
+				sd->aces[j] = sd->aces[i];
+			j++;
+		}
+		sd->num_aces = j;
+		if (!j) {
+			fattr->cf_posix_mode = false;
+			if (!(sd->control & DACL_PROTECTED))
+				sd->dacl = KSMBD_ACL_ABSENT;
+		}
+	}
+	if (nfs_mode_found) {
 		ret = 0;
 		goto out;
 	}
@@ -772,7 +806,8 @@ out:
 
 /* Convert CIFS ACL to POSIX form */
 int parse_sec_desc(const struct mnt_idmap *idmap, struct smb_ntsd *pntsd,
-		   int acl_len, struct smb_fattr *fattr, struct ksmbd_sd **psd)
+		   int acl_len, struct smb_fattr *fattr, struct ksmbd_sd **psd,
+		   bool strip_nfs_mode)
 {
 	int rc = 0;
 	const struct smb_sid *owner_sid_ptr = NULL, *group_sid_ptr = NULL;
@@ -830,7 +865,8 @@ int parse_sec_desc(const struct mnt_idmap *idmap, struct smb_ntsd *pntsd,
 	if (pntsd_type & DACL_PROTECTED)
 		sd->control |= DACL_PROTECTED;
 
-	rc = parse_dacl(idmap, sd, owner_sid_ptr, group_sid_ptr, fattr);
+	rc = parse_dacl(idmap, sd, owner_sid_ptr, group_sid_ptr, fattr,
+			strip_nfs_mode);
 	if (rc)
 		return rc;
 
@@ -1124,7 +1160,7 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 	unsigned int access_bits = 0, denied = 0, grp_granted = 0;
 	unsigned int grp_allowed = 0, grp_denied = 0, bits;
 	const struct ksmbd_ace *others_ace = NULL;
-	bool or_ace = false, obj_deny = false, au_ace = false, member, counted;
+	bool obj_deny = false, au_ace = false, member, counted;
 	bool grp_ace = false;
 	struct posix_acl_entry *pa_entry;
 	unsigned int sid_type = SIDOWNER;
@@ -1132,11 +1168,14 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 	bool maximal = *pdaccess & FILE_MAXIMAL_ACCESS_LE;
 	/*
 	 * MAXIMUM_ALLOWED requests that are not strict match every session
-	 * against Authenticated Users and do not count ACEs for the
-	 * caller's groups. Strict ones match SIDs as explicit requests do.
+	 * against Authenticated Users. Strict ones match SIDs as explicit
+	 * requests do.
 	 */
 	bool open_max = maximal && !strict;
 	bool authusers = authenticated || open_max;
+	unsigned int dacl_only = strict ? 0 : (READ_CONTROL | WRITE_DAC | DELETE);
+	unsigned int dacl_remaining = open_max ? dacl_only : 0;
+	unsigned int dacl_granted = 0;
 	vfsuid_t vfsuid;
 
 	ksmbd_debug(SMB, "check permission using windows acl\n");
@@ -1184,12 +1223,11 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 	}
 
 	/*
-	 * Evaluate the DACL in order (MS-DTYP 2.5.3.2). access_bits collects
-	 * the result for the ACEs that apply to the caller, without its groups
-	 * for a MAXIMUM_ALLOWED request that is not strict. grp_granted
-	 * collects what ACEs for the caller's groups, or OWNER RIGHTS for the
-	 * owner, grant. It is used when the SID lookup and POSIX ACL fallback
-	 * below do not decide.
+	 * Evaluate the DACL in order (MS-DTYP 2.5.3.2). For non-strict
+	 * MAXIMUM_ALLOWED opens, access_bits skips groups. dacl_granted
+	 * counts them for READ_CONTROL, DELETE, and WRITE_DAC. The first
+	 * matching ACE decides each of those bits. grp_granted is used when
+	 * neither the SID lookup nor the POSIX ACL fallback decides.
 	 */
 	for (i = 0; i < sd->num_aces; i++) {
 		ace = &sd->aces[i];
@@ -1201,40 +1239,36 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 		if (ace->obj_len || !ace->sid->num_subauth)
 			continue;
 
-		if (!compare_sids(&sid_owner_rights, ace->sid)) {
-			owner_rights = true;
-			if (!is_owner)
+		if (smb_sid_is_owner_rights(ace->sid)) {
+			if (!is_owner || ace->flags & INHERIT_ONLY_ACE)
 				continue;
+			owner_rights = true;
 		}
 
 		member = smb_sid_in_group(ace->sid);
 		/* The grp_ masks count groups and OWNER RIGHTS only */
 		counted = member ||
 			  (is_owner && smb_sid_is_owner_rights(ace->sid));
+		/* Only an open's MAXIMUM_ALLOWED counts the NFS mode ACE */
 		if (ace->flags & INHERIT_ONLY_ACE ||
-		    (compare_sids(&sid, ace->sid) &&
-		     compare_sids(&sid_unix_NFS_mode, ace->sid) &&
-		     compare_sids(&sid_everyone, ace->sid) &&
+		    (!smb_sid_equal(&sid, ace->sid) &&
+		     (!open_max ||
+		      compare_sids(&sid_unix_NFS_mode, ace->sid)) &&
+		     !smb_sid_equal(&sid_everyone, ace->sid) &&
 		     (!authusers ||
-		      compare_sids(&sid_authusers, ace->sid)) &&
-		     compare_sids(&sid_owner_rights, ace->sid) &&
+		      !smb_sid_equal(&sid_authusers, ace->sid)) &&
+		     !smb_sid_is_owner_rights(ace->sid) &&
 		     !member))
-			continue;
-		/* Other requests count only SIDs that match exactly */
-		if (!open_max && !member &&
-		    !smb_sid_equal(&sid, ace->sid) &&
-		    !smb_sid_equal(&sid_everyone, ace->sid) &&
-		    !(authusers && smb_sid_equal(&sid_authusers, ace->sid)) &&
-		    !smb_sid_is_owner_rights(ace->sid))
 			continue;
 
 		bits = ace->mask;
 		switch (ace->type) {
 		case ACCESS_ALLOWED_ACE_TYPE:
+			dacl_granted |= bits & dacl_remaining;
+			dacl_remaining &= ~bits;
 			grp_ace |= counted;
 			if (counted)
 				grp_allowed |= bits;
-			/* An open's MAXIMUM_ALLOWED takes no group grants */
 			if (open_max && member)
 				break;
 			if (counted)
@@ -1243,10 +1277,10 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 			break;
 		case ACCESS_DENIED_ACE_TYPE:
 		case ACCESS_DENIED_CALLBACK_ACE_TYPE:
+			dacl_remaining &= ~bits;
 			grp_ace |= counted;
 			if (counted)
 				grp_denied |= ~grp_allowed & bits;
-			/* nor group denials */
 			if (!(open_max && member))
 				denied |= ~access_bits & bits;
 			break;
@@ -1258,8 +1292,20 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 	if (maximal) {
 		if (is_owner && !owner_rights)
 			access_bits |= READ_CONTROL | WRITE_DAC |
-				FILE_READ_ATTRIBUTES | DELETE;
+				FILE_READ_ATTRIBUTES;
 		access_bits &= ~denied;
+		if (open_max) {
+			unsigned int ungranted = dacl_only & ~dacl_granted;
+			unsigned int extra = 0;
+
+			if (is_owner && !owner_rights)
+				ungranted &= ~READ_CONTROL;
+			/* An object deny ACE may limit the group's grant. */
+			if (!obj_deny)
+				extra = dacl_granted & requested;
+			access_bits = (access_bits & ~ungranted) | extra;
+			grp_granted = (grp_granted & ~ungranted) | extra;
+		}
 		/* An object deny ACE could deny the parent's rights */
 		if (!open_max && obj_deny)
 			access_bits = 0;
@@ -1283,19 +1329,16 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 		ace = &sd->aces[i];
 		if (ace->obj_len || !ace->sid->num_subauth)
 			continue;
-		if (!compare_sids(&sid, ace->sid) ||
+		if (smb_sid_equal(&sid, ace->sid) ||
 		    !compare_sids(&sid_unix_NFS_mode, ace->sid)) {
 			found = 1;
 			break;
 		}
-		if (!compare_sids(&sid_owner_rights, ace->sid) &&
-		    !(ace->flags & INHERIT_ONLY_ACE))
-			or_ace = true;
-		if (!compare_sids(&sid_everyone, ace->sid) ||
+		if (smb_sid_equal(&sid_everyone, ace->sid) ||
 		    (authusers &&
-		     !compare_sids(&sid_authusers, ace->sid)))
+		     smb_sid_equal(&sid_authusers, ace->sid)))
 			others_ace = ace;
-		if (!compare_sids(&sid_authusers, ace->sid))
+		if (smb_sid_equal(&sid_authusers, ace->sid))
 			au_ace = true;
 	}
 
@@ -1326,20 +1369,21 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 				    (pa_entry->e_tag == ACL_USER ||
 				     in_group_p(make_kgid(&init_user_ns, id)))) {
 					mode_to_access_flags(pa_entry->e_perm,
-							     0777,
-							     &access_bits);
-					if (!access_bits)
-						access_bits =
-							SET_MINIMUM_RIGHTS;
+							     0777, &bits);
+					if (!bits)
+						bits = SET_MINIMUM_RIGHTS;
 					/*
 					 * Only ACEs for the caller's groups,
 					 * or OWNER RIGHTS for the owner, apply
 					 * here. The POSIX ACL entry does not
 					 * grant an explicitly requested right
 					 * that they deny first in DACL order.
+					 * POSIX mode alone grants none of
+					 * READ_CONTROL, WRITE_DAC, or DELETE.
 					 */
-					access_bits &= ~(grp_denied &
-							 requested);
+					bits &= ~(grp_denied & requested);
+					access_bits &= dacl_only;
+					access_bits |= bits & ~dacl_only;
 					posix_acl_release(posix_acls);
 					goto check_access_bits;
 				}
@@ -1360,7 +1404,7 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 			 * change the DACL unless OWNER RIGHTS applies
 			 * (MS-DTYP 2.5.3.2).
 			 */
-			if (is_owner && !or_ace)
+			if (is_owner && !owner_rights)
 				allowed = READ_CONTROL | WRITE_DAC;
 			/*
 			 * Add what ACEs for the caller's groups, or OWNER
@@ -1393,7 +1437,7 @@ int smb_check_perm_dacl(struct ksmbd_conn *conn, const struct path *path,
 			break;
 		case ACCESS_DENIED_ACE_TYPE:
 		case ACCESS_DENIED_CALLBACK_ACE_TYPE:
-			access_bits = ~ace->mask;
+			access_bits = ~(ace->mask | dacl_only);
 			break;
 		}
 	}
@@ -1402,8 +1446,14 @@ check_access_bits:
 	if (strict) {
 		access_bits &= granted;
 	} else {
-		access_bits |= FILE_READ_ATTRIBUTES | READ_CONTROL |
-			WRITE_DAC | DELETE;
+		access_bits |= FILE_READ_ATTRIBUTES;
+		if (is_owner && !owner_rights)
+			access_bits |= READ_CONTROL | WRITE_DAC;
+		access_bits |= smb_parent_derived_rights(conn, path, uid,
+							 authenticated,
+							 requested & ~access_bits);
+		if (maximal)
+			granted |= access_bits & (READ_CONTROL | WRITE_DAC);
 	}
 
 	if (granted & ~access_bits) {
@@ -1478,7 +1528,8 @@ int set_info_sec(struct ksmbd_conn *conn, struct ksmbd_tree_connect *tcon,
 	fattr.cf_gid = INVALID_GID;
 	fattr.cf_mode = inode->i_mode;
 
-	rc = parse_sec_desc(idmap, pntsd, ntsd_len, &fattr, &sd);
+	rc = parse_sec_desc(idmap, pntsd, ntsd_len, &fattr, &sd,
+			    type_check && !posix_open);
 	if (rc)
 		goto out;
 	if (fattr.cf_posix_mode && !dacl_requested) {
@@ -1486,8 +1537,11 @@ int set_info_sec(struct ksmbd_conn *conn, struct ksmbd_tree_connect *tcon,
 		fattr.cf_mode = inode->i_mode;
 	}
 	if (fattr.cf_posix_mode && !posix_open) {
-		rc = -EOPNOTSUPP;
-		goto out;
+		if (!type_check) {
+			rc = -EOPNOTSUPP;
+			goto out;
+		}
+		fattr.cf_posix_mode = false;
 	}
 
 	/*
@@ -1501,6 +1555,42 @@ int set_info_sec(struct ksmbd_conn *conn, struct ksmbd_tree_connect *tcon,
 		rc = ksmbd_sd_encode(sd, &store, &store_len);
 		if (rc)
 			goto out;
+	}
+
+	/*
+	 * On CREATE, if the DACL is absent (either because DACL_PRESENT
+	 * was not set, or because stripping removed every NFS mode ACE
+	 * without DACL_PROTECTED), return -ENOENT so smb2_open() runs
+	 * DACL inheritance.  When stripping was the cause, apply any
+	 * client-supplied owner/group first; for an originally absent
+	 * DACL these remain unset and notify_change() is skipped.
+	 * Mode changes and ACL removal are skipped to preserve inherited
+	 * POSIX ACLs and S_ISGID.
+	 */
+	if (type_check && sd->dacl == KSMBD_ACL_ABSENT) {
+		newattrs.ia_valid = ATTR_CTIME;
+		if (!uid_eq(fattr.cf_uid, INVALID_UID)) {
+			newattrs.ia_valid |= ATTR_UID;
+			newattrs.ia_uid = fattr.cf_uid;
+		}
+		if (!gid_eq(fattr.cf_gid, INVALID_GID)) {
+			newattrs.ia_valid |= ATTR_GID;
+			newattrs.ia_gid = fattr.cf_gid;
+		}
+		if (newattrs.ia_valid & ~ATTR_CTIME) {
+			rc = mnt_want_write(path->mnt);
+			if (rc)
+				goto out;
+			inode_lock(inode);
+			rc = notify_change(idmap, path->dentry,
+					   &newattrs, NULL);
+			inode_unlock(inode);
+			mnt_drop_write(path->mnt);
+			if (rc)
+				goto out;
+		}
+		rc = -ENOENT;
+		goto out;
 	}
 
 	newattrs.ia_valid = ATTR_CTIME;

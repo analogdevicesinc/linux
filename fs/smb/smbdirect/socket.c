@@ -593,6 +593,13 @@ static void smbdirect_socket_cleanup_work(struct work_struct *work)
 		 * So that the order of ib_drain_qp()
 		 * and rdma_disconnect() is controlled
 		 * by the mutex.
+		 *
+		 * The ib_drain_sq() after a failed post
+		 * runs without the mutex and normally
+		 * before rdma_disconnect(), see
+		 * smbdirect_connection_post_wrs_or_drain().
+		 * cxgb4 and irdma reset the TCP connection
+		 * then instead of closing it in order.
 		 */
 		rdma_lock_handler(sc->rdma.cm_id);
 		/*
@@ -731,8 +738,8 @@ static void smbdirect_socket_destroy(struct smbdirect_socket *sc)
 	 * that still saw SMBDIRECT_SOCKET_CONNECTED needs to be posted
 	 * before the drain below, so that its completion runs while the
 	 * mr is still attached to the socket. An earlier drain from the
-	 * rdma cm event handler doesn't cover that, as such a post can
-	 * still happen after it.
+	 * rdma cm event handler or after a failed post doesn't cover that,
+	 * as such a post can still happen after it.
 	 */
 	smbdirect_connection_wait_mr_io_posts(sc);
 
@@ -811,9 +818,11 @@ static void smbdirect_socket_destroy(struct smbdirect_socket *sc)
 	 * smbdirect_connection_post_send_wr() backs off after its
 	 * re-check, and the drain above completed all posted messages,
 	 * this only makes sure every send_io.pending.count reference is
-	 * dropped before the QP and the memory pools are destroyed. It
-	 * does not block, the send completions run on the CQ workqueue
-	 * and don't take the handler lock we hold here.
+	 * dropped before the QP and the memory pools are destroyed.
+	 *
+	 * A sender whose ib_post_send() failed holds its reference until
+	 * its own ib_drain_sq() returned, so this may sleep until then, see
+	 * smbdirect_connection_post_wrs_or_drain().
 	 */
 	wait_event(sc->send_io.pending.zero_wait_queue,
 		   atomic_read(&sc->send_io.pending.count) == 0);

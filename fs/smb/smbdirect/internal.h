@@ -127,6 +127,9 @@ void smbdirect_connection_idle_timer_work(struct work_struct *work);
 
 u16 smbdirect_connection_grant_recv_credits(struct smbdirect_socket *sc);
 
+int smbdirect_connection_post_wrs_or_drain(struct smbdirect_socket *sc,
+					   const struct ib_send_wr *wr);
+
 int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 				      struct ib_send_wr *wr);
 

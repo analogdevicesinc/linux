@@ -508,6 +508,18 @@ static int smbdirect_connect_negotiate_start(struct smbdirect_socket *sc)
 		send_io->sge[0].lkey);
 
 	/*
+	 * Start with the negotiate timeout and SMBDIRECT_KEEPALIVE_PENDING
+	 * so that the timer will cause a disconnect.
+	 *
+	 * This needs to happen before recv_io is posted, as
+	 * smbdirect_connect_negotiate_recv_work() changes both once the
+	 * response arrived.
+	 */
+	sc->idle.keepalive = SMBDIRECT_KEEPALIVE_PENDING;
+	mod_delayed_work(sc->workqueues.idle, &sc->idle.timer_work,
+			 msecs_to_jiffies(sp->negotiate_timeout_msec));
+
+	/*
 	 * Now post the recv_io buffer in order to get
 	 * the negotiate response
 	 */
@@ -535,14 +547,6 @@ static int smbdirect_connect_negotiate_start(struct smbdirect_socket *sc)
 			SMBDIRECT_DEBUG_ERR_PTR(ret));
 		goto post_send_wr_failed;
 	}
-
-	/*
-	 * start with the negotiate timeout and SMBDIRECT_KEEPALIVE_PENDING
-	 * so that the timer will cause a disconnect.
-	 */
-	sc->idle.keepalive = SMBDIRECT_KEEPALIVE_PENDING;
-	mod_delayed_work(sc->workqueues.idle, &sc->idle.timer_work,
-			 msecs_to_jiffies(sp->negotiate_timeout_msec));
 
 	return 0;
 

@@ -236,11 +236,20 @@ static int ksmbd_tcp_new_connection(struct socket *client_sk)
 	struct tcp_transport *t;
 	struct task_struct *handler;
 
+	/* The connection thread drops this reference when it exits. */
+	if (!try_module_get(THIS_MODULE)) {
+		sock_release(client_sk);
+		if (server_conf.max_connections)
+			atomic_dec(&active_num_conn);
+		return -ENODEV;
+	}
+
 	t = alloc_transport(client_sk);
 	if (!t) {
 		sock_release(client_sk);
 		if (server_conf.max_connections)
 			atomic_dec(&active_num_conn);
+		module_put(THIS_MODULE);
 		return -ENOMEM;
 	}
 
@@ -262,6 +271,7 @@ static int ksmbd_tcp_new_connection(struct socket *client_sk)
 		pr_err("cannot start conn thread\n");
 		rc = PTR_ERR(handler);
 		ksmbd_tcp_disconnect(KSMBD_TRANS(t));
+		module_put(THIS_MODULE);
 	}
 	return rc;
 }
@@ -413,16 +423,13 @@ static int ksmbd_tcp_readv(struct tcp_transport *t, struct kvec *iov_orig,
 	int length = 0;
 	int total_read;
 	unsigned int segs;
-	struct msghdr ksmbd_msg;
+	struct msghdr ksmbd_msg = {};
 	struct kvec *iov;
 	struct ksmbd_conn *conn = KSMBD_TRANS(t)->conn;
 
 	iov = get_conn_iovec(t, nr_segs);
 	if (!iov)
 		return -ENOMEM;
-
-	ksmbd_msg.msg_control = NULL;
-	ksmbd_msg.msg_controllen = 0;
 
 	for (total_read = 0; to_read; total_read += length, to_read -= length) {
 		try_to_freeze();

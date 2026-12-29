@@ -768,7 +768,6 @@ int ksmbd_conn_handler_loop(void *p)
 	int size;
 
 	mutex_init(&conn->srv_mutex);
-	__module_get(THIS_MODULE);
 
 	max_req = server_conf.max_inflight_req;
 	conn->last_active = jiffies;
@@ -889,8 +888,7 @@ recheck:
 	if (default_conn_ops.terminate_fn)
 		default_conn_ops.terminate_fn(conn);
 	t->ops->disconnect(t);
-	module_put(THIS_MODULE);
-	return 0;
+	module_put_and_kthread_exit(0);
 }
 
 void ksmbd_conn_init_server_callbacks(struct ksmbd_conn_ops *ops)

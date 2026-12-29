@@ -34,6 +34,8 @@
 #define IPC_MSG_HASH_BITS	3
 static DEFINE_HASHTABLE(ipc_msg_table, IPC_MSG_HASH_BITS);
 static DECLARE_RWSEM(ipc_msg_table_lock);
+/* Set under ipc_msg_table_lock once the netlink family is unregistered */
+static bool ipc_msg_stopped;
 static DEFINE_MUTEX(startup_lock);
 
 static DEFINE_IDA(ipc_ida);
@@ -280,7 +282,6 @@ static int handle_response(int type, void *payload, size_t sz)
 		if (handle != entry->handle)
 			continue;
 
-		entry->response = NULL;
 		/*
 		 * Response message type value should be equal to
 		 * request message type + 1.
@@ -289,6 +290,12 @@ static int handle_response(int type, void *payload, size_t sz)
 			pr_err("Waiting for IPC type %d, got %d. Ignore.\n",
 			       entry->type + 1, type);
 			continue;
+		}
+
+		if (entry->response) {
+			pr_err("Duplicate IPC response for handle %u. Ignore.\n",
+			       handle);
+			break;
 		}
 
 		entry->response = kvzalloc(sz, KSMBD_DEFAULT_GFP);
@@ -308,9 +315,16 @@ static int handle_response(int type, void *payload, size_t sz)
 	return ret;
 }
 
-static int ipc_server_config_on_startup(struct ksmbd_startup_request *req)
+static int ipc_server_config_on_startup(struct ksmbd_startup_request *req,
+					size_t sz)
 {
 	int ret;
+
+	if (sz < sizeof(*req) || req->ifc_list_sz > sz - sizeof(*req))
+		return -EINVAL;
+	if (req->ifc_list_sz &&
+	    KSMBD_STARTUP_CONFIG_INTERFACES(req)[req->ifc_list_sz - 1] != '\0')
+		return -EINVAL;
 
 	if (!memchr(req->min_prot, '\0', sizeof(req->min_prot)) ||
 	    !memchr(req->max_prot, '\0', sizeof(req->max_prot)) ||
@@ -433,10 +447,10 @@ static int handle_startup_event(struct sk_buff *skb, struct genl_info *info)
 
 		pr_err("Reconnect to a new user space daemon\n");
 	} else {
-		struct ksmbd_startup_request *req;
+		struct nlattr *attr = info->attrs[info->genlhdr->cmd];
+		struct ksmbd_startup_request *req = nla_data(attr);
 
-		req = nla_data(info->attrs[info->genlhdr->cmd]);
-		ret = ipc_server_config_on_startup(req);
+		ret = ipc_server_config_on_startup(req, nla_len(attr));
 		if (ret)
 			goto out;
 		server_queue_ctrl_init_work();
@@ -619,6 +633,15 @@ static void *ipc_msg_send_request(struct ksmbd_ipc_msg *msg, unsigned int handle
 	init_waitqueue_head(&entry.wait);
 
 	down_write(&ipc_msg_table_lock);
+	if (ipc_msg_stopped) {
+		up_write(&ipc_msg_table_lock);
+		/* The daemon still has to free the pipe; no reply can arrive. */
+		if (msg->type == KSMBD_EVENT_RPC_REQUEST &&
+		    (((struct ksmbd_rpc_command *)msg->payload)->flags &
+		     KSMBD_RPC_CLOSE_METHOD))
+			ipc_msg_send(msg);
+		return NULL;
+	}
 	entry.handle = handle;
 	hash_add(ipc_msg_table, &entry.ipc_table_hlist, entry.handle);
 	up_write(&ipc_msg_table_lock);
@@ -630,7 +653,8 @@ static void *ipc_msg_send_request(struct ksmbd_ipc_msg *msg, unsigned int handle
 	}
 
 	ret = wait_event_interruptible_timeout(entry.wait,
-					       entry.response != NULL,
+					       entry.response ||
+					       READ_ONCE(ipc_msg_stopped),
 					       IPC_WAIT_TIMEOUT);
 
 	down_write(&ipc_msg_table_lock);
@@ -1038,8 +1062,18 @@ void ksmbd_rpc_id_free(int handle)
 
 void ksmbd_ipc_release(void)
 {
-	cancel_delayed_work_sync(&ipc_timer_work);
+	struct ipc_msg_table_entry *entry;
+	int bkt;
+
+	/* A startup request can arm the heartbeat until the family is gone. */
 	genl_unregister_family(&ksmbd_genl_family);
+	cancel_delayed_work_sync(&ipc_timer_work);
+
+	/* No response can arrive any more; fail the pending requests. */
+	guard(rwsem_write)(&ipc_msg_table_lock);
+	WRITE_ONCE(ipc_msg_stopped, true);
+	hash_for_each(ipc_msg_table, bkt, entry, ipc_table_hlist)
+		wake_up_interruptible(&entry->wait);
 }
 
 void ksmbd_ipc_soft_reset(void)

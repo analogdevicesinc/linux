@@ -396,7 +396,7 @@ int ksmbd_vfs_read(struct ksmbd_work *work, struct ksmbd_file *fp, size_t count,
 		return nbytes;
 	}
 
-	filp->f_pos = *pos;
+	atomic64_set(&fp->pos, *pos);
 	ksmbd_counter_add(KSMBD_COUNTER_READ_BYTES, (s64)nbytes);
 	return nbytes;
 }
@@ -592,7 +592,7 @@ int ksmbd_vfs_write(struct ksmbd_work *work, struct ksmbd_file *fp,
 		goto out;
 	}
 
-	filp->f_pos = *pos;
+	atomic64_set(&fp->pos, *pos);
 	*written = err;
 	err = 0;
 	if (sync) {
@@ -649,6 +649,18 @@ int ksmbd_vfs_fsync(struct ksmbd_work *work, u64 fid, u64 p_id)
 	return err;
 }
 
+static int ksmbd_vfs_check_delete_access(struct ksmbd_work *work,
+					 const struct path *path)
+{
+	struct ksmbd_user *user = work->sess->user;
+	__le32 daccess = FILE_DELETE_LE;
+
+	/* The parent can grant DELETE through FILE_DELETE_CHILD. */
+	return smb_check_perm_dacl(work->conn, path, &daccess, FILE_DELETE_LE,
+				   user->uid, ksmbd_user_authenticated(user),
+				   false);
+}
+
 /**
  * ksmbd_vfs_remove_file() - vfs helper for smb rmdir or unlink
  * @work:	work
@@ -669,6 +681,10 @@ int ksmbd_vfs_remove_file(struct ksmbd_work *work, const struct path *path)
 		err = -ENOENT;
 		goto out_err;
 	}
+
+	err = ksmbd_vfs_check_delete_access(work, path);
+	if (err)
+		goto out_err;
 
 	idmap = mnt_idmap(path->mnt);
 	if (S_ISDIR(d_inode(path->dentry)->i_mode)) {
@@ -814,31 +830,30 @@ retry:
 		goto out3;
 	}
 
-	/*
-	 * See MS-FSA 2.1.5.15.12.
-	 * An overwrite rename must fail with STATUS_ACCESS_DENIED if the
-	 * existing target still has a non-POSIX open.
-	 */
+	/* Renames to the same file need no target check (MS-FSA 2.1.5.15.12). */
 	if (!(flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) &&
 	    d_inode(rd.new_dentry) &&
-	    d_inode(rd.new_dentry) != d_inode(old_child) &&
-	    ksmbd_has_other_nonposix_open(rd.new_dentry)) {
-		err = -EACCES;
-		goto out3;
-	}
+	    d_inode(rd.new_dentry) != d_inode(old_child)) {
+		struct path target = {
+			.mnt = new_path.mnt,
+			.dentry = rd.new_dentry,
+		};
 
-	/*
-	 * An overwrite rename does not replace a directory or a read-only
-	 * file. A POSIX rename follows the POSIX rules instead.
-	 */
-	if (!old_fp->is_posix_ctxt &&
-	    !(flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) &&
-	    d_inode(rd.new_dentry) &&
-	    d_inode(rd.new_dentry) != d_inode(old_child) &&
-	    (d_is_dir(rd.new_dentry) ||
-	     ksmbd_vfs_is_readonly(work, rd.mnt_idmap, rd.new_dentry))) {
-		err = -EACCES;
-		goto out3;
+		if (ksmbd_has_other_nonposix_open(target.dentry)) {
+			err = -EACCES;
+			goto out3;
+		}
+
+		if (!old_fp->is_posix_ctxt &&
+		    (d_is_dir(target.dentry) ||
+		     ksmbd_vfs_is_readonly(work, rd.mnt_idmap, target.dentry))) {
+			err = -EACCES;
+			goto out3;
+		}
+
+		err = ksmbd_vfs_check_delete_access(work, &target);
+		if (err)
+			goto out3;
 	}
 
 	err = ksmbd_vfs_check_rename_share(old_path);
@@ -1126,7 +1141,7 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
 	struct file *f = fp->filp;
 	const struct cred *saved_cred;
 	loff_t size, pos = 0;
-	char *zero_buf;
+	char *zero_buf = NULL;
 	int err;
 
 	err = file_write_and_wait(f);
@@ -1142,10 +1157,6 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
 	 * reports as holes. Write zeroes into each hole so that clearing the
 	 * sparse attribute leaves the file fully allocated.
 	 */
-	zero_buf = kvzalloc(SZ_64K, GFP_KERNEL);
-	if (!zero_buf)
-		return -ENOMEM;
-
 	saved_cred = override_creds(f->f_cred);
 	while (pos < size) {
 		loff_t data, hole;
@@ -1155,6 +1166,16 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
 			break;
 		if (hole < 0) {
 			err = hole;
+			goto out;
+		}
+
+		/*
+		 * Filling a hole writes file data. FSCTL_SET_SPARSE also takes
+		 * a handle that may only write attributes or append, so check
+		 * for FILE_WRITE_DATA here as for the other data writes.
+		 */
+		if (!(fp->daccess & FILE_WRITE_DATA_LE)) {
+			err = -EACCES;
 			goto out;
 		}
 
@@ -1169,6 +1190,14 @@ int ksmbd_vfs_zero_holes(struct ksmbd_file *fp)
 		if (data <= hole) {
 			err = -EIO;
 			goto out;
+		}
+
+		if (!zero_buf) {
+			zero_buf = kvzalloc(SZ_64K, GFP_KERNEL);
+			if (!zero_buf) {
+				err = -ENOMEM;
+				goto out;
+			}
 		}
 
 		pos = hole;

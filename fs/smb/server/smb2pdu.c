@@ -18,6 +18,7 @@
 #include <linux/filelock.h>
 #include <linux/fileattr.h>
 #include <linux/math.h>
+#include <linux/string_choices.h>
 #include <linux/timekeeping.h>
 #include <linux/unaligned.h>
 #include <linux/vmalloc.h>
@@ -1321,14 +1322,22 @@ smb2_get_name(const char *src, const int maxlen, struct nls_table *local_nls)
 	return name;
 }
 
-/* Link a fully initialized async work item unless the connection is closing. */
+/*
+ * Install the cancel callback of an async work item and link the item, unless
+ * the connection is closing. The callback is installed under request_lock,
+ * because the work is already on conn->requests and an SMB2_CANCEL that names
+ * its MessageId could otherwise see the callback without its argument.
+ */
 static bool ksmbd_conn_link_async_request(struct ksmbd_conn *conn,
-					  struct ksmbd_work *work)
+					  struct ksmbd_work *work,
+					  void (*fn)(void **), void **arg)
 {
 	bool linked = false;
 
 	spin_lock(&conn->request_lock);
 	if (!ksmbd_conn_exiting(conn) && !ksmbd_conn_releasing(conn)) {
+		work->cancel_fn = fn;
+		work->cancel_argv = arg;
 		if (list_empty(&work->async_request_entry))
 			list_add_tail(&work->async_request_entry,
 				      &conn->async_requests);
@@ -1351,14 +1360,10 @@ int setup_async_work(struct ksmbd_work *work, void (*fn)(void **), void **arg)
 	}
 	work->asynchronous = true;
 	work->async_id = id;
-	work->cancel_fn = fn;
-	work->cancel_argv = arg;
 
-	if (!ksmbd_conn_link_async_request(conn, work)) {
+	if (!ksmbd_conn_link_async_request(conn, work, fn, arg)) {
 		work->asynchronous = false;
 		work->async_id = 0;
-		work->cancel_fn = NULL;
-		work->cancel_argv = NULL;
 		ksmbd_release_id(&conn->async_ida, id);
 		return -ESHUTDOWN;
 	}
@@ -1373,15 +1378,25 @@ int setup_async_work(struct ksmbd_work *work, void (*fn)(void **), void **arg)
 void release_async_work(struct ksmbd_work *work)
 {
 	struct ksmbd_conn *conn = work->conn;
+	void **cancel_argv;
 
+	/*
+	 * The work may still be on conn->requests, where an SMB2_CANCEL that
+	 * names its MessageId can find it. Clear the callback under request_lock,
+	 * which smb2_cancel() holds while it runs the callback.
+	 *
+	 * A close runs the callback under fp->f_lock only, so the work must be
+	 * off fp->blocked_works before this function is called.
+	 */
 	spin_lock(&conn->request_lock);
 	list_del_init(&work->async_request_entry);
+	work->cancel_fn = NULL;
+	cancel_argv = work->cancel_argv;
+	work->cancel_argv = NULL;
 	spin_unlock(&conn->request_lock);
 
 	work->asynchronous = 0;
-	work->cancel_fn = NULL;
-	kfree(work->cancel_argv);
-	work->cancel_argv = NULL;
+	kfree(cancel_argv);
 	if (work->async_id) {
 		ksmbd_release_id(&conn->async_ida, work->async_id);
 		work->async_id = 0;
@@ -2058,7 +2073,12 @@ static __le32 deassemble_neg_contexts(struct ksmbd_conn *conn,
 		} else if (pctx->ContextType == SMB2_POSIX_EXTENSIONS_AVAILABLE) {
 			ksmbd_debug(SMB,
 				    "deassemble SMB2_POSIX_EXTENSIONS_AVAILABLE context\n");
-			if (posix_ctxt_seen || clen != POSIX_CTXT_DATA_LEN) {
+			/*
+			 * The tag can be followed by more data in 16 byte
+			 * units, like the optional capabilities.
+			 */
+			if (posix_ctxt_seen || clen < POSIX_CTXT_DATA_LEN ||
+			    clen % POSIX_CTXT_DATA_LEN) {
 				status = STATUS_INVALID_PARAMETER;
 				break;
 			}
@@ -2176,8 +2196,8 @@ int smb2_handle_negotiate(struct ksmbd_work *work)
 			    "RDMA transform negotiation: transport=%s context=%s encryption=%s cipher=0x%04x\n",
 			    conn->transport->ops->rdma_read ? "rdma" : "tcp",
 			    conn->rdma_transform_negotiated ? "present" : "absent",
-			    conn->rdma_transform_ids &
-			    BIT(SMB2_RDMA_TRANSFORM_ENCRYPTION) ? "enabled" : "disabled",
+			    str_enabled_disabled(conn->rdma_transform_ids &
+						 BIT(SMB2_RDMA_TRANSFORM_ENCRYPTION)),
 			    le16_to_cpu(conn->cipher_type));
 
 		rc = init_smb3_11_server(conn);
@@ -2455,6 +2475,21 @@ static struct ksmbd_user *session_user(struct ksmbd_conn *conn,
 	return user;
 }
 
+/*
+ * With "smb3 encryption = mandatory" a guest or anonymous session cannot be
+ * accepted: its session key is all zeroes, so anyone who sees the connection
+ * can derive the encryption keys. A Kerberos login that is mapped to guest is
+ * refused as well. smb2_sess_setup() turns the error into
+ * STATUS_ACCESS_DENIED.
+ */
+static int smb2_check_guest_encryption(struct ksmbd_user *user)
+{
+	if (server_conf.flags & KSMBD_GLOBAL_FLAG_SMB2_ENCRYPTION &&
+	    !ksmbd_user_authenticated(user))
+		return -EKEYREJECTED;
+	return 0;
+}
+
 static int ntlm_authenticate(struct ksmbd_work *work,
 			     struct smb2_sess_setup_req *req,
 			     struct smb2_sess_setup_rsp *rsp,
@@ -2517,6 +2552,11 @@ static int ntlm_authenticate(struct ksmbd_work *work,
 		}
 		ksmbd_free_user(user);
 	} else {
+		rc = smb2_check_guest_encryption(user);
+		if (rc) {
+			ksmbd_free_user(user);
+			return rc;
+		}
 		sess->user = user;
 	}
 
@@ -2634,6 +2674,10 @@ static int krb5_authenticate(struct ksmbd_work *work,
 			retval = -EPERM;
 		goto out;
 	}
+
+	retval = smb2_check_guest_encryption(sess->user);
+	if (retval)
+		goto out;
 
 	*previous_session_id = le64_to_cpu(req->PreviousSessionId);
 
@@ -3163,7 +3207,7 @@ out_err:
 			    !setup_in_progress) {
 				sess->last_active = jiffies;
 				sess->kerberos_expiry = 0;
-				sess->state = SMB2_SESSION_EXPIRED;
+				WRITE_ONCE(sess->state, SMB2_SESSION_EXPIRED);
 			}
 			/*
 			 * Keep the binding session reference until the response is
@@ -3273,9 +3317,13 @@ int smb2_tree_connect(struct ksmbd_work *work)
 		rsp->hdr.Id.SyncId.TreeId = cpu_to_le32(status.tree_conn->id);
 		share = status.tree_conn->share_conf;
 
-		/* A share that requires encryption needs a negotiated SMB3 cipher. */
+		/*
+		 * A share that requires encryption needs a negotiated SMB3
+		 * cipher, and a session that is not a guest or anonymous one.
+		 */
 		if (test_share_config_flag(share, KSMBD_SHARE_FLAG_ENCRYPT_DATA) &&
-		    !smb3_encryption_negotiated(conn)) {
+		    (!smb3_encryption_negotiated(conn) ||
+		     !ksmbd_user_authenticated(sess->user))) {
 			ksmbd_tree_conn_disconnect(sess, status.tree_conn);
 			status.tree_conn = NULL;
 			share = NULL;
@@ -3345,13 +3393,15 @@ out_err1:
 		rsp->ShareFlags |=
 			cpu_to_le32(SMB2_SHAREFLAG_ENCRYPT_DATA);
 
-	rc = ksmbd_iov_pin_rsp(work, rsp, sizeof(struct smb2_tree_connect_rsp));
-	if (rc) {
-		if (status.ret == KSMBD_TREE_CONN_STATUS_OK) {
+	/* smb2_set_err_rsp() adds the response if the tree connect failed */
+	if (status.ret == KSMBD_TREE_CONN_STATUS_OK) {
+		rc = ksmbd_iov_pin_rsp(work, rsp,
+				       sizeof(struct smb2_tree_connect_rsp));
+		if (rc) {
 			ksmbd_tree_conn_disconnect(sess, status.tree_conn);
 			status.tree_conn = NULL;
+			status.ret = KSMBD_TREE_CONN_STATUS_NOMEM;
 		}
-		status.ret = KSMBD_TREE_CONN_STATUS_NOMEM;
 	}
 
 	if (!IS_ERR(treename))
@@ -3584,7 +3634,7 @@ int smb2_session_logoff(struct ksmbd_work *work)
 
 	down_write(&conn->session_lock);
 	sess->kerberos_expiry = 0;
-	sess->state = SMB2_SESSION_EXPIRED;
+	WRITE_ONCE(sess->state, SMB2_SESSION_EXPIRED);
 	up_write(&conn->session_lock);
 
 	ksmbd_all_conn_set_status(sess, KSMBD_SESS_NEED_SETUP);
@@ -4128,7 +4178,8 @@ static int smb2_creat(struct ksmbd_work *work,
 
 static int smb2_create_sd_buffer(struct ksmbd_work *work,
 				 struct smb2_create_req *req,
-				 const struct path *path)
+				 const struct path *path,
+				 bool posix_open)
 {
 	struct create_context *context;
 	struct smb_ntsd *pntsd;
@@ -4148,7 +4199,7 @@ static int smb2_create_sd_buffer(struct ksmbd_work *work,
 	/* parse_sec_desc() refuses a length shorter than the SD header */
 	pntsd = smb2_context_data(context);
 	return set_info_sec(work->conn, work->tcon, path, pntsd,
-			    le32_to_cpu(context->DataLength), true, true, true);
+			    le32_to_cpu(context->DataLength), true, posix_open, true);
 }
 
 static int ksmbd_acls_fattr(struct smb_fattr *fattr,
@@ -4725,10 +4776,11 @@ int smb2_open(struct ksmbd_work *work)
 	bool file_present = false, created = false, already_permitted = false;
 	bool app_instance_id_checked = false, app_instance_closed;
 	bool stream_created = false, overwrite = false;
+	bool attrib_only, supersede;
 	int share_ret, need_truncate = 0;
 	u64 time, alloc_size = 0;
 	umode_t posix_mode = 0;
-	__le32 daccess, maximal_access = 0, file_attrs = 0;
+	__le32 requested, daccess, maximal_access = 0, file_attrs = 0;
 	u32 dos_attr;
 	int iov_len = 0;
 
@@ -5196,7 +5248,18 @@ resolve_path:
 		goto err_out;
 	}
 
-	daccess = smb_map_generic_desired_access(req->DesiredAccess);
+	requested = smb_map_generic_desired_access(req->DesiredAccess);
+	attrib_only = !(req->DesiredAccess & ~(FILE_READ_ATTRIBUTES_LE |
+					      FILE_WRITE_ATTRIBUTES_LE |
+					      FILE_SYNCHRONIZE_LE));
+	/*
+	 * Check DELETE for FILE_SUPERSEDE even when the client did not
+	 * ask for it on the handle (MS-FSA 2.1.5.1.2).
+	 */
+	supersede = file_present && !stream_name && !attrib_only &&
+		    req->CreateDisposition == FILE_SUPERSEDE_LE &&
+		    !S_ISDIR(d_inode(path.dentry)->i_mode);
+	daccess = requested | (supersede ? FILE_DELETE_LE : 0);
 
 	/*
 	 * Read the existing file's attributes once for the checks below. A
@@ -5253,7 +5316,7 @@ resolve_path:
 		goto err_out;
 	}
 
-	if (file_present && !(req->CreateOptions & FILE_DELETE_ON_CLOSE_LE)) {
+	if (file_present) {
 		rc = smb_check_perm_dacl(conn, &path, &daccess,
 					 req->DesiredAccess,
 					 sess->user->uid,
@@ -5261,7 +5324,8 @@ resolve_path:
 		if (rc)
 			goto err_out;
 
-		if (maximal_access_ctxt) {
+		if (maximal_access_ctxt &&
+		    !(req->CreateOptions & FILE_DELETE_ON_CLOSE_LE)) {
 			maximal_access = FILE_MAXIMAL_ACCESS_LE;
 			rc = smb_check_perm_dacl(conn, &path, &maximal_access,
 						 0, sess->user->uid,
@@ -5295,8 +5359,8 @@ resolve_path:
 		maximal_access = daccess;
 	}
 
-	/* MAXIMUM_ALLOWED may not have granted the requested DELETE */
-	if (req->CreateOptions & FILE_DELETE_ON_CLOSE_LE &&
+	/* MAXIMUM_ALLOWED may not grant DELETE. */
+	if ((supersede || (req->CreateOptions & FILE_DELETE_ON_CLOSE_LE)) &&
 	    !(daccess & FILE_DELETE_LE)) {
 		rc = -EACCES;
 		goto err_out;
@@ -5458,7 +5522,9 @@ resolve_path:
 
 	fp->cdoption = req->CreateDisposition;
 	fp->create_file_attributes = req->FileAttributes;
-	fp->daccess = daccess;
+	fp->implied_delete = supersede &&
+		!(requested & (FILE_DELETE_LE | FILE_MAXIMAL_ACCESS_LE));
+	fp->daccess = fp->implied_delete ? daccess & ~FILE_DELETE_LE : daccess;
 	fp->saccess = req->ShareAccess;
 	fp->coption = req->CreateOptions;
 
@@ -5480,15 +5546,18 @@ resolve_path:
 		if (posix_acl_rc)
 			ksmbd_debug(SMB, "inherit posix acl failed : %d\n", posix_acl_rc);
 
-		rc = smb2_create_sd_buffer(work, req, &path);
+		rc = smb2_create_sd_buffer(work, req, &path, posix_ctxt);
 		if (rc && rc != -ENOENT)
 			goto err_out;
 
 		if (rc == -ENOENT) {
 			if (test_share_config_flag(work->tcon->share_conf,
 						   KSMBD_SHARE_FLAG_ACL_XATTR)) {
-				rc = smb_inherit_dacl(conn, &path, sess->user->uid,
-						      sess->user->gid);
+				rc = smb_inherit_dacl(conn, &path,
+					from_kuid(&init_user_ns,
+						vfsuid_into_kuid(i_uid_into_vfsuid(idmap, inode))),
+					from_kgid(&init_user_ns,
+						vfsgid_into_kgid(i_gid_into_vfsgid(idmap, inode))));
 			}
 			if (rc) {
 				if (posix_acl_rc)
@@ -5551,8 +5620,7 @@ resolve_path:
 		file_info = FILE_CREATED;
 	}
 
-	fp->attrib_only = !(req->DesiredAccess & ~(FILE_READ_ATTRIBUTES_LE |
-			FILE_WRITE_ATTRIBUTES_LE | FILE_SYNCHRONIZE_LE));
+	fp->attrib_only = attrib_only;
 	need_truncate = !S_ISDIR(file_inode(filp)->i_mode) &&
 			open_flags & O_TRUNC && !fp->attrib_only && !stream_name;
 	/*
@@ -5569,10 +5637,7 @@ resolve_path:
 	fp->is_posix_ctxt = posix_ctxt;
 	fp->posix_append = posix_ctxt && !!(open_flags & O_APPEND);
 
-	/* fp should be searchable through ksmbd_inode.m_fp_list
-	 * after daccess, saccess, attrib_only, implied_write, and
-	 * stream are initialized.
-	 */
+	/* Set up the stream and sharing state before other opens see fp. */
 	down_write(&fp->f_ci->m_lock);
 	list_add(&fp->node, &fp->f_ci->m_fp_list);
 	up_write(&fp->f_ci->m_lock);
@@ -6709,6 +6774,7 @@ struct smb2_query_dir_private {
 
 	struct ksmbd_dir_info	*d_info;
 	int			info_level;
+	int			suffix_len;
 };
 
 static int process_query_dir_entries(struct smb2_query_dir_private *priv)
@@ -6966,8 +7032,15 @@ static bool __query_dir(struct dir_context *ctx, const char *name, int namlen,
 	if (ksmbd_share_veto_filename_len(priv->work->tcon->share_conf, name,
 					  namlen))
 		return true;
-	if (!match_pattern(name, namlen, priv->search_pattern))
+	if (priv->suffix_len) {
+		int len = priv->suffix_len;
+
+		if (namlen < len ||
+		    strncasecmp(name + (namlen - len), priv->search_pattern + 1, len))
+			return true;
+	} else if (!match_pattern(name, namlen, priv->search_pattern)) {
 		return true;
+	}
 
 	d_info->name		= name;
 	d_info->name_len	= namlen;
@@ -7155,6 +7228,9 @@ int smb2_query_dir(struct ksmbd_work *work)
 	query_dir_private.dir_fp		= dir_fp;
 	query_dir_private.d_info		= &d_info;
 	query_dir_private.info_level		= req->FileInformationClass;
+	/* A single leading '*' anchors the literal suffix at the end. */
+	if (srch_ptr[0] == '*' && !strpbrk(srch_ptr + 1, "*?"))
+		query_dir_private.suffix_len = strlen(srch_ptr + 1);
 	dir_fp->readdir_data.private		= &query_dir_private;
 	set_ctx_actor(&dir_fp->readdir_data.ctx, __query_dir);
 again:
@@ -7707,7 +7783,8 @@ static int get_file_all_info(struct ksmbd_work *work,
 	file_info->EASize = 0;
 	file_info->AccessFlags = fp->daccess;
 	if (ksmbd_stream_fd(fp) == false)
-		file_info->CurrentByteOffset = cpu_to_le64(fp->filp->f_pos);
+		file_info->CurrentByteOffset =
+			cpu_to_le64(atomic64_read(&fp->pos));
 	else
 		file_info->CurrentByteOffset = cpu_to_le64(fp->stream.pos);
 	file_info->Mode = fp->coption;
@@ -8059,7 +8136,8 @@ static void get_file_position_info(struct smb2_query_info_rsp *rsp,
 
 	file_info = (struct smb2_file_pos_info *)rsp->Buffer;
 	if (ksmbd_stream_fd(fp) == false)
-		file_info->CurrentByteOffset = cpu_to_le64(fp->filp->f_pos);
+		file_info->CurrentByteOffset =
+			cpu_to_le64(atomic64_read(&fp->pos));
 	else
 		file_info->CurrentByteOffset = cpu_to_le64(fp->stream.pos);
 
@@ -9215,6 +9293,13 @@ static int smb2_create_link(struct ksmbd_work *work,
 	}
 
 	ksmbd_debug(SMB, "link name is %s\n", link_name);
+	if (ksmbd_share_veto_filename(share, link_name)) {
+		rc = -ENOENT;
+		ksmbd_debug(SMB, "Can't create link with vetoed name: %s\n",
+			    link_name);
+		goto out;
+	}
+
 	target_name = file_path(filp, pathname, PATH_MAX);
 	if (IS_ERR(target_name)) {
 		rc = -EINVAL;
@@ -9230,7 +9315,7 @@ static int smb2_create_link(struct ksmbd_work *work,
 	} else {
 		if (file_info->ReplaceIfExists) {
 			rc = ksmbd_vfs_remove_file(work, &path);
-			if (rc) {
+			if (rc && rc != -EACCES && rc != -ENOMEM) {
 				rc = -EINVAL;
 				ksmbd_debug(SMB, "cannot delete %s\n",
 					    link_name);
@@ -9563,7 +9648,7 @@ static int set_file_position_info(struct ksmbd_file *fp,
 	}
 
 	if (ksmbd_stream_fd(fp) == false)
-		fp->filp->f_pos = current_byte_offset;
+		atomic64_set(&fp->pos, current_byte_offset);
 	else {
 		if (current_byte_offset > XATTR_SIZE_MAX)
 			current_byte_offset = XATTR_SIZE_MAX;
