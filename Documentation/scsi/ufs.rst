@@ -200,9 +200,9 @@ UFS specifications can be found at:
 5. UFS Reference Clock Frequency configuration
 ==============================================
 
-Devicetree can define a clock named "ref_clk" under the UFS controller node
-to specify the intended reference clock frequency for the UFS storage
-parts. ACPI-based system can specify the frequency using ACPI
+Devicetree can define a clock named "ref" (or the legacy "ref_clk") under the
+UFS controller node to specify the intended reference clock frequency for
+the UFS storage parts. ACPI-based system can specify the frequency using ACPI
 Device-Specific Data property named "ref-clk-freq". In both ways the value
 is interpreted as frequency in Hz and must match one of the values given in
 the UFS specification. UFS subsystem will attempt to read the value when

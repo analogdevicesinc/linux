@@ -10,6 +10,7 @@
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/math.h>
 #include <linux/sched/mm.h>
 #include <ufs/ufshcd.h>
 #include <ufs/unipro.h>
@@ -17,6 +18,7 @@
 
 #define TX_EQ_SETTING_MASK		0x7
 #define TX_EQ_SETTINGS_VALID_BIT	BIT(15)
+#define TX_EQTR_MEAS_LOOPS_MAX		100
 
 static bool use_adaptive_txeq;
 module_param(use_adaptive_txeq, bool, 0644);
@@ -65,6 +67,20 @@ MODULE_PARM_DESC(retrieve_txeq_setting, "Retrieve TX Equalization settings from 
 static bool store_txeq_setting = true;
 module_param(store_txeq_setting, bool, 0644);
 MODULE_PARM_DESC(store_txeq_setting, "Store the optimal TX Equalization settings to qTxEQGnSettings and wTxEQGnSettingsExt Attributes (default: true)");
+
+static int txeq_meas_loops_set(const char *val, const struct kernel_param *kp)
+{
+	return param_set_uint_minmax(val, kp, 1, TX_EQTR_MEAS_LOOPS_MAX);
+}
+
+static const struct kernel_param_ops txeq_meas_loops_ops = {
+	.set = txeq_meas_loops_set,
+	.get = param_get_uint,
+};
+
+static unsigned int txeq_meas_loops = 1;
+module_param_cb(txeq_meas_loops, &txeq_meas_loops_ops, &txeq_meas_loops, 0644);
+MODULE_PARM_DESC(txeq_meas_loops, "Number of measurement iterations per TX EQ setting during TX EQTR (default: 1, range: 1-100)");
 
 /*
  * ufs_tx_eq_preset - Table of minimum required list of presets.
@@ -411,28 +427,52 @@ int ufshcd_apply_tx_eq_settings(struct ufs_hba *hba,
 EXPORT_SYMBOL_GPL(ufshcd_apply_tx_eq_settings);
 
 /**
+ * struct tx_eqtr_fom_accum - Per-direction Figure-of-Merit measurement accumulator
+ * @fom_sum: Sum of FOM values accumulated across measurement loops
+ * @precode_en: Whether any iteration requested pre-coding
+ */
+struct tx_eqtr_fom_accum {
+	u32 fom_sum[UFS_MAX_LANES];
+	bool precode_en[UFS_MAX_LANES];
+};
+
+/**
+ * struct tx_eqtr_fom_meas - Per-setting TX EQTR FOM measurement accumulators
+ * @host: Host TX FOM accumulator for the current TX EQ setting
+ * @device: Device TX FOM accumulator for the current TX EQ setting
+ */
+struct tx_eqtr_fom_meas {
+	struct tx_eqtr_fom_accum host;
+	struct tx_eqtr_fom_accum device;
+};
+
+/**
  * ufshcd_evaluate_tx_eqtr_fom - Evaluate TX EQTR FOM results
  * @hba: per adapter instance
  * @pwr_mode: target power mode containing gear and rate information
  * @eqtr_data: TX EQTR data structure
  * @h_iter: host TX EQTR iterator data structure
  * @d_iter: device TX EQTR iterator data structure
+ * @fom_meas: per-setting TX EQTR FOM measurement accumulators
  *
- * Evaluate TX EQTR FOM results, update host and device TX EQTR data accordingy
- * if FOM have been improved compared to previous iteration, and record TX EQTR
- * FOM results.
+ * Evaluate TX EQTR FOM results, update host and device TX EQTR data when a
+ * TX EQ setting achieves a higher accumulated FOM sum in @fom_meas with a
+ * non-zero averaged FOM, and record TX EQTR FOM results.
  */
 static void ufshcd_evaluate_tx_eqtr_fom(struct ufs_hba *hba,
 					struct ufs_pa_layer_attr *pwr_mode,
 					struct ufshcd_tx_eqtr_data *eqtr_data,
 					struct tx_eqtr_iter *h_iter,
-					struct tx_eqtr_iter *d_iter)
+					struct tx_eqtr_iter *d_iter,
+					const struct tx_eqtr_fom_meas *fom_meas)
 {
 	u8 preshoot, deemphasis, fom_value;
 	bool precode_en;
 	int lane;
 
 	for (lane = 0; h_iter->is_updated && lane < pwr_mode->lane_tx; lane++) {
+		u32 fom_sum = fom_meas->host.fom_sum[lane];
+
 		preshoot = h_iter->preshoot;
 		deemphasis = h_iter->deemphasis;
 		fom_value = h_iter->fom[lane] & RX_FOM_VALUE_MASK;
@@ -442,18 +482,21 @@ static void ufshcd_evaluate_tx_eqtr_fom(struct ufs_hba *hba,
 		eqtr_data->host_fom[lane][preshoot][deemphasis] = h_iter->fom[lane];
 
 		/* Check if FOM has been improved for host's TX Lanes */
-		if (fom_value > eqtr_data->host[lane].fom_val) {
+		if (fom_value && fom_sum > eqtr_data->best_host_fom_sum[lane]) {
+			eqtr_data->best_host_fom_sum[lane] = fom_sum;
 			eqtr_data->host[lane].preshoot = preshoot;
 			eqtr_data->host[lane].deemphasis = deemphasis;
 			eqtr_data->host[lane].fom_val = fom_value;
 			eqtr_data->host[lane].precode_en = precode_en;
 		}
 
-		dev_dbg(hba->dev, "TX EQTR: Host TX Lane %d: PreShoot %u, DeEmphasis %u, FOM value %u, PreCodeEn %d\n",
-			lane, preshoot, deemphasis, fom_value, precode_en);
+		dev_dbg(hba->dev, "TX EQTR: Host TX Lane %d: PreShoot %u, DeEmphasis %u, FOM sum %u, FOM value %u, PreCodeEn %d\n",
+			lane, preshoot, deemphasis, fom_sum, fom_value, precode_en);
 	}
 
 	for (lane = 0; d_iter->is_updated && lane < pwr_mode->lane_rx; lane++) {
+		u32 fom_sum = fom_meas->device.fom_sum[lane];
+
 		preshoot = d_iter->preshoot;
 		deemphasis = d_iter->deemphasis;
 		fom_value = d_iter->fom[lane] & RX_FOM_VALUE_MASK;
@@ -463,15 +506,16 @@ static void ufshcd_evaluate_tx_eqtr_fom(struct ufs_hba *hba,
 		eqtr_data->device_fom[lane][preshoot][deemphasis] = d_iter->fom[lane];
 
 		/* Check if FOM has been improved for Device's TX Lanes */
-		if (fom_value > eqtr_data->device[lane].fom_val) {
+		if (fom_value && fom_sum > eqtr_data->best_device_fom_sum[lane]) {
+			eqtr_data->best_device_fom_sum[lane] = fom_sum;
 			eqtr_data->device[lane].preshoot = preshoot;
 			eqtr_data->device[lane].deemphasis = deemphasis;
 			eqtr_data->device[lane].fom_val = fom_value;
 			eqtr_data->device[lane].precode_en = precode_en;
 		}
 
-		dev_dbg(hba->dev, "TX EQTR: Device TX Lane %d: PreShoot %u, DeEmphasis %u, FOM value %u, PreCodeEn %d\n",
-			lane, preshoot, deemphasis, fom_value, precode_en);
+		dev_dbg(hba->dev, "TX EQTR: Device TX Lane %d: PreShoot %u, DeEmphasis %u, FOM sum %u, FOM value %u, PreCodeEn %d\n",
+			lane, preshoot, deemphasis, fom_sum, fom_value, precode_en);
 	}
 }
 
@@ -1056,6 +1100,125 @@ ufshcd_update_tx_eq_params(struct ufshcd_tx_eq_params *params,
 }
 
 /**
+ * ufshcd_accumulate_tx_eqtr_fom - Accumulate per-run RX_FOM readings
+ * @iter: TX EQTR iterator holding the latest RX_FOM readings
+ * @accum: per-direction FOM accumulator to update
+ * @num_lanes: number of active lanes
+ *
+ * Add the FOM value from @iter into @accum for each active lane and latch
+ * pre-coding if requested by any measurement run.
+ */
+static void ufshcd_accumulate_tx_eqtr_fom(const struct tx_eqtr_iter *iter,
+					  struct tx_eqtr_fom_accum *accum,
+					  int num_lanes)
+{
+	int lane;
+
+	if (!iter->is_updated)
+		return;
+
+	for (lane = 0; lane < num_lanes; lane++) {
+		accum->fom_sum[lane] += iter->fom[lane] & RX_FOM_VALUE_MASK;
+		if (iter->fom[lane] & RX_FOM_PRECODING_EN_BIT)
+			accum->precode_en[lane] = true;
+	}
+}
+
+/**
+ * ufshcd_finalize_tx_eqtr_fom - Compute rounded average RX_FOM from accumulator
+ * @iter: TX EQTR iterator to populate with averaged RX_FOM values
+ * @accum: per-direction FOM accumulator
+ * @num_lanes: number of active lanes
+ * @meas_loops: number of measurement iterations accumulated
+ *
+ * Write the rounded average FOM value and latched pre-coding bit back to
+ * @iter in RX_FOM format for storage in ufshcd_tx_eqtr_data and debugfs.
+ */
+static void ufshcd_finalize_tx_eqtr_fom(struct tx_eqtr_iter *iter,
+					const struct tx_eqtr_fom_accum *accum,
+					int num_lanes, unsigned int meas_loops)
+{
+	int lane;
+
+	if (!iter->is_updated)
+		return;
+
+	for (lane = 0; lane < num_lanes; lane++) {
+		u8 avg_fom = DIV_ROUND_CLOSEST(accum->fom_sum[lane], meas_loops);
+
+		iter->fom[lane] = avg_fom |
+			(accum->precode_en[lane] ? RX_FOM_PRECODING_EN_BIT : 0);
+	}
+}
+
+/**
+ * ufshcd_measure_tx_eqtr_fom - Measure and average TX EQTR FOM for a setting
+ * @hba: per adapter instance
+ * @pwr_mode: target power mode containing gear and rate information
+ * @preshoot: PreShoot setting value
+ * @deemphasis: DeEmphasis setting value
+ * @meas_loops: number of measurement iterations to accumulate
+ * @h_iter: host TX EQTR iterator data structure
+ * @d_iter: device TX EQTR iterator data structure
+ * @fom_meas: per-setting TX EQTR FOM measurement accumulators
+ *
+ * Repeat TX EQTR steps 3-5 (apply settings, trigger UIC TX EQTR, read RX_FOM)
+ * @meas_loops times for the current TX EQ setting, accumulating raw FOM sums
+ * and pre-coding requests in @fom_meas and writing the rounded average FOM
+ * back to @h_iter and @d_iter.
+ *
+ * Return: 0 on success, non-zero error code otherwise
+ */
+static int ufshcd_measure_tx_eqtr_fom(struct ufs_hba *hba,
+				      struct ufs_pa_layer_attr *pwr_mode,
+				      u8 preshoot, u8 deemphasis,
+				      unsigned int meas_loops,
+				      struct tx_eqtr_iter *h_iter,
+				      struct tx_eqtr_iter *d_iter,
+				      struct tx_eqtr_fom_meas *fom_meas)
+{
+	u32 gear = pwr_mode->gear_tx;
+	unsigned int run;
+	int ret;
+
+	memset(fom_meas, 0, sizeof(*fom_meas));
+
+	for (run = 0; run < meas_loops; run++) {
+		/* Apply TX EQTR settings */
+		ret = ufshcd_apply_tx_eqtr_settings(hba, pwr_mode, h_iter, d_iter);
+		if (ret) {
+			dev_err(hba->dev, "Failed to apply TX EQTR settings (PreShoot %u, DeEmphasis %u, run %u): %d\n",
+				preshoot, deemphasis, run, ret);
+			return ret;
+		}
+
+		/* Trigger UIC TX EQTR */
+		ret = ufshcd_uic_tx_eqtr(hba, gear);
+		if (ret) {
+			dev_err(hba->dev, "Failed to trigger UIC TX EQTR for target gear %u (run %u): %d\n",
+				gear, run, ret);
+			return ret;
+		}
+
+		/* Get FOM */
+		ret = ufshcd_get_rx_fom(hba, pwr_mode, h_iter, d_iter);
+		if (ret) {
+			dev_err(hba->dev, "Failed to get RX_FOM (run %u): %d\n",
+				run, ret);
+			return ret;
+		}
+
+		ufshcd_accumulate_tx_eqtr_fom(h_iter, &fom_meas->host, pwr_mode->lane_tx);
+		ufshcd_accumulate_tx_eqtr_fom(d_iter, &fom_meas->device, pwr_mode->lane_rx);
+	}
+
+	ufshcd_finalize_tx_eqtr_fom(h_iter, &fom_meas->host, pwr_mode->lane_tx, meas_loops);
+	ufshcd_finalize_tx_eqtr_fom(d_iter, &fom_meas->device, pwr_mode->lane_rx, meas_loops);
+
+	return 0;
+}
+
+/**
  * __ufshcd_tx_eqtr - TX Equalization Training (EQTR) procedure
  * @hba: per adapter instance
  * @params: TX EQ parameters data structure
@@ -1074,6 +1237,8 @@ static int __ufshcd_tx_eqtr(struct ufs_hba *hba,
 {
 	struct ufshcd_tx_eqtr_data *eqtr_data  __free(kfree) =
 		kzalloc_obj(*eqtr_data);
+	unsigned int meas_loops = READ_ONCE(txeq_meas_loops);
+	struct tx_eqtr_fom_meas fom_meas;
 	struct tx_eqtr_iter h_iter = {};
 	struct tx_eqtr_iter d_iter = {};
 	u32 gear = pwr_mode->gear_tx;
@@ -1084,9 +1249,9 @@ static int __ufshcd_tx_eqtr(struct ufs_hba *hba,
 	if (!eqtr_data)
 		return -ENOMEM;
 
-	dev_info(hba->dev, "Start TX EQTR procedure for HS-G%u, Rate-%s, RX Lanes: %u, TX Lanes: %u\n",
+	dev_info(hba->dev, "Start TX EQTR procedure for HS-G%u, Rate-%s, RX Lanes: %u, TX Lanes: %u, Loops: %u\n",
 		 gear, ufs_hs_rate_to_str(pwr_mode->hs_rate),
-		 pwr_mode->lane_rx, pwr_mode->lane_tx);
+		 pwr_mode->lane_rx, pwr_mode->lane_tx, meas_loops);
 
 	start = ktime_get();
 
@@ -1110,31 +1275,16 @@ static int __ufshcd_tx_eqtr(struct ufs_hba *hba,
 			if (!tx_eqtr_iter_update(preshoot, deemphasis, &h_iter, &d_iter))
 				continue;
 
-			/* Step 3 - Apply TX EQTR settings */
-			ret = ufshcd_apply_tx_eqtr_settings(hba, pwr_mode, &h_iter, &d_iter);
-			if (ret) {
-				dev_err(hba->dev, "Failed to apply TX EQTR settings (PreShoot %u, DeEmphasis %u): %d\n",
-					preshoot, deemphasis, ret);
+			/* Steps 3-5: apply settings, trigger UIC TX EQTR, get FOM */
+			ret = ufshcd_measure_tx_eqtr_fom(hba, pwr_mode,
+							 preshoot, deemphasis,
+							 meas_loops, &h_iter,
+							 &d_iter, &fom_meas);
+			if (ret)
 				return ret;
-			}
 
-			/* Step 4 - Trigger UIC TX EQTR */
-			ret = ufshcd_uic_tx_eqtr(hba, gear);
-			if (ret) {
-				dev_err(hba->dev, "Failed to trigger UIC TX EQTR for target gear %u: %d\n",
-					gear, ret);
-				return ret;
-			}
-
-			/* Step 5 - Get FOM */
-			ret = ufshcd_get_rx_fom(hba, pwr_mode, &h_iter, &d_iter);
-			if (ret) {
-				dev_err(hba->dev, "Failed to get RX_FOM: %d\n",
-					ret);
-				return ret;
-			}
-
-			ufshcd_evaluate_tx_eqtr_fom(hba, pwr_mode, eqtr_data, &h_iter, &d_iter);
+			ufshcd_evaluate_tx_eqtr_fom(hba, pwr_mode, eqtr_data,
+						    &h_iter, &d_iter, &fom_meas);
 		}
 	}
 

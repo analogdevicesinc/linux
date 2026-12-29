@@ -314,22 +314,16 @@ static int ufshcd_mcq_get_tag(struct ufs_hba *hba, struct cq_entry *cqe)
 
 static void ufshcd_mcq_compl_cqe(struct ufs_hba *hba, struct cq_entry *cqe)
 {
-	int tag = ufshcd_mcq_get_tag(hba, cqe);
+	u64 addr = le64_to_cpu(cqe->command_desc_base_addr);
 
-	ufshcd_compl_one_cqe(hba, tag, cqe);
+	if (addr & CQE_UCD_BA)
+		ufshcd_compl_one_cqe(hba, ufshcd_mcq_get_tag(hba, cqe), cqe);
+	else
+		dev_err_ratelimited(hba->dev,
+				    "Abnormal CQ entry! command_desc_base_addr = %#llx\n",
+				    addr);
 	/* After processing the CQE, mark it as an empty (invalid) entry. */
 	cqe->command_desc_base_addr = 0;
-}
-
-static void ufshcd_mcq_process_cqe(struct ufs_hba *hba,
-				   struct ufs_hw_queue *hwq)
-{
-	struct cq_entry *cqe = ufshcd_mcq_cur_cqe(hwq);
-
-	if (cqe->command_desc_base_addr)
-		ufshcd_mcq_compl_cqe(hba, cqe);
-	else
-		dev_err(hba->dev, "Abnormal CQ entry!\n");
 }
 
 /*
@@ -367,7 +361,7 @@ unsigned long ufshcd_mcq_poll_cqe_lock(struct ufs_hba *hba,
 	spin_lock_irqsave(&hwq->cq_lock, flags);
 	ufshcd_mcq_update_cq_tail_slot(hwq);
 	while (!ufshcd_mcq_is_cq_empty(hwq)) {
-		ufshcd_mcq_process_cqe(hba, hwq);
+		ufshcd_mcq_compl_cqe(hba, ufshcd_mcq_cur_cqe(hwq));
 		ufshcd_mcq_inc_cq_head_slot(hwq);
 		completed_reqs++;
 	}

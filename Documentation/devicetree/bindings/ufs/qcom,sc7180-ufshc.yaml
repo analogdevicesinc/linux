@@ -37,6 +37,11 @@ properties:
     oneOf:
       - items:
           - enum:
+              - qcom,camano-ufshc
+          - const: qcom,milos-ufshc
+          - const: qcom,ufshc
+      - items:
+          - enum:
               - qcom,x1e80100-ufshc
           - const: qcom,sm8550-ufshc
           - const: qcom,ufshc

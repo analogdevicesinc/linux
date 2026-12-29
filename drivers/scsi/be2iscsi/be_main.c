@@ -240,7 +240,7 @@ completion_check:
 	}
 	/* get a task ref till FW processes the req for the ICD used */
 	if (!iscsi_get_task(abrt_task)) {
-		spin_unlock(&session->back_lock);
+		spin_unlock_bh(&session->back_lock);
 		/* We are just about to call iscsi_free_task so wait for it. */
 		udelay(5);
 		goto completion_check;

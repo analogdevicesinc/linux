@@ -232,7 +232,7 @@ static int ufs_starfive_hce_enable_notify(struct ufs_hba *hba,
 	return 0;
 }
 
-static struct ufs_hba_variant_ops ufs_hba_vops = {
+static const struct ufs_hba_variant_ops ufs_hba_vops = {
 	.name                   = "ufs_starfive_platform",
 	.init			= ufs_starfive_init,
 	.exit			= ufs_starfive_exit,

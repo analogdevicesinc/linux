@@ -20,6 +20,7 @@
 #include <linux/debugfs.h>
 #include <linux/msi.h>
 #include <linux/pm_runtime.h>
+#include <linux/string.h>
 #include <linux/dma-direction.h>
 #include <scsi/scsi_device.h>
 #include <scsi/scsi_host.h>
@@ -258,6 +259,17 @@ struct ufs_clk_info {
 	bool enabled;
 };
 
+/**
+ * ufshcd_is_ref_clk_name - check if a clock name is the device reference clock
+ * @name: clock name from devicetree
+ *
+ * Returns: true for "ref" or the legacy "ref_clk" name, false otherwise.
+ */
+static inline bool ufshcd_is_ref_clk_name(const char *name)
+{
+	return !strcmp(name, "ref") || !strcmp(name, "ref_clk");
+}
+
 enum ufs_notify_change_status {
 	PRE_CHANGE,
 	POST_CHANGE,
@@ -318,12 +330,16 @@ struct ufshcd_tx_eq_settings {
  * @device: Optimal TX EQ settings identified for device TX Lanes during TX EQTR
  * @host_fom: Host TX EQTR FOM record
  * @device_fom: Device TX EQTR FOM record
+ * @best_host_fom_sum: Highest accumulated FOM sum per host TX lane
+ * @best_device_fom_sum: Highest accumulated FOM sum per device TX lane
  */
 struct ufshcd_tx_eqtr_data {
 	struct ufshcd_tx_eq_settings host[UFS_MAX_LANES];
 	struct ufshcd_tx_eq_settings device[UFS_MAX_LANES];
 	u8 host_fom[UFS_MAX_LANES][TX_HS_NUM_PRESHOOT][TX_HS_NUM_DEEMPHASIS];
 	u8 device_fom[UFS_MAX_LANES][TX_HS_NUM_PRESHOOT][TX_HS_NUM_DEEMPHASIS];
+	u32 best_host_fom_sum[UFS_MAX_LANES];
+	u32 best_device_fom_sum[UFS_MAX_LANES];
 };
 
 /**

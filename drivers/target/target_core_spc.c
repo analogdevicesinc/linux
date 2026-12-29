@@ -1045,7 +1045,7 @@ static int spc_modesense_long_blockdesc(unsigned char *buf, u64 blocks, u32 bloc
 	buf += 12;
 	put_unaligned_be32(block_size, buf);
 
-	return 17;
+	return 20;
 }
 
 static sense_reason_t spc_emulate_modesense(struct se_cmd *cmd)
@@ -2389,7 +2389,7 @@ spc_fill_pd_text_id_info(struct se_cmd *cmd, u8 *cdb)
 		return TCM_OUT_OF_RESOURCES;
 	}
 
-	memcpy(rbuf, buf, buf_len);
+	memcpy(rbuf, buf, min_t(u32, buf_len, cmd->data_length));
 	transport_kunmap_data_sg(cmd);
 	kfree(buf);
 

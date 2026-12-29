@@ -774,7 +774,7 @@ int scsi_cdl_enable(struct scsi_device *sdev, bool enable)
 			if (ret > 0 && scsi_sense_valid(&sshdr))
 				scsi_print_sense_hdr(sdev,
 					dev_name(&sdev->sdev_gendev), &sshdr);
-			return ret;
+			return ret > 0 ? -EINVAL : ret;
 		}
 	}
 

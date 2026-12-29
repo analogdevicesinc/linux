@@ -2120,7 +2120,7 @@ static const struct ufs_hba_variant_ops ufs_hba_exynos_ops = {
 	.fill_crypto_prdt		= exynos_ufs_fmp_fill_prdt,
 };
 
-static struct ufs_hba_variant_ops ufs_hba_exynosauto_vh_ops = {
+static const struct ufs_hba_variant_ops ufs_hba_exynosauto_vh_ops = {
 	.name				= "exynosauto_ufs_vh",
 	.init				= exynosauto_ufs_vh_init,
 	.link_startup_notify		= exynosauto_ufs_vh_link_startup_notify,
