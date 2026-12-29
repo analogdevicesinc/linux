@@ -266,7 +266,7 @@
 				};
 			};
 
-			sdhci@d8000 {
+			mmc@d8000 {
 				bus-width = <4>;
 				cd-gpios = <&gpio0 20 GPIO_ACTIVE_LOW>;
 				no-1-8-v;
