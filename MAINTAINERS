@@ -31691,6 +31691,7 @@ S:	Supported
 T:	git git://git.kernel.org/pub/scm/linux/kernel/git/kees/linux.git for-next/hardening
 F:	Documentation/admin-guide/LSM/Yama.rst
 F:	security/yama/
+F:	tools/testing/selftests/yama/
 
 YAML NETLINK (YNL)
 M:	Donald Hunter <donald.hunter@gmail.com>
