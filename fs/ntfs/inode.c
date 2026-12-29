@@ -373,6 +373,8 @@ struct inode *ntfs_alloc_big_inode(struct super_block *sb)
 		ni->state = 0;
 		ni->type = 0;
 		ni->mft_no = 0;
+		ni->name = NULL;
+		ni->name_len = 0;
 		return VFS_I(ni);
 	}
 	ntfs_error(sb, "Allocation of NTFS big inode structure failed.");
@@ -381,7 +383,18 @@ struct inode *ntfs_alloc_big_inode(struct super_block *sb)
 
 void ntfs_free_big_inode(struct inode *inode)
 {
-	kmem_cache_free(ntfs_big_inode_cache, NTFS_I(inode));
+	struct ntfs_inode *ni = NTFS_I(inode);
+
+	/*
+	 * ntfs_test_inode() compares the name of an inode that is being
+	 * evicted until it is unhashed, so free it only here, after that and
+	 * an RCU grace period.
+	 */
+	if (ni->name_len && ni->name != I30 &&
+	    ni->name != reparse_index_name &&
+	    ni->name != objid_index_name)
+		kfree(ni->name);
+	kmem_cache_free(ntfs_big_inode_cache, ni);
 }
 
 static int ntfs_non_resident_dealloc_clusters(struct ntfs_inode *ni)
@@ -2450,13 +2463,6 @@ static void __ntfs_clear_inode(struct ntfs_inode *ni)
 	if (ni->attr_list) {
 		kvfree(ni->attr_list);
 		ni->attr_list = NULL;
-	}
-
-	if (ni->name_len && ni->name != I30 &&
-	    ni->name != reparse_index_name &&
-	    ni->name != objid_index_name) {
-		WARN_ON(!ni->name);
-		kfree(ni->name);
 	}
 }
 
