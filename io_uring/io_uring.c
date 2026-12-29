@@ -280,6 +280,7 @@ static __cold struct io_ring_ctx *io_ring_ctx_alloc(struct io_uring_params *p)
 	INIT_LIST_HEAD(&ctx->iopoll_list);
 	INIT_LIST_HEAD(&ctx->defer_list);
 	INIT_LIST_HEAD(&ctx->timeout_list);
+	INIT_LIST_HEAD(&ctx->timeout_noseq_list);
 	INIT_LIST_HEAD(&ctx->ltimeout_list);
 	mpscq_init(&ctx->work_list, &ctx->work_head);
 	INIT_LIST_HEAD(&ctx->tctx_list);
@@ -804,8 +805,13 @@ bool io_cqe_cache_refill(struct io_ring_ctx *ctx, bool overflow, bool cqe32)
 	 */
 	if (cqe32 && (ctx->flags & IORING_SETUP_CQE_MIXED) &&
 	    off + 1 == ctx->cq_entries) {
-		/* one for the dummy CQE, two for the 32b CQE itself */
-		if (ctx->cq_entries - io_cqring_queued(ctx) < 3)
+		/*
+		 * One for the dummy CQE, two for the 32b CQE itself. A ring
+		 * with only two entries never has that many, it has to post
+		 * the dummy CQE first and get to the 32b CQE later.
+		 */
+		if (ctx->cq_entries - io_cqring_queued(ctx) <
+		    min(3U, ctx->cq_entries))
 			return false;
 		if (!io_fill_nop_cqe(ctx, off))
 			return false;
@@ -1254,6 +1260,7 @@ void __io_submit_flush_completions(struct io_ring_ctx *ctx)
 	struct io_submit_state *state = &ctx->submit_state;
 	struct io_wq_work_node *node;
 	bool drain_done = false;
+	bool sync_fput = !!(ctx->flags & IORING_SETUP_SQPOLL);
 
 	/*
 	 * For a lockless CQ, nothing is visible before io_commit_cqring().
@@ -1271,7 +1278,7 @@ void __io_submit_flush_completions(struct io_ring_ctx *ctx)
 
 			node = req->comp_list.next;
 			if (!io_req_shared(req))
-				io_req_put_file(req, true);
+				io_req_put_file(req, sync_fput);
 			if (!(req->flags & (REQ_F_CQE_SKIP | REQ_F_REISSUE)) &&
 			    unlikely(!io_fill_cqe_req(ctx, req)))
 				io_cqe_overflow(ctx, &req->cqe, &req->big_cqe);
@@ -1283,8 +1290,10 @@ void __io_submit_flush_completions(struct io_ring_ctx *ctx)
 	}
 
 	/*
-	 * Drop the files before the CQEs are posted, so they're released by
-	 * the time the completions are visible. Not for requests that are
+	 * Drop the files before the CQEs are posted.  SQPOLL needs the
+	 * release done before the completion becomes visible, but for task
+	 * submitters defer it so a blocking ->release (e.g. FUSE writeback)
+	 * runs after uring_lock is dropped.  Not for requests that are
 	 * requeued or still referenced, those aren't freed below.
 	 */
 	__wq_list_for_each(node, &state->compl_reqs) {
@@ -1292,7 +1301,7 @@ void __io_submit_flush_completions(struct io_ring_ctx *ctx)
 					    comp_list);
 
 		if (!io_req_shared(req))
-			io_req_put_file(req, true);
+			io_req_put_file(req, sync_fput);
 	}
 
 	__io_cq_lock(ctx);
@@ -2662,7 +2671,8 @@ static __cold void io_ring_exit_work(struct work_struct *work)
 					ctx_node);
 		/* don't spin on a single task if cancellation failed */
 		list_rotate_left(&ctx->tctx_list);
-		ret = task_work_add(node->task, &exit.task_work, TWA_SIGNAL);
+		ret = task_work_add(node->tctx->task, &exit.task_work,
+				    TWA_SIGNAL);
 		if (WARN_ON_ONCE(ret))
 			continue;
 

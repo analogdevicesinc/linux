@@ -1134,6 +1134,23 @@ again:
 	return 0;
 }
 
+/*
+ * A backing page has a bit for each logical block in it: the bit of the
+ * block's first sector.  A block larger than a page has a bit in each of its
+ * pages, for the first sector of the page.  With a dma_alignment of 1, a
+ * bio_vec can start and end anywhere in a block.  Return how many of the @len
+ * bytes at @pos are in the block (or page) at @pos, and in @sector the sector
+ * whose bit marks it.
+ */
+static size_t null_block_span(struct nullb_device *dev, loff_t pos, size_t len,
+			      sector_t *sector)
+{
+	unsigned int bs = min_t(unsigned int, dev->blocksize, PAGE_SIZE);
+
+	*sector = round_down(pos, bs) >> SECTOR_SHIFT;
+	return min_t(size_t, bs - (pos & (bs - 1)), len);
+}
+
 static blk_status_t copy_to_nullb(struct nullb *nullb, void *source,
 				  loff_t pos, size_t n, bool is_fua)
 {
@@ -1142,9 +1159,7 @@ static blk_status_t copy_to_nullb(struct nullb *nullb, void *source,
 	sector_t sector;
 
 	while (count < n) {
-		temp = min3(nullb->dev->blocksize, n - count,
-			    PAGE_SIZE - offset_in_page(pos));
-		sector = pos >> SECTOR_SHIFT;
+		temp = null_block_span(nullb->dev, pos, n - count, &sector);
 
 		if (null_cache_active(nullb) && !is_fua)
 			null_make_cache_space(nullb, PAGE_SIZE);
@@ -1176,9 +1191,7 @@ static void copy_from_nullb(struct nullb *nullb, void *dest, loff_t pos,
 	sector_t sector;
 
 	while (count < n) {
-		temp = min3(nullb->dev->blocksize, n - count,
-			    PAGE_SIZE - offset_in_page(pos));
-		sector = pos >> SECTOR_SHIFT;
+		temp = null_block_span(nullb->dev, pos, n - count, &sector);
 
 		t_page = null_lookup_page(nullb, sector, false,
 			!null_cache_active(nullb));
@@ -1929,6 +1942,11 @@ static int null_validate_conf(struct nullb_device *dev)
 	if (dev->zoned &&
 	    (!dev->zone_size || !is_power_of_2(dev->zone_size))) {
 		pr_err("zone_size must be power-of-two\n");
+		return -EINVAL;
+	}
+
+	if (blk_validate_block_size(dev->blocksize)) {
+		pr_err("invalid block size value\n");
 		return -EINVAL;
 	}
 
