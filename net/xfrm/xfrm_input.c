@@ -700,6 +700,9 @@ resume:
 
 		spin_unlock(&x->lock);
 
+		/* ->protocol overwrites the low byte of seq.input.hi */
+		BUILD_BUG_ON(sizeof(struct xfrm_mode_skb_cb) > sizeof(skb->cb));
+		XFRM_MODE_SKB_CB(skb)->seq_hi = XFRM_SKB_CB(skb)->seq.input.hi;
 		XFRM_MODE_SKB_CB(skb)->protocol = nexthdr;
 
 		err = xfrm_inner_mode_input(x, skb);

@@ -24,6 +24,9 @@
 #  eth0  eth1  eth0  eth1  eth0  eth1  eth0  eth1  eth0  eth1
 # a -------- r1 -------- s1 -------- r2 -------- s2 -------- b
 
+# Network topology x with vxlan over IPsec: ns_set_v6x and vxlan_xfrm
+# vx0 is 7.1 on s1 and 7.2 on s2; its outer addresses are 3.1 and 4.2.
+
 . lib.sh
 
 EXIT_ON_TEST_FAIL=no
@@ -42,7 +45,8 @@ tests="
 	mtu_ipv4_r2			IPv4 MTU exceeded from ESP router r2
 	mtu_ipv6_r2			IPv6 MTU exceeded from ESP router r2
 	mtu_ipv4_r3			IPv4 MTU exceeded from router r3
-	mtu_ipv6_r3			IPv6 MTU exceeded from router r3"
+	mtu_ipv6_r3			IPv6 MTU exceeded from router r3
+	mtu_ipv6_vxlan_s1		IPv6 MTU exceeded by vxlan over IPsec on gateway s1"
 
 prefix4="10.1"
 prefix6="fc00"
@@ -101,6 +105,7 @@ run_test() {
 		mtu_ipv6_r2)         test_mtu_ipv6_r2 ;;
 		mtu_ipv4_r3)         test_mtu_ipv4_r3 ;;
 		mtu_ipv6_r3)         test_mtu_ipv6_r3 ;;
+		mtu_ipv6_vxlan_s1)   test_mtu_ipv6_vxlan_s1 ;;
 		esac
 		ret=$?
 
@@ -161,7 +166,7 @@ setup_namespaces() {
 	ns_active= #ordered list of namespaces for this test.
 
 	[ -n "${NS_A}" ] && ns_a=(ip netns exec "${NS_A}") && ns_active="${ns_active} $NS_A"
-	[ -n "${NS_R1}" ] && ns_active="${ns_active} $NS_R1"
+	[ -n "${NS_R1}" ] && ns_r1=(ip netns exec "${NS_R1}") && ns_active="${ns_active} $NS_R1"
 	[ -n "${NS_S1}" ] && ns_s1=(ip netns exec "${NS_S1}") && ns_active="${ns_active} $NS_S1"
 	[ -n "${NS_R2}" ] && ns_r2=(ip netns exec "${NS_R2}") && ns_active="${ns_active} $NS_R2"
 	[ -n "${NS_S2}" ] && ns_s2=(ip netns exec "${NS_S2}") && ns_active="${ns_active} $NS_S2"
@@ -394,6 +399,49 @@ setup_xfrm() {
 	setup_xfrm_mode tunnel
 }
 
+setup_vxlan_xfrm() {
+	run_cmd "${ns_s1[@]}" ip link add vx0 type vxlan id 1 \
+		local "${s1_src}" remote "${s1_dst}" dstport 4789
+	[ "$rc" -ne 0 ] && echo "  vxlan not supported" && return 1
+
+	addr_add "${NS_S1}" fc00:7::1/64 vx0
+	run_cmd "${ns_s2[@]}" ip link add vx0 type vxlan id 1 \
+		local "${s1_dst}" remote "${s1_src}" dstport 4789
+	addr_add "${NS_S2}" fc00:7::2/64 vx0
+
+	run_cmd "${ns_a[@]}" ip -6 route replace fc00:7::/64 via fc00:1::2
+	run_cmd "${ns_r1[@]}" ip -6 route replace fc00:7::/64 via fc00:2::2
+	run_cmd "${ns_s2[@]}" ip -6 route replace fc00:1::/64 via fc00:7::1
+
+	run_cmd "${ns_s1[@]}" ip xfrm state add src "${s1_src}" dst "${s1_dst}" proto esp spi 3 \
+		reqid 3 mode tunnel aead 'rfc4106(gcm(aes))' \
+		0x3333333333333333333333333333333333333333 96
+
+	run_cmd "${ns_s1[@]}" ip xfrm state add src "${s1_dst}" dst "${s1_src}" proto esp spi 4 \
+		reqid 4 mode tunnel aead 'rfc4106(gcm(aes))' \
+		0x4444444444444444444444444444444444444444 96
+
+	run_cmd "${ns_s1[@]}" ip xfrm policy add src "${s1_src}" dst "${s1_dst}" dir out \
+		tmpl src "${s1_src}" dst "${s1_dst}" proto esp reqid 3 mode tunnel
+
+	run_cmd "${ns_s1[@]}" ip xfrm policy add src "${s1_dst}" dst "${s1_src}" dir in \
+		tmpl src "${s1_dst}" dst "${s1_src}" proto esp reqid 4 mode tunnel
+
+	run_cmd "${ns_s2[@]}" ip xfrm state add src "${s1_dst}" dst "${s1_src}" proto esp spi 4 \
+		reqid 4 mode tunnel aead 'rfc4106(gcm(aes))' \
+		0x4444444444444444444444444444444444444444 96
+
+	run_cmd "${ns_s2[@]}" ip xfrm state add src "${s1_src}" dst "${s1_dst}" proto esp spi 3 \
+		reqid 3 mode tunnel aead 'rfc4106(gcm(aes))' \
+		0x3333333333333333333333333333333333333333 96
+
+	run_cmd "${ns_s2[@]}" ip xfrm policy add src "${s1_dst}" dst "${s1_src}" dir out \
+		tmpl src "${s1_dst}" dst "${s1_src}" proto esp reqid 4 mode tunnel
+
+	run_cmd "${ns_s2[@]}" ip xfrm policy add src "${s1_src}" dst "${s1_dst}" dir in \
+		tmpl src "${s1_src}" dst "${s1_dst}" proto esp reqid 3 mode tunnel
+}
+
 setup() {
 	[ "$(id -u)" -ne 0 ] && echo "  need to run as root" && return "$ksft_skip"
 
@@ -408,6 +456,7 @@ setup() {
 		xfrm)          setup_xfrm ;;
 		icmp_filter)   setup_icmp_filter ;;
 		icmpv6_filter) setup_icmpv6_filter ;;
+		vxlan_xfrm)    setup_vxlan_xfrm ;;
 		*) echo "  ${arg} not supported"; return 1 ;;
 		esac || return 1
 	done
@@ -545,6 +594,16 @@ test_mtu_ipv6_r3() {
 	run_cmd "${ns_a[@]}" ping -M do -s 1300 -W 5 -w 4 -c 1 fc00:6::2 || true
 	rc=0
 	echo -e "$out" | grep -q -E "From fc00:5::2 icmp_seq=.* Packet too big: mtu=1300" || rc=1
+	return "${rc}"
+}
+
+test_mtu_ipv6_vxlan_s1() {
+	setup ns_set_v6x namespaces network icmpv6_filter vxlan_xfrm || return "$ksft_skip"
+	run_cmd "${ns_a[@]}" ping -W 5 -w 4 -c 1 fc00:7::2
+	# shellcheck disable=SC1010 # -M do: do = dont-fragment, not shell keyword
+	run_cmd "${ns_a[@]}" ping -M do -s 1400 -W 5 -w 4 -c 3 fc00:7::2 || true
+	rc=0
+	echo -e "$out" | grep -q -E "From fc00:2::2 icmp_seq=.* Packet too big: mtu=1360" || rc=1
 	return "${rc}"
 }
 

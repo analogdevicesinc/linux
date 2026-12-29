@@ -805,6 +805,13 @@ struct xfrm_mode_skb_cb {
 
 	/* Used by IPv6 only, zero for IPv4. */
 	u8 flow_lbl[3];
+
+	/* Input only: the upper half of the ESP sequence number that
+	 * xfrm_input() checked (0 without ESN). XFRM_SKB_CB()'s
+	 * seq.input.hi shares its bytes with ihl, tos, ttl and protocol
+	 * above, so xfrm_input() keeps a copy here for the mode's input.
+	 */
+	__be32 seq_hi;
 };
 
 #define XFRM_MODE_SKB_CB(__skb) ((struct xfrm_mode_skb_cb *)&((__skb)->cb[0]))

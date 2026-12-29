@@ -6,6 +6,7 @@
  */
 
 #include <linux/errno.h>
+#include <linux/limits.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/netfilter.h>
@@ -179,6 +180,10 @@ static int xfrm6_transport_output(struct xfrm_state *x, struct sk_buff *skb)
 	skb_set_mac_header(skb,
 			   (prevhdr - x->props.header_len) - skb->data);
 	skb_set_network_header(skb, -x->props.header_len);
+	/* The u16 transport offset must not wrap or become the unset value. */
+	if (unlikely(hdr_len >= U16_MAX - skb->network_header))
+		return -EMSGSIZE;
+
 	skb->transport_header = skb->network_header + hdr_len;
 	__skb_pull(skb, hdr_len);
 	memmove(ipv6_hdr(skb), iph, hdr_len);
@@ -209,6 +214,9 @@ static int xfrm6_ro_output(struct xfrm_state *x, struct sk_buff *skb)
 	skb_set_mac_header(skb,
 			   (prevhdr - x->props.header_len) - skb->data);
 	skb_set_network_header(skb, -x->props.header_len);
+	if (unlikely(hdr_len >= U16_MAX - skb->network_header))
+		return -EMSGSIZE;
+
 	skb->transport_header = skb->network_header + hdr_len;
 	__skb_pull(skb, hdr_len);
 	memmove(ipv6_hdr(skb), iph, hdr_len);
@@ -366,6 +374,15 @@ static int xfrm6_beet_encap_add(struct xfrm_state *x, struct sk_buff *skb)
 	struct ipv6hdr *top_iph;
 	struct ip_beet_phdr *ph;
 	int optlen, hdr_len;
+
+	/* With an IPv6 selector no room was reserved for replacing a
+	 * 20 byte IPv4 header with the 40 byte outer header.  An IPv4
+	 * packet still gets here when an earlier transform of the
+	 * bundle changed the family.
+	 */
+	if (x->sel.family == AF_INET6 &&
+	    XFRM_MODE_SKB_CB(skb)->ihl != sizeof(struct ipv6hdr))
+		return -EAFNOSUPPORT;
 
 	hdr_len = 0;
 	optlen = XFRM_MODE_SKB_CB(skb)->optlen;
