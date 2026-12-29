@@ -109,6 +109,15 @@ static void smbdirect_connection_rdma_write_done(struct ib_cq *cq, struct ib_wc 
 	smbdirect_connection_rdma_rw_done(cq, wc, DMA_TO_DEVICE);
 }
 
+/*
+ * If the work requests can't be posted or complete with an error, the whole
+ * connection is closed. Other errors only fail this transfer, and the return
+ * value doesn't tell which it was. The device no longer uses buf on return,
+ * also on an error.
+ *
+ * This may sleep, and the caller must not release the socket before it
+ * returned.
+ */
 int smbdirect_connection_rdma_xmit(struct smbdirect_socket *sc,
 				   void *buf, size_t buf_len,
 				   struct smbdirect_buffer_descriptor_v1 *desc,
@@ -131,6 +140,10 @@ int smbdirect_connection_rdma_xmit(struct smbdirect_socket *sc,
 		return -ENOTCONN;
 
 	if (buf_len > sp->max_read_write_size)
+		return -EINVAL;
+
+	/* The device can't start an RDMA READ on this connection */
+	if (is_read && !sp->initiator_depth)
 		return -EINVAL;
 
 	/* calculate needed credits */
@@ -156,6 +169,10 @@ int smbdirect_connection_rdma_xmit(struct smbdirect_socket *sc,
 		buf_len -= desc_buf_len;
 		desc_num++;
 	}
+
+	/* There is nothing to post without data or without a descriptor */
+	if (!desc_num)
+		return -EINVAL;
 
 	smbdirect_log_rdma_rw(sc, SMBDIRECT_LOG_INFO,
 		"RDMA %s, len %zu, needed credits %d\n",
@@ -231,9 +248,11 @@ int smbdirect_connection_rdma_xmit(struct smbdirect_socket *sc,
 					   first_wr);
 	}
 
-	ret = ib_post_send(sc->ib.qp, first_wr, NULL);
+	ret = smbdirect_connection_post_wrs_or_drain(sc, first_wr);
 	if (ret) {
-		pr_err("failed to post send wr for RDMA R/W: %d\n", ret);
+		smbdirect_log_rdma_rw(sc, SMBDIRECT_LOG_ERR,
+				      "ib_post_send() failed %1pe\n",
+				      SMBDIRECT_DEBUG_ERR_PTR(ret));
 		goto out;
 	}
 

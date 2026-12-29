@@ -5,6 +5,7 @@
  */
 
 #include "internal.h"
+#include <linux/kernel.h>
 #include <linux/bvecq.h>
 
 struct smbdirect_map_sges {
@@ -237,116 +238,71 @@ void smbdirect_connection_init_refill_work(struct smbdirect_socket *sc)
 	spin_unlock_irqrestore(&sc->cleanup_lock, flags);
 }
 
-static u32 smbdirect_rdma_rw_send_wrs(struct ib_device *dev,
-				      const struct ib_qp_init_attr *attr)
+/*
+ * Use the SGE limits from ib_create_qp_kernel() to bound the number
+ * of WRs that rdma_rw_init_map_wrs() can build for each credit.
+ */
+static u32 smbdirect_rdma_rw_map_wrs(struct smbdirect_socket *sc,
+				     const struct ib_qp_cap *cap)
 {
-	/*
-	 * This could be split out of rdma_rw_init_qp()
-	 * and be a helper function next to rdma_rw_mr_factor()
-	 *
-	 * We can't check unlikely(rdma_rw_force_mr) here,
-	 * but that is most likely 0 anyway.
-	 */
-	u32 factor;
+	u32 max_sge = cap->max_send_sge;
+	u32 wrs_per_credit;
 
-	WARN_ON_ONCE(attr->port_num == 0);
+	/* Ignore max_sge_rd on iWARP since READs always use MRs. */
+	if (!rdma_protocol_iwarp(sc->ib.dev, sc->rdma.cm_id->port_num))
+		max_sge = min_not_zero(max_sge, sc->ib.dev->attrs.max_sge_rd);
 
-	/*
-	 * Each context needs at least one RDMA READ or WRITE WR.
-	 *
-	 * For some hardware we might need more, eventually we should ask the
-	 * HCA driver for a multiplier here.
-	 */
-	factor = 1;
-
-	/*
-	 * If the device needs MRs to perform RDMA READ or WRITE operations,
-	 * we'll need two additional MRs for the registrations and the
-	 * invalidation.
-	 */
-	if (rdma_protocol_iwarp(dev, attr->port_num) || dev->attrs.max_sgl_rd)
-		factor += 2;	/* inv + reg */
-
-	return factor * attr->cap.max_rdma_ctxs;
+	/* Round up per credit since descriptors cannot share WRs. */
+	wrs_per_credit = DIV_ROUND_UP(sc->rw_io.credits.num_pages, max_sge);
+	return wrs_per_credit * cap->max_rdma_ctxs;
 }
 
 int smbdirect_connection_create_qp(struct smbdirect_socket *sc)
 {
 	const struct smbdirect_socket_parameters *sp = &sc->parameters;
-	struct ib_qp_init_attr qp_attr;
-	struct ib_qp_cap qp_cap;
+	struct ib_qp_init_attr qp_attr = {};
+	u32 core_send_wr;
 	u32 rdma_send_wr;
 	u32 max_send_wr;
 	int ret;
 
 	/*
-	 * Note that {rdma,ib}_create_qp() will call
-	 * rdma_rw_init_qp() if max_rdma_ctxs is not 0.
-	 * It will adjust max_send_wr to the required
-	 * number of additional WRs for the RDMA RW operations.
-	 * It will cap max_send_wr to the device limit.
+	 * Reserve one SEND WR per credit, REG and INV for each of the two
+	 * MRs per responder resource, and one WR for ib_drain_qp().
 	 *
-	 * We use allocate sp->responder_resources * 2 MRs
-	 * and each MR needs WRs for REG and INV, so
-	 * we use '* 4'.
-	 *
-	 * +1 for ib_drain_qp()
+	 * The ib_drain_sq() after a failed post doesn't need a WR of its own,
+	 * see smbdirect_connection_post_wrs_or_drain().
 	 */
-	memset(&qp_cap, 0, sizeof(qp_cap));
-	qp_cap.max_send_wr = sp->send_credit_target + sp->responder_resources * 4 + 1;
-	qp_cap.max_recv_wr = sp->recv_credit_max + 1;
-	qp_cap.max_send_sge = SMBDIRECT_SEND_IO_MAX_SGE;
-	qp_cap.max_recv_sge = SMBDIRECT_RECV_IO_MAX_SGE;
-	qp_cap.max_inline_data = 0;
-	qp_cap.max_rdma_ctxs = sc->rw_io.credits.max;
-
-	/*
-	 * Find out the number of max_send_wr
-	 * after rdma_rw_init_qp() adjusted it.
-	 *
-	 * We only do it on a temporary variable,
-	 * as rdma_create_qp() will trigger
-	 * rdma_rw_init_qp() again.
-	 */
-	memset(&qp_attr, 0, sizeof(qp_attr));
-	qp_attr.cap = qp_cap;
+	qp_attr.cap.max_send_wr = sp->send_credit_target + sp->responder_resources * 4 + 1;
+	qp_attr.cap.max_recv_wr = sp->recv_credit_max + 1;
+	qp_attr.cap.max_send_sge = SMBDIRECT_SEND_IO_MAX_SGE;
+	qp_attr.cap.max_recv_sge = SMBDIRECT_RECV_IO_MAX_SGE;
+	qp_attr.cap.max_rdma_ctxs = sc->rw_io.credits.max;
 	qp_attr.port_num = sc->rdma.cm_id->port_num;
-	rdma_send_wr = smbdirect_rdma_rw_send_wrs(sc->ib.dev, &qp_attr);
-	max_send_wr = qp_cap.max_send_wr + rdma_send_wr;
 
-	if (qp_cap.max_send_wr > sc->ib.dev->attrs.max_cqe ||
-	    qp_cap.max_send_wr > sc->ib.dev->attrs.max_qp_wr) {
-		pr_err("Possible CQE overrun: max_send_wr %d\n",
-		       qp_cap.max_send_wr);
+	core_send_wr = rdma_rw_max_send_wr(sc->ib.dev, qp_attr.port_num,
+					   qp_attr.cap.max_rdma_ctxs, qp_attr.create_flags);
+	rdma_send_wr = max(core_send_wr, smbdirect_rdma_rw_map_wrs(sc, &qp_attr.cap));
+	max_send_wr = qp_attr.cap.max_send_wr + rdma_send_wr;
+
+	if (max_send_wr > sc->ib.dev->attrs.max_cqe ||
+	    max_send_wr > sc->ib.dev->attrs.max_qp_wr) {
+		pr_err("Possible CQE overrun: rdma_send_wr %u + max_send_wr %u = %u\n",
+		       rdma_send_wr, qp_attr.cap.max_send_wr, max_send_wr);
 		pr_err("device %.*s reporting max_cqe %u max_qp_wr %u\n",
 		       IB_DEVICE_NAME_MAX,
 		       sc->ib.dev->name,
 		       sc->ib.dev->attrs.max_cqe,
 		       sc->ib.dev->attrs.max_qp_wr);
-		pr_err("consider lowering send_credit_target = %d\n",
-		       sp->send_credit_target);
+		pr_err("consider lowering send_credit_target = %u, max_rdma_ctxs = %u\n",
+		       sp->send_credit_target, qp_attr.cap.max_rdma_ctxs);
 		return -EINVAL;
 	}
 
-	if (qp_cap.max_rdma_ctxs &&
-	    (max_send_wr >= sc->ib.dev->attrs.max_cqe ||
-	     max_send_wr >= sc->ib.dev->attrs.max_qp_wr)) {
-		pr_err("Possible CQE overrun: rdma_send_wr %d + max_send_wr %d = %d\n",
-		       rdma_send_wr, qp_cap.max_send_wr, max_send_wr);
-		pr_err("device %.*s reporting max_cqe %u max_qp_wr %u\n",
-		       IB_DEVICE_NAME_MAX,
-		       sc->ib.dev->name,
-		       sc->ib.dev->attrs.max_cqe,
-		       sc->ib.dev->attrs.max_qp_wr);
-		pr_err("consider lowering send_credit_target = %d, max_rdma_ctxs = %d\n",
-		       sp->send_credit_target, qp_cap.max_rdma_ctxs);
-		return -EINVAL;
-	}
-
-	if (qp_cap.max_recv_wr > sc->ib.dev->attrs.max_cqe ||
-	    qp_cap.max_recv_wr > sc->ib.dev->attrs.max_qp_wr) {
+	if (qp_attr.cap.max_recv_wr > sc->ib.dev->attrs.max_cqe ||
+	    qp_attr.cap.max_recv_wr > sc->ib.dev->attrs.max_qp_wr) {
 		pr_err("Possible CQE overrun: max_recv_wr %d\n",
-		       qp_cap.max_recv_wr);
+		       qp_attr.cap.max_recv_wr);
 		pr_err("device %.*s reporting max_cqe %u max_qp_wr %u\n",
 		       IB_DEVICE_NAME_MAX,
 		       sc->ib.dev->name,
@@ -357,8 +313,8 @@ int smbdirect_connection_create_qp(struct smbdirect_socket *sc)
 		return -EINVAL;
 	}
 
-	if (qp_cap.max_send_sge > sc->ib.dev->attrs.max_send_sge ||
-	    qp_cap.max_recv_sge > sc->ib.dev->attrs.max_recv_sge) {
+	if (qp_attr.cap.max_send_sge > sc->ib.dev->attrs.max_send_sge ||
+	    qp_attr.cap.max_recv_sge > sc->ib.dev->attrs.max_recv_sge) {
 		pr_err("device %.*s max_send_sge/max_recv_sge = %u/%u too small\n",
 		       IB_DEVICE_NAME_MAX,
 		       sc->ib.dev->name,
@@ -386,7 +342,7 @@ int smbdirect_connection_create_qp(struct smbdirect_socket *sc)
 	}
 
 	sc->ib.recv_cq = ib_alloc_cq_any(sc->ib.dev, sc,
-					 qp_cap.max_recv_wr,
+					 qp_attr.cap.max_recv_wr,
 					 sc->ib.poll_ctx);
 	if (IS_ERR(sc->ib.recv_cq)) {
 		pr_err("Can't create RDMA recv CQ: %1pe\n", sc->ib.recv_cq);
@@ -395,23 +351,14 @@ int smbdirect_connection_create_qp(struct smbdirect_socket *sc)
 		goto err;
 	}
 
-	/*
-	 * We reset completely here!
-	 * As the above use was just temporary
-	 * to calc max_send_wr and rdma_send_wr.
-	 *
-	 * rdma_create_qp() will trigger rdma_rw_init_qp()
-	 * again if max_rdma_ctxs is not 0.
-	 */
-	memset(&qp_attr, 0, sizeof(qp_attr));
+	/* rdma_rw_init_qp() adds core_send_wr during QP creation. */
+	qp_attr.cap.max_send_wr += rdma_send_wr - core_send_wr;
 	qp_attr.event_handler = smbdirect_connection_qp_event_handler;
 	qp_attr.qp_context = sc;
-	qp_attr.cap = qp_cap;
 	qp_attr.sq_sig_type = IB_SIGNAL_REQ_WR;
 	qp_attr.qp_type = IB_QPT_RC;
 	qp_attr.send_cq = sc->ib.send_cq;
 	qp_attr.recv_cq = sc->ib.recv_cq;
-	qp_attr.port_num = ~0;
 
 	ret = rdma_create_qp(sc->rdma.cm_id, sc->ib.pd, &qp_attr);
 	if (ret) {
@@ -420,6 +367,12 @@ int smbdirect_connection_create_qp(struct smbdirect_socket *sc)
 		goto err;
 	}
 	sc->ib.qp = sc->rdma.cm_id->qp;
+	if (qp_attr.cap.max_send_wr < max_send_wr) {
+		pr_err("QP has room for %u send WRs, need %u\n",
+		       qp_attr.cap.max_send_wr, max_send_wr);
+		ret = -EINVAL;
+		goto err;
+	}
 
 	return 0;
 err:
@@ -907,6 +860,57 @@ static bool smbdirect_connection_request_keep_alive(struct smbdirect_socket *sc)
 	return false;
 }
 
+/*
+ * Post a chain of work requests. If this fails, the teardown of the connection
+ * is started and the device no longer uses any memory of the chain on return,
+ * so the caller can free it.
+ *
+ * ib_post_send() may have queued a part of the chain before it failed, and
+ * ib_drain_sq() waits for that. bad_wr can't tell if this is needed, as erdma
+ * returns the first work request if the queue gets full in the middle.
+ *
+ * ib_drain_sq() asks for no other posters, as it doesn't cover what they post
+ * at the same time. That does no harm, only our work requests matter here.
+ * There is room for the one that it posts, as the one that failed did not use
+ * its slot. There is no timeout on purpose, the memory can't be freed any
+ * earlier.
+ *
+ * This must be called from process context and not from a completion handler.
+ * The caller has to make sure that sc->ib.qp stays alive. The rdma_cm handler
+ * lock must not be taken here, as the caller or smbdirect_socket_destroy(),
+ * which waits for senders, may already hold it.
+ */
+int smbdirect_connection_post_wrs_or_drain(struct smbdirect_socket *sc,
+					   const struct ib_send_wr *wr)
+{
+	int ret;
+
+	might_sleep();
+
+	ret = ib_post_send(sc->ib.qp, wr, NULL);
+	if (likely(!ret))
+		return 0;
+
+	smbdirect_socket_schedule_cleanup(sc, ret);
+
+	/* A single work request that failed was not queued */
+	if (wr->next)
+		ib_drain_sq(sc->ib.qp);
+
+	return ret;
+}
+
+/*
+ * Post a chain of smbdirect_send_io messages.
+ *
+ * Only the last message is signaled. If the post works, its completion
+ * handler has to free all messages and to drop send_io.pending.count,
+ * whatever the status is. On an error the teardown of the connection was
+ * already started, the device no longer uses the messages and the caller has to
+ * free all of them.
+ *
+ * This may sleep, see smbdirect_connection_post_wrs_or_drain().
+ */
 int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 				      struct ib_send_wr *wr)
 {
@@ -924,7 +928,9 @@ int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 	 * before smbdirect_connection_destroy_qp() zeroes sc->ib.qp. So
 	 * either we observe first_error here and back off before touching
 	 * sc->ib.qp, or our increment is observed by that wait and the QP
-	 * stays alive across the ib_post_send() below.
+	 * stays alive across the ib_post_send() below and the
+	 * ib_drain_sq() if that fails. So the count must only be dropped
+	 * after both.
 	 */
 	smp_mb__after_atomic();
 	if (unlikely(sc->first_error)) {
@@ -934,12 +940,11 @@ int smbdirect_connection_post_send_wr(struct smbdirect_socket *sc,
 		return ret;
 	}
 
-	ret = ib_post_send(sc->ib.qp, wr, NULL);
+	ret = smbdirect_connection_post_wrs_or_drain(sc, wr);
 	if (ret) {
 		smbdirect_log_rdma_send(sc, SMBDIRECT_LOG_ERR,
 			"ib_post_send() failed %1pe\n",
 			SMBDIRECT_DEBUG_ERR_PTR(ret));
-		smbdirect_socket_schedule_cleanup(sc, ret);
 		if (atomic_dec_and_test(&sc->send_io.pending.count))
 			wake_up(&sc->send_io.pending.zero_wait_queue);
 	}
@@ -959,6 +964,14 @@ static void smbdirect_connection_send_batch_init(struct smbdirect_send_batch *ba
 	batch->msg_cnt = 0;
 }
 
+/*
+ * The messages of the batch are freed here if they can't be posted, and
+ * otherwise when they complete. The caller must not use them after this.
+ * If they can't be posted, their credits and the batch credit are not given
+ * back, as the connection is closed then.
+ *
+ * This may sleep, see smbdirect_connection_post_wrs_or_drain().
+ */
 int smbdirect_connection_send_batch_flush(struct smbdirect_socket *sc,
 					  struct smbdirect_send_batch *batch,
 					  bool is_last)
@@ -1189,6 +1202,11 @@ static int smbdirect_connection_post_send_io(struct smbdirect_socket *sc,
 	return smbdirect_connection_post_send_wr(sc, &msg->wr);
 }
 
+/*
+ * The device may use the pages of iter until the message was flushed and
+ * smbdirect_connection_send_wait_zero_pending() returned. If this fails, that
+ * still applies to the pages of earlier messages. This may sleep.
+ */
 int smbdirect_connection_send_single_iter(struct smbdirect_socket *sc,
 					  struct smbdirect_send_batch *batch,
 					  struct iov_iter *iter,
@@ -1383,8 +1401,8 @@ credit_failed:
 lcredit_failed:
 	/*
 	 * The batch credit of a batch of the caller is given back by
-	 * smbdirect_connection_send_batch_abort() or
-	 * smbdirect_connection_send_batch_flush().
+	 * smbdirect_connection_send_batch_abort(), or by
+	 * smbdirect_connection_send_batch_flush() if that works.
 	 */
 	if (batch == &_batch && batch->credit) {
 		atomic_add(batch->credit, &sc->send_io.bcredits.count);

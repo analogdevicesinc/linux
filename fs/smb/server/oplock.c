@@ -2073,7 +2073,7 @@ err_out:
 static bool smb_break_all_write_oplock(struct ksmbd_work *work,
 				       struct ksmbd_file *fp, int is_trunc)
 {
-	struct oplock_info *brk_opinfo;
+	struct oplock_info *brk_opinfo, *op;
 	bool sent_break = false;
 
 	brk_opinfo = opinfo_get_list(fp->f_ci, NULL, NULL);
@@ -2083,6 +2083,25 @@ static bool smb_break_all_write_oplock(struct ksmbd_work *work,
 	    brk_opinfo->level != SMB2_OPLOCK_LEVEL_EXCLUSIVE) {
 		opinfo_put(brk_opinfo);
 		return false;
+	}
+
+	op = opinfo_get(fp);
+	if (op) {
+		bool same_owner;
+
+		/* compare_guid_key() needs ci->m_lock to read brk_opinfo->conn */
+		down_read(&fp->f_ci->m_lock);
+		same_owner = brk_opinfo == op ||
+			(op->is_lease && brk_opinfo->is_lease &&
+			 compare_guid_key(brk_opinfo, work->conn->ClientGUID,
+					  op->o_lease->lease_key));
+		up_read(&fp->f_ci->m_lock);
+
+		opinfo_put(op);
+		if (same_owner) {
+			opinfo_put(brk_opinfo);
+			return false;
+		}
 	}
 
 	brk_opinfo->open_trunc = is_trunc;
@@ -2755,9 +2774,27 @@ int smb2_check_durable_oplock(struct ksmbd_conn *conn,
 			      struct ksmbd_user *user,
 			      char *name)
 {
-	struct oplock_info *opinfo = opinfo_get(fp);
+	struct oplock_info *opinfo;
+	bool same_share;
 	int ret = 0;
 
+	/*
+	 * The preserved open keeps the access it was granted under the
+	 * policy of its own share.  Do not let it be reattached to a tree
+	 * connect of another share, whose policy (e.g. read only) differs,
+	 * nor to a share of the same name that a configuration reload has
+	 * pointed at another directory.
+	 */
+	spin_lock(&fp->f_lock);
+	same_share = !strcmp(fp->share_conf->name, share->name) &&
+		     path_equal(&fp->share_conf->vfs_path, &share->vfs_path);
+	spin_unlock(&fp->f_lock);
+	if (!same_share) {
+		ksmbd_debug(SMB, "Durable handle reconnect failed: share mismatch\n");
+		return -EBADF;
+	}
+
+	opinfo = opinfo_get(fp);
 	if (!opinfo)
 		return 0;
 

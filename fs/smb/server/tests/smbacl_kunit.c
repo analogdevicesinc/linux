@@ -17,6 +17,12 @@
  *   smb_check_perm_dacl() with a descriptor stored through ksmbd's own
  *   NTACL xattr path on a tmpfs file, and assert that a post-boundary
  *   ACE is not selected for either a regular or maximal access check.
+ *
+ * - ksmbd_smb_check_perm_dacl_maximal_sid_prefix_test: an ACE whose SID
+ *   only starts like the caller's SID, Everyone or Authenticated Users,
+ *   or is a prefix of them, must not grant a maximal access request.
+ *   An ACE for the NFS mode SID S-1-5-88-3-<mode> still does, but it
+ *   does not grant an explicit request.
  */
 
 #include <kunit/test.h>
@@ -356,12 +362,140 @@ static void ksmbd_vfs_set_sd_xattr_keeps_caller_sd_test(struct kunit *test)
 	fput(file);
 }
 
+/* S-1-1-0 */
+static const struct smb_sid test_everyone_sid = {
+	1, 1, {0, 0, 0, 0, 0, 1}, { cpu_to_le32(0) }
+};
+
+/* S-1-5-88-3-420, the NFS mode ACE for mode 0644 */
+static const struct smb_sid test_nfs_mode_sid = {
+	1, 3, {0, 0, 0, 0, 0, 5},
+	{ cpu_to_le32(88), cpu_to_le32(3), cpu_to_le32(0644) }
+};
+
+/* SIDs that match test_owner_sid, Everyone or S-1-5-11 only by prefix */
+static const struct smb_sid test_prefix_sids[] = {
+	/* S-1-1-0-123 */
+	{ 1, 2, {0, 0, 0, 0, 0, 1}, { cpu_to_le32(0), cpu_to_le32(123) } },
+	/* S-1-5-11-1 */
+	{ 1, 2, {0, 0, 0, 0, 0, 5}, { cpu_to_le32(11), cpu_to_le32(1) } },
+	/* S-1-22-1 */
+	{ 1, 1, {0, 0, 0, 0, 0, 22}, { cpu_to_le32(1) } },
+	/* S-1-22-1-0-1 */
+	{ 1, 3, {0, 0, 0, 0, 0, 22},
+	  { cpu_to_le32(1), cpu_to_le32(0), cpu_to_le32(1) } },
+};
+
+/* An NTSD whose DACL has one ACE that allows @access to @sid */
+static struct smb_ntsd *build_one_ace_ntsd(struct kunit *test,
+					   const struct smb_sid *sid,
+					   u32 access, int *ntsd_size)
+{
+	struct smb_ntsd *pntsd;
+	struct smb_acl *pdacl;
+	u16 ace_size = test_ace_size(sid);
+
+	*ntsd_size = sizeof(struct smb_ntsd) + sizeof(struct smb_acl) +
+		     ace_size;
+	pntsd = kunit_kzalloc(test, *ntsd_size, GFP_KERNEL);
+	if (!pntsd)
+		return NULL;
+
+	pntsd->revision = cpu_to_le16(SD_REVISION);
+	pntsd->type = cpu_to_le16(DACL_PRESENT);
+	pntsd->dacloffset = cpu_to_le32(sizeof(struct smb_ntsd));
+
+	pdacl = (struct smb_acl *)((char *)pntsd + sizeof(struct smb_ntsd));
+	pdacl->revision = cpu_to_le16(2);
+	pdacl->num_aces = cpu_to_le16(1);
+	pdacl->size = cpu_to_le16(sizeof(struct smb_acl) + ace_size);
+	fill_test_ace((struct smb_ace *)((char *)pdacl + sizeof(struct smb_acl)),
+		      sid, access);
+	return pntsd;
+}
+
+/* Store a one-ACE DACL for @sid and check @request as uid 0 */
+static int test_check_access(struct kunit *test, const struct smb_sid *sid,
+			     __le32 request, __le32 *daccess)
+{
+	struct file *file;
+	struct smb_ntsd *pntsd;
+	int ntsd_size, rc;
+
+	pntsd = build_one_ace_ntsd(test, sid, FILE_READ_DATA | FILE_WRITE_DATA,
+				   &ntsd_size);
+	KUNIT_ASSERT_NOT_NULL(test, pntsd);
+
+	file = shmem_file_setup("ksmbd-kunit-dacl-prefix", 0,
+				mk_vma_flags(VMA_NORESERVE_BIT));
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, file);
+
+	rc = ksmbd_vfs_set_sd_xattr(NULL, mnt_idmap(file->f_path.mnt),
+				    &file->f_path, pntsd, ntsd_size);
+	KUNIT_EXPECT_EQ(test, 0, rc);
+	if (!rc) {
+		*daccess = request;
+		rc = smb_check_perm_dacl(NULL, &file->f_path, daccess,
+					 request, 0, true, false);
+	}
+	fput(file);
+	return rc;
+}
+
+static int test_maximal_access(struct kunit *test, const struct smb_sid *sid,
+			       __le32 *daccess)
+{
+	return test_check_access(test, sid, FILE_MAXIMAL_ACCESS_LE, daccess);
+}
+
+static int test_explicit_read(struct kunit *test, const struct smb_sid *sid)
+{
+	__le32 daccess;
+
+	return test_check_access(test, sid, FILE_READ_DATA_LE, &daccess);
+}
+
+static void
+ksmbd_smb_check_perm_dacl_maximal_sid_prefix_test(struct kunit *test)
+{
+	__le32 daccess = 0;
+	int i, rc;
+
+	for (i = 0; i < ARRAY_SIZE(test_prefix_sids); i++) {
+		rc = test_maximal_access(test, &test_prefix_sids[i], &daccess);
+		/* The ACE is not for the caller, so it grants nothing */
+		KUNIT_EXPECT_FALSE_MSG(test, !rc && le32_to_cpu(daccess) &
+				       (FILE_READ_DATA | FILE_WRITE_DATA),
+				       "SID %d: granted 0x%x", i,
+				       le32_to_cpu(daccess));
+	}
+
+	/* ACEs for the caller's SID and Everyone still grant their rights */
+	rc = test_maximal_access(test, &test_owner_sid, &daccess);
+	KUNIT_EXPECT_EQ(test, 0, rc);
+	KUNIT_EXPECT_TRUE(test, le32_to_cpu(daccess) & FILE_READ_DATA);
+
+	rc = test_maximal_access(test, &test_everyone_sid, &daccess);
+	KUNIT_EXPECT_EQ(test, 0, rc);
+	KUNIT_EXPECT_TRUE(test, le32_to_cpu(daccess) & FILE_READ_DATA);
+
+	/* The NFS mode ACE carries the mode in its SID and still applies */
+	rc = test_maximal_access(test, &test_nfs_mode_sid, &daccess);
+	KUNIT_EXPECT_EQ(test, 0, rc);
+	KUNIT_EXPECT_TRUE(test, le32_to_cpu(daccess) & FILE_READ_DATA);
+
+	/* An explicit request does not count it */
+	KUNIT_EXPECT_EQ(test, -EACCES,
+			test_explicit_read(test, &test_nfs_mode_sid));
+}
+
 static struct kunit_case ksmbd_smbacl_test_cases[] = {
 	KUNIT_CASE(ksmbd_dacl_walk_must_stop_at_declared_size),
 	KUNIT_CASE(ksmbd_smb_check_perm_dacl_boundary_test),
 	KUNIT_CASE(ksmbd_smb_check_perm_dacl_maximal_boundary_test),
 	KUNIT_CASE(ksmbd_smb_check_perm_dacl_maximal_test),
 	KUNIT_CASE(ksmbd_vfs_set_sd_xattr_keeps_caller_sd_test),
+	KUNIT_CASE(ksmbd_smb_check_perm_dacl_maximal_sid_prefix_test),
 	{}
 };
 

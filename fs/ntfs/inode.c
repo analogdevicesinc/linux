@@ -373,6 +373,8 @@ struct inode *ntfs_alloc_big_inode(struct super_block *sb)
 		ni->state = 0;
 		ni->type = 0;
 		ni->mft_no = 0;
+		ni->name = NULL;
+		ni->name_len = 0;
 		return VFS_I(ni);
 	}
 	ntfs_error(sb, "Allocation of NTFS big inode structure failed.");
@@ -381,7 +383,18 @@ struct inode *ntfs_alloc_big_inode(struct super_block *sb)
 
 void ntfs_free_big_inode(struct inode *inode)
 {
-	kmem_cache_free(ntfs_big_inode_cache, NTFS_I(inode));
+	struct ntfs_inode *ni = NTFS_I(inode);
+
+	/*
+	 * ntfs_test_inode() compares the name of an inode that is being
+	 * evicted until it is unhashed, so free it only here, after that and
+	 * an RCU grace period.
+	 */
+	if (ni->name_len && ni->name != I30 &&
+	    ni->name != reparse_index_name &&
+	    ni->name != objid_index_name)
+		kfree(ni->name);
+	kmem_cache_free(ntfs_big_inode_cache, ni);
 }
 
 static int ntfs_non_resident_dealloc_clusters(struct ntfs_inode *ni)
@@ -1097,6 +1110,12 @@ view_index_meta:
 				ntfs_error(vi->i_sb, "Indexed attribute is not zero.");
 				goto unm_err_out;
 			}
+			if (ir->collation_rule != COLLATION_NTOFS_ULONGS) {
+				ntfs_error(vi->i_sb,
+					   "View index has invalid collation rule.");
+				err = -EIO;
+				goto unm_err_out;
+			}
 		} else {
 			if (ir->type != AT_FILE_NAME) {
 				ntfs_error(vi->i_sb, "Indexed attribute is not $FILE_NAME.");
@@ -1196,16 +1215,21 @@ view_index_meta:
 			 */
 			extend_sys = ntfs_is_extended_system_file(ctx);
 			if (extend_sys > 0) {
-				if (m->flags & MFT_RECORD_IS_VIEW_INDEX) {
+				if (extend_sys == 2 || extend_sys == 3) {
+					if (!(m->flags & MFT_RECORD_IS_VIEW_INDEX)) {
+						ntfs_error(vi->i_sb,
+							"View index inode is not marked as a view index.");
+						err = -EIO;
+						goto unm_err_out;
+					}
 					if (extend_sys == 2) {
 						name = reparse_index_name;
 						name_len = 2;
-						goto view_index_meta;
-					} else if (extend_sys == 3) {
+					} else {
 						name = objid_index_name;
 						name_len = 2;
-						goto view_index_meta;
 					}
+					goto view_index_meta;
 				}
 				goto no_data_attr_special_case;
 			}
@@ -1737,6 +1761,24 @@ static int ntfs_read_locked_index_inode(struct inode *base_vi, struct inode *vi)
 					    ir->collation_rule, ni->mft_no)) {
 		ntfs_error(vi->i_sb, "Index is corrupt.");
 		goto unm_err_out;
+	}
+
+	if (ni->name_len == 4 &&
+	    !memcmp(ni->name, I30, 4 * sizeof(__le16))) {
+		if (ir->type != AT_FILE_NAME ||
+		    ir->collation_rule != COLLATION_FILE_NAME) {
+			ntfs_error(vi->i_sb,
+				   "$I30 index root has invalid type or collation rule.");
+			goto unm_err_out;
+		}
+	} else if (ni->name_len == 2 &&
+		   (!memcmp(ni->name, reparse_index_name, 2 * sizeof(__le16)) ||
+		    !memcmp(ni->name, objid_index_name, 2 * sizeof(__le16)))) {
+		if (ir->type || ir->collation_rule != COLLATION_NTOFS_ULONGS) {
+			ntfs_error(vi->i_sb,
+				   "View index root has invalid type or collation rule.");
+			goto unm_err_out;
+		}
 	}
 
 	ni->itype.index.collation_rule = ir->collation_rule;
@@ -2375,7 +2417,9 @@ int ntfs_read_inode_mount(struct inode *vi)
 		ntfs_error(sb, "$MFT/$DATA attribute not found. $MFT is corrupt. Run chkdsk.");
 		goto put_err_out;
 	}
-	if (highest_vcn && highest_vcn != last_vcn - 1) {
+	if ((highest_vcn && highest_vcn != last_vcn - 1) ||
+	    (!highest_vcn &&
+	     ntfs_rl_vcn_to_lcn(ni->runlist.rl, next_vcn) == LCN_RL_NOT_MAPPED)) {
 		ntfs_error(sb, "Failed to load the complete runlist for $MFT/$DATA. Run chkdsk.");
 		ntfs_debug("highest_vcn = 0x%llx, last_vcn - 1 = 0x%llx",
 				(unsigned long long)highest_vcn,
@@ -2419,13 +2463,6 @@ static void __ntfs_clear_inode(struct ntfs_inode *ni)
 	if (ni->attr_list) {
 		kvfree(ni->attr_list);
 		ni->attr_list = NULL;
-	}
-
-	if (ni->name_len && ni->name != I30 &&
-	    ni->name != reparse_index_name &&
-	    ni->name != objid_index_name) {
-		WARN_ON(!ni->name);
-		kfree(ni->name);
 	}
 }
 
@@ -2858,7 +2895,9 @@ int ntfs_inode_sync_filename(struct ntfs_inode *ni)
 			continue;
 		}
 
-		err = ntfs_index_lookup(fn, sizeof(struct file_name_attr), ictx);
+		err = ntfs_index_lookup(fn,
+				le32_to_cpu(ctx->attr->data.resident.value_length),
+				ictx);
 		if (err) {
 			ntfs_debug("Index lookup failed, inode %llu",
 					index_ni->mft_no);

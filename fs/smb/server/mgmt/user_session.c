@@ -985,7 +985,7 @@ void destroy_previous_session(struct ksmbd_conn *conn,
 
 	ksmbd_destroy_file_table(prev_sess);
 	prev_sess->kerberos_expiry = 0;
-	prev_sess->state = SMB2_SESSION_EXPIRED;
+	WRITE_ONCE(prev_sess->state, SMB2_SESSION_EXPIRED);
 	ksmbd_all_conn_set_status(prev_sess, KSMBD_SESS_NEED_SETUP);
 	ksmbd_launch_ksmbd_durable_scavenger();
 out:

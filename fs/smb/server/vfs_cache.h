@@ -131,8 +131,9 @@ struct ksmbd_file {
 
 	bool				is_nt_open;
 	bool				attrib_only;
-	/* writes data on open, see ksmbd_sharing_daccess() */
+	/* Extra access for sharing checks during CREATE. */
 	bool				implied_write;
+	bool				implied_delete;
 	bool				allocation_size_set;
 
 	char				client_guid[16];
@@ -140,6 +141,11 @@ struct ksmbd_file {
 	char				app_instance_id[16];
 
 	struct stream			stream;
+	/*
+	 * CurrentByteOffset of a handle that is not a stream. It is kept
+	 * apart from filp->f_pos, which vfs_llseek() moves.
+	 */
+	atomic64_t			pos;
 	struct list_head		node;
 	struct list_head		blocked_works;
 	struct list_head		lock_list;

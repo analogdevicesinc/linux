@@ -761,6 +761,7 @@ static int smbdirect_accept_rdma_event_handler(struct rdma_cm_id *id,
 					       struct rdma_cm_event *event)
 {
 	struct smbdirect_socket *sc = id->context;
+	struct smbdirect_socket_parameters *sp = &sc->parameters;
 	unsigned long flags;
 
 	/*
@@ -811,6 +812,19 @@ static int smbdirect_accept_rdma_event_handler(struct rdma_cm_id *id,
 	switch (event->event) {
 	case RDMA_CM_EVENT_ESTABLISHED:
 		smbdirect_connection_rdma_established(sc);
+
+		/*
+		 * With iWARP, responder_resources is the number of RDMA READs
+		 * that we can start. erdma leaves both values at 0. Set this
+		 * before the status changes, the negotiation can start then.
+		 */
+		if (rdma_protocol_iwarp(id->device, id->port_num) &&
+		    event->param.conn.initiator_depth &&
+		    !event->param.conn.responder_resources) {
+			smbdirect_log_rdma_event(sc, SMBDIRECT_LOG_INFO,
+						 "peer accepts no RDMA READs\n");
+			sp->initiator_depth = 0;
+		}
 
 		/*
 		 * Some drivers (at least mlx5_ib and irdma) might post a
