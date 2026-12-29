@@ -58,11 +58,36 @@ EXPORT_SYMBOL(can_do_mlock);
  * indicate the unevictable state.
  */
 
-static struct lruvec *__mlock_folio(struct folio *folio, struct lruvec *lruvec)
+/*
+ * It is always safe to raise an mlock_count of 0 to 1.
+ *
+ * Otherwise a batched mlock may run after its own munlock, so undercount
+ * rather than double-count.
+ */
+static void mlock_count_inc(struct folio *folio, bool maybe_counted)
+{
+	if (!folio->mlock_count)
+		folio->mlock_count = 1;
+	else if (!maybe_counted)
+		folio->mlock_count++;
+}
+
+static struct lruvec *__mlock_folio(struct folio *folio, struct lruvec *lruvec,
+				    bool maybe_counted)
 {
 	/* There is nothing more we can do while it's off LRU */
 	if (!folio_test_clear_lru(folio))
 		return lruvec;
+
+	/*
+	 * An unevictable folio is on no LRU list, and having cleared PG_lru
+	 * nobody else can touch its mlock_count, so the lruvec lock is not
+	 * needed to count another mlock.
+	 */
+	if (folio_test_unevictable(folio) && folio_test_mlocked(folio)) {
+		mlock_count_inc(folio, maybe_counted);
+		goto out;
+	}
 
 	lruvec = folio_lruvec_relock_irq(folio, lruvec);
 
@@ -83,18 +108,17 @@ static struct lruvec *__mlock_folio(struct folio *folio, struct lruvec *lruvec)
 		goto out;
 	}
 
-	if (folio_test_unevictable(folio)) {
-		if (folio_test_mlocked(folio))
-			folio->mlock_count++;
-		goto out;
+	if (!folio_test_unevictable(folio)) {
+		lruvec_del_folio(lruvec, folio);
+		folio_clear_active(folio);
+		folio_set_unevictable(folio);
+		folio->mlock_count = !!folio_test_mlocked(folio);
+		lruvec_add_folio(lruvec, folio);
+		__count_vm_events(UNEVICTABLE_PGCULLED, folio_nr_pages(folio));
+	} else if (folio_test_mlocked(folio)) {
+		mlock_count_inc(folio, maybe_counted);
 	}
 
-	lruvec_del_folio(lruvec, folio);
-	folio_clear_active(folio);
-	folio_set_unevictable(folio);
-	folio->mlock_count = !!folio_test_mlocked(folio);
-	lruvec_add_folio(lruvec, folio);
-	__count_vm_events(UNEVICTABLE_PGCULLED, folio_nr_pages(folio));
 out:
 	folio_set_lru(folio);
 	return lruvec;
@@ -197,7 +221,7 @@ static void mlock_folio_batch(struct folio_batch *fbatch)
 		fbatch->folios[i] = folio;
 
 		if (mlock & LRU_FOLIO)
-			lruvec = __mlock_folio(folio, lruvec);
+			lruvec = __mlock_folio(folio, lruvec, true);
 		else if (mlock & NEW_FOLIO)
 			lruvec = __mlock_new_folio(folio, lruvec);
 		else
@@ -235,6 +259,15 @@ bool need_mlock_drain(int cpu)
 	return folio_batch_count(&per_cpu(mlock_fbatch.fbatch, cpu));
 }
 
+/* Can this mlock wait in the per-CPU batch? */
+static bool mlock_may_batch(struct folio *folio)
+{
+	if (folio_test_unevictable(folio))
+		return false;
+
+	return folio_may_be_lru_cached(folio) && !lru_cache_disabled();
+}
+
 /**
  * mlock_folio - mlock a folio already on (or temporarily off) LRU
  * @folio: folio to be mlocked.
@@ -242,21 +275,35 @@ bool need_mlock_drain(int cpu)
 void mlock_folio(struct folio *folio)
 {
 	struct folio_batch *fbatch;
+	bool first;
 
 	local_lock(&mlock_fbatch.lock);
 	fbatch = this_cpu_ptr(&mlock_fbatch.fbatch);
 
-	if (!folio_test_set_mlocked(folio)) {
+	first = !folio_test_set_mlocked(folio);
+	if (first) {
 		int nr_pages = folio_nr_pages(folio);
 
 		zone_stat_mod_folio(folio, NR_MLOCK, nr_pages);
 		__count_vm_events(UNEVICTABLE_PGMLOCKED, nr_pages);
+	} else if (!folio_test_unevictable(folio) && folio_batch_count(fbatch)) {
+		/*
+		 * Count an earlier, still batched, mlock first so that this
+		 * one isn't lost.
+		 */
+		mlock_folio_batch(fbatch);
 	}
 
-	folio_get(folio);
-	if (!folio_batch_add(fbatch, mlock_lru(folio)) ||
-	    !folio_may_be_lru_cached(folio) || lru_cache_disabled())
-		mlock_folio_batch(fbatch);
+	if (mlock_may_batch(folio)) {
+		folio_get(folio);
+		if (!folio_batch_add(fbatch, mlock_lru(folio)))
+			mlock_folio_batch(fbatch);
+	} else {
+		struct lruvec *lruvec = __mlock_folio(folio, NULL, first);
+
+		if (lruvec)
+			lruvec_unlock_irq(lruvec);
+	}
 	local_unlock(&mlock_fbatch.lock);
 }
 

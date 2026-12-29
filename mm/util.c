@@ -1600,14 +1600,14 @@ int mmap_action_complete(struct vm_area_struct *vma,
 	return mmap_action_finish(vma, action, err, is_compat);
 }
 EXPORT_SYMBOL(mmap_action_complete);
-#else
+#else /* CONFIG_MMU */
 int mmap_action_prepare(struct vm_area_desc *desc)
 {
 	switch (desc->action.type) {
 	case MMAP_NOTHING:
-		break;
 	case MMAP_REMAP_PFN:
 	case MMAP_IO_REMAP_PFN:
+		break;
 	case MMAP_SIMPLE_IO_REMAP:
 	case MMAP_KERNEL_PAGES:
 	case MMAP_DISCONTIG_KERNEL_PAGES:
@@ -1628,8 +1628,17 @@ int mmap_action_complete(struct vm_area_struct *vma,
 	switch (action->type) {
 	case MMAP_NOTHING:
 		break;
+	/* Simply use nommu helpers in these cases. */
 	case MMAP_REMAP_PFN:
+		err = remap_pfn_range(vma, action->remap.start,
+				action->remap.start_pfn, action->remap.size,
+				action->remap.pgprot);
+		break;
 	case MMAP_IO_REMAP_PFN:
+		err = io_remap_pfn_range(vma, action->remap.start,
+				action->remap.start_pfn, action->remap.size,
+				action->remap.pgprot);
+		break;
 	case MMAP_SIMPLE_IO_REMAP:
 	case MMAP_KERNEL_PAGES:
 	case MMAP_DISCONTIG_KERNEL_PAGES:

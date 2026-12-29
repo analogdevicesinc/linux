@@ -1779,6 +1779,7 @@ __latent_entropy int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
 			 * don't copy pages for the current vma.
 			 */
 			tmp->anon_vma = NULL;
+			vma_reset_anon_pgoff(tmp);
 		} else if (anon_vma_fork(tmp, mpnt))
 			goto fail_nomem_anon_vma_fork;
 

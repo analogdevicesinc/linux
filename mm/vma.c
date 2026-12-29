@@ -3666,11 +3666,7 @@ int insert_vm_struct(struct mm_struct *mm, struct vm_area_struct *vma)
 	 * using the existing file pgoff checks and manipulations.
 	 * Similarly in do_mmap and in do_brk_flags.
 	 */
-	if (vma_is_anonymous(vma)) {
-		WARN_ON_ONCE(vma_has_anon_rmap(vma));
-		vma_set_pgoff(vma, vma->vm_start >> PAGE_SHIFT);
-	}
-	vma_set_anon_pgoff(vma, vma->vm_start >> PAGE_SHIFT);
+	vma_reset_anon_pgoff(vma);
 
 	if (vma_link(mm, vma)) {
 		if (vma_test(vma, VMA_ACCOUNT_BIT))

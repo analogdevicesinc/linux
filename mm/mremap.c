@@ -1340,17 +1340,13 @@ static void dontunmap_complete(struct vma_remap_struct *vrm,
 	 * page table has been moved.
 	 */
 	if (start == old_start && end == old_end) {
-		const pgoff_t pgoff_unfaulted = vma->vm_start >> PAGE_SHIFT;
-
 		unlink_anon_vmas(vma);
 		/*
 		 * The VMA is now unfaulted and it is an invariant that
 		 * unfaulted anonymous VMAs have page offset equal to
 		 * vma->vm_start >> PAGE_SHIFT.
 		 */
-		vma_set_anon_pgoff(vma, pgoff_unfaulted);
-		if (vma_is_anonymous(vma) && !vma->vm_file)
-			vma_set_pgoff(vma, pgoff_unfaulted);
+		vma_reset_anon_pgoff(vma);
 	}
 }
 

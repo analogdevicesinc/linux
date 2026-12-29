@@ -347,6 +347,21 @@ static inline void vma_sub_pgoff(struct vm_area_struct *vma, pgoff_t delta)
 	vma_set_anon_pgoff(vma, vma_start_anon_pgoff(vma) - delta);
 }
 
+/**
+ * vma_reset_anon_pgoff() - Reset the anonymous page offset of a VMA to its page
+ * offset within the address space.
+ * @vma: The VMA to reset.
+ */
+static inline void vma_reset_anon_pgoff(struct vm_area_struct *vma)
+{
+	const pgoff_t anon_pgoff = vma->vm_start >> PAGE_SHIFT;
+
+	VM_WARN_ON_ONCE(vma_has_anon_rmap(vma));
+	if (vma_is_anonymous(vma))
+		vma_set_pgoff(vma, anon_pgoff);
+	vma_set_anon_pgoff(vma, anon_pgoff);
+}
+
 #define VMG_STATE(name, mm_, vmi_, start_, end_, vma_flags_, pgoff_, anon_pgoff_) \
 	struct vma_merge_struct name = {					  \
 		.mm = mm_,							  \
