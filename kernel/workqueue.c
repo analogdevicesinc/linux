@@ -492,7 +492,7 @@ static struct rcuwait manager_wait = __RCUWAIT_INITIALIZER(manager_wait);
 static LIST_HEAD(workqueues);		/* PR: list of all workqueues */
 static bool workqueue_freezing;		/* PL: have wqs started freezing? */
 
-/* PL: mirror the cpu_online_mask excluding the CPU in the midst of hotplugging */
+/* PL&A: mirror the cpu_online_mask excluding the CPU in the midst of hotplugging */
 static cpumask_var_t wq_online_cpumask;
 
 /* PL&A: allowable cpus for unbound wqs and work items */
@@ -2931,7 +2931,7 @@ static void unbind_worker(struct worker *worker)
 	lockdep_assert_held(&wq_pool_attach_mutex);
 
 	kthread_set_per_cpu(worker->task, -1);
-	if (cpumask_intersects(wq_unbound_cpumask, cpu_active_mask))
+	if (cpumask_intersects(wq_unbound_cpumask, wq_online_cpumask))
 		WARN_ON_ONCE(set_cpus_allowed_ptr(worker->task, wq_unbound_cpumask) < 0);
 	else
 		WARN_ON_ONCE(set_cpus_allowed_ptr(worker->task, cpu_possible_mask) < 0);
@@ -6097,7 +6097,7 @@ static int init_rescuer(struct workqueue_struct *wq)
 	wq->rescuer = rescuer;
 
 	/* initial cpumask is consistent with the detached rescuer and unbind_worker() */
-	if (cpumask_intersects(wq_unbound_cpumask, cpu_active_mask))
+	if (cpumask_intersects(wq_unbound_cpumask, wq_online_cpumask))
 		kthread_bind_mask(rescuer->task, wq_unbound_cpumask);
 	else
 		kthread_bind_mask(rescuer->task, cpu_possible_mask);
@@ -6440,6 +6440,7 @@ static bool pwq_busy(struct pool_workqueue *pwq)
 void destroy_workqueue(struct workqueue_struct *wq)
 {
 	struct pool_workqueue *pwq;
+	struct worker *rescuer;
 	int cpu;
 
 	/*
@@ -6457,11 +6458,14 @@ void destroy_workqueue(struct workqueue_struct *wq)
 	drain_workqueue(wq);
 
 	/* kill rescuer, if sanity checks fail, leave it w/o rescuer */
-	if (wq->rescuer) {
-		/* rescuer will empty maydays list before exiting */
-		kthread_stop(wq->rescuer->task);
-		kfree(wq->rescuer);
+	scoped_guard(mutex, &wq_pool_mutex) {
+		rescuer = wq->rescuer;
 		wq->rescuer = NULL;
+	}
+	if (rescuer) {
+		/* rescuer will empty maydays list before exiting */
+		kthread_stop(rescuer->task);
+		kfree(rescuer);
 	}
 
 	/*
@@ -7236,10 +7240,10 @@ static void restore_unbound_workers_cpumask(struct worker_pool *pool, int cpu)
 	lockdep_assert_held(&wq_pool_attach_mutex);
 
 	/* is @cpu allowed for @pool? */
-	if (!cpumask_test_cpu(cpu, pool->attrs->cpumask))
+	if (!cpumask_test_cpu(cpu, pool_allowed_cpus(pool)))
 		return;
 
-	cpumask_and(&cpumask, pool->attrs->cpumask, cpu_online_mask);
+	cpumask_and(&cpumask, pool_allowed_cpus(pool), cpu_online_mask);
 
 	/* as we're called from CPU_ONLINE, the following shouldn't fail */
 	for_each_pool_worker(worker, pool)
@@ -7259,6 +7263,45 @@ int workqueue_prepare_cpu(unsigned int cpu)
 	return 0;
 }
 
+/**
+ * restore_unbound_fallback - restore affinity after unbind_worker() fallback
+ * @cpu: CPU coming online, not yet set in wq_online_cpumask
+ *
+ * When the first CPU in wq_unbound_cpumask comes online, restrict workers
+ * in disassociated pools and detached rescuers from cpu_possible_mask
+ * back to wq_unbound_cpumask.
+ */
+static void restore_unbound_fallback(int cpu)
+{
+	struct workqueue_struct *wq;
+	struct worker_pool *pool;
+	struct worker *worker;
+	int tcpu;
+
+	lockdep_assert_held(&wq_pool_mutex);
+	lockdep_assert_held(&wq_pool_attach_mutex);
+
+	if (!cpumask_test_cpu(cpu, wq_unbound_cpumask) ||
+	    cpumask_intersects(wq_unbound_cpumask, wq_online_cpumask))
+		return;
+
+	list_for_each_entry(wq, &workqueues, list) {
+		if (wq->rescuer && !wq->rescuer->pool)
+			WARN_ON_ONCE(set_cpus_allowed_ptr(wq->rescuer->task,
+							  wq_unbound_cpumask) < 0);
+	}
+
+	for_each_possible_cpu(tcpu) {
+		for_each_cpu_worker_pool(pool, tcpu) {
+			if (!(pool->flags & POOL_DISASSOCIATED))
+				continue;
+			for_each_pool_worker(worker, pool)
+				WARN_ON_ONCE(set_cpus_allowed_ptr(worker->task,
+								  wq_unbound_cpumask) < 0);
+		}
+	}
+}
+
 int workqueue_online_cpu(unsigned int cpu)
 {
 	struct worker_pool *pool;
@@ -7267,14 +7310,15 @@ int workqueue_online_cpu(unsigned int cpu)
 
 	mutex_lock(&wq_pool_mutex);
 
-	cpumask_set_cpu(cpu, wq_online_cpumask);
-
 	scoped_guard(mutex, &wq_pool_attach_mutex) {
 		for_each_cpu_worker_pool(pool, cpu)
 			rebind_workers(pool);
 
 		hash_for_each(unbound_pool_hash, bkt, pool, hash_node)
 			restore_unbound_workers_cpumask(pool, cpu);
+
+		restore_unbound_fallback(cpu);
+		cpumask_set_cpu(cpu, wq_online_cpumask);
 	}
 
 	/*
@@ -7315,12 +7359,15 @@ int workqueue_offline_cpu(unsigned int cpu)
 	if (WARN_ON(cpu != smp_processor_id()))
 		return -1;
 
+	scoped_guard(mutex, &wq_pool_mutex) {
+		scoped_guard(mutex, &wq_pool_attach_mutex)
+			cpumask_clear_cpu(cpu, wq_online_cpumask);
+	}
+
 	unbind_workers(cpu);
 
 	/* update pod affinity of unbound workqueues */
 	mutex_lock(&wq_pool_mutex);
-
-	cpumask_clear_cpu(cpu, wq_online_cpumask);
 
 	list_for_each_entry(wq, &workqueues, list) {
 		struct workqueue_attrs *attrs = wq->attrs;

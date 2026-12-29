@@ -73,8 +73,8 @@ class WqStats:
         self.mem_reclaim = wq.flags & WQ_MEM_RECLAIM != 0
         self.stats = [0] * PWQ_NR_STATS
         for pwq in list_for_each_entry('struct pool_workqueue', wq.pwqs.address_of_(), 'pwqs_node'):
-            for i in range(PWQ_NR_STATS):
-                self.stats[i] += int(pwq.stats[i])
+            for i, value in enumerate(pwq.stats.read_().value_()):
+                self.stats[i] += value
 
     def dict(self, now):
         return { 'timestamp'            : now,

@@ -356,4 +356,4 @@ if 'node_to_cpumask_map' in prog:
         nna = wq.node_nr_active[nr_node_ids]
         print(f' {f"{nna.nr.counter.value_()}/{nna.max.value_()}":>9}')
 else:
-    printf(f'node_to_cpumask_map not present, is NUMA enabled?')
+    print('node_to_cpumask_map not present, is NUMA enabled?')
