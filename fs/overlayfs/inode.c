@@ -23,8 +23,14 @@ int ovl_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 {
 	int err;
 	struct ovl_fs *ofs = OVL_FS(dentry->d_sb);
+	struct user_namespace *fs_userns = i_user_ns(d_inode(dentry));
 	bool full_copy_up = false;
 	struct dentry *upperdentry;
+
+	if (!ovl_creds_has_mapping(dentry->d_sb, attr->ia_valid,
+				   from_vfsuid(idmap, fs_userns, attr->ia_vfsuid),
+				   from_vfsgid(idmap, fs_userns, attr->ia_vfsgid)))
+		return -EOVERFLOW;
 
 	err = setattr_prepare(idmap, dentry, attr);
 	if (err)
@@ -517,6 +523,12 @@ static int ovl_set_or_remove_acl(struct dentry *dentry, struct inode *inode,
 			real_acl = vfs_get_acl(mnt_idmap(realpath.mnt), realdentry, acl_name);
 		if (IS_ERR(real_acl)) {
 			err = PTR_ERR(real_acl);
+			/*
+			 * No ACL to remove: succeed, as the upper fs does, and
+			 * don't copy up.
+			 */
+			if (err == -ENODATA || err == -EOPNOTSUPP)
+				err = 0;
 			goto out;
 		}
 		posix_acl_release(real_acl);
@@ -554,16 +566,32 @@ int ovl_set_acl(const struct mnt_idmap *idmap, struct dentry *dentry,
 	int err;
 	struct inode *inode = d_inode(dentry);
 	struct dentry *workdir = ovl_workdir(dentry);
-	struct inode *realinode = ovl_inode_real(inode);
 
-	if (!IS_POSIXACL(d_inode(workdir)))
-		return -EOPNOTSUPP;
-	if (!realinode->i_op->set_acl)
+	/*
+	 * ACL changes are applied to the upper inode, so check the upper fs,
+	 * not a lower inode without ->set_acl() (e.g. erofs).
+	 */
+	if (!IS_POSIXACL(d_inode(workdir)) || !d_inode(workdir)->i_op->set_acl)
 		return -EOPNOTSUPP;
 	if (type == ACL_TYPE_DEFAULT && !S_ISDIR(inode->i_mode))
 		return acl ? -EACCES : 0;
 	if (!inode_owner_or_capable(idmap, inode))
 		return -EPERM;
+
+	if (acl) {
+		struct posix_acl_entry *pa, *pe;
+
+		FOREACH_ACL_ENTRY(pa, acl, pe) {
+			if (pa->e_tag == ACL_USER &&
+			    !ovl_creds_has_mapping(dentry->d_sb, ATTR_UID,
+						   pa->e_uid, INVALID_GID))
+				return -EOVERFLOW;
+			if (pa->e_tag == ACL_GROUP &&
+			    !ovl_creds_has_mapping(dentry->d_sb, ATTR_GID,
+						   INVALID_UID, pa->e_gid))
+				return -EOVERFLOW;
+		}
+	}
 
 	/*
 	 * Check if sgid bit needs to be cleared (actual setacl operation will

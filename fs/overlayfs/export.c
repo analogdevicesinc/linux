@@ -203,10 +203,13 @@ static int ovl_check_encode_origin(struct inode *inode)
 		return 0;
 
 	/*
-	 * Upper decodable file handle for non-indexed upper.
+	 * Upper decodable file handle for non-indexed upper.  Copy up sets
+	 * OVL_INDEX after it publishes the upper dentry, so test OVL_CONST_INO:
+	 * with NFS export, ovl_get_inode() leaves it clear here only for an
+	 * inode that was found with an upper and no index.
 	 */
 	if (ovl_inode_upper(inode) && decodable &&
-	    !ovl_test_flag(OVL_INDEX, inode))
+	    !ovl_test_flag(OVL_CONST_INO, inode))
 		return 0;
 
 	/*
