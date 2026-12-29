@@ -102,6 +102,7 @@ subborrow_u26(u8 /*bool*/ c, u32 a, u32 b, u32 *low)
 static __always_inline u32 cmovznz32(u32 t, u32 z, u32 nz)
 {
 	t = -!!t; /* all set if nonzero, 0 if 0 */
+	OPTIMIZER_HIDE_VAR(t);
 	return (t&nz) | ((~t)&z);
 }
 
@@ -623,6 +624,7 @@ static noinline void fe_cswap(fe *f, fe *g, unsigned int b)
 {
 	unsigned i;
 	b = 0 - b;
+	OPTIMIZER_HIDE_VAR(b);
 	for (i = 0; i < 10; i++) {
 		u32 x = f->v[i] ^ g->v[i];
 		x &= b;

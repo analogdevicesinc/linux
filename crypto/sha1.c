@@ -204,7 +204,8 @@ static struct shash_alg algs[] = {
 	{
 		.base.cra_name		= "hmac(sha1)",
 		.base.cra_driver_name	= "hmac-sha1-lib",
-		.base.cra_priority	= 300,
+		/* 10 above hmac(sha1-lib) */
+		.base.cra_priority	= 310,
 		.base.cra_blocksize	= SHA1_BLOCK_SIZE,
 		.base.cra_ctxsize	= sizeof(struct hmac_sha1_key),
 		.base.cra_module	= THIS_MODULE,

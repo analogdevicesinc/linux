@@ -196,7 +196,8 @@ static struct shash_alg algs[] = {
 	{
 		.base.cra_name		= "hmac(md5)",
 		.base.cra_driver_name	= "hmac-md5-lib",
-		.base.cra_priority	= 300,
+		/* 10 above hmac(md5-lib) */
+		.base.cra_priority	= 310,
 		.base.cra_blocksize	= MD5_BLOCK_SIZE,
 		.base.cra_ctxsize	= sizeof(struct hmac_md5_key),
 		.base.cra_module	= THIS_MODULE,

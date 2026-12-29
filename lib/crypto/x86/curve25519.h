@@ -17,7 +17,10 @@ static __always_inline u64 eq_mask(u64 a, u64 b)
 	u64 minus_x = ~x + (u64)1U;
 	u64 x_or_minus_x = x | minus_x;
 	u64 xnx = x_or_minus_x >> (u32)63U;
-	return xnx - (u64)1U;
+	u64 c = xnx - (u64)1U;
+
+	OPTIMIZER_HIDE_VAR(c);
+	return c;
 }
 
 static __always_inline u64 gte_mask(u64 a, u64 b)
@@ -30,7 +33,10 @@ static __always_inline u64 gte_mask(u64 a, u64 b)
 	u64 q = x_xor_y | x_sub_y_xor_y;
 	u64 x_xor_q = x ^ q;
 	u64 x_xor_q_ = x_xor_q >> (u32)63U;
-	return x_xor_q_ - (u64)1U;
+	u64 c = x_xor_q_ - (u64)1U;
+
+	OPTIMIZER_HIDE_VAR(c);
+	return c;
 }
 
 /* Computes the addition of four-element f1 with value in f2

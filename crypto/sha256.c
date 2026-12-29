@@ -362,7 +362,8 @@ static struct shash_alg algs[] = {
 	{
 		.base.cra_name		= "hmac(sha224)",
 		.base.cra_driver_name	= "hmac-sha224-lib",
-		.base.cra_priority	= 300,
+		/* 10 above hmac(sha224-lib) */
+		.base.cra_priority	= 310,
 		.base.cra_blocksize	= SHA224_BLOCK_SIZE,
 		.base.cra_ctxsize	= sizeof(struct hmac_sha224_key),
 		.base.cra_module	= THIS_MODULE,
@@ -382,7 +383,8 @@ static struct shash_alg algs[] = {
 	{
 		.base.cra_name		= "hmac(sha256)",
 		.base.cra_driver_name	= "hmac-sha256-lib",
-		.base.cra_priority	= 300,
+		/* 10 above hmac(sha256-lib) */
+		.base.cra_priority	= 310,
 		.base.cra_blocksize	= SHA256_BLOCK_SIZE,
 		.base.cra_ctxsize	= sizeof(struct hmac_sha256_key),
 		.base.cra_module	= THIS_MODULE,

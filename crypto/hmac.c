@@ -454,7 +454,7 @@ static int hmac_create_ahash(struct crypto_template *tmpl, struct rtattr **tb,
 	inst->alg.halg.base.cra_flags = alg->cra_flags &
 					CRYPTO_ALG_INHERITED_FLAGS;
 	inst->alg.halg.base.cra_flags |= CRYPTO_ALG_REQ_VIRT;
-	inst->alg.halg.base.cra_priority = alg->cra_priority + 100;
+	inst->alg.halg.base.cra_priority = alg->cra_priority;
 	inst->alg.halg.base.cra_blocksize = alg->cra_blocksize;
 	inst->alg.halg.base.cra_ctxsize = sizeof(struct ahash_hmac_ctx) +
 					  (ss * 2);

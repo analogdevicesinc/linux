@@ -619,8 +619,10 @@ SYM_FUNC_START(chacha_p10le_8x)
 	vspltisw 21, 12
 	vspltisw 23, 7
 
-	addis	11, 2, permx@toc@ha
-	addi	11, 11, permx@toc@l
+	bcl	20, 31, $+4
+1:
+	mflr	11
+	addi	11, 11, .Lpermx - 1b
 	lxvw4x	32+20, 0, 11
 	lxvw4x	32+22, 17, 11
 
@@ -766,8 +768,10 @@ Loop_last:
 
 	vspltisw 21, 12
 	vspltisw 23, 7
-	addis	11, 2, permx@toc@ha
-	addi	11, 11, permx@toc@l
+	bcl	20, 31, $+4
+1:
+	mflr	11
+	addi	11, 11, .Lpermx - 1b
 	lxvw4x	32+20, 0, 11
 	lxvw4x	32+22, 17, 11
 
@@ -832,9 +836,7 @@ Out_no_chacha:
 	blr
 SYM_FUNC_END(chacha_p10le_8x)
 
-SYM_DATA_START_LOCAL(PERMX)
 .align 5
-permx:
+.Lpermx:
 .long 0x22330011, 0x66774455, 0xaabb8899, 0xeeffccdd
 .long 0x11223300, 0x55667744, 0x99aabb88, 0xddeeffcc
-SYM_DATA_END(PERMX)

@@ -13,13 +13,20 @@ asmlinkage void sm3_transform_avx(struct sm3_block_state *state,
 static void sm3_blocks_avx(struct sm3_block_state *state,
 			   const u8 *data, size_t nblocks)
 {
-	if (likely(irq_fpu_usable())) {
-		kernel_fpu_begin_mask(0);
-		sm3_transform_avx(state, data, nblocks);
-		kernel_fpu_end();
-	} else {
+	if (unlikely(!irq_fpu_usable())) {
 		sm3_blocks_generic(state, data, nblocks);
+		return;
 	}
+	do {
+		/* Allow rescheduling every 4 KiB. */
+		size_t n = min_t(size_t, nblocks, 4096 / SM3_BLOCK_SIZE);
+
+		kernel_fpu_begin_mask(0);
+		sm3_transform_avx(state, data, n);
+		kernel_fpu_end();
+		data += n * SM3_BLOCK_SIZE;
+		nblocks -= n;
+	} while (nblocks);
 }
 
 DEFINE_STATIC_CALL(sm3_blocks_x86, sm3_blocks_generic);
