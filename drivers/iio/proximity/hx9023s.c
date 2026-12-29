@@ -12,19 +12,20 @@
 #include <linux/bitfield.h>
 #include <linux/bitops.h>
 #include <linux/cleanup.h>
+#include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/errno.h>
 #include <linux/firmware.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/irqreturn.h>
-#include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/time.h>
 #include <linux/types.h>
 #include <linux/units.h>
 
@@ -135,6 +136,7 @@ struct hx9023s_ch_data {
 struct hx9023s_data {
 	struct iio_trigger *trig;
 	struct regmap *regmap;
+	struct completion fw_done;
 	unsigned long chan_prox_stat;
 	unsigned long chan_read;
 	unsigned long chan_event;
@@ -359,18 +361,24 @@ static int hx9023s_ch_cfg(struct hx9023s_data *data)
 
 static int hx9023s_write_far_debounce(struct hx9023s_data *data, int val)
 {
+	if (val < 0 || val > FIELD_MAX(HX9023S_PROX_DEBOUNCE_MASK))
+		return -EINVAL;
+
 	guard(mutex)(&data->mutex);
 	return regmap_update_bits(data->regmap, HX9023S_PROX_INT_LOW_CFG,
 				HX9023S_PROX_DEBOUNCE_MASK,
-				FIELD_GET(HX9023S_PROX_DEBOUNCE_MASK, val));
+				FIELD_PREP(HX9023S_PROX_DEBOUNCE_MASK, val));
 }
 
 static int hx9023s_write_near_debounce(struct hx9023s_data *data, int val)
 {
+	if (val < 0 || val > FIELD_MAX(HX9023S_PROX_DEBOUNCE_MASK))
+		return -EINVAL;
+
 	guard(mutex)(&data->mutex);
 	return regmap_update_bits(data->regmap, HX9023S_PROX_INT_HIGH_CFG,
 				HX9023S_PROX_DEBOUNCE_MASK,
-				FIELD_GET(HX9023S_PROX_DEBOUNCE_MASK, val));
+				FIELD_PREP(HX9023S_PROX_DEBOUNCE_MASK, val));
 }
 
 static int hx9023s_read_far_debounce(struct hx9023s_data *data, int *val)
@@ -441,10 +449,16 @@ static int hx9023s_get_thres_far(struct hx9023s_data *data, u8 ch, int *val)
 
 static int hx9023s_set_thres_near(struct hx9023s_data *data, u8 ch, int val)
 {
-	__le16 val_le16 = cpu_to_le16((val / 32) & GENMASK(9, 0));
 	unsigned int reg;
+	__le16 val_le16;
 
-	data->ch_data[ch].thres.near = ((val / 32) & GENMASK(9, 0)) * 32;
+	if (val >= BIT(15))
+		return -EINVAL;
+
+	val_le16 = cpu_to_le16(val / 32);
+
+	/* The field is in units of 32, so the low 5 bits are dropped */
+	data->ch_data[ch].thres.near = val & ~GENMASK(4, 0);
 	reg = (ch == 4) ? HX9023S_PROX_HIGH_DIFF_CFG_CH4_0 :
 		HX9023S_PROX_HIGH_DIFF_CFG_CH0_0 + (ch * 2);
 
@@ -453,10 +467,16 @@ static int hx9023s_set_thres_near(struct hx9023s_data *data, u8 ch, int val)
 
 static int hx9023s_set_thres_far(struct hx9023s_data *data, u8 ch, int val)
 {
-	__le16 val_le16 = cpu_to_le16((val / 32) & GENMASK(9, 0));
 	unsigned int reg;
+	__le16 val_le16;
 
-	data->ch_data[ch].thres.far = ((val / 32) & GENMASK(9, 0)) * 32;
+	if (val >= BIT(15))
+		return -EINVAL;
+
+	val_le16 = cpu_to_le16(val / 32);
+
+	/* The field is in units of 32, so the low 5 bits are dropped */
+	data->ch_data[ch].thres.far = val & ~GENMASK(4, 0);
 	reg = (ch == 4) ? HX9023S_PROX_LOW_DIFF_CFG_CH4_0 :
 		HX9023S_PROX_LOW_DIFF_CFG_CH0_0 + (ch * 2);
 
@@ -681,9 +701,12 @@ static int hx9023s_get_samp_freq(struct hx9023s_data *data, int *val, int *val2)
 	if (ret)
 		return ret;
 
+	if (index >= ARRAY_SIZE(hx9023s_samp_freq_table))
+		return -EINVAL;
+
 	odr = hx9023s_samp_freq_table[index];
 	*val = KILO / odr;
-	*val2 = div_u64((KILO % odr) * MICRO, odr);
+	*val2 = (KILO % odr) * MICRO / odr;
 
 	return IIO_VAL_INT_PLUS_MICRO;
 }
@@ -718,10 +741,22 @@ static int hx9023s_set_samp_freq(struct hx9023s_data *data, int val, int val2)
 	struct device *dev = regmap_get_device(data->regmap);
 	unsigned int i, period_ms;
 
-	if (!val && !val2)
+	if (val < 0 || val2 < 0 || (val == 0 && val2 == 0))
 		return -EINVAL;
 
-	period_ms = div_u64(NANO, (val * MEGA + val2));
+	/*
+	 * 1 kHz or more gives a period below the smallest table entry (2 ms),
+	 * so it never matches. Rejecting it also keeps the divisor below 10^9,
+	 * so it fits in 32 bits.
+	 */
+	if (val >= 1 * HZ_PER_KHZ)
+		return -EINVAL;
+
+	/*
+	 * The frequency is val + val2 / 10^6 Hz, so work in uHz to keep val2:
+	 * period_ms = MSEC_PER_SEC / f = MSEC_PER_SEC * MICRO / f_uHz.
+	 */
+	period_ms = MSEC_PER_SEC * MICRO / (val * MICRO + val2);
 
 	for (i = 0; i < ARRAY_SIZE(hx9023s_samp_freq_table); i++) {
 		if (period_ms == hx9023s_samp_freq_table[i])
@@ -1031,6 +1066,9 @@ static int hx9023s_bin_load(struct hx9023s_data *data, struct hx9023s_bin *bin)
 
 static int hx9023s_send_cfg(const struct firmware *fw, struct hx9023s_data *data)
 {
+	if (fw->size < FW_DATA_OFFSET || fw->size > U16_MAX)
+		return -EINVAL;
+
 	struct hx9023s_bin *bin __free(kfree) =
 		kzalloc(fw->size + sizeof(*bin), GFP_KERNEL);
 	if (!bin)
@@ -1041,7 +1079,8 @@ static int hx9023s_send_cfg(const struct firmware *fw, struct hx9023s_data *data
 	bin->fw_ver = bin->data[FW_VER_OFFSET];
 	bin->reg_count = get_unaligned_le16(bin->data + FW_REG_CNT_OFFSET);
 
-	release_firmware(fw);
+	if ((size_t)bin->reg_count * 2 > bin->fw_size - FW_DATA_OFFSET)
+		return -EINVAL;
 
 	return hx9023s_bin_load(data, bin);
 }
@@ -1053,11 +1092,13 @@ static void hx9023s_cfg_update(const struct firmware *fw, void *context)
 	int ret;
 
 	if (!fw || !fw->data) {
+		release_firmware(fw);
 		dev_warn(dev, "No firmware\n");
 		goto no_fw;
 	}
 
 	ret = hx9023s_send_cfg(fw, data);
+	release_firmware(fw);
 	if (ret) {
 		dev_warn(dev, "Firmware update failed: %d\n", ret);
 		goto no_fw;
@@ -1067,19 +1108,29 @@ static void hx9023s_cfg_update(const struct firmware *fw, void *context)
 	if (ret)
 		dev_err(dev, "regcache sync failed\n");
 
-	return;
+	goto out;
 
 no_fw:
 	ret = regmap_multi_reg_write(data->regmap, hx9023s_reg_init_list,
 				     ARRAY_SIZE(hx9023s_reg_init_list));
 	if (ret) {
 		dev_err(dev, "Error loading default configuration\n");
-		return;
+		goto out;
 	}
 
 	ret = regcache_sync(data->regmap);
 	if (ret)
 		dev_err(dev, "regcache sync failed\n");
+
+out:
+	complete_all(&data->fw_done);
+}
+
+static void hx9023s_wait_fw(void *context)
+{
+	struct hx9023s_data *data = context;
+
+	wait_for_completion(&data->fw_done);
 }
 
 static int hx9023s_probe(struct i2c_client *client)
@@ -1125,12 +1176,17 @@ static int hx9023s_probe(struct i2c_client *client)
 	if (ret)
 		return dev_err_probe(dev, ret, "channel config failed\n");
 
+	init_completion(&data->fw_done);
 	fw_name = "hx9023s.bin";
 	device_property_read_string(dev, "firmware-name", &fw_name);
 	ret = request_firmware_nowait(THIS_MODULE, true, fw_name, dev,
 				      GFP_KERNEL, data, hx9023s_cfg_update);
 	if (ret)
 		return dev_err_probe(dev, ret, "reg config failed\n");
+
+	ret = devm_add_action_or_reset(dev, hx9023s_wait_fw, data);
+	if (ret)
+		return ret;
 
 	if (client->irq) {
 		data->trig = devm_iio_trigger_alloc(dev, "%s-dev%d",
@@ -1182,7 +1238,7 @@ static int hx9023s_resume(struct device *dev)
 	struct hx9023s_data *data = iio_priv(dev_get_drvdata(dev));
 
 	guard(mutex)(&data->mutex);
-	if (data->trigger_enabled)
+	if (data->trigger_enabled || data->chan_event)
 		hx9023s_interrupt_enable(data);
 
 	return 0;

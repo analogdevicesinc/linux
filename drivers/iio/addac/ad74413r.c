@@ -1381,6 +1381,9 @@ static int ad74413r_probe(struct spi_device *spi)
 	device_property_read_u32(st->dev, "shunt-resistor-micro-ohms",
 				 &st->sense_resistor_ohms);
 	st->sense_resistor_ohms /= 1000000;
+	if (!st->sense_resistor_ohms)
+		return dev_err_probe(st->dev, -EINVAL,
+				     "Invalid shunt resistor value\n");
 
 	st->trig = devm_iio_trigger_alloc(st->dev, "%s-dev%d",
 					  st->chip_info->name, iio_device_id(indio_dev));

@@ -192,7 +192,8 @@ static int mcp4821_write_raw(struct iio_dev *indio_dev,
 			write_val |= MCP4821_GAIN_ENABLE;
 
 		write_buffer = cpu_to_be16(write_val);
-		ret = spi_write(state->spi, &write_buffer, sizeof(write_buffer));
+		ret = spi_write_then_read(state->spi, &write_buffer,
+					  sizeof(write_buffer), NULL, 0);
 		if (ret) {
 			dev_err(&state->spi->dev, "Failed to write to device: %d", ret);
 			return ret;
