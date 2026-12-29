@@ -16,11 +16,15 @@ description:
 
 properties:
   compatible:
-    const: mediatek,cpufreq-hw
+    oneOf:
+      - const: mediatek,cpufreq-hw
+      - items:
+          - const: mediatek,mt6983-cpufreq-hw
+          - const: mediatek,cpufreq-hw
 
   reg:
     minItems: 1
-    maxItems: 2
+    maxItems: 3
     description:
       Addresses and sizes for the memory of the HW bases in
       each frequency domain. Each entry corresponds to
@@ -37,6 +41,21 @@ required:
   - compatible
   - reg
   - "#performance-domain-cells"
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6983-cpufreq-hw
+    then:
+      properties:
+        reg:
+          minItems: 3
+    else:
+      properties:
+        reg:
+          maxItems: 2
 
 additionalProperties: false
 
