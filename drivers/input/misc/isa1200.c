@@ -311,18 +311,12 @@ static int isa1200_of_probe(struct i2c_client *client)
 		return dev_err_probe(dev, PTR_ERR(isa->clk),
 				     "failed to get clock\n");
 
-	isa->pwm = devm_pwm_get(dev, NULL);
-	if (IS_ERR(isa->pwm)) {
-		err = PTR_ERR(isa->pwm);
-		if (err == -ENODEV || err == -EINVAL)
-			isa->pwm = NULL;
-		else
-			return dev_err_probe(dev, err, "getting PWM\n");
+	if (!isa->clk) {
+		isa->pwm = devm_pwm_get(dev, NULL);
+		if (IS_ERR(isa->pwm))
+			return dev_err_probe(dev, PTR_ERR(isa->pwm),
+					     "failed to get PWM\n");
 	}
-
-	if (!isa->clk && !isa->pwm)
-		return dev_err_probe(dev, -EINVAL,
-				     "clock or PWM are required, none were provided\n");
 
 	err = devm_regulator_bulk_get_const(dev, ARRAY_SIZE(isa1200_supplies),
 					    isa1200_supplies, &isa->supplies);
