@@ -82,6 +82,7 @@
 				#size-cells = <0>;
 				cell-index = <0>;
 				reg = <0x10600 0x28>;
+				clocks = <&core_clk 0>;
 				status = "disabled";
 			};
 

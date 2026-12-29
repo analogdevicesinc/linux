@@ -183,7 +183,7 @@
 					reg = <0x20>;
 					vcc-supply = <&reg_3p3v>;
 					pinctrl-names = "default";
-					pinctrl-0 = <&pca0_pins>;
+					pinctrl-0 = <&helios_pca0_pins>;
 					interrupt-parent = <&gpio0>;
 					interrupts = <23 IRQ_TYPE_LEVEL_LOW>;
 					interrupt-controller;
@@ -287,17 +287,31 @@
 			};
 
 			pinctrl@18000 {
-				pca0_pins: pca0-pins {
-					marvell,pins = "mpp23";
+				helios_fan1_pins: helios-fan1-pins {
+					marvell,pins = "mpp41", "mpp43";
 					marvell,function = "gpio";
 				};
-				microsom_phy0_int_pins: microsom-phy0-int-pins {
-					marvell,pins = "mpp18";
+				helios_fan2_pins: helios-fan2-pins {
+					marvell,pins = "mpp48", "mpp55";
 					marvell,function = "gpio";
 				};
 				helios_i2c1_pins: i2c1-pins {
 					marvell,pins = "mpp26", "mpp27";
 					marvell,function = "i2c1";
+				};
+				helios_io_led_pins: helios-io-led-pins {
+					marvell,pins = "mpp49", "mpp50",
+						       "mpp52", "mpp53",
+						       "mpp54";
+					marvell,function = "gpio";
+				};
+				helios_pca0_pins: pca0-pins {
+					marvell,pins = "mpp23";
+					marvell,function = "gpio";
+				};
+				helios_phy0_int_pins: microsom-phy0-int-pins {
+					marvell,pins = "mpp18";
+					marvell,function = "gpio";
 				};
 				helios_sdhci_cd_pins: helios-sdhci-cd-pins {
 					marvell,pins = "mpp20";
@@ -311,20 +325,6 @@
 				};
 				helios_system_led_pins: helios-system-led-pins {
 					marvell,pins = "mpp24", "mpp25";
-					marvell,function = "gpio";
-				};
-				helios_io_led_pins: helios-io-led-pins {
-					marvell,pins = "mpp49", "mpp50",
-						       "mpp52", "mpp53",
-						       "mpp54";
-					marvell,function = "gpio";
-				};
-				helios_fan1_pins: helios_fan1_pins {
-					marvell,pins = "mpp41", "mpp43";
-					marvell,function = "gpio";
-				};
-				helios_fan2_pins: helios_fan2_pins {
-					marvell,pins = "mpp48", "mpp55";
 					marvell,function = "gpio";
 				};
 			};
