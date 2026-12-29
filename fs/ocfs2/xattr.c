@@ -683,6 +683,7 @@ static int ocfs2_xe_entry_usage(struct ocfs2_xattr_entry *xe)
 
 int ocfs2_calc_security_init(struct inode *dir,
 			     struct ocfs2_security_xattr_info *si,
+			     unsigned int symlink_len,
 			     int *want_clusters,
 			     int *xattr_credits,
 			     struct ocfs2_alloc_context **xattr_ac)
@@ -691,19 +692,39 @@ int ocfs2_calc_security_init(struct inode *dir,
 	int ret = 0;
 	struct ocfs2_super *osb = OCFS2_SB(dir->i_sb);
 	int s_size = 0;
+	unsigned int fast_chars = ocfs2_fast_symlink_chars(dir->i_sb);
+	bool want_meta;
 
 	for (i = 0; i < si->count; i++)
 		s_size += ocfs2_xattr_entry_real_size(
 				strlen(si->xattrs[i].name),
 				si->xattrs[i].value_len);
 
+	want_meta = dir->i_sb->s_blocksize == OCFS2_MIN_BLOCKSIZE ||
+		    s_size > OCFS2_XATTR_FREE_IN_IBODY;
+
+	/*
+	 * A fast symlink keeps its target, including the terminating NUL, in
+	 * the same inline area that inline xattrs use, so a long target leaves
+	 * less than s_xattr_inline_size bytes free there.
+	 * ocfs2_xattr_has_space_inline() then refuses the inline area and the
+	 * security xattr has to go into an external block, which the set path
+	 * cannot create without a context reserved here.  symlink_len is the
+	 * target length that will become i_size, and the free space computed
+	 * below must match ocfs2_xattr_has_space_inline() exactly, NUL
+	 * included.  A slow symlink uses an extent list instead and has plenty
+	 * of inline space left.
+	 */
+	if (symlink_len < fast_chars &&
+	    fast_chars - symlink_len - 1 < osb->s_xattr_inline_size)
+		want_meta = true;
+
 	/*
 	 * The max space of security xattr taken inline is
 	 * 256(name) + 80(value) + 16(entry) = 352 bytes,
 	 * So reserve one metadata block for it is ok.
 	 */
-	if (dir->i_sb->s_blocksize == OCFS2_MIN_BLOCKSIZE ||
-	    s_size > OCFS2_XATTR_FREE_IN_IBODY) {
+	if (want_meta) {
 		ret = ocfs2_reserve_new_metadata_blocks(osb, 1, xattr_ac);
 		if (ret) {
 			mlog_errno(ret);
@@ -3036,8 +3057,13 @@ static int ocfs2_xattr_has_space_inline(struct inode *inode,
 		struct ocfs2_inline_data *idata = &di->id2.i_data;
 		free = le16_to_cpu(idata->id_count) - le64_to_cpu(di->i_size);
 	} else if (ocfs2_inode_is_fast_symlink(inode)) {
+		/*
+		 * The target is stored with its terminating NUL, so it takes
+		 * i_size + 1 bytes.  Counting only i_size would let the inline
+		 * xattr header start on the NUL and overwrite it.
+		 */
 		free = ocfs2_fast_symlink_chars(inode->i_sb) -
-			le64_to_cpu(di->i_size);
+			le64_to_cpu(di->i_size) - 1;
 	} else {
 		struct ocfs2_extent_list *el = &di->id2.i_list;
 		free = (le16_to_cpu(el->l_count) -

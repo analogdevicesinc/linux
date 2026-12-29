@@ -62,7 +62,8 @@ int ocfs2_init_security_set(handle_t *, struct inode *,
 			    struct ocfs2_alloc_context *);
 int ocfs2_calc_security_init(struct inode *,
 			     struct ocfs2_security_xattr_info *,
-			     int *, int *, struct ocfs2_alloc_context **);
+			     unsigned int, int *, int *,
+			     struct ocfs2_alloc_context **);
 
 struct ocfs2_acl_state;
 void ocfs2_calc_xattr_init(struct inode *dir, umode_t mode,

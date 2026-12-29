@@ -3768,12 +3768,13 @@ int ocfs2_add_refcount_flag(struct inode *inode,
 {
 	int ret;
 	handle_t *handle;
-	int credits = 1, ref_blocks = 0;
+	int credits = 0, ref_blocks = 0;
 	struct ocfs2_super *osb = OCFS2_SB(inode->i_sb);
 	struct ocfs2_alloc_context *meta_ac = NULL;
 
 	/* We need to be able to handle at least an extent tree split. */
 	ref_blocks = ocfs2_extend_meta_needed(data_et->et_root_el);
+	credits = ocfs2_calc_extend_credits(inode->i_sb, data_et->et_root_el);
 
 	ret = ocfs2_calc_refcount_meta_credits(inode->i_sb,
 					       ref_ci, ref_root_bh,
